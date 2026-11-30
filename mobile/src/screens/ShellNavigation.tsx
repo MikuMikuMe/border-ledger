@@ -6,19 +6,20 @@ import {ManualEntryFocusContext,useAccessibilityReturnFocus,type FocusTarget} fr
 
 import type {ShellDestination} from '@/features/auth/authModel';
 
-export type Page = ShellDestination | 'more' | 'devices' | 'files' | 'budget' | 'wealth' | 'analysis';
+export type Page = ShellDestination | 'more' | 'devices' | 'files' | 'budget' | 'wealth' | 'analysis' | 'categories';
 const titles: Record<Page, string> = {
   analysis: 'AI analysis', budget: 'Budget', overview: 'Overview', activity: 'Activity', review: 'Review', more: 'More',
-  accounts: 'Accounts', recurring: 'Recurring', settings: 'Settings',
+  accounts: 'Accounts', recurring: 'Recurring', settings: 'Settings', categories: 'Categories',
   capture: 'Notification capture', devices: 'Connected devices', files: 'Import and export', wealth: 'Wealth',
 };
 const primary: Page[] = ['overview', 'activity', 'review', 'more'];
 const ledgerLinks: Page[] = ['analysis', 'budget', 'accounts', 'recurring', 'wealth', 'files'];
+const organizationLinks: Page[] = ['categories'];
 const settingsLinks: Page[] = ['capture', 'devices'];
 const descriptions: Partial<Record<Page, string>> = {
   analysis: 'Spending patterns and trends', budget: 'Plan and fund your categories', accounts: 'Balances and bank connections', recurring: 'Upcoming bills and subscriptions',
   files: 'Import statements or save your ledger', settings: 'Appearance, reporting and devices',
-  capture: 'Set up automatic notification capture', devices: 'Manage access to your ledger', wealth: 'Assets, investments and net worth',
+  capture: 'Set up automatic notification capture', devices: 'Manage access to your ledger', categories: 'Organize your category tree', wealth: 'Assets, investments and net worth',
 };
 export function initialPath(destination: Page): Page[] {
   return primary.includes(destination) ? [destination] : ['more', destination];
@@ -81,7 +82,7 @@ function useShellPath(initialDestination: ShellDestination, isFocused: boolean, 
   return {path, setPath, selected};
 }
 function SettingsLinks({dark, onOpen}: {dark: boolean; onOpen(page: Page): void}) {
-  return <><Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Capture and access</Text>{settingsLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}</>;
+  return <><Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Ledger organization</Text>{organizationLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}<Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Capture and access</Text>{settingsLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}</>;
 }
 function QuickAdd({dark, open, onToggle, onManual}: {dark: boolean; open: boolean; onToggle(): void; onManual(ref:FocusTarget): void}) {
   const trigger=useRef<React.ComponentRef<typeof View>>(null);

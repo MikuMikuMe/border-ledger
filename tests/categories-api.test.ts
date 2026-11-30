@@ -11,7 +11,7 @@ describe('category API',()=>{
   const f=createSqliteD1Fixture();try {
    expect((await handleCategoryApi(req('POST',{name:'Food'}),f.db,owner,'/api/categories'))?.status).toBe(201);
    const response=await handleCategoryApi(req('GET'),f.db,owner,'/api/categories');
-   expect(await response?.json()).toEqual({categories:[{name:'Food',archived:false}]});
+   expect(await response?.json()).toMatchObject({treeVersion:expect.any(String),categories:[{name:'Food',archived:false}]});
    expect((await handleCategoryApi(req('POST',{name:'food'}),f.db,owner,'/api/categories'))?.status).toBe(400);
    expect((await handleCategoryApi(req('POST',{}),f.db,owner,'/api/categories'))?.status).toBe(400);
   }finally {f.close();}
@@ -24,7 +24,7 @@ describe('category API',()=>{
    const post=await worker.fetch(new Request('https://pf.example.com/api/categories',{method:'POST',headers,body:JSON.stringify({name:'Dining'})}),env as never);
    expect(post.status).toBe(201);
    const get=await worker.fetch(new Request('https://pf.example.com/api/categories',{headers:VERIFIED_WEB_HEADERS}),env as never);
-   expect(await get.json()).toEqual({categories:[{name:'Dining',archived:false}]});
+   expect(await get.json()).toMatchObject({treeVersion:expect.any(String),categories:[{name:'Dining',archived:false}]});
   }finally {f.close();}
  });
  it('previews and applies category cleanup through the API',async()=>{
@@ -36,7 +36,7 @@ describe('category API',()=>{
    const apply=await handleCategoryApi(request('cleanup',{from:'Food',to:'Dining',version:data.version}),f.db,owner,'/api/categories');
    expect(apply?.status).toBe(200);
    const list=await handleCategoryApi(req('GET'),f.db,owner,'/api/categories');
-   expect(await list?.json()).toMatchObject({categories:expect.arrayContaining([{name:'Food',archived:true},{name:'Dining',archived:false}])});
+   expect(await list?.json()).toMatchObject({treeVersion:expect.any(String),categories:expect.arrayContaining([expect.objectContaining({name:'Food',archived:true}),expect.objectContaining({name:'Dining',archived:false})])});
   }finally {f.close();}
  });
  it('serves date-filtered activity and spending through web authorization',async()=>{

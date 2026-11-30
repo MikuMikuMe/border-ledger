@@ -21,6 +21,7 @@ vi.mock('../mobile/src/screens/FinanceScreen', () => ({FinanceScreen: () => null
 vi.mock('../mobile/src/screens/WealthScreen', () => ({WealthScreen: (props: {isFocused?: boolean}) => React.createElement('WealthFocus', {isFocused: props.isFocused})}));
 vi.mock('../mobile/src/screens/DetailsScreen', () => ({DetailsScreen: () => null}));
 vi.mock('../mobile/src/screens/ToolsScreen', () => ({ToolsScreen: () => null}));
+vi.mock('../mobile/src/screens/CategoriesScreen', () => ({CategoriesScreen: () => null}));
 const screenModule = '../mobile/src/screens/AppShellScreen';
 const {AppShellScreen} = await import(screenModule);
 function RetainedStack(props: any) {

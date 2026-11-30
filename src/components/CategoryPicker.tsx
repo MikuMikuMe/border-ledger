@@ -1,17 +1,47 @@
-import {useEffect,useId,useState} from 'react';
+import {useId} from 'react';
 import type {LedgerApi} from '../domain/api';
+import type {CategoryRow} from '../domain/category-tree';
 import {CategoryManager} from './CategoryManager';
-type Category={name:string;archived:boolean};
-function CategorySearch({searchId,search,setSearch,name,exists,disabled,create}:{searchId:string;search:string;setSearch(value:string):void;name:string;exists:boolean;disabled:boolean;create():Promise<void>}) {
- return <details className="category-picker-extra"><summary>Search or create a category</summary><label htmlFor={searchId}>Search or add a category</label><input id={searchId} maxLength={80} value={search} disabled={disabled} onChange={event=>setSearch(event.target.value)}/>{name&&!exists?<button type="button" className="outline-button" disabled={disabled} onClick={()=>{void create();}}>Create category</button>:null}{name&&exists?<p>Select the existing category above.</p>:null}</details>;
+import {useCategoryPicker} from './useCategoryPicker';
+type CategoryPickerProps={api:LedgerApi;value:string;onChange(value:string):void;disabled:boolean;onCleanup?():void};
+function pathLabel(row:CategoryRow) { return row.path.join(' / '); }
+function PickerOptions({value,label,matches}:{value:string;label:string;matches:CategoryRow[]}) {
+ const currentIsFiltered=Boolean(value)&&!matches.some(row=>row.category.name===value);
+ return <>
+  <option value="">Select a category</option>
+  {currentIsFiltered?<option value={value}>{label}</option>:null}
+  {matches.map(row=><option key={row.category.name} value={row.category.name}>{pathLabel(row)}</option>)}
+ </>;
 }
-export function CategoryPicker({api,value,onChange,disabled,onCleanup}:{api:LedgerApi;value:string;onChange(value:string):void;disabled:boolean;onCleanup?():void}) {
- const [categories,setCategories]=useState<Category[]>([]),[search,setSearch]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const selectId=useId(),searchId=useId(),[refresh,setRefresh]=useState(0);
- useEffect(()=>{let active=true;void api<{categories:Category[]}>('/api/categories').then(data=>{if(!Array.isArray(data.categories))throw new Error('Invalid category response');if(active)setCategories(data.categories);}).catch(()=>{if(active)setError('Could not load categories.');});return()=>{active=false;};},[api,refresh]);
- const name=search.trim();
- const matches=categories.filter(category=>!category.archived&&category.name.toLocaleLowerCase().includes(name.toLocaleLowerCase()));
- const exists=categories.some(category=>category.name.toLocaleLowerCase()===name.toLocaleLowerCase());
- const create=async()=>{setBusy(true);setError('');try{await api('/api/categories',{method:'POST',body:JSON.stringify({name})});setCategories(current=>[...current,{name,archived:false}]);onChange(name);setSearch('');}catch{setError('Could not create category. Refresh and try again.');}finally{setBusy(false);}};
- return <div className="category-picker"><label htmlFor={selectId}>Category</label><select id={selectId} aria-label="Category" required value={value} disabled={disabled||busy} onChange={event=>onChange(event.target.value)}><option value="">Select a category</option>{value&&!matches.some(category=>category.name===value)?<option value={value}>{value}</option>:null}{matches.map(category=><option key={category.name} value={category.name}>{category.name}</option>)}</select><CategorySearch searchId={searchId} search={search} setSearch={setSearch} name={name} exists={exists} disabled={disabled||busy} create={create}/>{categories.length===0&&!error?<p>No categories yet. Create one to get started.</p>:null}{error?<p role="alert">{error}</p>:null}<details><summary>Manage categories</summary><CategoryManager api={api} categories={categories} onChanged={(from,to)=>{if(from===value&&to)onChange(to);setRefresh(current=>current+1);if(from&&to)onCleanup?.();}}/></details></div>;
+function PickerSearch({searchId,search,setSearch,createName,exists,disabled,onCreate}:{searchId:string;search:string;setSearch(value:string):void;createName:string;exists:boolean;disabled:boolean;onCreate():void}) {
+ return <details className="category-picker-extra">
+  <summary>Search or create a category</summary>
+  <label htmlFor={searchId}>Search categories or add a new name<input id={searchId} aria-label="Search categories" maxLength={80} value={search} disabled={disabled} onChange={event=>setSearch(event.target.value)} /></label>
+  {createName&&!exists?<button type="button" className="outline-button" disabled={disabled} onClick={onCreate}>Create category</button>:null}
+  {createName&&exists?<p>Select the existing category above.</p>:null}
+ </details>;
+}
+function PickerStatus({loaded,empty,error,onRetry}:{loaded:boolean;empty:boolean;error:string;onRetry():void}) {
+ if(!loaded&&!error)return <p role="status">Loading categories…</p>;
+ if(empty&&!error)return <p>No categories yet. Create one to get started.</p>;
+ if(!error)return null;
+ return <div role="alert"><p>{error}</p><button type="button" className="quiet-button" onClick={onRetry}>Retry</button></div>;
+}
+
+export function CategoryPicker({api,value,onChange,disabled,onCleanup}:CategoryPickerProps) {
+ const selectId=useId(),searchId=useId();
+ const {snapshot,error,load,search,setSearch,busy,matches,selectedRow,selectedArchived,createName,exists,create,managerChanged}=useCategoryPicker(api,value,onChange,onCleanup);
+ const label=selectedRow?pathLabel(selectedRow):value;
+ const selectedLabel=selectedArchived?label+' (removed)':label;
+ const unavailable=disabled||busy||!snapshot;
+
+ return <div className="category-picker">
+  <label htmlFor={selectId}>Category</label>
+  <select id={selectId} aria-label="Category" required value={value} disabled={unavailable} onChange={event=>onChange(event.target.value)}>
+   <PickerOptions value={value} label={selectedLabel} matches={matches}/>
+  </select>
+  <PickerSearch searchId={searchId} search={search} setSearch={setSearch} createName={createName} exists={exists} disabled={unavailable} onCreate={()=>{void create();}}/>
+  <PickerStatus loaded={Boolean(snapshot)} empty={snapshot?.categories.length===0} error={error} onRetry={()=>{void load();}}/>
+  {snapshot?<details className="category-picker-manage"><summary>Manage categories</summary><CategoryManager api={api} categories={snapshot.categories} treeVersion={snapshot.treeVersion} onChanged={managerChanged}/></details>:null}
+ </div>;
 }

@@ -7,10 +7,11 @@ import {FinanceScreen} from './FinanceScreen';
 import {DetailsScreen} from './DetailsScreen';
 import {ToolsScreen} from './ToolsScreen';
 import {WealthScreen} from './WealthScreen';
+import {CategoriesScreen} from './CategoriesScreen';
 import {ShellNavigation, type Page} from './ShellNavigation';
 
 type Props = {dark: boolean; initialDestination: ShellDestination; onAbout(): void; onSignOut(): Promise<void>};
-function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {dark: boolean; selected: Exclude<Page, 'analysis'>; onOpen(page: Page): void; isFocused: boolean; manualRequest: number}) {
+function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {dark: boolean; selected: Exclude<Page, 'analysis' | 'categories'>; onOpen(page: Page): void; isFocused: boolean; manualRequest: number}) {
   const [recurringId, setRecurringId] = useState<string | null>(null);
   useEffect(() => setRecurringId(null), [selected]);
   if (selected === 'budget') return <BudgetScreen dark={dark}/>;
@@ -26,5 +27,9 @@ function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {d
 }
 export function AppShellScreen(props: Props) {
   const isFocused = useIsFocused();
-  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest, scrollToTop) => page === 'analysis' ? <AnalysisScreen dark={props.dark} scrollToTop={scrollToTop}/> : <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>}/>;
+  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest, scrollToTop) => {
+    if (page === 'analysis') return <AnalysisScreen dark={props.dark} scrollToTop={scrollToTop}/>;
+    if (page === 'categories') return <CategoriesScreen dark={props.dark}/>;
+    return <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>;
+  }}/>;
 }
