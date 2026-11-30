@@ -1,5 +1,5 @@
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {Switch,View} from 'react-native';
 import {AnalysisInput as Input,AnalysisSettingsView,type AnalysisSettings,type Provider} from './AnalysisSettingsView';
 import {AnalysisReview,AnalysisError,AnalysisResult,SpendingChanges,type AnalysisPreview} from './AnalysisReview';
@@ -13,18 +13,49 @@ const alternateScope={ledger:'budget',budget:'ledger'} as const;
 function monthEnd(month:string) {
   return new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10);
 }
-export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=()=>{},execute=NativeAnalysis.execute}:{dark:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
+type AnalysisCall = <T>(action:string,body:unknown)=>Promise<T>;
+type Selection = Pick<Preview,'provider'|'from'|'to'|'detail'|'mode'> & {comparePreviousMonth:boolean};
+
+function useAnalysisRequest(call:AnalysisCall,scrollToTop:()=>void) {
   const requestVersion=useRef(0);
+  const [preview,setPreview]=useState<Preview|null>(null);
+  const [answer,setAnswer]=useState('');
+  const reset=useCallback(()=>{
+    requestVersion.current++;
+    setPreview(null);
+    setAnswer('');
+  },[]);
+  async function review(selection:Selection) {
+    const version=++requestVersion.current;
+    const result=await call<Preview>('preview',selection);
+    if(version===requestVersion.current) setPreview(result);
+  }
+  async function run(request:Preview) {
+    const {provider,from,to,detail,mode,configurationRevision,comparison}=request;
+    const version=++requestVersion.current;
+    const selection={provider,from,to,detail,mode,configurationRevision};
+    const result=await call<{analysis:string;comparison?:Preview['comparison']}>('run',{
+      ...selection,comparePreviousMonth:Boolean(comparison),confirmed:true,
+    });
+    if(version!==requestVersion.current) return;
+    setPreview({...request,comparison:result.comparison});
+    setAnswer(result.analysis);
+    scrollToTop();
+  }
+  return {preview,answer,reset,review,run};
+}
+
+export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=()=>{},execute=NativeAnalysis.execute}:{dark:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
   const [settings,setSettings]=useState<Settings|null>(null),[provider,setProvider]=useState<Provider>('openai'),[endpoint,setEndpoint]=useState(endpoints.openai),[model,setModel]=useState(''),[credential,setCredential]=useState('');
   const [from,setFrom]=useState(month+'-01'),[to,setTo]=useState(()=>through);
-  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger'),[preview,setPreview]=useState<Preview|null>(null),[answer,setAnswer]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
+  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
   const {remember:rememberSettings}=useAccessibilityReturnFocus(expanded);
-  useEffect(()=>{setFrom(month+'-01');setTo(through);requestVersion.current++;setPreview(null);setAnswer('');},[month,through]);
   const call=async<T=unknown>(action:string,body:unknown={}):Promise<T>=>JSON.parse(await execute(action,JSON.stringify(body))) as T;
+  const {preview,answer,reset,review,run}=useAnalysisRequest(call,scrollToTop);
+  useEffect(()=>{setFrom(month+'-01');setTo(through);reset();},[month,through,reset]);
   const refresh=async()=>setSettings(await call('settings') as Settings);
   useEffect(()=>{void refresh().catch(()=>setError('Analysis settings are unavailable.'));},[]);
   const action=async(work:()=>Promise<void>)=>{setBusy(true);setError('');try{await work();}catch(error){setError(error instanceof Error ? error.message : 'The request could not be completed. Check the settings and try again.');}finally{setBusy(false);}};
-  const reset=()=>{requestVersion.current++;setPreview(null);setAnswer('');};
   const selectProvider=(next:Provider)=>{setProvider(next);setEndpoint(endpoints[next]);setModel('');setCredential('');reset();};
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true};
   if(answer) return <View style={{gap:20}}>
@@ -36,8 +67,8 @@ export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=
     <AnalysisError dark={dark} message={error}/><Action dark={dark} label="Show provider and privacy settings" onActivate={rememberSettings} text="Provider and privacy settings" onPress={()=>setExpanded(true)}/>
     {expanded?<DetailModal dark={dark} title="Provider and privacy settings" onClose={()=>setExpanded(busy)} dismissOutside compactClose closeLabel="Close provider and privacy settings"><AnalysisError dark={dark} message={error}/><AnalysisSettingsView expanded={expanded} dark={dark} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential} busy={busy} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={()=>void action(async()=>{await call('configuration',{provider,endpoint,model,credential});setCredential('');reset();await refresh();})} onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})} onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/></DetailModal>:null}
     <Copy dark={dark}>Analysis: {scopeLabels[mode]}</Copy><Action dark={dark} label={'Switch to '+scopeLabels[alternateScope[mode]].toLowerCase()} onPress={()=>{setMode(alternateScope[mode]);reset();}}/><Input dark={dark} label="From (YYYY-MM-DD)" value={from} onChange={value=>{setFrom(value);reset();}}/><Input dark={dark} label="To (YYYY-MM-DD)" value={to} onChange={value=>{setTo(value);reset();}}/><View style={{flexDirection:'row',alignItems:'center',gap:12}}><View style={{flex:1}}><Copy dark={dark}>Include transaction details</Copy></View><Switch accessibilityLabel="Include transaction details" value={detail} disabled={!settings?.detailedTransactions} onValueChange={value=>{setDetail(value);reset();}}/></View>
-    <Action dark={dark} label="Review request" disabled={busy||!settings?.configurations.some(item=>item.provider===provider)} onPress={()=>void action(async()=>{const version=++requestVersion.current;setAnswer('');const result=await call('preview',selection) as Preview;if(version===requestVersion.current)setPreview(result);})}/>
+    <Action dark={dark} label="Review request" disabled={busy||!settings?.configurations.some(item=>item.provider===provider)} onPress={()=>void action(()=>review(selection))}/>
     <SpendingChanges dark={dark} preview={preview}/>
-    <AnalysisReview dark={dark} preview={preview} busy={busy} onSend={preview=>void action(async()=>{const version=++requestVersion.current;const result=await call('run',{provider:preview.provider,from:preview.from,to:preview.to,detail:preview.detail,mode:preview.mode,comparePreviousMonth:Boolean(preview.comparison),configurationRevision:preview.configurationRevision,confirmed:true}) as {analysis:string;comparison?:Preview['comparison']};if(version===requestVersion.current){setAnswer(result.analysis);setPreview({...preview,comparison:result.comparison});scrollToTop();}})}/>
+    <AnalysisReview dark={dark} preview={preview} busy={busy} onSend={request=>void action(()=>run(request))}/>
   </View>;
 }
