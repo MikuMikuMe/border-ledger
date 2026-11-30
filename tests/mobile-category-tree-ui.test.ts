@@ -73,6 +73,27 @@ describe('mobile category tree manager',()=>{
     act(()=>tree.unmount());
   });
 
+  it('manages the new category using the version returned after quick creation',async()=>{
+    let tree:any;const onChange=vi.fn();
+    await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:api},React.createElement(CategoryPicker,{dark:false,value:'',disabled:false,onChange})));});
+    try {
+      api.readCategories.mockResolvedValueOnce(JSON.stringify({treeVersion:'tree-2',categories:[{name:'Coffee',archived:false,parent:null}]}));
+      act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
+      act(()=>tree.root.findByProps({accessibilityLabel:'Search or add a category'}).props.onChangeText('Coffee'));
+      await act(async()=>tree.root.findByProps({accessibilityLabel:'Create category'}).props.onPress());
+      expect(onChange).toHaveBeenCalledWith('Coffee');
+      act(()=>tree.root.findByProps({accessibilityLabel:'Manage categories'}).props.onPress());
+      act(()=>tree.root.findByProps({accessibilityLabel:'More actions for Coffee'}).props.onPress());
+      act(()=>tree.root.findByProps({accessibilityLabel:'Add subcategory under Coffee'}).props.onPress());
+      act(()=>tree.root.findByProps({accessibilityLabel:'New category name'}).props.onChangeText('Beans'));
+      await act(async()=>tree.root.findByProps({accessibilityLabel:'Create subcategory'}).props.onPress());
+      expect(api.categoryAction).toHaveBeenCalledWith('create',JSON.stringify({name:'Beans',parent:'Coffee',treeVersion:'tree-2'}));
+    } finally {
+      api.readCategories.mockReset();
+      act(()=>tree.unmount());
+    }
+  });
+
   it('keeps an old selected category and searches by breadcrumb path',async()=>{
     let tree:any;const onChange=vi.fn();
     await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:api},React.createElement(CategoryPicker,{dark:false,value:'Old',disabled:false,onChange})));});

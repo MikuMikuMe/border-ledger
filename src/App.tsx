@@ -46,7 +46,7 @@ import { formatDate, formatMoney } from './domain/format';
 import { LedgerApiError } from './domain/api';
 import { serializeTransactionsCsv } from './domain/export';
 import { openPlaidLink, type PlaidAccountMetadata, type PlaidInstitutionMetadata } from './plaid-link';
-import { formatReportingDay, getReportWindows, type ReportingTimezone, type WeekStartsOn } from './domain/reporting';
+import { formatReportingDay, getReportWindows, type ReportingTimezone, type WeekStartsOn, type ReportCurrencyTotal, type ReportDailyTotal } from './domain/reporting';
 import type { Account, ReportWindow, Transaction } from './domain/types';
 import { CustomWindowPicker, CustomChartNote } from './components/CustomWindowPicker';
 import { getCurrencyMeta, supportedCurrencyCodes, type CurrencyCode } from './domain/currencies';
@@ -58,6 +58,7 @@ import MobileAuthorizationPage from './MobileAuthorizationPage';
 import { LunchFlowSection } from './lunchflow';
 import { ManualTransactions, parseAccountCurrencies } from './components/ManualTransactions';
 import { CategoryManager } from './components/CategoryManager';
+import { SourceConversionNote, conversionCoverageLabel } from './components/SourceConversionNote';
 export {TransactionTable} from './components/TransactionTable';
 
 type View = 'analysis' | 'overview' | 'budget' | 'recurring' | 'wealth' | 'transactions' | 'imports' | 'accounts';
@@ -69,21 +70,6 @@ type CurrencyTotals = Record<string, number>;
 interface ChartEntry {
   day: string;
   totals: CurrencyTotals;
-}
-
-interface ReportCurrencyTotal {
-  currency: string;
-  confirmedMinorUnits: number;
-  provisionalMinorUnits: number;
-  confirmedCount: number;
-  provisionalCount: number;
-}
-
-interface ReportDailyTotal {
-  date: string;
-  currency: string;
-  confirmedMinorUnits: number;
-  provisionalMinorUnits: number;
 }
 
 interface ConvertedTotals {
@@ -198,21 +184,6 @@ function convertedReportTotal(report: OverviewReport, includeProvisional: boolea
   if (!report.reportingCurrency || !report.convertedTotals) return null;
   const amount = report.convertedTotals.confirmedMinorUnits + (includeProvisional ? report.convertedTotals.provisionalMinorUnits : 0);
   return Number.isSafeInteger(amount) ? amount : null;
-}
-
-function reportRecordCount(report: OverviewReport, includeProvisional: boolean) {
-  return report.currencyTotals.reduce((count, entry) => count + entry.confirmedCount + (includeProvisional ? entry.provisionalCount : 0), 0);
-}
-
-function convertedReportCount(report: OverviewReport, includeProvisional: boolean) {
-  if (!report.reportingCurrency || !report.convertedTotals) return 0;
-  return report.convertedTotals.confirmedCount + (includeProvisional ? report.convertedTotals.provisionalCount : 0);
-}
-
-function conversionCoverageLabel(report: OverviewReport, includeProvisional: boolean) {
-  const sourceRecordCount = reportRecordCount(report, includeProvisional);
-  const convertedRecordCount = convertedReportCount(report, includeProvisional);
-  return `${convertedRecordCount} of ${sourceRecordCount} record${sourceRecordCount === 1 ? '' : 's'} covered`;
 }
 
 function conversionState(report: OverviewReport): 'complete' | 'partial' | 'unavailable' | null {
@@ -1359,29 +1330,6 @@ function Overview({
   );
 }
 
-function SourceConversionNote({ report, includeProvisional }: { report: OverviewReport; includeProvisional: boolean }) {
-  const unavailable = new Set(report.fx.unavailableSourceCurrencies);
-  const sourceLines = report.currencyTotals
-    .filter((entry) => entry.confirmedCount + (includeProvisional ? entry.provisionalCount : 0) > 0)
-    .map((entry) => ({
-      currency: entry.currency,
-      amount: entry.confirmedMinorUnits + (includeProvisional ? entry.provisionalMinorUnits : 0),
-    }));
-  const covered = sourceLines.filter((entry) => entry.currency !== report.reportingCurrency && !unavailable.has(entry.currency));
-  const missing = sourceLines.filter((entry) => unavailable.has(entry.currency));
-  const formatSource = ({ currency, amount }: { currency: string; amount: number }) => `${currency} ${formatMoney(amount, currency)}`;
-  const coveredText = covered.length > 0 ? covered.map(formatSource).join(' · ') : 'None yet';
-  const missingText = missing.length > 0
-    ? `Some entries in ${missing.map((entry) => entry.currency).join(', ')} lack dated rates.`
-    : 'All source entries have dated rates.';
-
-  return <aside className="currency-conversion-note" role="note" aria-label="Source conversion coverage">
-    <div className="currency-conversion-heading"><span>Source coverage</span><span>{conversionCoverageLabel(report, includeProvisional)}</span></div>
-    <p><strong>Covered source amounts</strong><span>{coveredText}</span></p>
-    <p className={missing.length > 0 ? 'currency-conversion-missing' : 'currency-conversion-complete'}><strong>{missing.length > 0 ? 'Rate gaps' : 'Rates'}</strong><span>{missingText}</span></p>
-  </aside>;
-}
-
 function ChineseBankBandView({ band }: { band: ChineseBankBand }) {
   const lower = formatMoney(band.lowerMinorUnits, band.currency, { signDisplay: 'never' });
   const upper = formatMoney(band.upperMinorUnits, band.currency, { signDisplay: 'never' });
@@ -1586,7 +1534,7 @@ function AccountsView({
     {pendingConnection ? <PlaidAccountSelectionDialog connection={pendingConnection} busy={connectionBusy} onConfirm={onConfirmConnection} onCancel={onCancelConnection} /> : null}
     <section className="account-grid">{accounts.map((account) => <AccountCard key={account.id} account={account} connectionBusy={connectionBusy} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} />)}<div className="panel add-account-card"><div className="add-account-icon"><Link2 size={19} /></div><h2>Connect another source</h2><p>Connect RBC through Plaid or keep a statement-only account. Credentials stay outside the browser.</p><button className="outline-button" onClick={onConnect} disabled={connectionBusy}><Landmark size={16} />{connectionBusy ? 'Opening secure link…' : 'Start bank connection'} <ArrowUpRight size={15} /></button><small className="connection-helper">Plaid environment is controlled by the Worker; account access is explicit.</small></div></section>
     <LunchFlowSection onWorkspaceRefresh={onWorkspaceRefresh} />
-    <section className="settings-layout"><div id="reporting-settings" className="panel settings-panel" tabIndex={-1}><div className="section-heading"><div><p className="eyebrow">REPORTING SETTINGS</p><h2>How totals should read</h2></div><SlidersHorizontal size={18} className="section-icon" /></div><div className="settings-row"><div><strong>Total spending currency</strong><span>Choose a registered target for Overview and AI analysis; source amounts stay summarized, with missing rates called out.</span></div><select value={preferredCurrency ?? ''} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn, preferredCurrency: event.target.value ? event.target.value as CurrencyCode : null })} aria-label="Preferred reporting currency"><option value="">Source currencies (no conversion)</option>{supportedCurrencyCodes.map((code) => <option key={code} value={code}>{code} — reporting target</option>)}</select></div><div className="settings-row"><div><strong>Reporting timezone</strong><span>Dates are preserved from the source; this zone scopes the reporting window.</span></div><select value={reportingTimezone} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn, preferredCurrency })} aria-label="Reporting timezone"><option value="America/Toronto">America/Toronto</option><option value="Asia/Shanghai">Asia/Shanghai</option></select></div><div className="settings-row"><div><strong>Week starts on</strong><span>Used by the “This week” window.</span></div><select value={weekStartsOn} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn: event.target.value.toLowerCase() as WeekStartsOn, preferredCurrency })} aria-label="Week start"><option value="monday">Monday</option><option value="sunday">Sunday</option></select></div></div><div className="panel privacy-panel"><div className="privacy-seal"><ShieldCheck size={22} /></div><p className="eyebrow">PRIVATE BY DEFAULT</p><h2>The ledger keeps its boundaries.</h2><ul><li><Check size={14} />Bank passwords never touch this app.</li><li><Check size={14} />Provisional alerts never hide in confirmed totals.</li><li><Check size={14} />Exports and backups are explicit actions.</li></ul><button type="button" className="text-button" onClick={() => setPolicyOpen((open) => !open)} aria-expanded={policyOpen} aria-controls="data-policy">{policyOpen ? 'Hide the data policy' : 'Read the data policy'} <ArrowUpRight size={14} /></button>{policyOpen ? <div id="data-policy" className="policy-details" role="region" aria-label="Data policy"><strong>This browser never receives bank passwords.</strong><span>Statements are parsed locally before review, while saved connections stay behind the protected Worker boundary.</span></div> : null}</div><div id="category-settings" className="panel category-settings-panel" tabIndex={-1}><CategoryManager api={api} /></div></section>
+    <section className="settings-layout"><div id="reporting-settings" className="panel settings-panel" tabIndex={-1}><div className="section-heading"><div><p className="eyebrow">REPORTING SETTINGS</p><h2>How totals should read</h2></div><SlidersHorizontal size={18} className="section-icon" /></div><div className="settings-row"><div><strong>Total spending currency</strong><span>Choose a registered target for Overview and AI analysis; source amounts stay summarized, with missing rates called out.</span></div><select value={preferredCurrency ?? ''} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn, preferredCurrency: event.target.value ? event.target.value as CurrencyCode : null })} aria-label="Preferred reporting currency"><option value="">Source currencies (no conversion)</option>{supportedCurrencyCodes.map((code) => <option key={code} value={code}>{code} — reporting target</option>)}</select></div><div className="settings-row"><div><strong>Reporting timezone</strong><span>Dates are preserved from the source; this zone scopes the reporting window.</span></div><select value={reportingTimezone} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn, preferredCurrency })} aria-label="Reporting timezone"><option value="America/Toronto">America/Toronto</option><option value="Asia/Shanghai">Asia/Shanghai</option></select></div><div className="settings-row"><div><strong>Week starts on</strong><span>Used by the “This week” window.</span></div><select value={weekStartsOn} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn: event.target.value.toLowerCase() as WeekStartsOn, preferredCurrency })} aria-label="Week start"><option value="monday">Monday</option><option value="sunday">Sunday</option></select></div></div><div className="panel privacy-panel"><div className="privacy-seal"><ShieldCheck size={22} /></div><p className="eyebrow">PRIVATE BY DEFAULT</p><h2>The ledger keeps its boundaries.</h2><ul><li><Check size={14} />Bank passwords never touch this app.</li><li><Check size={14} />Provisional alerts never hide in confirmed totals.</li><li><Check size={14} />Exports and backups are explicit actions.</li></ul><button type="button" className="text-button" onClick={() => setPolicyOpen((open) => !open)} aria-expanded={policyOpen} aria-controls="data-policy">{policyOpen ? 'Hide the data policy' : 'Read the data policy'} <ArrowUpRight size={14} /></button>{policyOpen ? <div id="data-policy" className="policy-details" role="region" aria-label="Data policy"><strong>This browser never receives bank passwords.</strong><span>Statements are parsed locally before review, while saved connections stay behind the protected Worker boundary.</span></div> : null}</div><div id="category-settings" className="panel category-settings-panel" tabIndex={-1}><CategoryManager api={api} onChanged={() => { void onWorkspaceRefresh(); }} /></div></section>
   </>;
 }
 

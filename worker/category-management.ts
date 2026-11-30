@@ -58,14 +58,18 @@ async function validateCleanupTree(db:D1Database,context:FinancialContext,from:s
  if(target&&isDescendant(tree.categories,from,to))throw new RangeError('Cannot merge into a descendant category');
  return tree;
 }
-export async function archiveCategory(db:D1Database,context:FinancialContext,value:unknown,options:{confirmBranch?:boolean;treeVersion?:unknown}={}) {
- const name=nameValue(value),tree=await listCategoryTree(db,context),category=tree.categories.find(row=>row.name===name);
- if(!category)throw new RangeError('Category not found');
+async function requireArchivableCategory(db:D1Database,context:FinancialContext,category:Category|undefined,name:string) {
+ requireCategory(category);
  if(category.archived)throw new RangeError('Category already exists');
  const duplicate=await db.prepare('SELECT 1 AS present FROM categories WHERE ledger_id=? AND name_key=? AND name<>?').bind(context.ledgerId,categoryKey(name),name).first<{present:number}>();
  if(duplicate)throw new RangeError('Category already exists');
- const hasActiveChildren=tree.categories.some(row=>!row.archived&&row.parent===name);
- if(hasActiveChildren&&!options.confirmBranch)throw new RangeError('Confirm branch archive to archive active children');
+}
+
+export async function archiveCategory(db:D1Database,context:FinancialContext,value:unknown,options:{confirmBranch?:boolean;treeVersion?:unknown}={}) {
+ const name=nameValue(value),tree=await listCategoryTree(db,context);
+ const category=tree.categories.find(row=>row.name===name);
+ await requireArchivableCategory(db,context,category,name);
+ if(!options.confirmBranch&&tree.categories.some(row=>!row.archived&&row.parent===name))throw new RangeError('Confirm branch archive to archive active children');
  await removeCategory(db,context,name,options.treeVersion===undefined?tree.treeVersion:requiredTreeVersion(options.treeVersion));
 }
 

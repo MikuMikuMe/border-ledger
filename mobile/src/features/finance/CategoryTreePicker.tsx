@@ -17,11 +17,25 @@ function useCategorySnapshot(service:CategoryServices){
  const [categories,setCategories]=useState<Category[]>([]),[treeVersion,setTreeVersion]=useState<string|undefined>(),[error,setError]=useState('');
  const load=useCallback(async()=>{try{const snapshot=parseCategorySnapshot(await service.readCategories());setCategories(snapshot.categories);setTreeVersion(snapshot.treeVersion);setError('');}catch{setError('Could not load categories.');}},[service]);
  useEffect(()=>{void load();},[load]);
- return {categories,setCategories,treeVersion,error,setError,load};
+ return {categories,treeVersion,error,setError,load};
 }
 export function CategoryPicker({dark,value,disabled,onChange,onCleanup}:{dark:boolean;value:string;disabled:boolean;onChange(value:string):void;onCleanup?(cleanup:CategoryCleanup):Promise<boolean>|void}){
- const service=React.useContext(CategoryServicesContext),[open,setOpen]=useState(false),[search,setSearch]=useState(''),[busy,setBusy]=useState(false),[manage,setManage]=useState(false),{categories,setCategories,treeVersion,error,setError,load}=useCategorySnapshot(service);
+ const service=React.useContext(CategoryServicesContext),[open,setOpen]=useState(false),[search,setSearch]=useState(''),[busy,setBusy]=useState(false),[manage,setManage]=useState(false),{categories,treeVersion,error,setError,load}=useCategorySnapshot(service);
  const rows=useMemo(()=>categoryRows(categories),[categories]),name=search.trim(),key=name.toLocaleLowerCase(),matches=useMemo(()=>matchingRows(rows,key),[rows,key]),exists=hasActiveCategory(categories,key),archivedValue=hasArchivedValue(categories,value);
- const create=useCallback(async()=>{setBusy(true);setError('');try{await service.createCategory(name);setCategories(current=>[...current,{name,archived:false,parent:null}]);onChange(name);setSearch('');setOpen(false);}catch{setError('Could not create category. Refresh and try again.');}finally{setBusy(false);}},[name,onChange,service,setCategories,setError]);
+ const create=useCallback(async()=>{
+  setBusy(true);
+  setError('');
+  try {
+   await service.createCategory(name);
+   onChange(name);
+   setSearch('');
+   setOpen(false);
+   await load();
+  } catch {
+   setError('Could not create category. Refresh and try again.');
+  } finally {
+   setBusy(false);
+  }
+ },[load,name,onChange,service,setError]);
  return <><Copy dark={dark}>Category</Copy><Action dark={dark} variant="selector" label="Choose category" value={value?(archivedValue?`${value} (removed)`:value):'No category selected'} expanded={open} text={value?(archivedValue?`${value} (removed)`:value):'Choose category'} disabled={disabled||busy} onPress={()=>setOpen(!open)}/>{open?<CategoryChoices dark={dark} search={search} setSearch={setSearch} disabled={disabled} busy={busy} matches={matches} value={value} onChange={onChange} setOpen={setOpen} name={name} exists={exists} create={create} categories={categories} error={error}/>:null}{archivedValue?<Copy dark={dark}>This removed category is retained on the transaction. Choose an active category to change it.</Copy>:null}<Action dark={dark} label={manage?'Close category management':'Manage categories'} expanded={manage} disabled={disabled||busy} onPress={()=>setManage(!manage)}/>{manage?<CategoryManager dark={dark} categories={categories} treeVersion={treeVersion} onChanged={(from,to)=>{updateSelectedCategory({value,from,to,onChange});void load();}} onCleanup={onCleanup}/>:null}{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy><Action dark={dark} label="Refresh categories" onPress={()=>{void load();}}/></View>:null}</>;
 }
