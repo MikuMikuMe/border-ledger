@@ -5,6 +5,7 @@ type Provider='openai'|'anthropic'|'deepseek';
 type Config={provider:Provider;endpoint:string;model:string;revision:string};
 type Settings={configurations:Config[];detailedTransactions:boolean};
 type Preview=AnalysisPreview;
+const focusResult=(node:HTMLElement|null)=>node?.focus();
 const endpoints:Record<Provider,string>={openai:'https://api.openai.com/v1/chat/completions',anthropic:'https://api.anthropic.com/v1/messages',deepseek:'https://api.deepseek.com/chat/completions'};
 const send=(api:LedgerApi,path:string,method:string,body?:unknown)=>api<unknown>(`/api/analysis${path}`,{method,...(body===undefined?{}:{body:JSON.stringify(body)})});
 function monthEnd(month:string) {
@@ -26,7 +27,7 @@ export function AnalysisPanel({api,month,through=monthEnd(month)}:{api:LedgerApi
   const review=()=>void action(async()=>{const version=++requestVersion.current;setAnswer('');const result=await send(api,'/preview','POST',selection) as Preview;if(version===requestVersion.current)setPreview(result);});
   const analyze=(preview:Preview)=>void action(async()=>{const version=++requestVersion.current;const result=await send(api,'/run','POST',{provider:preview.provider,from:preview.from,to:preview.to,detail:preview.detail,mode:preview.mode,comparePreviousMonth:Boolean(preview.comparison),configurationRevision:preview.configurationRevision,confirmed:true}) as {analysis:string;comparison?:Preview['comparison']};if(version===requestVersion.current){setAnswer(result.analysis);setPreview({...preview,comparison:result.comparison});}});
   const invalidate=()=>{requestVersion.current++;setPreview(null);setAnswer('');};
-  if(answer) return <section className="budget-section">
+  if(answer) return <section className="budget-section" ref={focusResult} tabIndex={-1} aria-label="Analysis results">
     <SpendingChanges preview={preview}/>
     <AnalysisResult answer={answer}/>
     <button type="button" onClick={invalidate}>New analysis</button>

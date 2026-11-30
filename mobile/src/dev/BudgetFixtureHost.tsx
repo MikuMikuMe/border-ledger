@@ -25,7 +25,7 @@ export function BudgetFixtureHost({children}:{children:React.ReactNode}) {
   };
   useEffect(()=>{globalThis.__borderLedgerBudgetFixture={show:setScene,hide:()=>setScene(null)};return()=>{delete globalThis.__borderLedgerBudgetFixture;};},[]);
   if(!scene||!__DEV__)return children;
-  if(scene.screen==='analysis')return <ShellNavigation dark={scene.dark} initialDestination="overview" onAbout={()=>{}} onSignOut={async()=>globalThis.__borderLedgerBudgetFixture?.hide()} renderPage={page=>page==='analysis'?<AnalysisContent dark={scene.dark} month="2026-10" execute={execute}/>:<Copy dark={scene.dark}>Synthetic data. Open More, then AI analysis.</Copy>}/>;
+  if(scene.screen==='analysis')return <ShellNavigation dark={scene.dark} initialDestination="overview" onAbout={()=>{}} onSignOut={async()=>globalThis.__borderLedgerBudgetFixture?.hide()} renderPage={(page,_open,_manualRequest,scrollToTop)=>page==='analysis'?<AnalysisContent dark={scene.dark} month="2026-10" execute={execute} scrollToTop={scrollToTop}/>:<Copy dark={scene.dark}>Synthetic data. Open More, then AI analysis.</Copy>}/>;
   if(scene.screen.endsWith('-api'))return <LocalBudgetPreview scene={scene}/>;
   return <SafeAreaView style={{flex:1,backgroundColor:scene.dark?'#101715':'#F3EFE6'}}><StatusBar barStyle={scene.dark?'light-content':'dark-content'}/><ScrollView contentContainerStyle={{padding:22,paddingBottom:40}}><View style={{gap:12}}><Copy dark={scene.dark} heading>Synthetic budget preview</Copy><BudgetContent dark={scene.dark} currency="CAD" view={view} busy={false} onWrite={write}/></View></ScrollView></SafeAreaView>;
 }

@@ -13,7 +13,7 @@ const alternateScope={ledger:'budget',budget:'ledger'} as const;
 function monthEnd(month:string) {
   return new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10);
 }
-export function AnalysisContent({dark,month,through=monthEnd(month),execute=NativeAnalysis.execute}:{dark:boolean;month:string;through?:string;execute?:(action:string,body:string)=>Promise<string>}) {
+export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=()=>{},execute=NativeAnalysis.execute}:{dark:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
   const requestVersion=useRef(0);
   const [settings,setSettings]=useState<Settings|null>(null),[provider,setProvider]=useState<Provider>('openai'),[endpoint,setEndpoint]=useState(endpoints.openai),[model,setModel]=useState(''),[credential,setCredential]=useState('');
   const [from,setFrom]=useState(month+'-01'),[to,setTo]=useState(()=>through);
@@ -38,6 +38,6 @@ export function AnalysisContent({dark,month,through=monthEnd(month),execute=Nati
     <Copy dark={dark}>Analysis: {scopeLabels[mode]}</Copy><Action dark={dark} label={'Switch to '+scopeLabels[alternateScope[mode]].toLowerCase()} onPress={()=>{setMode(alternateScope[mode]);reset();}}/><Input dark={dark} label="From (YYYY-MM-DD)" value={from} onChange={value=>{setFrom(value);reset();}}/><Input dark={dark} label="To (YYYY-MM-DD)" value={to} onChange={value=>{setTo(value);reset();}}/><View style={{flexDirection:'row',alignItems:'center',gap:12}}><View style={{flex:1}}><Copy dark={dark}>Include transaction details</Copy></View><Switch accessibilityLabel="Include transaction details" value={detail} disabled={!settings?.detailedTransactions} onValueChange={value=>{setDetail(value);reset();}}/></View>
     <Action dark={dark} label="Review request" disabled={busy||!settings?.configurations.some(item=>item.provider===provider)} onPress={()=>void action(async()=>{const version=++requestVersion.current;setAnswer('');const result=await call('preview',selection) as Preview;if(version===requestVersion.current)setPreview(result);})}/>
     <SpendingChanges dark={dark} preview={preview}/>
-    <AnalysisReview dark={dark} preview={preview} busy={busy} onSend={preview=>void action(async()=>{const version=++requestVersion.current;const result=await call('run',{provider:preview.provider,from:preview.from,to:preview.to,detail:preview.detail,mode:preview.mode,comparePreviousMonth:Boolean(preview.comparison),configurationRevision:preview.configurationRevision,confirmed:true}) as {analysis:string;comparison?:Preview['comparison']};if(version===requestVersion.current){setAnswer(result.analysis);setPreview({...preview,comparison:result.comparison});}})}/>
+    <AnalysisReview dark={dark} preview={preview} busy={busy} onSend={preview=>void action(async()=>{const version=++requestVersion.current;const result=await call('run',{provider:preview.provider,from:preview.from,to:preview.to,detail:preview.detail,mode:preview.mode,comparePreviousMonth:Boolean(preview.comparison),configurationRevision:preview.configurationRevision,confirmed:true}) as {analysis:string;comparison?:Preview['comparison']};if(version===requestVersion.current){setAnswer(result.analysis);setPreview({...preview,comparison:result.comparison});scrollToTop();}})}/>
   </View>;
 }

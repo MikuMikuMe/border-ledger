@@ -26,5 +26,5 @@ function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {d
 }
 export function AppShellScreen(props: Props) {
   const isFocused = useIsFocused();
-  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest) => page === 'analysis' ? <AnalysisScreen dark={props.dark}/> : <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>}/>;
+  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest, scrollToTop) => page === 'analysis' ? <AnalysisScreen dark={props.dark} scrollToTop={scrollToTop}/> : <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>}/>;
 }

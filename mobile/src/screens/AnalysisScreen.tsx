@@ -4,7 +4,7 @@ import {AnalysisContent} from '../features/budget/AnalysisContent';
 import {Copy} from '../features/finance/FinanceViews';
 import NativePreferences from '../native/specs/NativePreferences';
 
-export function AnalysisScreen({dark}:{dark:boolean}) {
+export function AnalysisScreen({dark,scrollToTop}:{dark:boolean;scrollToTop():void}) {
   const [timezone,setTimezone]=useState<ReportingTimezone|null>(null);
   useEffect(()=>{
     NativePreferences.readReporting().then(preferences=>{
@@ -13,5 +13,5 @@ export function AnalysisScreen({dark}:{dark:boolean}) {
   },[]);
   if(!timezone) return <Copy dark={dark}>Loading analysis…</Copy>;
   const [today]=getReportWindows(new Date(),timezone);
-  return <AnalysisContent dark={dark} month={today.end.slice(0,7)} through={today.end}/>;
+  return <AnalysisContent dark={dark} month={today.end.slice(0,7)} through={today.end} scrollToTop={scrollToTop}/>;
 }

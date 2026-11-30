@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {BackHandler, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
@@ -51,7 +51,7 @@ type Props = {
   isFocused?: boolean;
   onAbout(): void;
   onSignOut(): Promise<void>;
-  renderPage(page: Page, onOpen: (page: Page) => void, manualRequest: number): React.ReactNode;
+  renderPage(page: Page, onOpen: (page: Page) => void, manualRequest: number, scrollToTop: () => void): React.ReactNode;
 };
 function MorePage({dark, onOpen, onAbout, onSignOut, busy, status}: {dark: boolean; onOpen(page: Page): void; onAbout(): void; onSignOut(): void; busy: boolean; status: string}) {
   return <>
@@ -102,7 +102,8 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
   const [busy, setBusy] = useState(false);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const canGoBack = path.length > 1;
-  useEffect(() => { scroll.current?.scrollTo({y: 0, animated: false}); }, [selected]);
+  const scrollToTop = useCallback(() => scroll.current?.scrollTo({y: 0, animated: false}), []);
+  useEffect(scrollToTop, [selected, scrollToTop]);
   const open = (page: Page) => setPath(previous => [...previous, page]);
   const signOut = async () => {
     if (busy) return;
@@ -117,7 +118,7 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
     </View>
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, selected === 'activity' && styles.activityContent]}>
       {selected === 'settings' ? <SettingsLinks dark={dark} onOpen={open}/> : null}
-      {selected === 'more' ? <MorePage dark={dark} onOpen={open} onAbout={onAbout} onSignOut={() => {void signOut();}} busy={busy} status={status}/> : renderPage(selected, open, manualRequest)}
+      {selected === 'more' ? <MorePage dark={dark} onOpen={open} onAbout={onAbout} onSignOut={() => {void signOut();}} busy={busy} status={status}/> : renderPage(selected, open, manualRequest, scrollToTop)}
 
     </ScrollView>
     {menuOpen ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss add menu" onPress={() => setMenuOpen(false)} style={styles.menuBackdrop}/> : null}
