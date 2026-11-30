@@ -1,3 +1,4 @@
+import {AnalysisContent} from '../features/budget/AnalysisContent';
 import {BudgetScreen} from './BudgetScreen';
 import React, {useEffect, useState} from 'react';
 import {useIsFocused} from '@react-navigation/native';
@@ -9,7 +10,7 @@ import {WealthScreen} from './WealthScreen';
 import {ShellNavigation, type Page} from './ShellNavigation';
 
 type Props = {dark: boolean; initialDestination: ShellDestination; onAbout(): void; onSignOut(): Promise<void>};
-function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {dark: boolean; selected: Page; onOpen(page: Page): void; isFocused: boolean; manualRequest: number}) {
+function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {dark: boolean; selected: Exclude<Page, 'analysis'>; onOpen(page: Page): void; isFocused: boolean; manualRequest: number}) {
   const [recurringId, setRecurringId] = useState<string | null>(null);
   useEffect(() => setRecurringId(null), [selected]);
   if (selected === 'budget') return <BudgetScreen dark={dark}/>;
@@ -25,5 +26,5 @@ function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {d
 }
 export function AppShellScreen(props: Props) {
   const isFocused = useIsFocused();
-  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest) => <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>}/>;
+  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest) => page === 'analysis' ? <AnalysisContent dark={props.dark} month={new Date().toISOString().slice(0,7)}/> : <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>}/>;
 }

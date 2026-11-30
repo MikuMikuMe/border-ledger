@@ -585,3 +585,7 @@ h2 { margin-bottom: 0; font: 600 18px/1.15 'IBM Plex Sans', sans-serif; letter-s
 .receipt-scan input[type="file"] { width: 100%; min-width: 0; max-width: 100%; }
 .receipt-scan p { margin: 0; }
 .receipt-scan input[type="file"]::file-selector-button { min-height: 44px; padding: 0 14px; font: inherit; cursor: pointer; }
+
+.analysis-result { max-width: 70ch; line-height: 1.6; }
+.analysis-result p { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.analysis-result h4 { margin: 24px 0 4px; font-size: 1.1rem; }

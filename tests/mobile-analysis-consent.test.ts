@@ -13,7 +13,7 @@ it('discards an Android preview when the user changes the requested analysis',as
  let tree:any;await act(async()=>{tree=create(React.createElement(AnalysisContent,{dark:false,month:'2026-10',execute}));});
  const button=(label:string)=>tree.root.findAllByType('Pressable').find((node:any)=>node.props.accessibilityLabel===label);
  act(()=>button('Review request').props.onPress());
- act(()=>button('Switch to full ledger').props.onPress());
+ act(()=>button('Switch to budget').props.onPress());
  await act(async()=>{finish(JSON.stringify({provider:'openai',model:'test',endpoint:'https://api.openai.com/v1/chat/completions',configurationRevision:'r1',from:'2026-10-01',to:'2026-10-31',detail:false,mode:'budget'}));});
  expect(button('Send for analysis')).toBeUndefined();
  act(()=>tree.unmount());

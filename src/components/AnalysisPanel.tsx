@@ -12,18 +12,18 @@ export function AnalysisPanel({api,month}:{api:LedgerApi;month:string}) {
   const [settings,setSettings]=useState<Settings|null>(null),[provider,setProvider]=useState<Provider>('openai');
   const [endpoint,setEndpoint]=useState(endpoints.openai),[model,setModel]=useState(''),[credential,setCredential]=useState('');
   const [from,setFrom]=useState(month+'-01'),[to,setTo]=useState(()=>new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10));
-  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('budget'),[preview,setPreview]=useState<Preview|null>(null),[answer,setAnswer]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger'),[preview,setPreview]=useState<Preview|null>(null),[answer,setAnswer]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   useEffect(()=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;setFrom(month+'-01');setTo(new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10));requestVersion.current++;setPreview(null);setAnswer('');},[month]);
   const refresh=async()=>setSettings(await api<Settings>('/api/analysis'));
   useEffect(()=>{let active=true;api<Settings>('/api/analysis').then(value=>{if(active)setSettings(value);}).catch(()=>{if(active)setError('Analysis settings are unavailable.');});return()=>{active=false;};},[api]);
   const action=async(work:()=>Promise<void>)=>{setBusy(true);setError('');try{await work();}catch(error){setError(error instanceof Error ? error.message : 'The request could not be completed. Check the settings and try again.');}finally{setBusy(false);}};
   const save=()=>void action(async()=>{await send(api,'/configuration','PUT',{provider,endpoint,model,credential});setCredential('');setPreview(null);await refresh();});
   const sharing=(enabled:boolean)=>void action(async()=>{await send(api,'/sharing','PUT',{enabled});setDetail(false);setPreview(null);await refresh();});
-  const selection={provider,from,to,detail,mode};
+  const selection={provider,from,to,detail,mode,comparePreviousMonth:true};
   const review=()=>void action(async()=>{const version=++requestVersion.current;setAnswer('');const result=await send(api,'/preview','POST',selection) as Preview;if(version===requestVersion.current)setPreview(result);});
-  const analyze=()=>void action(async()=>{if(!preview)return;const result=await send(api,'/run','POST',{provider:preview.provider,from:preview.from,to:preview.to,detail:preview.detail,mode:preview.mode,configurationRevision:preview.configurationRevision,confirmed:true}) as {analysis:string};setAnswer(result.analysis);setPreview(null);});
+  const analyze=()=>void action(async()=>{if(!preview)return;const version=++requestVersion.current;const result=await send(api,'/run','POST',{provider:preview.provider,from:preview.from,to:preview.to,detail:preview.detail,mode:preview.mode,comparePreviousMonth:Boolean(preview.comparison),configurationRevision:preview.configurationRevision,confirmed:true}) as {analysis:string};if(version===requestVersion.current){setAnswer(result.analysis);setPreview(null);}});
   const invalidate=()=>{requestVersion.current++;setPreview(null);setAnswer('');};
-  return <section className="budget-section"><h2>AI analysis</h2><p>Use your own provider key for optional, read-only observations. Your provider may charge for requests.</p>
+  return <section className="budget-section"><p>Use your own provider key for optional, read-only observations. Your provider may charge for requests.</p>
     <AnalysisError message={error}/>
     <details><summary>Provider and privacy settings</summary><div className="budget-form">
       <label>Provider<select value={provider} onChange={e=>{const next=e.target.value as Provider;setProvider(next);setEndpoint(endpoints[next]);setModel('');setCredential('');invalidate();}}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="deepseek">DeepSeek</option></select></label>

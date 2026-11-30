@@ -4,6 +4,7 @@ import { TransactionDetail } from './components/TransactionDetail';
 import {ChartRangePicker,chartRangeLabels,type ChartRange} from './components/ChartRangePicker';
 import {StateBadge,TransactionTable} from './components/TransactionTable';
 import type { LedgerApi } from './domain/api';
+import {AnalysisPanel} from './components/AnalysisPanel';
 import {BudgetView} from './components/BudgetView';
 import { PrivateSession, useLedgerApi } from './components/PrivateSession';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -57,7 +58,7 @@ import { LunchFlowSection } from './lunchflow';
 import { ManualTransactions, parseAccountCurrencies } from './components/ManualTransactions';
 export {TransactionTable} from './components/TransactionTable';
 
-type View = 'overview' | 'budget' | 'recurring' | 'wealth' | 'transactions' | 'imports' | 'accounts';
+type View = 'analysis' | 'overview' | 'budget' | 'recurring' | 'wealth' | 'transactions' | 'imports' | 'accounts';
 type UtilityPanel = 'notifications' | 'profile' | null;
 type AppRoute = 'landing' | 'workspace' | 'mobile-authorization';
 type AccountProvider = 'plaid' | 'lunchflow' | null;
@@ -148,6 +149,7 @@ const landingWindows: ReportWindow[] = [
 
 const navItems: Array<{ id: View; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'analysis', label: 'AI analysis', icon: BarChart3 },
   { id: 'budget', label: 'Budget', icon: WalletCards },
   { id: 'recurring', label: 'Recurring payments', icon: Repeat2 },
   { id: 'wealth', label: 'Wealth', icon: BarChart3 },
@@ -988,6 +990,7 @@ function WorkspaceApp() {
               onNavigate={setActiveView}
             /><CategorySpending api={ledgerApi} from={selectedWindow.start} to={selectedWindow.end} timeZone={reportingTimezone} includeProvisional={includeProvisional} reportingCurrency={preferredCurrency} onChanged={()=>refreshWorkspace(true)}/></>
           ) : null}
+          {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>AI analysis</h1></header><AnalysisPanel api={ledgerApi} month={monthWindow.end.slice(0,7)}/></div> : null}
           {activeView === 'budget' ? <BudgetView api={ledgerApi} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /> : null}
           {activeView === 'recurring' ? <RecurringView today={monthWindow.end} startDate={monthWindow.start} endDate={monthWindow.end} accounts={accounts} /> : null}
           {activeView === 'wealth' ? <WealthView api={ledgerApi} linkedAccounts={accounts} /> : null}
