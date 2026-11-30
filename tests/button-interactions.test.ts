@@ -217,6 +217,25 @@ describe('button interactions', () => {
     expect(transaction?.textContent).toContain('Food shopping');
   });
 
+  it('saves the selected reporting timezone and uses it in the next report', async () => {
+    await renderApp();
+    await act(async () => openView('Accounts & settings'));
+
+    const select = container!.querySelector<HTMLSelectElement>('select[aria-label="Reporting timezone"]')!;
+    expect(select.value).toBe('America/Toronto');
+    await act(async () => {
+      select.value = 'Asia/Shanghai';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(fetchSpy).toHaveBeenCalledWith('/api/preferences', expect.objectContaining({
+      method: 'PATCH',
+      body: expect.stringContaining('"reportingTimezone":"Asia/Shanghai"'),
+    }));
+    expect(select.value).toBe('Asia/Shanghai');
+    expect(reportCalls.some(url => url.searchParams.get('timeZone') === 'Asia/Shanghai')).toBe(true);
+  });
+
   it('persists the total spending currency and requests it as a reporting target', async () => {
     await renderApp();
     openView('Accounts & settings');
