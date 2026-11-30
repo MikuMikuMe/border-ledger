@@ -69,7 +69,8 @@ export async function archiveCategory(db:D1Database,context:FinancialContext,val
  const name=nameValue(value),tree=await listCategoryTree(db,context);
  const category=tree.categories.find(row=>row.name===name);
  await requireArchivableCategory(db,context,category,name);
- if(!options.confirmBranch&&tree.categories.some(row=>!row.archived&&row.parent===name))throw new RangeError('Confirm branch archive to archive active children');
+ const hasActiveChildren=tree.categories.some(row=>!row.archived&&row.parent===name);
+ if(hasActiveChildren&&!options.confirmBranch)throw new RangeError('Confirm branch archive to archive active children');
  await removeCategory(db,context,name,options.treeVersion===undefined?tree.treeVersion:requiredTreeVersion(options.treeVersion));
 }
 
