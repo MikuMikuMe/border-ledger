@@ -1,3 +1,4 @@
+import {hasExcludedConversion} from '../shared/analysis-currency';
 import type {SpendingComparison} from '../shared/spending-comparison';
 import type {readAiLedgerSummary} from './ai-summary';
 
@@ -39,6 +40,7 @@ function categoryChanges(current: Map<string, number>, previous: Map<string, num
 
 export function compareSpending(current: Period, previous: Period): SpendingComparison {
   const now = amounts(current), before = amounts(previous);
+  const comparable = !hasExcludedConversion([...current.fx,...previous.fx]);
   const currencies = [...new Set([...now.keys(),...before.keys()])].sort().map(currency=>{
     const currentCategories = now.get(currency) ?? new Map<string, number>();
     const previousCategories = before.get(currency);
@@ -46,7 +48,7 @@ export function compareSpending(current: Period, previous: Period): SpendingComp
       currency,
       currentMinor: total(currentCategories),
       previousMinor: previousCategories ? total(previousCategories) : null,
-      changes: previousCategories ? categoryChanges(currentCategories,previousCategories) : [],
+      changes: previousCategories && comparable ? categoryChanges(currentCategories,previousCategories) : [],
     };
   });
   return {from:previous.from,to:previous.to,currencies};

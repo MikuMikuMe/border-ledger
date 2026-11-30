@@ -607,3 +607,4 @@ h2 { margin-bottom: 0; font: 600 18px/1.15 'IBM Plex Sans', sans-serif; letter-s
 .budget-section .analysis-result h3 { margin: 8px 0 0; font-size: 1rem; }
 .analysis-bullet { display: grid; grid-template-columns: min-content minmax(0, 1fr); gap: 8px; }
 .analysis-bullet::before { content: '•'; }
+.analysis-fx-note p { margin: 0 0 4px; }

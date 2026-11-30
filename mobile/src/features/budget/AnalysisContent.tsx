@@ -1,3 +1,6 @@
+import type {AnalysisRun} from '../../../../shared/analysis-report';
+import type {MerchantPatterns} from '../../../../shared/merchant-patterns';
+import {AnalysisContext} from './AnalysisContext';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {Switch,View} from 'react-native';
@@ -15,7 +18,7 @@ function monthEnd(month:string) {
   return new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10);
 }
 type AnalysisCall = <T>(action:string,body:unknown)=>Promise<T>;
-type Selection = Pick<Preview,'provider'|'from'|'to'|'detail'|'mode'> & {comparePreviousMonth:boolean};
+type Selection = Pick<Preview,'provider'|'from'|'to'|'detail'|'mode'> & {comparePreviousMonth:boolean;usePreferredCurrency:boolean;merchantPatterns:MerchantPatterns};
 
 function useAnalysisRequest(call:AnalysisCall,scrollToTop:()=>void) {
   const requestVersion=useRef(0);
@@ -32,14 +35,14 @@ function useAnalysisRequest(call:AnalysisCall,scrollToTop:()=>void) {
     if(version===requestVersion.current) setPreview(result);
   }
   async function run(request:Preview) {
-    const {provider,from,to,detail,mode,configurationRevision,comparison}=request;
+    const {provider,from,to,detail,mode,configurationRevision,comparison,reportingCurrency,merchantPatterns}=request;
     const version=++requestVersion.current;
     const selection={provider,from,to,detail,mode,configurationRevision};
-    const result=await call<{analysis:string;comparison?:Preview['comparison']}>('run',{
-      ...selection,comparePreviousMonth:Boolean(comparison),confirmed:true,
+    const result=await call<AnalysisRun>('run',{
+      ...selection,comparePreviousMonth:Boolean(comparison),usePreferredCurrency:true,reportingCurrency,merchantPatterns,confirmed:true,
     });
     if(version!==requestVersion.current) return;
-    setPreview({...request,comparison:result.comparison});
+    setPreview({...request,...result});
     setAnswer(result.analysis);
     scrollToTop();
   }
@@ -53,9 +56,17 @@ function requestControls(settings:Settings|null,provider:Provider,busy:boolean) 
   };
 }
 
+function MerchantSharing({dark,enabled,onChange}:{dark:boolean;enabled:boolean;onChange:(value:boolean)=>void}) {
+  return <View style={{flexDirection:'row',alignItems:'center',gap:12,minHeight:48}}>
+    <View style={{flex:1}}><Copy dark={dark}>Share merchant summaries with AI</Copy><Copy dark={dark}>Names, totals and payment counts for this request.</Copy></View>
+    <Switch accessibilityLabel="Share merchant summaries with AI" accessibilityHint="Shares names, totals and payment counts for this request" value={enabled} onValueChange={onChange}/>
+  </View>;
+}
+
 export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=()=>{},execute=NativeAnalysis.execute}:{dark:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
   const [settings,setSettings]=useState<Settings|null>(null),[provider,setProvider]=useState<Provider>('openai'),[endpoint,setEndpoint]=useState(endpoints.openai),[model,setModel]=useState(''),[credential,setCredential]=useState('');
   const [from,setFrom]=useState(month+'-01'),[to,setTo]=useState(()=>through);
+  const [shareMerchants,setShareMerchants]=useState(false);
   const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
   const {remember:rememberSettings}=useAccessibilityReturnFocus(expanded);
   const call=async<T=unknown>(action:string,body:unknown={}):Promise<T>=>JSON.parse(await execute(action,JSON.stringify(body))) as T;
@@ -65,19 +76,23 @@ export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=
   useEffect(()=>{void refresh().catch(()=>setError('Analysis settings are unavailable.'));},[]);
   const action=async(work:()=>Promise<void>)=>{setBusy(true);setError('');try{await work();}catch(error){setError(error instanceof Error ? error.message : 'The request could not be completed. Check the settings and try again.');}finally{setBusy(false);}};
   const selectProvider=(next:Provider)=>{setProvider(next);setEndpoint(endpoints[next]);setModel('');setCredential('');reset();};
-  const selection={provider,from,to,detail,mode,comparePreviousMonth:true};
+  const merchantPatterns:MerchantPatterns=shareMerchants?'share':'local';
+  const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const {canReview,detailsDisabled}=requestControls(settings,provider,busy);
   if(answer) return <View style={{gap:20}}>
     <SpendingChanges dark={dark} preview={preview}/>
+    <AnalysisContext dark={dark} preview={preview}/>
     <AnalysisResult dark={dark} answer={answer}/>
-    <Action dark={dark} label="New analysis" variant="primary" onPress={reset}/>
+    <Action dark={dark} label="New analysis" variant="primary" onPress={()=>{setShareMerchants(false);reset();}}/>
   </View>;
   return <View style={{gap:12,marginTop:20}}><Copy dark={dark}>Compare confirmed spending with the previous month and get a short AI explanation. Your provider may charge for requests.</Copy>
     <AnalysisError dark={dark} message={error}/><Action dark={dark} label="Show provider and privacy settings" onActivate={rememberSettings} text="Provider and privacy settings" onPress={()=>setExpanded(true)}/>
     {expanded?<DetailModal dark={dark} title="Provider and privacy settings" onClose={()=>setExpanded(busy)} dismissOutside compactClose closeLabel="Close provider and privacy settings"><AnalysisError dark={dark} message={error}/><AnalysisSettingsView expanded={expanded} dark={dark} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential} busy={busy} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={()=>void action(async()=>{await call('configuration',{provider,endpoint,model,credential});setCredential('');reset();await refresh();})} onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})} onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/></DetailModal>:null}
     <Copy dark={dark}>Analysis: {scopeLabels[mode]}</Copy><Action dark={dark} label={'Switch to '+scopeLabels[alternateScope[mode]].toLowerCase()} onPress={()=>{setMode(alternateScope[mode]);reset();}}/><Input dark={dark} label="From (YYYY-MM-DD)" value={from} onChange={value=>{setFrom(value);reset();}}/><Input dark={dark} label="To (YYYY-MM-DD)" value={to} onChange={value=>{setTo(value);reset();}}/><View style={{flexDirection:'row',alignItems:'center',gap:12}}><View style={{flex:1}}><Copy dark={dark}>Include transaction details</Copy></View><Switch accessibilityLabel="Include transaction details" value={detail} disabled={detailsDisabled} onValueChange={value=>{setDetail(value);reset();}}/></View>
+    <MerchantSharing dark={dark} enabled={shareMerchants} onChange={value=>{setShareMerchants(value);reset();}}/>
     <Action dark={dark} label="Review request" disabled={!canReview} onPress={()=>void action(()=>review(selection))}/>
     <SpendingChanges dark={dark} preview={preview}/>
+    <AnalysisContext dark={dark} preview={preview}/>
     <AnalysisReview dark={dark} preview={preview} busy={busy} onSend={request=>void action(()=>run(request))}/>
   </View>;
 }
