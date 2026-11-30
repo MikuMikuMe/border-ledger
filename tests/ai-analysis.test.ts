@@ -12,7 +12,7 @@ describe('analysis consent',()=>{
       const selection={provider:'deepseek' as const,from:'2026-10-01',to:'2026-10-31',detail:false,mode:'ledger' as const};
       const preview=await previewAiAnalysis(f.db,context,selection);
       expect(fetcher).not.toHaveBeenCalled();
-      expect(await runAiAnalysis(f.db,context,{...selection,configurationRevision:preview.configurationRevision,confirmed:true},{secret,origin})).toBe('advice');
+      expect(await runAiAnalysis(f.db,context,{...selection,configurationRevision:preview.configurationRevision,confirmed:true},{secret,origin})).toMatchObject({analysis:'advice'});
       expect(fetcher).toHaveBeenCalledOnce();
     } finally {vi.unstubAllGlobals();f.close();}
   });
@@ -23,7 +23,7 @@ describe('analysis consent',()=>{
       const preview=await previewAiAnalysis(f.db,context,selection);
       const fetcher=vi.fn(async()=>Response.json({choices:[{message:{content:'advice'}}]}));
       expect(fetcher).not.toHaveBeenCalled();
-      expect(await runAiAnalysis(f.db,context,{...selection,configurationRevision:preview.configurationRevision,confirmed:true},{secret,origin,fetcher})).toBe('advice');
+      expect(await runAiAnalysis(f.db,context,{...selection,configurationRevision:preview.configurationRevision,confirmed:true},{secret,origin,fetcher})).toMatchObject({analysis:'advice'});
       await expect(runAiAnalysis(f.db,context,{...selection,detail:true,configurationRevision:preview.configurationRevision,confirmed:true},{secret,origin,fetcher})).rejects.toThrow();
       await setAiSharing(f.db,context,true);
       await saveAiConfiguration(f.db,context,{provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'test2',credential:'replacement'},{secret,appOrigin:origin});

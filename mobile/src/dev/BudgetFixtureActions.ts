@@ -5,8 +5,15 @@ export async function fixtureAnalysis(sharing:Sharing,action:string,body:string)
   const input=JSON.parse(body) as {enabled?:boolean;provider?:string;from?:string;to?:string;detail?:boolean;mode?:string};
   if(action==='settings')return JSON.stringify({configurations:[{provider:'openai',model:'sample-model'}],detailedTransactions:sharing.current});
   if(action==='sharing'){sharing.current=input.enabled===true;return JSON.stringify({ok:true});}
-  if(action==='preview')return JSON.stringify({...input,endpoint:'https://api.openai.com/v1/chat/completions',model:'sample-model',configurationRevision:'synthetic-revision'});
-  if(action==='run')return JSON.stringify({analysis:'Your category funding covers this period.'});
+  const comparison={from:'2026-09-01',to:'2026-09-30',currencies:[
+    {currency:'CAD',currentMinor:62840,previousMinor:48120,changes:[
+      {category:'Eating out',currentMinor:14320,previousMinor:7200,deltaMinor:7120},
+      {category:'Groceries',currentMinor:26840,previousMinor:23480,deltaMinor:3360},
+    ]},
+    {currency:'USD',currentMinor:3100,previousMinor:null,changes:[]},
+  ]};
+  if(action==='preview')return JSON.stringify({...input,comparison,endpoint:'https://api.openai.com/v1/chat/completions',model:'sample-model',configurationRevision:'synthetic-revision'});
+  if(action==='run')return JSON.stringify({comparison,analysis:'## What drove the increase?\n- **Eating out** rose the most, up CAD 71.20. There were more visits.\n- Grocery spending was up CAD 33.60.\n\n## What to look at next\n- Check whether the additional visits were concentrated in one week.'});
   return JSON.stringify({ok:true});
 }
 function fixtureTransfer(current:BudgetData,input:FixtureInput):BudgetData {

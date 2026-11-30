@@ -1,4 +1,4 @@
-import {AnalysisContent} from '../features/budget/AnalysisContent';
+import {AnalysisScreen} from './AnalysisScreen';
 import {BudgetScreen} from './BudgetScreen';
 import React, {useEffect, useState} from 'react';
 import {useIsFocused} from '@react-navigation/native';
@@ -26,5 +26,5 @@ function DestinationPanel({dark, selected, onOpen, isFocused, manualRequest}: {d
 }
 export function AppShellScreen(props: Props) {
   const isFocused = useIsFocused();
-  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest) => page === 'analysis' ? <AnalysisContent dark={props.dark} month={new Date().toISOString().slice(0,7)}/> : <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>}/>;
+  return <ShellNavigation {...props} isFocused={isFocused} renderPage={(page, onOpen, manualRequest) => page === 'analysis' ? <AnalysisScreen dark={props.dark}/> : <DestinationPanel dark={props.dark} selected={page} onOpen={onOpen} isFocused={isFocused} manualRequest={manualRequest}/>}/>;
 }

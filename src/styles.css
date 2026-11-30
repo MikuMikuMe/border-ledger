@@ -588,4 +588,13 @@ h2 { margin-bottom: 0; font: 600 18px/1.15 'IBM Plex Sans', sans-serif; letter-s
 
 .analysis-result { max-width: 70ch; line-height: 1.6; }
 .analysis-result p { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--rule); }
-.analysis-result h4 { margin: 24px 0 4px; font-size: 1.1rem; }
+.budget-section .analysis-result h3 { margin: 24px 0 4px; font-size: 1.1rem; }
+
+.analysis-changes { padding-block: 8px; overflow-wrap: anywhere; }
+.analysis-changes > p { color: var(--muted); }
+.analysis-currency { border-top: 1px solid var(--rule); padding-block: 14px; }
+.analysis-currency h3, .analysis-currency p { margin: 0 0 6px; }
+.analysis-currency ul { margin: 14px 0 0; padding: 0; list-style: none; }
+.analysis-currency li { border-top: 1px solid var(--rule); padding-top: 9px; margin-top: 9px; }
+.analysis-currency li div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+.analysis-currency li span, .analysis-currency li p { font-variant-numeric: tabular-nums; }

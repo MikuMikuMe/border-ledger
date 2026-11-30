@@ -990,7 +990,7 @@ function WorkspaceApp() {
               onNavigate={setActiveView}
             /><CategorySpending api={ledgerApi} from={selectedWindow.start} to={selectedWindow.end} timeZone={reportingTimezone} includeProvisional={includeProvisional} reportingCurrency={preferredCurrency} onChanged={()=>refreshWorkspace(true)}/></>
           ) : null}
-          {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>AI analysis</h1></header><AnalysisPanel api={ledgerApi} month={monthWindow.end.slice(0,7)}/></div> : null}
+          {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>AI analysis</h1></header><AnalysisPanel api={ledgerApi} month={monthWindow.end.slice(0,7)} through={monthWindow.end}/></div> : null}
           {activeView === 'budget' ? <BudgetView api={ledgerApi} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /> : null}
           {activeView === 'recurring' ? <RecurringView today={monthWindow.end} startDate={monthWindow.start} endDate={monthWindow.end} accounts={accounts} /> : null}
           {activeView === 'wealth' ? <WealthView api={ledgerApi} linkedAccounts={accounts} /> : null}
