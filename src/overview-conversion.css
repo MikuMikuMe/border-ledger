@@ -1,0 +1,13 @@
+.hero-grid.is-converted { grid-template-columns: 1fr; }
+.currency-conversion-note { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 14px; position: relative; z-index: 1; }
+.currency-conversion-heading { display: flex; flex: 1 1 100%; justify-content: space-between; gap: 14px; color: #aabdb3; font: 10px 'IBM Plex Mono', monospace; letter-spacing: .08em; text-transform: uppercase; }
+.currency-conversion-heading span:last-child { color: #a8d0ba; text-align: right; }
+.currency-conversion-note p { flex: 1 1 260px; margin: 0; color: #aabdb3; font-size: 10px; line-height: 1.45; }
+.currency-conversion-note p strong { display: block; margin-bottom: 3px; color: #f7f1e4; font: 600 10px 'IBM Plex Sans', sans-serif; }
+.currency-conversion-note p span { display: block; }
+.currency-conversion-note .currency-conversion-missing { color: #f0c5a4; }
+.currency-conversion-note .currency-conversion-missing strong { color: #f0c5a4; }
+.currency-conversion-note .currency-conversion-complete { color: #a8d0ba; }
+.currency-conversion-note .currency-conversion-complete strong { color: #a8d0ba; }
+
+@media (max-width: 760px) { .currency-conversion-note { display: block; }.currency-conversion-note p + p { margin-top: 9px; } }

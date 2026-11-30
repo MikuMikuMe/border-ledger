@@ -6,7 +6,7 @@ import {validDateRange} from '../../../../src/domain/reporting';
 import {ReducedMotionContext} from '../auth/presentationPolicy';
 import {AccessibilityInfo,ActivityIndicator,Alert,findNodeHandle,KeyboardAvoidingView,Modal,NativeModules,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import type {ActivityQuery,Report,Snapshot,Transaction,Transactions,Stream,Lens,RecurringData,MutationState} from './contracts';
-import {comparableTotals,fillReportDays,filterActivity,formatMoney,recurringMessage,reportingCurrencies,reportView,type LoadState,type Window} from './model';
+import {comparableTotals,fillReportDays,filterActivity,formatMoney,recurringMessage,reportView,type LoadState,type Window} from './model';
 
 const palette=(dark:boolean)=>dark?{text:'#EEF1E8',muted:'#A5B2AA',surface:'#1D2925',border:'#43534B',accent:'#83C9B1',error:'#FFB4AB',ripple:'#FFFFFF33'}:{text:'#18201F',muted:'#4F5C56',surface:'#FBF9F4',border:'#D2CCC0',accent:'#1B6B5B',error:'#A83F3F',ripple:'#1B6B5B33'};
 type Theme={dark:boolean};
@@ -64,9 +64,8 @@ export function LedgerRow({dark,label,title,amount,details,accessibilityDetails=
     {details.map((detail,index)=><Text key={index} style={[styles.ledgerMeta,{color:p.muted}]}>{detail}</Text>)}
   </Pressable>;
 }
-function Choices({dark,label,values,value,onChange,searchable=false}:Theme&{label:string;values:string[];value:string|null;onChange(value:string|null):void;searchable?:boolean}) {
-  const [search,setSearch]=useState(''),p=palette(dark);
-  return <View style={styles.section}><Copy dark={dark} heading>{label}</Copy>{searchable?<TextInput accessibilityLabel={`Search ${label.toLowerCase()}`} placeholder="Search currency" placeholderTextColor={p.muted} value={search} onChangeText={setSearch} autoCapitalize="characters" style={[styles.input,{color:p.text,borderColor:p.border}]}/>:null}{searchable?<ScrollView accessibilityLabel={`${label} options`} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{maxHeight:240}} contentContainerStyle={{gap:8}}>{[null,...new Set([...(value?[value]:[]),...values])].filter(v=>!search||v?.toLowerCase().includes(search.toLowerCase())).map(v=><Action key={v??'all'} dark={dark} label={`${label}: ${v??'No conversion'}`} text={v??'No conversion'} selected={v===value} radio onPress={()=>onChange(v)}/>)}</ScrollView>:<View style={styles.wrap}>{[null,...new Set([...(value?[value]:[]),...values])].map(v=><Action key={v??'all'} dark={dark} label={`${label}: ${v??'All'}`} text={v??'All'} selected={v===value} radio onPress={()=>onChange(v)}/>)}</View>}</View>;
+function Choices({dark,label,values,value,onChange}:Theme&{label:string;values:string[];value:string|null;onChange(value:string|null):void}) {
+  return <View style={styles.section}><Copy dark={dark} heading>{label}</Copy><View style={styles.wrap}>{[null,...new Set([...(value?[value]:[]),...values])].map(v=><Action key={v??'all'} dark={dark} label={`${label}: ${v??'All'}`} text={v??'All'} selected={v===value} radio onPress={()=>onChange(v)}/>)}</View></View>;
 }
 function FilterDisclosure({dark,label,summary,children,modal=false}:Theme&{label:string;summary:string;children:React.ReactNode;modal?:boolean}) {
   const [expanded,setExpanded]=useState(false),p=palette(dark);
@@ -94,6 +93,22 @@ function MoneyRows({dark,label,values,featured=false}:Theme&{label:string;values
   const p=palette(dark);
   const ink=featured?'#F8F5EE':p.text;
   return <View style={[styles.card,featured&&styles.featuredTotal,{backgroundColor:featured?'#1D302B':p.surface,borderColor:featured?'#1D302B':p.border}]}><Text accessibilityRole="header" style={[styles.copy,{color:ink}]}>{label}</Text>{values.length?values.map(v=><Text key={v.currency} style={[styles.total,{color:ink}]}>{formatMoney(v.amountMinor,v.currency)} <Text style={styles.currency}>{v.currency}</Text></Text>):<Text style={[styles.copy,{color:ink}]}>No supported amount is available.</Text>}</View>;
+}
+function SourceNote({dark,report,sourceTotals,convertedTotal}:{dark:boolean;report:Report;sourceTotals:{currency:string;amount:string}[];convertedTotal:string|null}) {
+  const target=report.reportingCurrency;
+  const foreign=sourceTotals.filter(value=>value.currency!==target);
+  if(!target||!foreign.length)return null;
+  const unavailable=report.fx.unavailableSourceCurrencies;
+  const covered=foreign.filter(value=>!unavailable.includes(value.currency));
+  const sourceText=covered.map(value=>`${formatMoney(value.amount,value.currency)} ${value.currency}`).join(' · ');
+  const nativeTotal=sourceTotals.find(value=>value.currency===target)?.amount??'0';
+  const foreignContribution=convertedTotal===null?null:(BigInt(convertedTotal)-BigInt(nativeTotal)).toString();
+  return <View style={{gap:4}}>
+    <Text style={[styles.reportNote,{color:palette(dark).muted}]}>{foreignContribution===null
+      ? 'Converted total unavailable.'
+      : `Foreign spending included: ${formatMoney(foreignContribution,target)} ${target}.${sourceText?` Covered sources: ${sourceText}.`:''}`}</Text>
+    {unavailable.length?<Text style={[styles.reportNote,{color:palette(dark).muted}]}>{`Entries without rates were excluded in ${unavailable.join(', ')}.`}</Text>:null}
+  </View>;
 }
 function shortDate(value:string|null) {
   if(!value)return null;
@@ -163,9 +178,8 @@ export function OverviewView({dark,state,previous,snapshot,lens,currencies,onLen
   const valid=validDateRange(start,end),p=palette(dark);
   const [pickerError,setPickerError]=useState(false);
   const chooseDate=async(value:string,update:(date:string)=>void)=>{try{setPickerError(false);const date:string|null=await NativeModules.NativeDatePicker.pick(value);if(date)update(date);}catch{setPickerError(true);}};
-  const reportFilters = <FilterDisclosure dark={dark} modal label="Report filters" summary={`${lens.source??'All currencies'} · ${lens.target??'No conversion'} · ${lens.include?'Including provisional':'Confirmed only'}`}><Action dark={dark} label="Include provisional" selected={lens.include} onPress={()=>onLens({...lens,include:!lens.include})}/>
-    <Choices dark={dark} label="Source currency (no conversion)" values={currencies} value={lens.source} onChange={source=>onLens({...lens,source})}/>
-    <Choices dark={dark} label="Reporting currency" searchable values={reportingCurrencies} value={lens.target} onChange={target=>onLens({...lens,target})}/></FilterDisclosure>;
+  const reportFilters = <FilterDisclosure dark={dark} modal label="Report filters" summary={`${lens.source??'All source currencies'} · ${lens.include?'Including provisional':'Confirmed only'}`}><Action dark={dark} label="Include provisional" selected={lens.include} onPress={()=>onLens({...lens,include:!lens.include})}/>
+    <Choices dark={dark} label="Source currency" values={currencies} value={lens.source} onChange={source=>onLens({...lens,source})}/></FilterDisclosure>;
   return <View style={styles.overview}>
     <View style={styles.periods}>{(['Today','Week','Month'] as Window[]).map(window=><Action key={window} dark={dark} label={`Report window: ${window}`} text={window} selected={window===lens.window} radio onPress={()=>onLens({...lens,window})}/>)}<Action dark={dark} label="Report window: Custom" onActivate={rememberCustom} text="Custom" selected={lens.window==='Custom'} radio onPress={()=>{const initial={start:lens.startDate??report?.from??'',end:lens.endDate??report?.to??''};initialRange.current=initial;setStart(initial.start);setEnd(initial.end);setCustomOpen(true);}}/></View>
     {customOpen?<DetailModal dark={dark} title="Custom date range" onClose={closeRange} dismissOutside compactClose><Copy dark={dark}>Start date (YYYY-MM-DD)</Copy><TextInput accessibilityLabel="Start date (YYYY-MM-DD)" value={start} onChangeText={setStart} placeholder="YYYY-MM-DD" placeholderTextColor={p.muted} autoCapitalize="none" style={[styles.input,{color:p.text,borderColor:p.border}]}/><Action dark={dark} label="Choose start date" onPress={()=>{void chooseDate(start,setStart);}}/><Copy dark={dark}>End date (YYYY-MM-DD)</Copy><TextInput accessibilityLabel="End date (YYYY-MM-DD)" value={end} onChangeText={setEnd} placeholder="YYYY-MM-DD" placeholderTextColor={p.muted} autoCapitalize="none" style={[styles.input,{color:p.text,borderColor:p.border}]}/><Action dark={dark} label="Choose end date" onPress={()=>{void chooseDate(end,setEnd);}}/>{pickerError?<Copy dark={dark} error>Could not open the calendar. Enter the date above.</Copy>:null}{!valid?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>Enter valid dates with the start on or before the end.</Copy></View>:null}<Action dark={dark} label="Apply range" disabled={!valid} onPress={()=>{if(valid){onLens({...lens,window:'Custom',startDate:start,endDate:end});setCustomOpen(false);}}}/></DetailModal>:null}
@@ -176,6 +190,7 @@ export function OverviewView({dark,state,previous,snapshot,lens,currencies,onLen
       <Text style={[styles.reportPeriod,{color:palette(dark).muted}]}>{shortDate(report.from)??'Full history'}  –  {shortDate(report.to)??'today'}</Text>
       {report.reportingCurrency?<Copy dark={dark} error={!report.fx.complete}>{report.fx.complete?'Locked to purchase dates using Frankfurter daily rates.':`Partial conversion. Unavailable source currencies: ${report.fx.unavailableSourceCurrencies.join(', ')||'see source audit'}.`}</Copy>:null}
       <MoneyRows dark={dark} featured label={`Net spending ${lens.window==='Today'?'today':lens.window==='Week'?'this week':lens.window==='Month'?'this month':'for this period'}${report.reportingCurrency?' · converted':''}`} values={view.totals.map(v=>({currency:v.currency,amountMinor:v.amount}))}/>
+      <SourceNote dark={dark} report={report} sourceTotals={view.sourceTotals} convertedTotal={view.totals[0]?.amount??null}/>
       <Text style={[styles.reportNote,{color:palette(dark).muted}]}>{lens.include?'Includes provisional activity':'Confirmed activity only'}{report.reviewCount?` · ${report.reviewCount} need review`:''}</Text>
       <Text style={[styles.sectionHeading,{color:palette(dark).text}]} accessibilityRole="header">Spending over time</Text>
       {lens.window==='Custom'?<Text style={[styles.reportNote,{color:p.muted}]}>For ranges longer than 31 days, the chart shows dates with recorded activity.</Text>:null}
@@ -184,9 +199,8 @@ export function OverviewView({dark,state,previous,snapshot,lens,currencies,onLen
       {view.lanes.map(lane=><TrendChart key={lane.currency} dark={dark} lane={report.reportingCurrency&&!report.fx.complete?lane:fillReportDays(lane,report.from,report.to)} include={lens.include} converted={Boolean(report.reportingCurrency)}/>)}
       {state.phase==='ready'&&previous?.phase==='ready'&&previous.data?<PeriodComparison dark={dark} current={report} previous={previous.data} lens={lens}/>:null}
       {previous&&['offline','error','locked'].includes(previous.phase)?<Text style={[styles.reportNote,{color:palette(dark).muted}]}>Previous period unavailable. Refresh the report to try again.</Text>:null}
-      {report.reportingCurrency?<MoneyRows dark={dark} label="Source currency audit" values={view.sourceTotals.map(v=>({currency:v.currency,amountMinor:v.amount}))}/>:null}
       {report.fx.chineseBankBand?<Card dark={dark}><Copy dark={dark} heading>Chinese bank estimate band</Copy><Copy dark={dark}>{report.fx.chineseBankBand.eligible?`${formatMoney(report.fx.chineseBankBand.lowerMinorUnits,report.fx.chineseBankBand.currency)} – ${formatMoney(report.fx.chineseBankBand.upperMinorUnits,report.fx.chineseBankBand.currency)}`:'Not eligible for an estimate band.'}</Copy><Copy dark={dark}>Estimate only · {report.fx.chineseBankBand.percentageBasisPoints/100}% · actual bank settlement may differ.</Copy></Card>:null}
-      {report.from&&report.to&&report.timeZone?<CategorySpending dark={dark} from={report.from} to={report.to} timeZone={report.timeZone} includeProvisional={lens.include} currency={lens.source} reportingCurrency={lens.target} onOpen={onOpenCategoryActivity} refreshVersion={categoryRefresh}/>:null}
+      {report.from&&report.to&&report.timeZone?<CategorySpending dark={dark} from={report.from} to={report.to} timeZone={report.timeZone} includeProvisional={lens.include} currency={lens.source} reportingCurrency={report.reportingCurrency} onOpen={onOpenCategoryActivity} refreshVersion={categoryRefresh}/>:null}
       {reportFilters}
       {state.phase==='ready'&&!state.message?<Status dark={dark} state={state} onRetry={onRetry} label="report"/>:null}
       <FilterDisclosure dark={dark} label="Report details" summary="Dates, coverage and exclusions"><Copy dark={dark}>Account coverage may differ between periods.</Copy><Copy dark={dark}>Server snapshot only; unsent capture records are not included.</Copy><Copy dark={dark}>As of {report.asOf??'unavailable'} · {report.timeBasis} · {report.timeZone??snapshot?.timeZone??'Timezone unavailable'}</Copy>{snapshot?<Copy dark={dark}>Snapshot {snapshot.snapshotAt} · {snapshot.accounts.length} account(s)</Copy>:null}<Copy dark={dark}>Excluded: {report.excludedCount}</Copy><Copy dark={dark} heading>Source coverage</Copy>{[...report.sourceCoverage].sort((a,b)=>a.source.localeCompare(b.source)).map(s=><Copy key={s.source} dark={dark}>{s.source}: {s.count}</Copy>)}

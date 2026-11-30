@@ -62,7 +62,7 @@ describe('Android dialog focus restoration',()=>{
  });
  it('returns focus to the custom date opener after dismissal',()=>{
   vi.useFakeTimers();let tree:any;
-  const viewProps={...actions,dark:false,state:{phase:'ready',data:report,message:null},snapshot:null,lens:{window:'Month',include:false,source:null,target:null},currencies:['CAD']};
+  const viewProps={...actions,dark:false,state:{phase:'ready',data:report,message:null},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']};
   act(()=>{tree=create(React.createElement(OverviewView,viewProps),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Report window: Custom'?99:17,scrollTo:()=>{}})});});
   act(()=>tree.root.findByProps({accessibilityLabel:'Report window: Custom'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Custom date range'}).props.onPress());

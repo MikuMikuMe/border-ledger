@@ -49,7 +49,7 @@ function renderFixtureScreen(props:FixtureDataProps){
   }
 }
 export function FinanceFixtureHost({children}:{children:React.ReactNode}) {
-  const [fixture,setFixture]=useState<Fixture|null>(null),[selected,setSelected]=useState<Transaction|null>(null),[selectedStream,setSelectedStream]=useState<Stream|null>(null),[draft,setDraft]=useState({category:'Food',note:''}),[lens,setLens]=useState<Lens>({window:'Month',source:null,target:null,include:false});
+  const [fixture,setFixture]=useState<Fixture|null>(null),[selected,setSelected]=useState<Transaction|null>(null),[selectedStream,setSelectedStream]=useState<Stream|null>(null),[draft,setDraft]=useState({category:'Food',note:''}),[lens,setLens]=useState<Lens>({window:'Month',source:null,include:false});
   const [filters,setFilters]=useState<Partial<ActivityQuery>>({});
   useEffect(()=>{
     globalThis.__borderLedgerFinanceFixture={show:value=>{setSelected(selectedFixtureTransaction(value));setSelectedStream(null);setFixture(value);},hide:()=>setFixture(null)};

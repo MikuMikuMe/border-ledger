@@ -36,7 +36,7 @@ function mergeSummary(summary:Summary,streams:Map<string,Stream>):Summary {
 }
 export class FinanceController {
   readonly snapshot:Resource<Snapshot|null>;readonly report:Resource<Report>;readonly previousReport:Resource<Report>;readonly activity:Resource<Transactions>;readonly recurring:Resource<RecurringData>;readonly mutation:MutationGate;
-  lens:Lens={window:'Month',include:false,source:null,target:null};
+  lens:Lens={window:'Month',include:false,source:null};
   activityFilters:Partial<ActivityQuery>={};recurringFilters:{currency?:string|null;classification?:string|null}={};
   private reportSequence=0;private preferences:Reporting|null=null;private subscriptions:{remove():void}[]=[];private disposed=false;
   private transactions=new Map<string,Transaction>();private streams=new Map<string,Stream>();
@@ -60,7 +60,7 @@ export class FinanceController {
     this.previousReport.reset();
     await this.report.load(async()=>{
       const preferences=await this.ports.preferences.readReporting();this.preferences=preferences;
-      const query=reportQuery({window:lens.window==='Custom'?'Month':lens.window,now,preferences,includeProvisional:lens.include,currency:lens.source,reportingCurrency:lens.target});
+      const query=reportQuery({window:lens.window==='Custom'?'Month':lens.window,now,preferences,includeProvisional:lens.include,currency:lens.source,reportingCurrency:preferences.preferredCurrency});
       if(lens.window==='Custom'){query.startDate=lens.startDate;query.endDate=lens.endDate;}
       if(sequence===this.reportSequence&&!this.disposed)void this.previousReport.load(()=>this.ports.ledger.readReport(previousReportQuery(query)),false);
       return this.ports.ledger.readReport(query);

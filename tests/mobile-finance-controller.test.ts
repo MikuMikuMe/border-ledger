@@ -21,15 +21,15 @@ describe('native screen controller',()=>{
     const c=new FinanceController(f.ports);await c.start();
     expect(c.snapshot.current()).toMatchObject({phase:'offline',data:{accounts:[{id:'boc'}]}});c.dispose();
   });
-  it('loads native preferences, snapshot and full-window report without implicit FX',async()=>{
+  it('loads native preferences, snapshot and full-window report with the saved reporting currency',async()=>{
     const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
     await c.start();expect(c.report.current().data).toEqual(report);
-    expect(f.reads).toContainEqual({startDate:'2026-10-01',endDate:'2026-10-17',timeZone:'America/Toronto',currency:null,reportingCurrency:null,includeProvisional:false});
+    expect(f.reads).toContainEqual({startDate:'2026-10-01',endDate:'2026-10-17',timeZone:'America/Toronto',currency:null,reportingCurrency:'CAD',includeProvisional:false});
     c.dispose();expect(f.removed()).toBe(2);
   });
   it('requests the chosen custom dates and the equally long preceding period',async()=>{
     const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
-    await c.setLens({window:'Custom',startDate:'2026-02-27',endDate:'2026-03-02',include:false,source:null,target:null});
+    await c.setLens({window:'Custom',startDate:'2026-02-27',endDate:'2026-03-02',include:false,source:null});
     expect(f.reads).toContainEqual(expect.objectContaining({startDate:'2026-02-27',endDate:'2026-03-02'}));
     expect(f.reads).toContainEqual(expect.objectContaining({startDate:'2026-02-23',endDate:'2026-02-26'}));
     c.dispose();
@@ -37,11 +37,18 @@ describe('native screen controller',()=>{
   it('loads a separate equal-length preceding report and clears it on failure',async()=>{
     const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
     await c.start();
-    expect(f.reads).toContainEqual({startDate:'2026-09-14',endDate:'2026-09-30',timeZone:'America/Toronto',currency:null,reportingCurrency:null,includeProvisional:false});
+    expect(f.reads).toContainEqual({startDate:'2026-09-14',endDate:'2026-09-30',timeZone:'America/Toronto',currency:null,reportingCurrency:'CAD',includeProvisional:false});
     f.ports.ledger.readReport=async query=>{if(query.startDate==='2026-09-14')throw {code:'offline'};return report;};
     await c.loadReport();await new Promise(resolve=>setTimeout(resolve,0));
     expect(c.previousReport.current()).toMatchObject({phase:'offline',data:null});
     expect(c.report.current().phase).toBe('ready');c.dispose();
+  });
+  it('ignores a stale lens target and uses the saved reporting currency for both periods',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+    await c.setLens({window:'Month',include:false,source:null});
+    expect(f.reads).toContainEqual(expect.objectContaining({reportingCurrency:'CAD',startDate:'2026-10-01',endDate:'2026-10-17'}));
+    expect(f.reads).toContainEqual(expect.objectContaining({reportingCurrency:'CAD',startDate:'2026-09-14',endDate:'2026-09-30'}));
+    c.dispose();
   });
   it('sends every Activity filter to the server, resets cursor and retains cached rows offline',async()=>{
     const f=fixture(),c=new FinanceController(f.ports);await c.start();
