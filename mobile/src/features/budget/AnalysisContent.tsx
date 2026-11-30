@@ -2,7 +2,8 @@ import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {Switch,View} from 'react-native';
 import {AnalysisInput as Input,AnalysisSettingsView,type AnalysisSettings,type Provider} from './AnalysisSettingsView';
-import {AnalysisReview,AnalysisError,AnalysisResult,SpendingChanges,type AnalysisPreview} from './AnalysisReview';
+import {AnalysisReview,AnalysisError,type AnalysisPreview} from './AnalysisReview';
+import {AnalysisResult,SpendingChanges} from './AnalysisReport';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
 import NativeAnalysis from '../../native/specs/NativeAnalysis';
 type Settings=AnalysisSettings;
@@ -45,6 +46,13 @@ function useAnalysisRequest(call:AnalysisCall,scrollToTop:()=>void) {
   return {preview,answer,reset,review,run};
 }
 
+function requestControls(settings:Settings|null,provider:Provider,busy:boolean) {
+  return {
+    canReview:!busy && settings?.configurations.some(item=>item.provider===provider)===true,
+    detailsDisabled:!settings?.detailedTransactions,
+  };
+}
+
 export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=()=>{},execute=NativeAnalysis.execute}:{dark:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
   const [settings,setSettings]=useState<Settings|null>(null),[provider,setProvider]=useState<Provider>('openai'),[endpoint,setEndpoint]=useState(endpoints.openai),[model,setModel]=useState(''),[credential,setCredential]=useState('');
   const [from,setFrom]=useState(month+'-01'),[to,setTo]=useState(()=>through);
@@ -58,16 +66,17 @@ export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=
   const action=async(work:()=>Promise<void>)=>{setBusy(true);setError('');try{await work();}catch(error){setError(error instanceof Error ? error.message : 'The request could not be completed. Check the settings and try again.');}finally{setBusy(false);}};
   const selectProvider=(next:Provider)=>{setProvider(next);setEndpoint(endpoints[next]);setModel('');setCredential('');reset();};
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true};
+  const {canReview,detailsDisabled}=requestControls(settings,provider,busy);
   if(answer) return <View style={{gap:20}}>
     <SpendingChanges dark={dark} preview={preview}/>
     <AnalysisResult dark={dark} answer={answer}/>
-    <Action dark={dark} label="New analysis" onPress={reset}/>
+    <Action dark={dark} label="New analysis" variant="primary" onPress={reset}/>
   </View>;
   return <View style={{gap:12,marginTop:20}}><Copy dark={dark}>Compare confirmed spending with the previous month and get a short AI explanation. Your provider may charge for requests.</Copy>
     <AnalysisError dark={dark} message={error}/><Action dark={dark} label="Show provider and privacy settings" onActivate={rememberSettings} text="Provider and privacy settings" onPress={()=>setExpanded(true)}/>
     {expanded?<DetailModal dark={dark} title="Provider and privacy settings" onClose={()=>setExpanded(busy)} dismissOutside compactClose closeLabel="Close provider and privacy settings"><AnalysisError dark={dark} message={error}/><AnalysisSettingsView expanded={expanded} dark={dark} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential} busy={busy} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={()=>void action(async()=>{await call('configuration',{provider,endpoint,model,credential});setCredential('');reset();await refresh();})} onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})} onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/></DetailModal>:null}
-    <Copy dark={dark}>Analysis: {scopeLabels[mode]}</Copy><Action dark={dark} label={'Switch to '+scopeLabels[alternateScope[mode]].toLowerCase()} onPress={()=>{setMode(alternateScope[mode]);reset();}}/><Input dark={dark} label="From (YYYY-MM-DD)" value={from} onChange={value=>{setFrom(value);reset();}}/><Input dark={dark} label="To (YYYY-MM-DD)" value={to} onChange={value=>{setTo(value);reset();}}/><View style={{flexDirection:'row',alignItems:'center',gap:12}}><View style={{flex:1}}><Copy dark={dark}>Include transaction details</Copy></View><Switch accessibilityLabel="Include transaction details" value={detail} disabled={!settings?.detailedTransactions} onValueChange={value=>{setDetail(value);reset();}}/></View>
-    <Action dark={dark} label="Review request" disabled={busy||!settings?.configurations.some(item=>item.provider===provider)} onPress={()=>void action(()=>review(selection))}/>
+    <Copy dark={dark}>Analysis: {scopeLabels[mode]}</Copy><Action dark={dark} label={'Switch to '+scopeLabels[alternateScope[mode]].toLowerCase()} onPress={()=>{setMode(alternateScope[mode]);reset();}}/><Input dark={dark} label="From (YYYY-MM-DD)" value={from} onChange={value=>{setFrom(value);reset();}}/><Input dark={dark} label="To (YYYY-MM-DD)" value={to} onChange={value=>{setTo(value);reset();}}/><View style={{flexDirection:'row',alignItems:'center',gap:12}}><View style={{flex:1}}><Copy dark={dark}>Include transaction details</Copy></View><Switch accessibilityLabel="Include transaction details" value={detail} disabled={detailsDisabled} onValueChange={value=>{setDetail(value);reset();}}/></View>
+    <Action dark={dark} label="Review request" disabled={!canReview} onPress={()=>void action(()=>review(selection))}/>
     <SpendingChanges dark={dark} preview={preview}/>
     <AnalysisReview dark={dark} preview={preview} busy={busy} onSend={request=>void action(()=>run(request))}/>
   </View>;

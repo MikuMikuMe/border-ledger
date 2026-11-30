@@ -11,8 +11,8 @@ import {comparableTotals,fillReportDays,filterActivity,formatMoney,recurringMess
 const palette=(dark:boolean)=>dark?{text:'#EEF1E8',muted:'#A5B2AA',surface:'#1D2925',border:'#43534B',accent:'#83C9B1',error:'#FFB4AB',ripple:'#FFFFFF33'}:{text:'#18201F',muted:'#4F5C56',surface:'#FBF9F4',border:'#D2CCC0',accent:'#1B6B5B',error:'#A83F3F',ripple:'#1B6B5B33'};
 type Theme={dark:boolean};
 type ActionVariant='primary'|'danger'|'disclosure'|'selector';
-export function Copy({dark,children,heading=false,error=false,strong=false}:Theme&{children:React.ReactNode;heading?:boolean;error?:boolean;strong?:boolean}) {
-  const p=palette(dark);return <Text accessibilityRole={heading?'header':undefined} style={[styles.copy,{color:error?p.error:p.text},heading&&styles.heading,strong&&{fontWeight:'600'}]}>{children}</Text>;
+export function Copy({dark,children,heading=false,error=false}:Theme&{children:React.ReactNode;heading?:boolean;error?:boolean}) {
+  const p=palette(dark);return <Text accessibilityRole={heading?'header':undefined} style={[styles.copy,{color:error?p.error:p.text},heading&&styles.heading]}>{children}</Text>;
 }
 export function Card({dark,children}:Theme&{children:React.ReactNode}) {const p=palette(dark);return <View style={[styles.card,{backgroundColor:p.surface,borderColor:p.border}]}>{children}</View>;}
 export function DetailModal({dark,title,onClose,children,dismissOutside=false,compactClose=false,closeLabel}:Theme&{title:string;onClose():void;children:React.ReactNode;dismissOutside?:boolean;compactClose?:boolean;closeLabel?:string}) {
