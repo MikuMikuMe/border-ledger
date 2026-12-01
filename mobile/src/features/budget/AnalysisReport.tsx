@@ -1,7 +1,7 @@
 import React from 'react';
 import {StyleSheet,Text,View} from 'react-native';
 import {analysisPeriodLabel,spendingComparisonText} from '../../../../shared/spending-comparison';
-import type {AnalysisPreview} from './AnalysisReview';
+import type {AnalysisReportData} from '../../../../shared/analysis-report';
 import {analysisBlocks,observationParts,type AnalysisBlock} from '../../../../shared/analysis-format';
 
 const themes={
@@ -10,6 +10,7 @@ const themes={
 };
 type Theme = typeof themes.light;
 type Spending = ReturnType<typeof spendingComparisonText>[number];
+type AnalysisPeriod=AnalysisReportData & {from:string;to:string};
 
 function PeriodAmount({label,amount,theme}:{label:string;amount:string;theme:Theme}) {
   return <View style={styles.periodAmount}>
@@ -44,7 +45,7 @@ function CurrencySpending({line,theme}:{line:Spending;theme:Theme}) {
   </View>;
 }
 
-export function SpendingChanges({dark,preview}:{dark:boolean;preview:AnalysisPreview|null}) {
+export function SpendingChanges({dark,preview}:{dark:boolean;preview:AnalysisPeriod|null}) {
   if(!preview?.comparison) return null;
   const {comparison,from,to}=preview;
   const theme=dark?themes.dark:themes.light;

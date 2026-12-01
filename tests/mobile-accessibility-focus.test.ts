@@ -4,8 +4,9 @@ const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react'),{act,create}=require('react-test-renderer');
 const focus=vi.hoisted(()=>vi.fn());
 const nativeFocus=vi.hoisted(()=>vi.fn());
+const budgetActions=vi.hoisted(()=>({load:vi.fn(),shiftMonth:vi.fn()}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},BackHandler:{addEventListener:()=>({remove(){}})},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',Alert:{alert:vi.fn()},AccessibilityInfo:{setAccessibilityFocus:focus},findNodeHandle:(node:any)=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
-vi.mock('../mobile/src/features/budget/useMobileBudget',()=>({useMobileBudget:()=>({month:'2026-11',loading:false,error:null,configured:true,view:null,mutation:{blocked:false,status:'ready'},write:()=>{},chooseMonth:()=>{},shiftMonth:()=>{},load:()=>{},selectMode:()=>{}})}));
+vi.mock('../mobile/src/features/budget/useMobileBudget',()=>({useMobileBudget:()=>({month:'2026-11',loading:false,error:null,configured:true,view:null,mutation:{blocked:false,status:'ready'},write:()=>{},chooseMonth:()=>{},shiftMonth:budgetActions.shiftMonth,load:budgetActions.load,selectMode:()=>{}})}));
 vi.mock('../mobile/src/features/budget/AnalysisContent',()=>({AnalysisContent:()=>null}));
 const {BudgetScreen}=await import('../mobile/src/screens/BudgetScreen');
 const {ActivityView,OverviewView}=await import('../mobile/src/features/finance/FinanceViews');
@@ -20,6 +21,17 @@ const actions={onRetry:()=>{},onFilter:()=>{},onOpen:()=>{},onLoadMore:()=>{},on
 const props={...actions,dark:false,state,filters:{},selected:null as typeof transaction|null,draft:{category:transaction.category??'',note:transaction.note??''},mutation:{blocked:false,status:'ready'}};
 afterEach(()=>{vi.useRealTimers();focus.mockClear();nativeFocus.mockClear();});
 describe('Android dialog focus restoration',()=>{
+ it('keeps the compact budget month controls and refresh callable by their accessible names',()=>{
+  let tree:any;
+  act(()=>{tree=create(React.createElement(BudgetScreen,{dark:false}));});
+  const press=(label:string)=>act(()=>tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel===label)[0].props.onPress());
+  press('Previous budget month');
+  press('Next budget month');
+  press('Refresh budget');
+  expect(budgetActions.shiftMonth.mock.calls).toEqual([[-1],[1]]);
+  expect(budgetActions.load).toHaveBeenCalledOnce();
+  act(()=>tree.unmount());
+ });
  it('returns focus to the selected transaction after its dialog closes',()=>{
   vi.useFakeTimers();let tree:any;
   act(()=>{tree=create(React.createElement(ActivityView,props),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel?.startsWith('Open activity:')?42:17})});});
@@ -31,8 +43,8 @@ describe('Android dialog focus restoration',()=>{
  it('returns focus to the Review row after evidence closes',()=>{
   vi.useFakeTimers();let tree:any;
   const base={...actions,dark:false,state:{phase:'ready',data:{items:[alert],nextCursor:null,limit:50},message:null},selected:null,mutation:{blocked:false,status:'ready'},draft:{category:'Food',note:''},onResolve:()=>{}};
-  act(()=>{tree=create(React.createElement(ReviewView,base),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel?.startsWith('Review purchase_notice')?44:17})});});
-  act(()=>tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Review purchase_notice'))[0].props.onPress());
+  act(()=>{tree=create(React.createElement(ReviewView,base),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel?.startsWith('Review Fixture merchant')?44:17})});});
+  act(()=>tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Review Fixture merchant'))[0].props.onPress());
   act(()=>tree.update(React.createElement(ReviewView,{...base,selected:alert})));
   act(()=>tree.update(React.createElement(ReviewView,base)));
   act(()=>vi.runAllTimers());expect(nativeFocus).toHaveBeenCalledWith(44);act(()=>tree.unmount());

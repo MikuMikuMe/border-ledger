@@ -41,5 +41,19 @@ export function BudgetScreen({dark,service}:{dark:boolean;service?:BudgetService
   const state=useMobileBudget(service),busy=state.loading||state.mutation.blocked||state.previewLoading;
   const [pickingMonth,setPickingMonth]=useState(false);
   const {remember:rememberMonth}=useAccessibilityReturnFocus(pickingMonth);
-  return <View style={{gap:12}}><Copy dark={dark}>Plan each month and compare it with your confirmed activity.</Copy>{state.configured?<View accessibilityRole="radiogroup" style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{(['envelope','tracking'] as const).map(mode=><Action key={mode} dark={dark} label={mode==='envelope'?'Envelope':'Tracking'} radio selected={state.mode===mode} disabled={busy} onPress={()=>state.selectMode(mode)}/>)}</View>:null}<Copy dark={dark}>Budget month</Copy><Action dark={dark} label="Choose budget month" onActivate={rememberMonth} text={state.month} value={state.month} disabled={busy} onPress={()=>setPickingMonth(true)}/>{pickingMonth?<BudgetMonthPicker dark={dark} month={state.month} onChoose={state.chooseMonth} onClose={()=>setPickingMonth(false)}/>:null}<View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}><Action dark={dark} label="Previous budget month" disabled={busy} onPress={()=>state.shiftMonth(-1)}/><Action dark={dark} label="Next budget month" disabled={busy} onPress={()=>state.shiftMonth(1)}/></View><Action dark={dark} label="Refresh budget" disabled={state.loading||state.mutation.blocked} onPress={()=>void state.load()}/><BudgetStatus dark={dark} state={state}/><BudgetPreviews dark={dark} state={state}/><BudgetBody dark={dark} state={state}/></View>;
+  return <View style={{gap:12}}>
+    <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+      <View style={{minWidth:48}}><Action dark={dark} label="Previous budget month" text="‹" disabled={busy} onPress={()=>state.shiftMonth(-1)}/></View>
+      <View style={{flex:1}}><Action dark={dark} label="Choose budget month" onActivate={rememberMonth} text={state.month} value={state.month} disabled={busy} onPress={()=>setPickingMonth(true)}/></View>
+      <View style={{minWidth:48}}><Action dark={dark} label="Next budget month" text="›" disabled={busy} onPress={()=>state.shiftMonth(1)}/></View>
+    </View>
+    {pickingMonth?<BudgetMonthPicker dark={dark} month={state.month} onChoose={state.chooseMonth} onClose={()=>setPickingMonth(false)}/>:null}
+    <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8}}>
+      {state.configured?<View accessibilityRole="radiogroup" style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{(['envelope','tracking'] as const).map(mode=><Action key={mode} dark={dark} label={mode==='envelope'?'Envelope':'Tracking'} radio selected={state.mode===mode} disabled={busy} onPress={()=>state.selectMode(mode)}/>)}</View>:null}
+      <Action dark={dark} label="Refresh budget" text="Refresh" disabled={state.loading||state.mutation.blocked} onPress={()=>void state.load()}/>
+    </View>
+    <BudgetStatus dark={dark} state={state}/>
+    <BudgetPreviews dark={dark} state={state}/>
+    <BudgetBody dark={dark} state={state}/>
+  </View>;
 }

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import type {LedgerApi} from '../domain/api';
-import {parseReceipt,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../domain/receipt';
+import {parseReceipt,receiptImageConsentMessage,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../domain/receipt';
 import workerUrl from 'tesseract.js/dist/worker.min.js?url';
 import coreUrl from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url';
 import languageUrl from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url';
@@ -81,8 +81,7 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
   async function analyzeImage() {
     const chosen=ocrConfiguration,file=image.current;if(!chosen || !file)return;
     if(!['image/jpeg','image/png'].includes(file.type) || file.size>Math.floor(5*1024*1024*3/4)){setMessage('Choose a JPEG or PNG under 3.75 MB for provider analysis.');return;}
-    const retention=chosen.provider==='azure'?'Microsoft may store the image and result for up to 24 hours; the app will request earlier deletion.':'Your active category names will also be sent. The provider may retain the image and categories according to its own policy.';
-    if(!window.confirm(`Send this receipt image to ${chosen.endpoint}? ${retention} Provider charges may apply.`))return;
+    if(!window.confirm(`Send receipt image?\n\n${receiptImageConsentMessage(chosen)}`))return;
     const token=++active.current;setBusy(true);setMessage('');
     try {
       const encoded=await imageBase64(file);if(token!==active.current)return;

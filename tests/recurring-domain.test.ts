@@ -63,6 +63,26 @@ describe('recurring estimate rules', () => {
     expect(result.upcoming.map((item) => [item.id, item.nextExpectedAmountMinor])).toEqual([['stream-1', -1200], ['stream-cny', -2500]]);
   });
 
+  it('reports incomplete currency estimates for eligible streams with unknown amounts or cadence', () => {
+    const result = analyzeRecurring([
+      stream({ averageAmountMinor: 0 }),
+      stream({ id: 'missing-amount', averageAmountMinor: null }),
+      stream({ id: 'missing-cadence', frequency: 'UNKNOWN' }),
+      stream({ id: 'excluded', averageAmountMinor: null, classification: 'excluded' }),
+    ], '2026-10-13');
+    expect(result.monthlyByCurrency.CAD).toBe(0);
+    expect(result.observedMonthlyEstimateCurrencies).toEqual(['CAD']);
+    expect(result.missingMonthlyEstimateCurrencies).toEqual(['CAD']);
+
+    const knownOnly = analyzeRecurring([stream({ averageAmountMinor: 0 })], '2026-10-13');
+    expect(knownOnly.observedMonthlyEstimateCurrencies).toEqual(['CAD']);
+    expect(knownOnly.missingMonthlyEstimateCurrencies).toEqual([]);
+
+    const unknownOnly = analyzeRecurring([stream({ averageAmountMinor: null })], '2026-10-13');
+    expect(unknownOnly.observedMonthlyEstimateCurrencies).toEqual([]);
+    expect(unknownOnly.missingMonthlyEstimateCurrencies).toEqual(['CAD']);
+  });
+
   it('excludes transfers, inactive/tombstoned streams, user exclusions, and flags real latest-payment changes only', () => {
     const result = analyzeRecurring([
       stream(),

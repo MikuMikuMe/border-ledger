@@ -55,16 +55,16 @@ function groupInteger({value,separator,primary,secondary}:{value:string;separato
   while(whole.length>size){chunks.unshift(whole.slice(-size));whole=whole.slice(0,-size);size=secondary;}
   chunks.unshift(whole);return chunks.join(separator);
 }
-function formatExactMoney({value,currency,digits}:{value:string;currency:string;digits:number}){
-  const formatter=new Intl.NumberFormat(currency==='CAD'||currency==='CNY'?undefined:'zh-CN',{style:'currency',currency,minimumFractionDigits:digits,maximumFractionDigits:digits});
+function formatExactMoney({value,currency,digits,currencyDisplay}:{value:string;currency:string;digits:number;currencyDisplay:'symbol'|'code'}){
+  const formatter=new Intl.NumberFormat(currency==='CAD'||currency==='CNY'?undefined:'zh-CN',{style:'currency',currency,currencyDisplay,minimumFractionDigits:digits,maximumFractionDigits:digits});
   const amount=exactAmount({value,digits}),shape=grouping(formatter),localized=localDigits(formatter);
   const whole=localizeDigits({value:groupInteger({value:amount.integer.toString(),separator:shape.separator,primary:shape.primary,secondary:shape.secondary}),digits:localized});
   const fraction=localizeDigits({value:amount.fraction,digits:localized});
   return formatter.formatToParts(amount.negative?-1:1).map(part=>part.type==='fraction'?fraction:part.type==='integer'?whole:part.value).join('');
 }
-export function formatMoney(value:string,currency:string):string {
+export function formatMoney(value:string,currency:string,currencyDisplay:'symbol'|'code'='symbol'):string {
   const meta:CurrencyMeta|undefined=currencies.find(c=>c.code===currency);
-  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits}):`${currency} ${value}`;
+  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay}):`${currency} ${value}`;
 }
 const sum=({confirmed,provisional,include}:{confirmed:string;provisional:string;include:boolean})=>(BigInt(confirmed)+(include?BigInt(provisional):0n)).toString();
 const moneyTotal=({confirmedMinorUnits,provisionalMinorUnits,include}:{confirmedMinorUnits:string;provisionalMinorUnits:string;include:boolean})=>sum({confirmed:confirmedMinorUnits,provisional:provisionalMinorUnits,include});

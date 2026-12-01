@@ -1,30 +1,272 @@
 // @vitest-environment jsdom
 import {act,createElement} from 'react';
 import {createRoot} from 'react-dom/client';
-import {expect,it,vi} from 'vitest';
+import {afterEach,expect,it,vi} from 'vitest';
 import {AnalysisPanel} from '../src/components/AnalysisPanel';
+import type {LedgerApi} from '../src/domain/api';
+
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
-it('discards a preview when the user changes the period while it is loading',async()=>{
-  let finish!:(value:unknown)=>void;
-  const api=vi.fn((path:string)=>path.endsWith('/preview')?new Promise(resolve=>{finish=resolve;}):Promise.resolve({configurations:[{provider:'openai',model:'test',endpoint:'https://api.openai.com/v1/chat/completions',revision:'r1'}],detailedTransactions:false}));
-  const node=document.createElement('div');document.body.append(node);const root=createRoot(node);
-  await act(async()=>{root.render(createElement(AnalysisPanel,{api:api as never,month:'2026-10'}));});
-  const review=[...node.querySelectorAll('button')].find(button=>button.textContent==='Review request')!;
-  act(()=>review.click());
-  const mode=[...node.querySelectorAll('select')].find(select=>select.value==='ledger')!;
-  act(()=>{mode.value='budget';mode.dispatchEvent(new Event('change',{bubbles:true}));});
-  await act(async()=>{finish({provider:'openai',model:'test',endpoint:'https://api.openai.com/v1/chat/completions',configurationRevision:'r1',from:'2026-10-01',to:'2026-10-31',detail:false,mode:'budget',summary:{}});});
-  expect(node.textContent).not.toContain('Send for analysis');
-  act(()=>root.unmount());node.remove();
-});
-it('selects the official DeepSeek endpoint without permitting an editable destination',async()=>{
-  const api=vi.fn(async()=>({configurations:[],detailedTransactions:false}));
-  const node=document.createElement('div');document.body.append(node);const root=createRoot(node);
+afterEach(()=>vi.restoreAllMocks());
+
+const base='/api/analysis';
+const configuration={provider:'openai',model:'configured-model',endpoint:'https://api.openai.com/v1/chat/completions',revision:'revision-1',sharingConfirmed:true};
+const comparison={from:'2026-09-01',to:'2026-09-30',currencies:[]};
+
+type ApiMock=(path:string,init?:RequestInit)=>Promise<unknown>;
+
+function fixture(initial:typeof configuration|null=configuration,initialPermission=false) {
+  let config=initial;
+  let detailedTransactions=initialPermission;
+  return vi.fn<ApiMock>(async(path,init)=>{
+    const body=JSON.parse(String(init?.body??'{}'));
+    switch(path) {
+      case `${base}/configuration`:
+        config={...configuration,model:body.model,sharingConfirmed:body.sharingConfirmed===true||config?.sharingConfirmed===true};
+        return {};
+      case `${base}/configuration/openai`:
+        config=null;
+        return {};
+      case `${base}/consent`:
+        if(config) config={...config,sharingConfirmed:true};
+        return {};
+      case `${base}/sharing`:
+        detailedTransactions=body.enabled;
+        return {};
+      case `${base}/preview`:
+        return {...body,configurationRevision:config?.revision,reportingCurrency:'CAD',comparison};
+      case `${base}/run`:
+        return {analysis:'Synthetic observations',comparison};
+      default:
+        return {configurations:config?[config]:[],detailedTransactions};
+    }
+  });
+}
+
+async function mountPanel(api:ApiMock) {
+  const node=document.createElement('div');
+  document.body.append(node);
+  const root=createRoot(node);
+  await act(async()=>{root.render(createElement(AnalysisPanel,{api:api as LedgerApi,month:'2026-10'}));});
+  const button=(label:string)=>[...node.querySelectorAll('button')].find(item=>item.textContent===label)!;
+  return {
+    node,button,
+    click:async(label:string)=>await act(async()=>{button(label).click();}),
+    openSettings:()=>act(()=>node.querySelector('summary')!.click()),
+    close:()=>{act(()=>root.unmount());node.remove();},
+  };
+}
+
+function setInput(input:HTMLInputElement,value:string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+
+function enterKey(panel:Awaited<ReturnType<typeof mountPanel>>,model='new model',credential='new key') {
+  const fields=panel.node.querySelectorAll<HTMLInputElement>('details input:not([type="checkbox"])');
+  act(()=>{setInput(fields[0],model);setInput(fields[1],credential);});
+  return {model:fields[0],credential:fields[1]};
+}
+
+it('associates the merchant fields shared with the optional checkbox', async()=>{
+  const panel=await mountPanel(fixture());
   try {
-    await act(async()=>{root.render(createElement(AnalysisPanel,{api:api as never,month:'2026-10'}));});
-    const provider=node.querySelector('select')!;
+    const label=[...panel.node.querySelectorAll('label')].find(item=>item.textContent?.trim()==='Share merchant summaries with AI');
+    const description=label?.querySelector('input')?.getAttribute('aria-describedby');
+    expect(document.getElementById(description??'')?.textContent).toBe('Merchant names, totals and payment counts for this request.');
+  } finally {panel.close();}
+});
+
+it('does not send a pending preview after the period changes, even on a double activation',async()=>{
+  let finish!:(payload:unknown)=>void;
+  const api=vi.fn<ApiMock>(path=>path.endsWith('/preview')
+    ? new Promise(resolve=>{finish=resolve;})
+    : Promise.resolve({configurations:[configuration],detailedTransactions:false}));
+  const panel=await mountPanel(api);
+  try {
+    const run=panel.button('Run analysis');
+    await act(async()=>{run.click();run.click();});
+    expect(run.disabled).toBe(true);
+    expect(panel.node.querySelector('[role="status"]')?.textContent).toBe('Running analysis…');
+    const from=panel.node.querySelector<HTMLInputElement>('input[type="date"]')!;
+    act(()=>setInput(from,'2026-10-02'));
+    await act(async()=>{finish({configurationRevision:configuration.revision});});
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/preview`]);
+    expect(run.disabled).toBe(false);
+  } finally {panel.close();}
+});
+
+it.each(['consent','preview','run'])('ignores a rejected %s after the analysis period changes',async(stage)=>{
+  vi.spyOn(window,'confirm').mockReturnValue(true);
+  let reject!:(error:Error)=>void;
+  const respond=fixture({...configuration,sharingConfirmed:stage!=='consent'});
+  const api:ApiMock=(path,init)=>path.endsWith(`/${stage}`)
+    ? new Promise((_resolve,fail)=>{reject=fail;})
+    : respond(path,init);
+  const panel=await mountPanel(api);
+  try {
+    await panel.click('Run analysis');
+    const from=panel.node.querySelector<HTMLInputElement>('input[type="date"]')!;
+    act(()=>setInput(from,'2026-10-02'));
+    await act(async()=>{reject(new Error('Stale request failed'));});
+    expect(panel.node.querySelector('[role="alert"]')).toBeNull();
+    expect(panel.button('Run analysis').disabled).toBe(false);
+  } finally {panel.close();}
+});
+
+it('runs a confirmed provider in one action with the selected fields and preview currency',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  const api=fixture(configuration,true);
+  const panel=await mountPanel(api);
+  try {
+    const options=panel.node.querySelectorAll<HTMLInputElement>('.budget-form > label > input[type="checkbox"]');
+    act(()=>{options[1].click();options[2].click();});
+    await panel.click('Run analysis');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/preview`,`${base}/run`]);
+    expect(JSON.parse(String(api.mock.lastCall?.[1]?.body))).toEqual({
+      provider:'openai',from:'2026-10-01',to:'2026-10-31',detail:true,mode:'ledger',merchantPatterns:'share',
+      comparePreviousMonth:true,usePreferredCurrency:true,reportingCurrency:'CAD',configurationRevision:configuration.revision,
+      confirmed:true,consentMode:'provider',
+    });
+    expect(panel.node.textContent).toContain('Synthetic observations');
+    expect(panel.node.textContent).toContain('Spending changes');
+    expect(panel.node.textContent).not.toContain('Send for analysis');
+  } finally {panel.close();}
+});
+
+it('prompts once for an existing unconfirmed key and makes no request on cancellation',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const api=fixture({...configuration,sharingConfirmed:false});
+  const panel=await mountPanel(api);
+  try {
+    await panel.click('Run analysis');
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('account names and notes'));
+    await panel.click('Run analysis');
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/consent`,`${base}/preview`,`${base}/run`]);
+    expect(api.mock.calls[1][1]).toEqual({method:'POST',body:JSON.stringify({provider:'openai',configurationRevision:configuration.revision})});
+    await panel.click('New analysis');
+    await panel.click('Run analysis');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(api.mock.calls.slice(4).map(([path])=>path)).toEqual([`${base}/preview`,`${base}/run`]);
+  } finally {panel.close();}
+});
+
+it('does not send after a provider revision changes between consent and preview',async()=>{
+  vi.spyOn(window,'confirm').mockReturnValue(true);
+  const api=vi.fn<ApiMock>(async(path)=>path.endsWith('/preview')
+    ? {configurationRevision:'different-revision'}
+    : {configurations:[{...configuration,sharingConfirmed:false}],detailedTransactions:false});
+  const panel=await mountPanel(api);
+  try {
+    await panel.click('Run analysis');
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/consent`,`${base}/preview`]);
+    expect(panel.node.querySelector('[role="alert"]')?.textContent).toContain('Provider settings changed');
+  } finally {panel.close();}
+});
+
+it('requires consent on the first key save and makes no request on cancellation',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const api=fixture(null);
+  const panel=await mountPanel(api);
+  try {
+    panel.openSettings();
+    const {credential}=enterKey(panel);
+    await panel.click('Save or replace key');
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
+    expect(credential.value).toBe('new key');
+    const notice=confirm.mock.calls[0][0];
+    expect(notice).toContain('Run analysis sends selected transaction totals and summaries to OpenAI.');
+    expect(notice).toContain('Provider charges may apply.');
+    await panel.click('Save or replace key');
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/configuration`,base]);
+    expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toMatchObject({provider:'openai',credential:'new key',sharingConfirmed:true});
+    expect(panel.button('Run analysis').disabled).toBe(false);
+  } finally {panel.close();}
+});
+
+it('replaces a confirmed key silently and prompts again when the provider is added after removal',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+  const api=fixture();
+  const panel=await mountPanel(api);
+  try {
+    panel.openSettings();
+    enterKey(panel);
+    await panel.click('Save or replace key');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(JSON.parse(String(api.mock.calls[1][1]?.body))).not.toHaveProperty('sharingConfirmed');
+    await panel.click('Remove key');
+    enterKey(panel);
+    await panel.click('Save or replace key');
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/configuration`,base,`${base}/configuration/openai`,base,`${base}/configuration`,base]);
+  } finally {panel.close();}
+});
+
+it('selects the official DeepSeek endpoint without permitting an editable destination',async()=>{
+  const panel=await mountPanel(fixture(null));
+  try {
+    const provider=panel.node.querySelector('select')!;
     act(()=>{provider.value='deepseek';provider.dispatchEvent(new Event('change',{bubbles:true}));});
-    expect(node.textContent).toContain('https://api.deepseek.com/chat/completions');
-    expect(node.querySelector('input[type="url"]')).toBeNull();
-  } finally {act(()=>root.unmount());node.remove();}
+    expect(panel.node.textContent).toContain('https://api.deepseek.com/chat/completions');
+    expect(panel.node.querySelector('input[type="url"]')).toBeNull();
+  } finally {panel.close();}
+});
+
+it.each([false,true])('keeps web sharing opt-in per request when saved permission is %s',async(initiallyAllowed)=>{
+  const api=fixture(configuration,initiallyAllowed);
+  const panel=await mountPanel(api);
+  try {
+    panel.openSettings();
+    const [permission,request]=panel.node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(permission.checked).toBe(initiallyAllowed);
+    expect(request.disabled).toBe(!initiallyAllowed);
+    expect(document.getElementById(permission.getAttribute('aria-describedby')!)?.textContent).toContain('for each request');
+    if(!initiallyAllowed) await act(async()=>{permission.click();});
+    expect(permission.checked).toBe(true);
+    expect(request.disabled).toBe(false);
+    expect(request.checked).toBe(false);
+    act(()=>request.click());
+    await act(async()=>{permission.click();});
+    expect(request.disabled).toBe(true);
+    expect(request.checked).toBe(false);
+    expect(api.mock.calls.some(([path])=>path.endsWith('/preview')||path.endsWith('/run'))).toBe(false);
+  } finally {panel.close();}
+});
+
+it('keeps the web provider error and draft visible after a rejected save',async()=>{
+  vi.spyOn(window,'confirm').mockReturnValue(true);
+  const api:ApiMock=async path=>{
+    if(path.endsWith('/configuration')) throw new Error('Cannot save');
+    return {configurations:[],detailedTransactions:false};
+  };
+  const panel=await mountPanel(api);
+  try {
+    panel.openSettings();
+    const {model,credential}=enterKey(panel,'draft model','draft key');
+    await panel.click('Save or replace key');
+    expect(panel.node.querySelector('[role="alert"]')?.textContent).toBe('Cannot save');
+    expect(panel.node.querySelector('details')!.open).toBe(true);
+    expect(model.value).toBe('draft model');
+    expect(credential.value).toBe('draft key');
+  } finally {panel.close();}
+});
+
+it('keeps a newer credential draft after a pending save finishes',async()=>{
+  let finish!:(value:unknown)=>void;
+  const respond=fixture();
+  const api:ApiMock=(path,init)=>path.endsWith('/configuration')
+    ? new Promise(resolve=>{finish=resolve;})
+    : respond(path,init);
+  const panel=await mountPanel(api);
+  try {
+    panel.openSettings();
+    const {credential}=enterKey(panel);
+    await panel.click('Save or replace key');
+    act(()=>setInput(credential,'newer key draft'));
+    await act(async()=>{finish({});});
+    expect(credential.value).toBe('newer key draft');
+    expect(panel.button('Save or replace key').disabled).toBe(false);
+  } finally {panel.close();}
 });

@@ -36,9 +36,10 @@ export function RecurringPlans({api,accounts,today}:{api:LedgerApi;accounts:Acco
   }
   async function toggle(plan:RecurringPlan) {setBusy(true);setError(null);try {await api(`/api/recurring-plans/${plan.id}`,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:plan.revision,plan:{...plan,enabled:!plan.enabled}})});await load();}catch{setError('Could not update the plan. Refresh and try again.');}finally{setBusy(false);}}
   return <section className="panel recurring-stream-panel" aria-labelledby="plans-title">
-    <div className="section-heading recurring-plan-heading"><div><h2 id="plans-title">Your recurring plans</h2><p>Dates are estimates. Transactions match the same account, currency, payee and amount within seven days.</p></div><button type="button" className="outline-button" onClick={()=>{operationId.current=null;setEditing(null);setDraft(emptyDraft(accounts,today));}} disabled={!accounts.length || busy}>Add plan</button><button type="button" className="quiet-button" disabled={busy} onClick={()=>void load().catch(()=>setError('Could not refresh plans.'))}>Refresh plans</button></div>
+    <div className="section-heading recurring-plan-heading"><h2 id="plans-title">Your recurring plans</h2><button type="button" className="outline-button" onClick={()=>{operationId.current=null;setEditing(null);setDraft(emptyDraft(accounts,today));}} disabled={!accounts.length || busy}>Add plan</button></div>
     {error?<p role="alert">{error}</p>:null}
     {draft?<RecurringPlanForm draft={draft} setDraft={setDraft} accounts={accounts} accountCurrencies={accountCurrencies} busy={busy} onSubmit={event=>void submit(event)}/>:null}
     <RecurringPlanRows plans={plans} occurrences={occurrences} busy={busy} onEdit={plan=>{setEditing(plan);setDraft(editDraft(plan));}} onToggle={plan=>void toggle(plan)}/>
+    <div className="recurring-load-more"><button type="button" className="quiet-button" disabled={busy} onClick={()=>void load().catch(()=>setError('Could not refresh plans.'))}>Refresh plans</button></div>
   </section>;
 }

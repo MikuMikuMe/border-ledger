@@ -11,54 +11,72 @@ vi.mock('../mobile/node_modules/react-native/index.js', () => ({
 }));
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView'}));
 const {ShellNavigation} = await import('../mobile/src/screens/ShellNavigation');
-const {ManualEntryFocusContext} = await import('../mobile/src/features/finance/accessibilityFocus');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 let tree: any;
 afterEach(() => {if (tree) act(() => tree.unmount());vi.useRealTimers();device.focus.mockClear();});
 const label = (node: any): string => node.findAllByType('Text').map((text: any) => text.children.join('')).join(' ');
 const press = (name: string) => act(() => tree.root.findAllByType('Pressable').find((node: any) => label(node).startsWith(name)).props.onPress());
 function mount(initialDestination = 'overview', onSignOut = async () => {}) {
-  act(() => {tree = create(React.createElement(ShellNavigation, {dark: false, initialDestination, onAbout() {}, onSignOut, renderPage: (page: string, _open: unknown, manualRequest: number) => React.createElement('Page', {page, manualRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Add transaction options'?88:1,scrollTo:()=>{}})});});
+  act(() => {tree = create(React.createElement(ShellNavigation, {dark: false, initialDestination, onAbout() {}, onSignOut, renderPage: (page: string, _open: unknown, addRequest: unknown) => React.createElement('Page', {page, addRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Add transaction options'?88:1,scrollTo:()=>{}})});});
 }
 const current = () => tree.root.findByType('Page').props.page;
 describe('Android shell navigation', () => {
+  it('offers exactly two ordered entry choices in Activity and none in Overview', () => {
+    mount('activity');
+    press('+ Add');
+    expect(tree.root.findAllByType('Pressable').map(label).filter((name: string) => ['Enter manually', 'Scan receipt'].includes(name))).toEqual(['Enter manually', 'Scan receipt']);
+    expect(tree.root.findByProps({accessibilityLabel: 'Add transaction options'}).props.accessibilityState.expanded).toBe(true);
+    act(() => {device.back?.();});
+    press('Overview');
+    expect(tree.root.findAllByProps({accessibilityLabel: 'Add transaction options'})).toHaveLength(0);
+  });
   it('shows immediate pressed feedback on both quick-add controls', () => {
     mount('activity');
     const add = tree.root.findByProps({accessibilityLabel: 'Add transaction options'});
     expect(add.props.style({pressed: true})).not.toEqual(add.props.style({pressed: false}));
     press('+ Add');
-    const manual = tree.root.findByProps({accessibilityLabel: 'Manual transaction'});
+    const manual = tree.root.findByProps({accessibilityLabel: 'Enter manually'});
     expect(manual.props.style({pressed: true})).not.toEqual(manual.props.style({pressed: false}));
   });
   it('opens the Activity add menu and dismisses it with Back', () => {
     mount('activity');
     press('+ Add');
-    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Manual transaction')).toBe(true);
+    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Enter manually')).toBe(true);
     act(() => {device.back?.();});
     expect(current()).toBe('activity');
-    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Manual transaction')).toBe(false);
+    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Enter manually')).toBe(false);
   });
   it('returns screen-reader focus to Add after dismissing the menu', () => {
     vi.useFakeTimers();mount('activity');press('+ Add');act(()=>{device.back?.();});
     act(()=>vi.runAllTimers());expect(device.focus).toHaveBeenCalledWith(88);
   });
   it('does not return focus to Add while opening manual entry', () => {
-    vi.useFakeTimers();mount('activity');press('+ Add');press('Manual transaction');
+    vi.useFakeTimers();mount('activity');press('+ Add');press('Enter manually');
     act(()=>vi.runAllTimers());expect(device.focus).not.toHaveBeenCalled();
   });
   it('returns focus to Add when the manual transaction dialog closes', () => {
     vi.useFakeTimers();
-    function Page({manualRequest}: {manualRequest:number}) {const notify=React.useContext(ManualEntryFocusContext);React.useEffect(()=>{if(manualRequest)notify(true);},[manualRequest,notify]);return React.createElement('Pressable',{accessibilityLabel:'Close synthetic form',onPress:()=>notify(false)});}
-    act(()=>{tree=create(React.createElement(ShellNavigation,{dark:false,initialDestination:'activity',onAbout(){},onSignOut:async()=>{},renderPage:(_page:string,_open:unknown,manualRequest:number)=>React.createElement(Page,{manualRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Add transaction options'?88:1,scrollTo:()=>{}})});});
-    press('+ Add');press('Manual transaction');act(()=>tree.root.findByProps({accessibilityLabel:'Close synthetic form'}).props.onPress());
+    function Page({addRequest}: {addRequest:{onClose():void}|null}) {return addRequest?React.createElement('Pressable',{accessibilityLabel:'Close synthetic form',onPress:addRequest.onClose}):null;}
+    act(()=>{tree=create(React.createElement(ShellNavigation,{dark:false,initialDestination:'activity',onAbout(){},onSignOut:async()=>{},renderPage:(_page:string,_open:unknown,addRequest: unknown)=>React.createElement(Page,{addRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Add transaction options'?88:1,scrollTo:()=>{}})});});
+    press('+ Add');press('Enter manually');act(()=>tree.root.findByProps({accessibilityLabel:'Close synthetic form'}).props.onPress());
     act(()=>vi.runAllTimers());expect(device.focus).toHaveBeenCalledWith(88);
   });
   it('dismisses outside the add menu and sends a manual request when selected', () => {
     mount('activity'); press('+ Add');
     act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss add menu'}).props.onPress());
-    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Manual transaction')).toBe(false);
-    press('+ Add'); press('Manual transaction');
-    expect(tree.root.findByType('Page').props.manualRequest).toBe(1);
+    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Enter manually')).toBe(false);
+    press('+ Add'); press('Enter manually');
+    expect(tree.root.findByType('Page').props.addRequest.mode).toBe('manual');
+  });
+  it('forwards Scan receipt to Activity and keeps the list mounted', () => {
+    mount('activity');
+    const before = tree.root.findByType('ScrollView');
+    press('+ Add');
+    press('Scan receipt');
+    expect(tree.root.findByType('Page').props.addRequest.mode).toBe('scan');
+    expect(tree.root.findByType('ScrollView')).toBe(before);
+    act(() => tree.root.findByType('Page').props.addRequest.onClose());
+    expect(tree.root.findByType('Page').props.addRequest).toBeNull();
   });
   it('keeps four primary destinations outside the scrolling content and exposes every secondary page', () => {
     mount();

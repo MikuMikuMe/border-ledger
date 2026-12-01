@@ -35,6 +35,22 @@ const reactNativeAccessibilityRoles = new Set([
 ]);
 
 describe('Android Wealth views', () => {
+  it('uses one accessible tab group to leave and return to Wealth Overview', async () => {
+    const service = { read: vi.fn(async () => JSON.stringify(data)), startWrite: vi.fn(), onChanged: () => ({ remove() {} }) };
+    let tree: any;
+    await act(async () => { tree = create(React.createElement(WealthScreen, { dark: false, service })); });
+    const tab = (label: string) => tree.root.findByProps({ accessibilityRole: 'tab', accessibilityLabel: label });
+    expect(tab('Overview').props.accessibilityState.selected).toBe(true);
+    for (const label of ['Investments', 'Cash flow']) {
+      await act(async () => tab(label).props.onPress());
+      expect(tab(label).props.accessibilityState.selected).toBe(true);
+      expect(tree.root.findAllByProps({ accessibilityLabel: 'Open Wealth Overview' })).toHaveLength(0);
+    }
+    await act(async () => tab('Overview').props.onPress());
+    expect(tab('Overview').props.accessibilityState.selected).toBe(true);
+    await act(async () => tree.unmount());
+  });
+
   it('shows a failed initial load message once with a retry action', async () => {
     const service = { read: vi.fn(async () => { throw new Error('unavailable'); }), startWrite: vi.fn(), onChanged: () => ({ remove() {} }) };
     let tree: any;

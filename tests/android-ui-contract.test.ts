@@ -18,7 +18,7 @@ const about = read('mobile/src/screens/AboutScreen.tsx');
 const externalServices = read('android/app/src/main/java/com/lofuyu/borderledger/react/NativeExternalServices.kt');
 const plaidResultStore = read('android/app/src/main/java/com/lofuyu/borderledger/react/PendingPlaidResultStore.kt');
 const bridgeOperationJournal = read('android/app/src/main/java/com/lofuyu/borderledger/react/BridgeOperationJournal.kt');
-const detailsViews = read('mobile/src/features/details/DetailsViews.tsx');
+const accountsView = read('mobile/src/features/details/AccountsView.tsx');
 
 const kotlinFiles = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
   const path = resolve(directory, entry.name);
@@ -105,8 +105,8 @@ describe('Android React Native production surface', () => {
     expect(app).toContain('<StatusBar');
     expect(app).toContain("useColorScheme()");
     expect(app).toContain('Uniwind.setTheme(theme)');
-    expect(login).toContain('<SafeAreaView');
-    expect(login).toContain('useSafeAreaInsets()');
+    const loginEdges = login.match(/<SafeAreaView\b[^>]*\bedges=\{\[([^\]]+)\]\}/)?.[1];
+    expect(loginEdges?.match(/\w+/g)).toEqual(expect.arrayContaining(['top', 'bottom', 'left', 'right']));
     expect(about).toContain('<SafeAreaView');
     expect(about).not.toContain('Current migration preview');
   });
@@ -154,7 +154,6 @@ describe('Android React Native production surface', () => {
     expect(externalServices).toContain('retryExternalWithSameIdempotency(handoff.key)');
     expect(externalServices).not.toContain('if(records.read(marker)!=null) return@withOwner');
     expect(bridgeOperationJournal).toContain('Only an unresolved external operation can be reconciled.');
-    expect(detailsViews).toContain("reconciliation_required:'The bank connection is being reconciled.");
-    expect(detailsViews).toContain("link?.state==='reconciliation_required'");
+    expect(accountsView).toMatch(/const disabled\s*=[^\n]*link\?\.state\s*===\s*'reconciliation_required'/);
   });
 });

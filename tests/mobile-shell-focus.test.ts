@@ -34,7 +34,7 @@ let tree: any;
 afterEach(() => {act(() => tree?.unmount()); device.handlers = [];});
 const label = (node: any) => node.findAllByType('Text').map((text: any) => text.children.join('')).join(' ');
 function press(name: string) {
-  act(() => tree.root.findAllByType('Pressable').find((node: any) => label(node) === name).props.onPress());
+  act(() => tree.root.findAllByType('Pressable').find((node: any) => label(node).startsWith(name)).props.onPress());
 }
 function systemBack() {
   act(() => {device.handlers.slice().reverse().some(handler => handler());});
@@ -54,7 +54,7 @@ it('system Back dismisses About in one press and preserves the mounted More page
       React.createElement(Stack.Screen, {name: 'About'}, () => React.createElement('About')),
     )));});
   press('More');
-  press('AI analysis Spending patterns and trends');
+  press('AI analysis');
   expect(tree.root.findByType('AnalysisDestination')).toBeDefined();
   systemBack();
   expect(tree.root.findAllByType('AnalysisDestination')).toHaveLength(0);

@@ -1,7 +1,7 @@
 import {CategoryPicker} from './CategoryPicker';
 import {ReceiptScan} from './ReceiptScan';
 import {beginReceiptScan,markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSuggestion} from '../domain/receipt';
-import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode } from 'react';
 import type { LedgerApi } from '../domain/api';
 import { LedgerApiError, ledgerSession } from '../domain/api';
 import { formatMoney } from '../domain/format';
@@ -126,7 +126,7 @@ function mergeEntryScan(current:Entry,suggestion:ReceiptSuggestion,edits:Set<Rec
   return mergeReceiptScan(current,suggestion,edits,{allowed,clearMissingDate:options.clearMissingDate,clearMissingAmount:options.clearMissingAmount});
 }
 function ManualMessage({message}:{message:string}) {return message && message!==amountErrorText?<p role="status">{message}</p>:null;}
-export function ManualTransactions({accounts,api,onChanged}:{accounts:Account[];api:LedgerApi;onChanged:()=>Promise<void>}) {
+export function ManualTransactions({accounts,api,onChanged,toolbar,children}:{accounts:Account[];api:LedgerApi;onChanged:()=>Promise<void>;toolbar?:ReactNode;children?:ReactNode}) {
   const [entry,setEntry]=useState(()=>newEntry(accounts));
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false);
   const [message,setMessage]=useState('');
@@ -150,11 +150,15 @@ export function ManualTransactions({accounts,api,onChanged}:{accounts:Account[];
   };
   const decide=(match:Match,decision:'confirmed'|'dismissed')=>decideMatch(match,decision,actions);
   const cleanup=()=>refreshAfterCategoryCleanup(onChanged,setMessage);
-  return <section className="panel manual-transactions" aria-label="Manual transactions">
-    <div className="section-heading"><div><h2>Manual transactions</h2><p>Add one transaction or review possible duplicates.</p></div>{!open?<button ref={addButton} type="button" className="outline-button" disabled={!accounts.length} onClick={start}>Add transaction</button>:null}</div>
+  const section = toolbar
+    ? {className:'transaction-entry','aria-label':'Transaction records'}
+    : {className:'panel manual-transactions','aria-label':'Manual transactions'};
+  return <section {...section}>
+    <div className="section-heading">{toolbar ?? <div><h2>Manual transactions</h2><p>Add one transaction or review possible duplicates.</p></div>}{!open?<button ref={addButton} type="button" className="outline-button" disabled={!accounts.length} onClick={start}>Add transaction</button>:null}</div>
     {!accounts.length?<p>Add an account before recording a transaction.</p>:null}
     <ManualMessage message={message}/>
     {open?<><ReceiptScan api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>beginReceiptScan(scanEdits.current)} onResult={receipt}/><EntryForm api={api} accounts={accounts} entry={entry} setEntry={editEntry} busy={busy} scanBusy={scanBusy} uncertain={uncertain} message={message} onSubmit={submit} onCancel={()=>setOpen(false)} onCategoryCleanup={cleanup} needsCurrencyConfirmation={currencyNeedsConfirmation(confirmedCurrency,entry.currency)} onConfirmCurrency={()=>setConfirmedCurrency(entry.currency)}/></>:null}
+    {children}
     <MatchList accounts={accounts} matches={matches} busy={busy} onDecide={(match,decision)=>{void decide(match,decision);}}/>
   </section>;
 }

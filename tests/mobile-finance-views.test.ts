@@ -318,14 +318,25 @@ describe('native financial view fixtures and accessibility',()=>{
     const tree=render(OverviewView,{...actions,dark:false,state:{phase:'error',data:null,message:'Unavailable'},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report filters')).toHaveLength(1);
   });
-  it('shows activity as a single accessible ledger row with its merchant and amount',()=>{
-    const tree=render(ActivityView,{...actions,dark:false,state:ready({items:[transaction],nextCursor:null,limit:50}),filters:{},selected:null});
-    const row=tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.startsWith('Open activity:'))[0];
-    expect(row.props.accessibilityRole).toBe('button');expect(row.props.accessibilityLabel).toContain(transaction.status);expect(row.props.accessibilityLabel).toContain(transaction.category);expect(row.props.accessibilityLabel).toContain('Source:');expect(row.props.accessibilityLabel.match(/10\.00/g)).toHaveLength(1);
+  it('shows a compact reporting-timezone date and one source currency per Activity row',()=>{
+    const occurredAt='2026-10-17T02:05:01.234Z';
+    const rows=[{...transaction,occurredAt},{...transaction,id:'exceptional',status:'needs_review',merchant:'Pending store'}];
+    const view={...actions,dark:false,state:ready({items:rows,nextCursor:null,limit:50}),timeZone:'America/Toronto',filters:{},selected:null};
+    const tree=render(ActivityView,view);
+    const [row,exceptional]=tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.startsWith('Open activity:'));
+    expect(row.props.accessibilityRole).toBe('button');
+    expect(row.props.accessibilityLabel).toContain(transaction.status);
+    expect(row.props.accessibilityLabel).toContain('Source:');
     const rowText=row.findAll((n:any)=>n.type==='Text').map((n:any)=>n.children.join('')).join(' ');
-    expect(row.findAll((n:any)=>n.type==='Text').some((n:any)=>n.children.join('')===transaction.merchant)).toBe(true);expect(rowText).toContain('10.00');expect(rowText).toContain('CAD');
-    expect(rowText).not.toContain('Source:');
-    expect(rowText).toContain('2026-10-17 12:00:00 UTC');
+    expect(rowText).toContain(transaction.merchant);
+    expect(rowText).toMatch(/CAD\s10\.00/);
+    expect(rowText.match(/CAD/g)).toHaveLength(1);
+    expect(rowText).toContain('Oct 16, 2026');
+    expect(rowText).not.toContain(occurredAt);
+    expect(rowText).not.toContain('confirmed');
+    expect(exceptional.props.accessibilityLabel).toContain('needs review');
+    const detail=render(ActivityView,{...view,selected:rows[0]});
+    expect(JSON.stringify(detail.toJSON())).toContain(occurredAt);
   });
   it('opens the actual transaction and exposes editable labeled fields with draft preservation',()=>{
     let opened='';let saved:any;

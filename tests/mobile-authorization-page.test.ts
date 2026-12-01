@@ -50,7 +50,12 @@ describe('mobile Access authorization page', () => {
     const fetchImpl = vi.fn<MobileAuthorizationFetch>();
     renderPage({ requestId: null, state: null, fetchImpl });
 
-    expect(container?.querySelector('[role="alert"]')?.textContent).toContain('authorization link is incomplete');
+    const page = container!;
+    expect(page.querySelector('[role="alert"]')?.textContent).toBe('This authorization link is incomplete. Open Border Ledger on Android and choose Sign in securely.');
+    expect(page.querySelector('h1')?.textContent).toBe('Restart Android sign-in');
+    expect(page.querySelectorAll('main button')).toHaveLength(0);
+    expect(page.textContent).not.toContain('Approve this browser session');
+    expect(page.textContent).not.toContain('Requests expire automatically');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -63,6 +68,10 @@ describe('mobile Access authorization page', () => {
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
     const navigate = vi.fn();
     renderPage({ fetchImpl, navigate });
+
+    expect(container?.querySelector('h1')?.textContent).toBe('Sign in to Border Ledger on Android?');
+    expect(container?.textContent).toContain('Only an approved Border Ledger Access identity can authorize this request.');
+    expect(container?.textContent).toContain('Requests expire automatically');
 
     await act(async () => {
       button('Continue to app').dispatchEvent(new MouseEvent('click', { bubbles: true }));

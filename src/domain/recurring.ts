@@ -78,6 +78,8 @@ export interface RecurringDetailPage {
 
 export interface RecurringEstimateSummary<Code extends CurrencyCode = Currency> {
   monthlyByCurrency: Record<Code | Currency, number>;
+  observedMonthlyEstimateCurrencies: Array<Code | Currency>;
+  missingMonthlyEstimateCurrencies: Array<Code | Currency>;
   yearlyByCurrency: Record<Code | Currency, number>;
   subscriptionByCurrency: Record<Code | Currency, number>;
   upcoming: Array<RecurringStream<Code> & { nextExpectedAmountMinor: number | null }>;
@@ -121,6 +123,8 @@ export function equivalentMinor(amountMinor: number, frequency: RecurringFrequen
 
 export function analyzeRecurring<Code extends CurrencyCode>(streams: readonly RecurringStream<Code>[], today: string, registry?: CurrencyRegistry): RecurringEstimateSummary<Code> {
   const monthlyByCurrency = emptyCurrencyTotals(registry) as Record<Code | Currency, number>;
+  const observedMonthlyEstimateCurrencies = new Set<Code | Currency>();
+  const missingMonthlyEstimateCurrencies = new Set<Code | Currency>();
   const yearlyByCurrency = emptyCurrencyTotals(registry) as Record<Code | Currency, number>;
   const subscriptionByCurrency = emptyCurrencyTotals(registry) as Record<Code | Currency, number>;
   const upcoming: Array<RecurringStream<Code> & { nextExpectedAmountMinor: number | null }> = [];
@@ -132,7 +136,12 @@ export function analyzeRecurring<Code extends CurrencyCode>(streams: readonly Re
     if (!activeOutflow(stream)) continue;
     const monthly = stream.averageAmountMinor === null ? null : equivalentMinor(stream.averageAmountMinor, stream.frequency, 'month');
     const yearly = stream.averageAmountMinor === null ? null : equivalentMinor(stream.averageAmountMinor, stream.frequency, 'year');
-    if (monthly !== null) monthlyByCurrency[stream.currency] = (monthlyByCurrency[stream.currency] ?? 0) + monthly;
+    if (monthly === null) {
+      missingMonthlyEstimateCurrencies.add(stream.currency);
+    } else {
+      observedMonthlyEstimateCurrencies.add(stream.currency);
+      monthlyByCurrency[stream.currency] = (monthlyByCurrency[stream.currency] ?? 0) + monthly;
+    }
     if (yearly !== null) yearlyByCurrency[stream.currency] = (yearlyByCurrency[stream.currency] ?? 0) + yearly;
     if (stream.classification === 'subscription' && monthly !== null) subscriptionByCurrency[stream.currency] = (subscriptionByCurrency[stream.currency] ?? 0) + monthly;
 
@@ -152,5 +161,13 @@ export function analyzeRecurring<Code extends CurrencyCode>(streams: readonly Re
     if (payments.length >= 2 && payments[payments.length - 1].amountMinor !== payments[payments.length - 2].amountMinor) latestPaymentChanges.push(stream);
   }
 
-  return { monthlyByCurrency, yearlyByCurrency, subscriptionByCurrency, upcoming, latestPaymentChanges };
+  return {
+    monthlyByCurrency,
+    observedMonthlyEstimateCurrencies: [...observedMonthlyEstimateCurrencies],
+    missingMonthlyEstimateCurrencies: [...missingMonthlyEstimateCurrencies],
+    yearlyByCurrency,
+    subscriptionByCurrency,
+    upcoming,
+    latestPaymentChanges,
+  };
 }

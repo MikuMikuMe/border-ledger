@@ -100,8 +100,8 @@ async function readApprovalResponse(response: Response) {
 }
 
 function initialError(requestId: string | null | undefined, state: string | null | undefined) {
-  if (!requestId || !state) return 'This authorization link is incomplete. Start sign-in again from the Android app.';
-  if (!isRequestId(requestId) || !isState(state)) return 'This authorization link is not valid. Start sign-in again from the Android app.';
+  if (!requestId || !state) return 'This authorization link is incomplete.';
+  if (!isRequestId(requestId) || !isState(state)) return 'This authorization link is not valid.';
   return null;
 }
 
@@ -168,21 +168,16 @@ export default function MobileAuthorizationPage({
         <header className="mobile-authorization-header">
           <a className="mobile-authorization-brand" href="/" aria-label="Border Ledger home">
             <span className="brand-mark" aria-hidden="true"><span>↗</span><span>↙</span></span>
-            <span>
-              <strong>Border Ledger</strong>
-              <small>Private finance, clearly kept</small>
-            </span>
+            <strong>Border Ledger</strong>
           </a>
-          <span className="mobile-authorization-header-note">SECURE MOBILE HANDOFF</span>
         </header>
 
         <section className="mobile-authorization-card" aria-labelledby="mobile-authorization-title">
           <div className="mobile-authorization-icon" aria-hidden="true"><ShieldCheck size={22} strokeWidth={1.8} /></div>
-          <p className="eyebrow">Cloudflare Access approval</p>
-          <h1 id="mobile-authorization-title">Continue to Border Ledger</h1>
-          <p className="mobile-authorization-intro">
-            Your Android app is waiting for this browser session. Approve the handoff to finish signing in; no bank credentials are entered here.
-          </p>
+          <h1 id="mobile-authorization-title">{linkError ? 'Restart Android sign-in' : 'Sign in to Border Ledger on Android?'}</h1>
+          {!linkError && <p className="mobile-authorization-intro">
+            Approve this browser session to finish signing in. No bank credentials are entered here.
+          </p>}
 
           {status === 'loading' && (
             <div className="mobile-authorization-status" role="status" aria-live="polite">
@@ -199,35 +194,30 @@ export default function MobileAuthorizationPage({
           {error && (
             <div className="mobile-authorization-error" role="alert">
               <CircleAlert size={17} aria-hidden="true" />
-              <span>{error}</span>
+              <span>{error}{linkError && ' Open Border Ledger on Android and choose Sign in securely.'}</span>
             </div>
           )}
 
-          <div className="mobile-authorization-actions">
-            {!linkError && !complete && (
-              <button className="primary-button mobile-authorization-primary" type="button" onClick={approve} disabled={busy} aria-busy={busy}>
-                {busy ? 'Approving…' : 'Continue to app'}
-                {!busy && <ArrowUpRight size={16} aria-hidden="true" />}
-              </button>
-            )}
-            {error && !linkError && !complete && (
+          {!linkError && !complete && <div className="mobile-authorization-actions">
+            <button className="primary-button mobile-authorization-primary" type="button" onClick={approve} disabled={busy} aria-busy={busy}>
+              {busy ? 'Approving…' : 'Continue to app'}
+              {!busy && <ArrowUpRight size={16} aria-hidden="true" />}
+            </button>
+            {error && (
               <button className="outline-button mobile-authorization-retry" type="button" onClick={retry}>Try again</button>
             )}
-            {!linkError && !complete && (
-              <button className="text-button mobile-authorization-cancel" type="button" onClick={cancel} disabled={busy}>Cancel sign-in</button>
-            )}
-          </div>
+            <button className="text-button mobile-authorization-cancel" type="button" onClick={cancel} disabled={busy}>Cancel sign-in</button>
+          </div>}
 
-          <p className="mobile-authorization-footnote">
+          {!linkError && <p className="mobile-authorization-footnote">
             <ShieldCheck size={14} aria-hidden="true" />
             <span>Only an approved Border Ledger Access identity can authorize this request.</span>
-          </p>
+          </p>}
         </section>
 
-        <footer className="mobile-authorization-footer">
-          <span>Border Ledger / Android sign-in</span>
+        {!linkError && <footer className="mobile-authorization-footer">
           <span>Requests expire automatically</span>
-        </footer>
+        </footer>}
       </div>
     </main>
   );

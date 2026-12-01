@@ -1,8 +1,8 @@
 import {useAccessibilityReturnFocus} from '../features/finance/accessibilityFocus';
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ThreadField } from '../components/threads/ThreadField';
 import { LoginIcon } from '../components/threads/LoginIcon';
 import { initialAuthControls, presentationForSession, type SafeSessionSnapshot } from '../features/auth/authModel';
@@ -55,11 +55,6 @@ function useLoginEntrance(reducedMotion: boolean) {
   };
 }
 
-function loginHeroGap(fontScale: number, height: number, insetTop: number): number {
-  if (fontScale > 1.3 || height < 600) return 24;
-  return Math.max(24, height * 0.43 + Math.max(0, insetTop - 34) - insetTop - 48);
-}
-
 function SignInButton({ busy, onPress }: { busy: boolean; onPress(): void }) {
   return <Pressable onPress={onPress} disabled={busy} accessibilityRole="button" accessibilityLabel="Sign in securely" accessibilityHint="Opens approval in your verified browser" accessibilityState={{ disabled: busy, busy }} style={({ pressed }) => [styles.signInButton, (pressed || busy) && styles.pressed]}>
     <LoginIcon name="fingerprint" size={24} color="#fff9ea" />
@@ -77,7 +72,7 @@ function StaySignedIn({ checked, onToggle }: { checked: boolean; onToggle(): voi
 
 function AuthCard({ presentation, status, staySignedIn, onToggle, onSignIn }: { presentation: ReturnType<typeof presentationForSession>; status: string; staySignedIn: boolean; onToggle(): void; onSignIn(): void }) {
   return <View style={styles.card}>
-    <View style={styles.cardHeader}><View style={styles.cardHeading}><Text style={styles.cardTitle}>Welcome back</Text><Text style={styles.browserNote}>Continue in your verified browser.</Text></View><View style={styles.badge}><Text style={styles.badgeText}>Passkey ready</Text></View></View>
+    <Text style={styles.browserNote}>Continue in your verified browser.</Text>
     <View style={styles.cardContent}>
       <SignInButton busy={presentation.busy} onPress={onSignIn} />
       {status ? <View style={styles.status} accessibilityLiveRegion="polite" accessibilityRole="alert"><Text style={styles.statusText}>{status}</Text></View> : null}
@@ -105,14 +100,9 @@ export function LoginScreen({ session, display, active, onSignIn, onAppearance, 
   const optionsTrigger=useRef<React.ComponentRef<typeof View>>(null);
   const {remember:rememberOptions,suppress:suppressOptions}=useAccessibilityReturnFocus(optionsOpen);
   const [localStatus, setLocalStatus] = useState('');
-  const { height, fontScale } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const presentation = presentationForSession(session);
   const status = localStatus || presentation.status;
   const entrance = useLoginEntrance(display.reducedMotion);
-  // Original frame has a 34px simulated status area. Real cutout space replaces
-  // that area, rather than adding a second status bar. Compact/large text flows.
-  const heroGap = loginHeroGap(fontScale, height, insets.top);
   const signIn = async () => {
     setLocalStatus('');
     try { await onSignIn(staySignedIn); }
@@ -126,12 +116,10 @@ export function LoginScreen({ session, display, active, onSignIn, onAppearance, 
           <Text style={styles.brand}>Border Ledger</Text>
           <Pressable accessibilityRole="button" ref={optionsTrigger} accessibilityLabel="Login options" accessibilityHint="Appearance and About" onPress={()=>{rememberOptions(optionsTrigger);setOptionsOpen(true);}} style={({pressed})=>[styles.options,pressed&&styles.pressed]}><Text style={styles.optionsText}>•••</Text></Pressable>
         </Animated.View>
-        <Animated.View style={[styles.hero,{marginTop:heroGap},entrance.hero]}>
-          <Text style={styles.kicker}>Personal finance, composed.</Text>
+        <Animated.View style={[styles.hero,entrance.hero]}>
           <Text accessibilityRole="header" style={styles.heroTitle}>See the flow.{`\n`}Keep the perspective.</Text>
         </Animated.View>
-        <View style={styles.cardSpacer}/>
-        <Animated.View style={[styles.card,entrance.card]}>
+        <Animated.View style={[styles.cardContainer,entrance.card]}>
           <AuthCard presentation={presentation} status={status} staySignedIn={staySignedIn} onToggle={()=>setStaySignedIn(value=>!value)} onSignIn={signIn}/>
         </Animated.View>
       </ScrollView>
@@ -146,12 +134,10 @@ const styles=StyleSheet.create({
   brandRow:{height:48,marginTop:-5,marginHorizontal:7,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
   brand:{color:'#f4efe0',fontFamily:'DMSans',fontWeight:'600',fontSize:12,lineHeight:18,includeFontPadding:false},
   options:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},optionsText:{color:'#b3c9bb',fontSize:14,letterSpacing:2},
-  hero:{marginHorizontal:8},kicker:{fontFamily:'IBMPlexMono',fontSize:9,lineHeight:11,letterSpacing:.72,textTransform:'uppercase',color:'#b3c9bb',marginBottom:8,includeFontPadding:false},
+  hero:{marginHorizontal:8,marginTop:40},
   heroTitle:{fontFamily:'NewsreaderDisplay',fontWeight:'500',fontSize:38,lineHeight:37.24,letterSpacing:-.95,color:'#f4efe0',includeFontPadding:false,textShadowColor:'rgba(0,0,0,.4)',textShadowOffset:{width:0,height:2},textShadowRadius:18},
-  cardSpacer:{flexGrow:1,minHeight:24},card:{borderWidth:1,borderColor:'rgba(255,255,255,.52)',borderRadius:19,paddingTop:15,gap:10,backgroundColor:'rgba(245,241,226,.94)',shadowColor:'#000805',shadowOffset:{width:0,height:24},shadowOpacity:.32,shadowRadius:25,elevation:12},
-  cardHeader:{paddingHorizontal:16,flexDirection:'row',justifyContent:'space-between',gap:10,alignItems:'flex-start'},cardHeading:{flex:1},
-  cardTitle:{fontFamily:'Newsreader',fontWeight:'600',fontSize:17,lineHeight:20.4,letterSpacing:-.255,color:'#122c23',includeFontPadding:false},browserNote:{fontFamily:'DMSans',fontSize:9,lineHeight:13.5,marginTop:2,color:'#5f7069',includeFontPadding:false},
-  badge:{borderRadius:999,paddingHorizontal:7,paddingVertical:2,minHeight:20,backgroundColor:'#dfeadf',justifyContent:'center'},badgeText:{fontFamily:'DMSans',fontSize:8,lineHeight:12,color:'#275744',includeFontPadding:false},
+  cardContainer:{marginTop:24},card:{borderWidth:1,borderColor:'rgba(255,255,255,.52)',borderRadius:19,paddingTop:15,gap:10,backgroundColor:'rgba(245,241,226,.94)',shadowColor:'#000805',shadowOffset:{width:0,height:24},shadowOpacity:.32,shadowRadius:25,elevation:12},
+  browserNote:{paddingHorizontal:16,fontFamily:'DMSans',fontSize:12,lineHeight:18,color:'#5f7069',includeFontPadding:false},
   cardContent:{paddingHorizontal:16},signInButton:{minHeight:48,paddingHorizontal:14,paddingVertical:8,borderRadius:12,backgroundColor:'#123f31',flexDirection:'row',alignItems:'center',gap:9,shadowColor:'#123f31',shadowOffset:{width:0,height:7},shadowOpacity:.2,shadowRadius:9,elevation:3},signInText:{flexShrink:1,color:'#fff9ea',fontFamily:'DMSans',fontWeight:'600',fontSize:12,lineHeight:18,includeFontPadding:false},arrow:{marginLeft:'auto'},
   checkRow:{minHeight:48,flexDirection:'row',alignItems:'center',gap:10,paddingVertical:5},checkbox:{width:18,height:18,borderRadius:3,borderWidth:1,borderColor:'#8c9b94',backgroundColor:'#fff',alignItems:'center',justifyContent:'center'},checkboxChecked:{backgroundColor:'#27664f',borderColor:'#27664f'},checkmark:{color:'#fff',fontSize:12,lineHeight:15,includeFontPadding:false},checkCopy:{flex:1,flexDirection:'row',flexWrap:'wrap',alignItems:'baseline',gap:5},checkTitle:{fontFamily:'DMSans',fontWeight:'600',fontSize:10,lineHeight:15,color:'#24443a',includeFontPadding:false},checkBody:{fontFamily:'DMSans',fontSize:8,lineHeight:12,color:'#6b7c74',includeFontPadding:false},
   separator:{height:1,backgroundColor:'rgba(18,44,35,.12)'},boundary:{minHeight:34,flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:16,paddingTop:8,paddingBottom:9,backgroundColor:'rgba(218,227,215,.62)',borderBottomLeftRadius:18,borderBottomRightRadius:18},boundaryText:{flex:1,color:'#5e6e67',fontFamily:'IBMPlexMono',fontSize:8,lineHeight:12,includeFontPadding:false},

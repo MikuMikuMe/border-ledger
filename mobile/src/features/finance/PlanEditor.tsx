@@ -27,6 +27,7 @@ export function PlanEditor({dark,draft,accounts,editing,busy,saving=false,onChan
     <Choices dark={dark} label="Direction" values={['expense','income']} current={draft.direction} onChoose={direction=>update({direction})}/>
     <Choices dark={dark} label="Repeats" values={['weekly','biweekly','monthly','yearly']} current={draft.frequency} onChoose={frequency=>update({frequency})}/>
     <Field dark={dark} label="First date (YYYY-MM-DD)" value={draft.startDate} onChange={startDate=>update({startDate})}/><Field dark={dark} label="End date (optional YYYY-MM-DD)" value={draft.endDate??''} onChange={endDate=>update({endDate:endDate||null})}/>
+    <Copy dark={dark}>Dates are estimates. Matching checks the account, currency, payee and amount within seven days.</Copy>
     <Action dark={dark} label="Save recurring plan" disabled={busy||!draft.accountId||!draft.merchant.trim()} onPress={onSave}/>
   </DetailModal>;
 }

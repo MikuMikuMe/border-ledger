@@ -15,7 +15,7 @@ internal fun analysisRoute(action:String, body:String):Pair<String,String> {
     return when(action) {
         "settings" -> "GET" to ROOT
         "configuration", "sharing" -> "PUT" to "$ROOT/$action"
-        "preview", "run", "receipt" -> "POST" to "$ROOT/$action"
+        "consent", "preview", "run", "receipt" -> "POST" to "$ROOT/$action"
         "ocr_settings" -> "GET" to "$ROOT/ocr/configuration"
         "ocr_configuration" -> "PUT" to "$ROOT/ocr/configuration"
         "ocr_remove" -> "DELETE" to "$ROOT/ocr/configuration"
