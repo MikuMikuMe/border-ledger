@@ -4,10 +4,12 @@ import {StatusBar, Text, View} from 'react-native';
 import {NavigationContainer, useIsFocused} from '@react-navigation/native';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {AboutScreen} from '../screens/AboutScreen';
+import {CategoriesScreen} from '../screens/CategoriesScreen';
 import {ShellNavigation, type Page} from '../screens/ShellNavigation';
 import {ToolsFixtureScene} from './ToolsFixtureHost';
 import {OverviewView} from '../features/finance/FinanceViews';
 import {report} from './financeFixtures';
+import {categoryFixture} from './categoryFixture';
 import type {Lens} from '../features/finance/contracts';
 import type {ShellDestination} from '../features/auth/authModel';
 const PreviewStack = createNativeStackNavigator<{Shell: undefined; About: undefined}>();
@@ -15,8 +17,9 @@ type Fixture = {dark: boolean; destination?: ShellDestination};
 declare global {var __borderLedgerShellFixture: {show(value: Fixture): void; hide(): void} | undefined;}
 function PreviewPage({page, dark, onOpen}: {page: Page; dark: boolean; onOpen(page: Page): void}) {
   const fixture = useMemo(() => ({screen: page as 'settings' | 'capture' | 'devices' | 'files', state: 'ready', dark}), [page, dark]);
-  const [lens, setLens] = useState<Lens>({window: 'Month', source: null, target: null, include: false});
+  const [lens, setLens] = useState<Lens>({window: 'Month', source: null, include: false});
   if (['settings', 'capture', 'devices', 'files'].includes(page)) return <ToolsFixtureScene fixture={fixture} onClose={() => onOpen('capture')}/>;
+  if (page === 'categories') return <CategoriesScreen dark={dark} service={categoryFixture}/>;
   if (page === 'overview') return <OverviewView dark={dark} state={{phase: 'ready', data: report, message: null}} snapshot={null} lens={lens} onLens={setLens} currencies={['CAD', 'CNY']} onRetry={() => {}}/>;
   return <Text style={{color: dark ? '#EEF1E8' : '#18201F', paddingVertical: 24}}>Synthetic {page} destination. Service content is tested separately.</Text>;
 }

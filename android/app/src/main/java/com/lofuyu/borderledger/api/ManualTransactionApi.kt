@@ -19,7 +19,7 @@ class ManualTransactionApi(origin: String, environment: String, credentials: Own
         return request("POST", categoriesRoot, JSONObject().put("name", name).toString())
     }
     suspend fun categoryAction(action: String, body: String): String {
-        require(action in setOf("archive", "restore", "preview", "cleanup"))
+        require(action in setOf("create", "move", "remove", "restore", "archive", "preview", "cleanup"))
         require(body.toByteArray(Charsets.UTF_8).size <= 4096)
         JSONObject(body)
         return request("POST", "$categoriesRoot/$action", body)

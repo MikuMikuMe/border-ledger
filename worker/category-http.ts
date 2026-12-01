@@ -1,6 +1,6 @@
 import type {D1Database} from './db-types';
 import type {FinancialContext} from './financial-authority';
-import {listCategories,createCategory} from './category-store';
+import {listCategoryTree,createCategory,createCategoryAtVersion,moveCategory,removeCategory,type CategoryTree} from './category-store';
 import {archiveCategory,restoreCategory,previewCategoryCleanup,applyCategoryCleanup} from './category-management';
 import {isReviewStateConflict} from './review-publication';
 import {budgetJson as json} from './budget-http-common';
@@ -13,6 +13,15 @@ async function bodyRecord(request:Request) {
  return body;
 }
 type PostContext={db:D1Database;context:FinancialContext;body:Record<string,unknown>};
+function categoryResponse(tree:CategoryTree) {
+ return {treeVersion:tree.treeVersion,categories:tree.categories.map(category=>{
+  const item:{name:string;archived:boolean;parent?:string|null;position?:number|null;restorable?:boolean}={name:category.name,archived:category.archived};
+  if(category.parent!==null)item.parent=category.parent;
+  if(category.position!==null)item.position=category.position;
+  if(category.archived)item.restorable=category.restorable;
+  return item;
+ })};
+}
 async function cleanupRequest({db,context,body}:PostContext) {
  if(typeof body.from!=='string')throw new RangeError('Invalid cleanup source');
  if(typeof body.to!=='string')throw new RangeError('Invalid cleanup target');
@@ -21,8 +30,11 @@ async function cleanupRequest({db,context,body}:PostContext) {
 }
 const postHandlers:Record<string,(input:PostContext)=>Promise<Response>>={
  '':async({db,context,body})=>{await createCategory(db,context,body.name);return json({ok:true},201);},
- archive:async({db,context,body})=>{await archiveCategory(db,context,body.name);return json({ok:true});},
- restore:async({db,context,body})=>{await restoreCategory(db,context,body.name);return json({ok:true});},
+ create:async({db,context,body})=>{if(!Object.prototype.hasOwnProperty.call(body,'parent'))throw new RangeError('Invalid category parent');await createCategoryAtVersion(db,context,{name:body.name,parent:body.parent,treeVersion:body.treeVersion});return json({ok:true},201);},
+ move:async({db,context,body})=>{if(!Object.prototype.hasOwnProperty.call(body,'parent')||!Object.prototype.hasOwnProperty.call(body,'before'))throw new RangeError('Invalid category move');await moveCategory(db,context,{name:body.name,parent:body.parent,before:body.before,treeVersion:body.treeVersion});return json({ok:true});},
+ remove:async({db,context,body})=>{if(typeof body.treeVersion!=='string'||!body.treeVersion)throw new RangeError('Invalid category tree version');await removeCategory(db,context,body.name,body.treeVersion);return json({ok:true});},
+ archive:async({db,context,body})=>{await archiveCategory(db,context,body.name,{confirmBranch:body.confirmBranch===true,treeVersion:body.treeVersion});return json({ok:true});},
+ restore:async({db,context,body})=>{await restoreCategory(db,context,body.name,body.treeVersion);return json({ok:true});},
  preview:async({db,context,body})=>json(await previewCategoryCleanup(db,context,body.from,body.to)),
  cleanup:cleanupRequest,
 };
@@ -33,15 +45,15 @@ async function categoryPost(request:Request,db:D1Database,context:FinancialConte
 }
 function categoryError(error:unknown) {
  if(error instanceof RangeError)return json({code:'invalid_request',message:error.message},400);
- if(isReviewStateConflict(error))return json({code:'category_conflict',message:'Categories changed or budgets conflict. Refresh the preview.'},409);
- if(error instanceof Error&&error.message.startsWith('Category cleanup conflict'))return json({code:'category_conflict',message:'Categories changed or budgets conflict. Refresh the preview.'},409);
+ if(isReviewStateConflict(error))return json({code:'category_conflict',message:'Category layout or financial state changed. Refresh categories and retry.'},409);
+ if(error instanceof Error&&error.message.startsWith('Category cleanup conflict'))return json({code:'category_conflict',message:'Categories or budgets changed. Refresh categories or preview and retry.'},409);
  throw error;
 }
 export async function handleCategoryApi(request:Request,db:D1Database,context:FinancialContext,root:string):Promise<Response|null> {
  const path=new URL(request.url).pathname;
  if(path!==root&&!path.startsWith(`${root}/`))return null;
  try {
-  if(request.method==='GET'&&path===root)return json({categories:await listCategories(db,context)});
+  if(request.method==='GET'&&path===root)return json(categoryResponse(await listCategoryTree(db,context)));
   if(request.method==='POST')return await categoryPost(request,db,context,path.slice(root.length+1));
   return json({code:'not_found',message:'Not found'},404);
  } catch(error) {

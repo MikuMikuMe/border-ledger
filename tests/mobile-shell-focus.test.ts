@@ -15,11 +15,13 @@ vi.mock('../mobile/node_modules/react-native/index.js', () => ({
 }));
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView'}));
 vi.mock('../mobile/node_modules/@react-navigation/native/lib/module/index.js', () => require('@react-navigation/core'));
+vi.mock('../mobile/src/screens/AnalysisScreen', () => ({AnalysisScreen: () => React.createElement('AnalysisDestination')}));
 vi.mock('../mobile/src/screens/BudgetScreen', () => ({BudgetScreen: () => null}));
 vi.mock('../mobile/src/screens/FinanceScreen', () => ({FinanceScreen: () => null}));
 vi.mock('../mobile/src/screens/WealthScreen', () => ({WealthScreen: (props: {isFocused?: boolean}) => React.createElement('WealthFocus', {isFocused: props.isFocused})}));
 vi.mock('../mobile/src/screens/DetailsScreen', () => ({DetailsScreen: () => null}));
 vi.mock('../mobile/src/screens/ToolsScreen', () => ({ToolsScreen: () => null}));
+vi.mock('../mobile/src/screens/CategoriesScreen', () => ({CategoriesScreen: () => null}));
 const screenModule = '../mobile/src/screens/AppShellScreen';
 const {AppShellScreen} = await import(screenModule);
 function RetainedStack(props: any) {
@@ -51,7 +53,12 @@ it('system Back dismisses About in one press and preserves the mounted More page
       })),
       React.createElement(Stack.Screen, {name: 'About'}, () => React.createElement('About')),
     )));});
-  press('More'); press('About Border Ledger');
+  press('More');
+  press('AI analysis Spending patterns and trends');
+  expect(tree.root.findByType('AnalysisDestination')).toBeDefined();
+  systemBack();
+  expect(tree.root.findAllByType('AnalysisDestination')).toHaveLength(0);
+  press('About Border Ledger');
   expect(navigation.getCurrentRoute().name).toBe('About');
   expect(tree.root.findAllByType(AppShellScreen)).toHaveLength(1);
   systemBack();

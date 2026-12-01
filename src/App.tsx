@@ -4,6 +4,7 @@ import { TransactionDetail } from './components/TransactionDetail';
 import {ChartRangePicker,chartRangeLabels,type ChartRange} from './components/ChartRangePicker';
 import {StateBadge,TransactionTable} from './components/TransactionTable';
 import type { LedgerApi } from './domain/api';
+import {AnalysisPanel} from './components/AnalysisPanel';
 import {BudgetView} from './components/BudgetView';
 import { PrivateSession, useLedgerApi } from './components/PrivateSession';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -45,19 +46,22 @@ import { formatDate, formatMoney } from './domain/format';
 import { LedgerApiError } from './domain/api';
 import { serializeTransactionsCsv } from './domain/export';
 import { openPlaidLink, type PlaidAccountMetadata, type PlaidInstitutionMetadata } from './plaid-link';
-import { formatReportingDay, getReportWindows, type ReportingTimezone, type WeekStartsOn } from './domain/reporting';
+import { formatReportingDay, getReportWindows, type ReportingTimezone, type WeekStartsOn, type ReportCurrencyTotal, type ReportDailyTotal } from './domain/reporting';
 import type { Account, ReportWindow, Transaction } from './domain/types';
 import { CustomWindowPicker, CustomChartNote } from './components/CustomWindowPicker';
 import { getCurrencyMeta, supportedCurrencyCodes, type CurrencyCode } from './domain/currencies';
 import RecurringView from './components/RecurringView';
 import { WealthView } from './components/wealth/WealthView';
 import './wealth.css';
+import './overview-conversion.css';
 import MobileAuthorizationPage from './MobileAuthorizationPage';
 import { LunchFlowSection } from './lunchflow';
 import { ManualTransactions, parseAccountCurrencies } from './components/ManualTransactions';
+import { CategoryManager } from './components/CategoryManager';
+import { SourceConversionNote, conversionCoverageLabel } from './components/SourceConversionNote';
 export {TransactionTable} from './components/TransactionTable';
 
-type View = 'overview' | 'budget' | 'recurring' | 'wealth' | 'transactions' | 'imports' | 'accounts';
+type View = 'analysis' | 'overview' | 'budget' | 'recurring' | 'wealth' | 'transactions' | 'imports' | 'accounts';
 type UtilityPanel = 'notifications' | 'profile' | null;
 type AppRoute = 'landing' | 'workspace' | 'mobile-authorization';
 type AccountProvider = 'plaid' | 'lunchflow' | null;
@@ -66,21 +70,6 @@ type CurrencyTotals = Record<string, number>;
 interface ChartEntry {
   day: string;
   totals: CurrencyTotals;
-}
-
-interface ReportCurrencyTotal {
-  currency: string;
-  confirmedMinorUnits: number;
-  provisionalMinorUnits: number;
-  confirmedCount: number;
-  provisionalCount: number;
-}
-
-interface ReportDailyTotal {
-  date: string;
-  currency: string;
-  confirmedMinorUnits: number;
-  provisionalMinorUnits: number;
 }
 
 interface ConvertedTotals {
@@ -148,6 +137,7 @@ const landingWindows: ReportWindow[] = [
 
 const navItems: Array<{ id: View; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'analysis', label: 'AI analysis', icon: BarChart3 },
   { id: 'budget', label: 'Budget', icon: WalletCards },
   { id: 'recurring', label: 'Recurring payments', icon: Repeat2 },
   { id: 'wealth', label: 'Wealth', icon: BarChart3 },
@@ -988,6 +978,7 @@ function WorkspaceApp() {
               onNavigate={setActiveView}
             /><CategorySpending api={ledgerApi} from={selectedWindow.start} to={selectedWindow.end} timeZone={reportingTimezone} includeProvisional={includeProvisional} reportingCurrency={preferredCurrency} onChanged={()=>refreshWorkspace(true)}/></>
           ) : null}
+          {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>AI analysis</h1></header><AnalysisPanel api={ledgerApi} month={monthWindow.end.slice(0,7)} through={monthWindow.end}/></div> : null}
           {activeView === 'budget' ? <BudgetView api={ledgerApi} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /> : null}
           {activeView === 'recurring' ? <RecurringView today={monthWindow.end} startDate={monthWindow.start} endDate={monthWindow.end} accounts={accounts} /> : null}
           {activeView === 'wealth' ? <WealthView api={ledgerApi} linkedAccounts={accounts} /> : null}
@@ -1001,7 +992,7 @@ function WorkspaceApp() {
               onClearNotice={() => setImportNotice(null)}
             />
           ) : null}
-          {activeView === 'accounts' ? <AccountsView accounts={accounts} connectionBusy={plaidBusy} connectionNotice={plaidNotice} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onNotice={setActionNotice} onWorkspaceRefresh={refreshWorkspace} /> : null}
+          {activeView === 'accounts' ? <AccountsView api={ledgerApi} accounts={accounts} connectionBusy={plaidBusy} connectionNotice={plaidNotice} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onNotice={setActionNotice} onWorkspaceRefresh={refreshWorkspace} /> : null}
         </div>
       </main>
     </div>
@@ -1270,7 +1261,7 @@ function Overview({
     ?? overviewCurrencies.find((currency) => currency === 'CNY' && (monthSummary[currency] ?? 0) !== 0)
     ?? overviewCurrencies.find((currency) => (monthSummary[currency] ?? 0) !== 0)
     ?? 'CAD';
-  const primaryShare = reportingCurrency ? 'All available sources' : shareFor(primaryCurrency);
+  const primaryShare = reportingCurrency ? conversionCoverageLabel(report, includeProvisional) : shareFor(primaryCurrency);
   const primaryAmount = reportingCurrency ? convertedTotal : summary[primaryCurrency] ?? 0;
   const monthAmount = reportingCurrency ? monthConvertedTotal : monthSummary[primaryCurrency] ?? 0;
   const reviewTransactions = transactions.filter((transaction) => transaction.status === 'needs_review' || transaction.status === 'provisional').slice(0, 3);
@@ -1284,27 +1275,28 @@ function Overview({
         <p className="intro-copy">A clear view across every registered source currency, with the uncertain bits kept in the margin.</p>
       </PageIntro>
 
-      <section className="hero-grid" aria-label="Spending summary">
+      <section className={`hero-grid${reportingCurrency ? ' is-converted' : ''}`} aria-label="Spending summary">
         <div className="primary-summary panel ruled-panel">
           <div className="panel-kicker"><span>{reportingCurrency ? `CONVERTED SPENDING${conversion === 'partial' ? ' · PARTIAL' : conversion === 'unavailable' ? ' · UNAVAILABLE' : ''}` : 'CONFIRMED SPENDING'}</span><span className="period-note">{selectedWindow.label.toUpperCase()}</span></div>
           <div className="primary-amount">{primaryAmount === null ? 'Unavailable' : formatMoney(primaryAmount, primaryCurrency)}<sup>{primaryCurrency}</sup></div>
           <div className="summary-meta"><span className="summary-trend positive"><ArrowDownLeft size={14} /> {includeProvisional ? 'Confirmed + provisional records' : 'Confirmed records only'}</span><span>•</span><span>after transfers &amp; refunds</span></div>
-          {reportingCurrency && conversion ? <div className={`fx-report-status ${conversion}`} role={conversion === 'complete' ? 'status' : 'alert'}>
+          {conversion ? <div className={`fx-report-status ${conversion}`} role={conversion === 'complete' ? 'status' : 'alert'}>
             {conversion === 'complete' ? <BadgeCheck size={14} /> : <CircleAlert size={14} />}
             <span><strong>{conversion === 'complete' ? 'Complete conversion' : conversion === 'partial' ? 'Partial conversion' : 'Converted total unavailable'}</strong>{conversion === 'complete' ? 'Locked to purchase dates · Frankfurter daily rates.' : <>{' '}Source totals remain usable. {report.fx.unavailableSourceCurrencies.length > 0 ? `Unavailable source currencies: ${report.fx.unavailableSourceCurrencies.join(', ')}.` : 'Some source rates were unavailable.'}</>}</span>
           </div> : null}
+          {reportingCurrency ? <SourceConversionNote report={report} includeProvisional={includeProvisional} /> : null}
           <div className="primary-rail">{overviewCurrencies.map((currency) => <span key={currency} style={{ width: `${total > 0 ? Math.max(8, Math.round((Math.abs(summary[currency] ?? 0) / total) * 100)) : 0}%` }} />)}</div>
-          <div className="rail-labels"><span>{reportingCurrency ? `${primaryShare} converted to ${primaryCurrency}` : `${primaryShare} of this window in ${primaryCurrency}`}</span><span>{monthAmount === null ? 'Unavailable this month' : `${formatMoney(monthAmount, primaryCurrency)} this month`}</span></div>
+          <div className="rail-labels"><span>{reportingCurrency ? `${primaryShare} in ${primaryCurrency}` : `${primaryShare} of this window in ${primaryCurrency}`}</span><span>{monthAmount === null ? 'Unavailable this month' : `${formatMoney(monthAmount, primaryCurrency)} this month`}</span></div>
         </div>
-        <div className="currency-stack">
-          {overviewCurrencies.map((currency) => <CurrencyLane key={currency} currency={currency} amount={summary[currency] ?? 0} share={shareFor(currency)} detail={reportingCurrency ? 'Source currency preserved · audit lane' : 'Source currency preserved'} />)}
-        </div>
+        {!reportingCurrency ? <div className="currency-stack">
+          {overviewCurrencies.map((currency) => <CurrencyLane key={currency} currency={currency} amount={summary[currency] ?? 0} share={shareFor(currency)} detail="Source currency preserved" />)}
+        </div> : null}
       </section>
 
       {report.fx.chineseBankBand ? <ChineseBankBandView band={report.fx.chineseBankBand} /> : null}
 
       <div className="summary-toolbar">
-        <div className="toolbar-title"><BarChart3 size={17} /><strong>Reporting lens</strong><span>{reportingCurrency ? `Converted total in ${reportingCurrency}; source lanes stay visible.` : 'Source currencies stay separate by default.'}</span></div>
+        <div className="toolbar-title"><BarChart3 size={17} /><strong>Reporting lens</strong><span>{reportingCurrency ? `Converted total in ${reportingCurrency}; source coverage stays in the summary note.` : 'Source currencies stay separate by default.'}</span></div>
         <label className="switch-label"><input type="checkbox" checked={includeProvisional} onChange={(event) => setIncludeProvisional(event.target.checked)} /><span className="switch" aria-hidden="true" /><span>Include provisional alerts</span></label>
       </div>
 
@@ -1494,6 +1486,7 @@ function PlaidAccountSelectionDialog({
 }
 
 function AccountsView({
+  api,
   accounts,
   connectionBusy,
   connectionNotice,
@@ -1513,6 +1506,7 @@ function AccountsView({
   onNotice,
   onWorkspaceRefresh,
 }: {
+   api: LedgerApi;
   accounts: AppAccount[];
   connectionBusy: boolean;
   connectionNotice: string | null;
@@ -1535,12 +1529,12 @@ function AccountsView({
   const [policyOpen, setPolicyOpen] = useState(false);
 
   return <>
-    <PageIntro action={<div className="page-intro-actions"><button type="button" className="outline-button" onClick={onSync} disabled={connectionBusy}><RefreshCw size={16} className={connectionBusy ? 'is-spinning' : undefined} /> Refresh Plaid bank data</button><button type="button" className="quiet-button" onClick={() => { onNotice('Reporting rules are below.'); document.getElementById('reporting-settings')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); }}><Settings2 size={16} /> Reporting rules</button></div>}><p className="eyebrow">THE SOURCE MAP</p><h1>Accounts &amp; settings</h1><p className="intro-copy">Know which records are automatic, which are imported, and where a fresh connection is still needed.</p></PageIntro>
+    <PageIntro action={<div className="page-intro-actions"><button type="button" className="outline-button" onClick={onSync} disabled={connectionBusy}><RefreshCw size={16} className={connectionBusy ? 'is-spinning' : undefined} /> Refresh Plaid bank data</button><button type="button" className="quiet-button" onClick={() => { onNotice('Reporting rules are below.'); document.getElementById('reporting-settings')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); }}><Settings2 size={16} /> Reporting rules</button><button type="button" className="quiet-button" onClick={() => { onNotice('Categories are below.'); const section = document.getElementById('category-settings'); section?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); section?.focus?.(); }}><ListFilter size={16} /> Categories</button></div>}><p className="eyebrow">THE SOURCE MAP</p><h1>Accounts &amp; settings</h1><p className="intro-copy">Know which records are automatic, which are imported, and where a fresh connection is still needed.</p></PageIntro>
     {connectionNotice ? <div className={`connection-notice ${connectionNoticeError ? 'is-error' : ''}`} role="status"><BadgeCheck size={17} /><span>{connectionNotice}</span><span className="connection-notice-mark" aria-hidden="true"><CircleHelp size={16} /></span></div> : null}
     {pendingConnection ? <PlaidAccountSelectionDialog connection={pendingConnection} busy={connectionBusy} onConfirm={onConfirmConnection} onCancel={onCancelConnection} /> : null}
     <section className="account-grid">{accounts.map((account) => <AccountCard key={account.id} account={account} connectionBusy={connectionBusy} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} />)}<div className="panel add-account-card"><div className="add-account-icon"><Link2 size={19} /></div><h2>Connect another source</h2><p>Connect RBC through Plaid or keep a statement-only account. Credentials stay outside the browser.</p><button className="outline-button" onClick={onConnect} disabled={connectionBusy}><Landmark size={16} />{connectionBusy ? 'Opening secure link…' : 'Start bank connection'} <ArrowUpRight size={15} /></button><small className="connection-helper">Plaid environment is controlled by the Worker; account access is explicit.</small></div></section>
     <LunchFlowSection onWorkspaceRefresh={onWorkspaceRefresh} />
-    <section className="settings-layout"><div id="reporting-settings" className="panel settings-panel" tabIndex={-1}><div className="section-heading"><div><p className="eyebrow">REPORTING SETTINGS</p><h2>How totals should read</h2></div><SlidersHorizontal size={18} className="section-icon" /></div><div className="settings-row"><div><strong>Total spending currency</strong><span>Choose a registered target for converted totals; original source currencies and amounts remain visible below.</span></div><select value={preferredCurrency ?? ''} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn, preferredCurrency: event.target.value ? event.target.value as CurrencyCode : null })} aria-label="Preferred reporting currency"><option value="">Source currencies (no conversion)</option>{supportedCurrencyCodes.map((code) => <option key={code} value={code}>{code} — reporting target</option>)}</select></div><div className="settings-row"><div><strong>Reporting timezone</strong><span>Dates are preserved from the source; this zone scopes the reporting window.</span></div><select value={reportingTimezone} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone: event.target.value as ReportingTimezone, weekStartsOn, preferredCurrency })} aria-label="Reporting timezone"><option value="America/Toronto">America/Toronto</option><option value="Asia/Shanghai">Asia/Shanghai</option></select></div><div className="settings-row"><div><strong>Week starts on</strong><span>Used by the “This week” window.</span></div><select value={weekStartsOn} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn: event.target.value.toLowerCase() as WeekStartsOn, preferredCurrency })} aria-label="Week start"><option value="monday">Monday</option><option value="sunday">Sunday</option></select></div></div><div className="panel privacy-panel"><div className="privacy-seal"><ShieldCheck size={22} /></div><p className="eyebrow">PRIVATE BY DEFAULT</p><h2>The ledger keeps its boundaries.</h2><ul><li><Check size={14} />Bank passwords never touch this app.</li><li><Check size={14} />Provisional alerts never hide in confirmed totals.</li><li><Check size={14} />Exports and backups are explicit actions.</li></ul><button type="button" className="text-button" onClick={() => setPolicyOpen((open) => !open)} aria-expanded={policyOpen} aria-controls="data-policy">{policyOpen ? 'Hide the data policy' : 'Read the data policy'} <ArrowUpRight size={14} /></button>{policyOpen ? <div id="data-policy" className="policy-details" role="region" aria-label="Data policy"><strong>This browser never receives bank passwords.</strong><span>Statements are parsed locally before review, while saved connections stay behind the protected Worker boundary.</span></div> : null}</div></section>
+    <section className="settings-layout"><div id="reporting-settings" className="panel settings-panel" tabIndex={-1}><div className="section-heading"><div><p className="eyebrow">REPORTING SETTINGS</p><h2>How totals should read</h2></div><SlidersHorizontal size={18} className="section-icon" /></div><div className="settings-row"><div><strong>Total spending currency</strong><span>Choose a registered target for Overview and AI analysis; source amounts stay summarized, with missing rates called out.</span></div><select value={preferredCurrency ?? ''} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn, preferredCurrency: event.target.value ? event.target.value as CurrencyCode : null })} aria-label="Preferred reporting currency"><option value="">Source currencies (no conversion)</option>{supportedCurrencyCodes.map((code) => <option key={code} value={code}>{code} — reporting target</option>)}</select></div><div className="settings-row"><div><strong>Reporting timezone</strong><span>Dates are preserved from the source; this zone scopes the reporting window.</span></div><select value={reportingTimezone} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone: event.target.value as ReportingTimezone, weekStartsOn, preferredCurrency })} aria-label="Reporting timezone"><option value="America/Toronto">America/Toronto</option><option value="Asia/Shanghai">Asia/Shanghai</option></select></div><div className="settings-row"><div><strong>Week starts on</strong><span>Used by the “This week” window.</span></div><select value={weekStartsOn} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn: event.target.value.toLowerCase() as WeekStartsOn, preferredCurrency })} aria-label="Week start"><option value="monday">Monday</option><option value="sunday">Sunday</option></select></div></div><div className="panel privacy-panel"><div className="privacy-seal"><ShieldCheck size={22} /></div><p className="eyebrow">PRIVATE BY DEFAULT</p><h2>The ledger keeps its boundaries.</h2><ul><li><Check size={14} />Bank passwords never touch this app.</li><li><Check size={14} />Provisional alerts never hide in confirmed totals.</li><li><Check size={14} />Exports and backups are explicit actions.</li></ul><button type="button" className="text-button" onClick={() => setPolicyOpen((open) => !open)} aria-expanded={policyOpen} aria-controls="data-policy">{policyOpen ? 'Hide the data policy' : 'Read the data policy'} <ArrowUpRight size={14} /></button>{policyOpen ? <div id="data-policy" className="policy-details" role="region" aria-label="Data policy"><strong>This browser never receives bank passwords.</strong><span>Statements are parsed locally before review, while saved connections stay behind the protected Worker boundary.</span></div> : null}</div><div id="category-settings" className="panel category-settings-panel" tabIndex={-1}><CategoryManager api={api} onChanged={() => { void onWorkspaceRefresh(); }} /></div></section>
   </>;
 }
 

@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {BackHandler, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
@@ -6,19 +6,20 @@ import {ManualEntryFocusContext,useAccessibilityReturnFocus,type FocusTarget} fr
 
 import type {ShellDestination} from '@/features/auth/authModel';
 
-export type Page = ShellDestination | 'more' | 'devices' | 'files' | 'budget' | 'wealth';
+export type Page = ShellDestination | 'more' | 'devices' | 'files' | 'budget' | 'wealth' | 'analysis' | 'categories';
 const titles: Record<Page, string> = {
-  budget: 'Budget', overview: 'Overview', activity: 'Activity', review: 'Review', more: 'More',
-  accounts: 'Accounts', recurring: 'Recurring', settings: 'Settings',
+  analysis: 'AI analysis', budget: 'Budget', overview: 'Overview', activity: 'Activity', review: 'Review', more: 'More',
+  accounts: 'Accounts', recurring: 'Recurring', settings: 'Settings', categories: 'Categories',
   capture: 'Notification capture', devices: 'Connected devices', files: 'Import and export', wealth: 'Wealth',
 };
 const primary: Page[] = ['overview', 'activity', 'review', 'more'];
-const ledgerLinks: Page[] = ['budget', 'accounts', 'recurring', 'wealth', 'files'];
+const ledgerLinks: Page[] = ['analysis', 'budget', 'accounts', 'recurring', 'wealth', 'files'];
+const organizationLinks: Page[] = ['categories'];
 const settingsLinks: Page[] = ['capture', 'devices'];
 const descriptions: Partial<Record<Page, string>> = {
-  budget: 'Plan and fund your categories', accounts: 'Balances and bank connections', recurring: 'Upcoming bills and subscriptions',
+  analysis: 'Spending patterns and trends', budget: 'Plan and fund your categories', accounts: 'Balances and bank connections', recurring: 'Upcoming bills and subscriptions',
   files: 'Import statements or save your ledger', settings: 'Appearance, reporting and devices',
-  capture: 'Set up automatic notification capture', devices: 'Manage access to your ledger', wealth: 'Assets, investments and net worth',
+  capture: 'Set up automatic notification capture', devices: 'Manage access to your ledger', categories: 'Organize your category tree', wealth: 'Assets, investments and net worth',
 };
 export function initialPath(destination: Page): Page[] {
   return primary.includes(destination) ? [destination] : ['more', destination];
@@ -51,7 +52,7 @@ type Props = {
   isFocused?: boolean;
   onAbout(): void;
   onSignOut(): Promise<void>;
-  renderPage(page: Page, onOpen: (page: Page) => void, manualRequest: number): React.ReactNode;
+  renderPage(page: Page, onOpen: (page: Page) => void, manualRequest: number, scrollToTop: () => void): React.ReactNode;
 };
 function MorePage({dark, onOpen, onAbout, onSignOut, busy, status}: {dark: boolean; onOpen(page: Page): void; onAbout(): void; onSignOut(): void; busy: boolean; status: string}) {
   return <>
@@ -81,7 +82,7 @@ function useShellPath(initialDestination: ShellDestination, isFocused: boolean, 
   return {path, setPath, selected};
 }
 function SettingsLinks({dark, onOpen}: {dark: boolean; onOpen(page: Page): void}) {
-  return <><Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Capture and access</Text>{settingsLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}</>;
+  return <><Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Ledger organization</Text>{organizationLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}<Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Capture and access</Text>{settingsLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}</>;
 }
 function QuickAdd({dark, open, onToggle, onManual}: {dark: boolean; open: boolean; onToggle(): void; onManual(ref:FocusTarget): void}) {
   const trigger=useRef<React.ComponentRef<typeof View>>(null);
@@ -102,7 +103,8 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
   const [busy, setBusy] = useState(false);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const canGoBack = path.length > 1;
-  useEffect(() => { scroll.current?.scrollTo({y: 0, animated: false}); }, [selected]);
+  const scrollToTop = useCallback(() => scroll.current?.scrollTo({y: 0, animated: false}), []);
+  useEffect(scrollToTop, [selected, scrollToTop]);
   const open = (page: Page) => setPath(previous => [...previous, page]);
   const signOut = async () => {
     if (busy) return;
@@ -117,7 +119,7 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
     </View>
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, selected === 'activity' && styles.activityContent]}>
       {selected === 'settings' ? <SettingsLinks dark={dark} onOpen={open}/> : null}
-      {selected === 'more' ? <MorePage dark={dark} onOpen={open} onAbout={onAbout} onSignOut={() => {void signOut();}} busy={busy} status={status}/> : renderPage(selected, open, manualRequest)}
+      {selected === 'more' ? <MorePage dark={dark} onOpen={open} onAbout={onAbout} onSignOut={() => {void signOut();}} busy={busy} status={status}/> : renderPage(selected, open, manualRequest, scrollToTop)}
 
     </ScrollView>
     {menuOpen ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss add menu" onPress={() => setMenuOpen(false)} style={styles.menuBackdrop}/> : null}

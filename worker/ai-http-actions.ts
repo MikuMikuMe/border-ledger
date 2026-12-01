@@ -32,6 +32,6 @@ export async function postRoute(path:string,body:Record<string,unknown>,route:Ro
   if(path==='/ocr/scan')return json(await runReceiptOcr(db,context,body as unknown as Parameters<typeof runReceiptOcr>[2],env));
   if(path==='/receipt') return json(await runReceiptAnalysis(db,context,body as unknown as Parameters<typeof runReceiptAnalysis>[2],env));
   if(path==='/preview') return json(await previewAiAnalysis(db,context,body as unknown as Selection));
-  if(path==='/run') return json({analysis:await runAiAnalysis(db,context,body as unknown as Confirmation,env)});
+  if(path==='/run') return json(await runAiAnalysis(db,context,body as unknown as Confirmation,env));
   return null;
 }

@@ -70,6 +70,8 @@ describe('Android shell navigation', () => {
       expect(tree.root.findAllByType('Pressable').find((node: any) => label(node) === 'More').props.accessibilityState.selected).toBe(true);
     }
     press('More'); press('Settings'); expect(current()).toBe('settings');
+    press('Categories'); expect(current()).toBe('categories');
+    act(() => {device.back?.();}); expect(current()).toBe('settings');
     press('Connected devices'); expect(current()).toBe('devices');
     act(() => {device.back?.();}); expect(current()).toBe('settings');
     press('Notification capture'); expect(current()).toBe('capture');

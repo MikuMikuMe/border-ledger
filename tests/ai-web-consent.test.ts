@@ -11,8 +11,8 @@ it('discards a preview when the user changes the period while it is loading',asy
   await act(async()=>{root.render(createElement(AnalysisPanel,{api:api as never,month:'2026-10'}));});
   const review=[...node.querySelectorAll('button')].find(button=>button.textContent==='Review request')!;
   act(()=>review.click());
-  const mode=[...node.querySelectorAll('select')].find(select=>select.value==='budget')!;
-  act(()=>{mode.value='ledger';mode.dispatchEvent(new Event('change',{bubbles:true}));});
+  const mode=[...node.querySelectorAll('select')].find(select=>select.value==='ledger')!;
+  act(()=>{mode.value='budget';mode.dispatchEvent(new Event('change',{bubbles:true}));});
   await act(async()=>{finish({provider:'openai',model:'test',endpoint:'https://api.openai.com/v1/chat/completions',configurationRevision:'r1',from:'2026-10-01',to:'2026-10-31',detail:false,mode:'budget',summary:{}});});
   expect(node.textContent).not.toContain('Send for analysis');
   act(()=>root.unmount());node.remove();

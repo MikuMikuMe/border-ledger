@@ -13,6 +13,8 @@ describe('button interactions', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
   let reportCalls: URL[] = [];
+  let transactions: typeof demoTransactions;
+  let fetchSpy: ReturnType<typeof privateFetchSpy>;
 
   afterEach(() => {
     if (root) {
@@ -29,7 +31,9 @@ describe('button interactions', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date('2026-10-14T16:00:00Z'));
     reportCalls = [];
-    privateFetchSpy().mockImplementation(async (input, init) => {
+    transactions = demoTransactions;
+    fetchSpy = privateFetchSpy();
+    fetchSpy.mockImplementation(async (input, init) => {
       const url = new URL(String(input), 'https://ledger.example.test');
       if (url.pathname === '/api/accounts') {
         return new Response(JSON.stringify({ accounts: demoAccounts.map((account) => ({
@@ -75,7 +79,7 @@ describe('button interactions', () => {
           sourceCoverage: { plaid: 1, statement: 1 },
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
-      return new Response(JSON.stringify({ transactions: demoTransactions.map((transaction) => ({
+      return new Response(JSON.stringify({ transactions: transactions.map((transaction) => ({
         id: transaction.id,
         account_id: transaction.accountId,
         date: transaction.date,
@@ -173,6 +177,63 @@ describe('button interactions', () => {
     clickButton('Read the data policy');
     expect(container?.querySelector('[role="region"][aria-label="Data policy"]')).not.toBeNull();
     expect(container?.textContent).toContain('This browser never receives bank passwords.');
+  });
+
+  it('shows renamed categories in Transactions after cleanup from settings', async () => {
+    const fetchWorkspace = fetchSpy.getMockImplementation()!;
+    let category = 'Groceries';
+    fetchSpy.mockImplementation(async (input, init) => {
+      const path = new URL(String(input), 'https://ledger.example.test').pathname;
+      if (path === '/api/categories') {
+        return new Response(JSON.stringify({ categories: [{ name: category, archived: false }] }));
+      }
+      if (path === '/api/categories/preview') {
+        return new Response(JSON.stringify({ from: 'Groceries', to: 'Food shopping', transactions: 3, budget: {}, conflicts: [], version: 'v1' }));
+      }
+      if (path === '/api/categories/cleanup') {
+        category = 'Food shopping';
+        transactions = transactions.map(transaction => transaction.category === 'Groceries' ? { ...transaction, category } : transaction);
+        return new Response(JSON.stringify({ ok: true }));
+      }
+      return fetchWorkspace(input, init);
+    });
+    await renderApp();
+    await act(async () => openView('Accounts & settings'));
+
+    clickButton('More actions for Groceries');
+    clickButton('Rename or merge…');
+    const input = container!.querySelector<HTMLInputElement>('.category-merge-panel input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Food shopping');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => clickButton('Preview changes'));
+    expect(container!.textContent).toContain('3 transactions');
+    await act(async () => clickButton('Confirm changes'));
+    expect(container!.textContent).toContain('Category updated.');
+
+    await act(async () => openView('Transactions'));
+    const transaction = [...container!.querySelectorAll('tr')].find(row => row.textContent?.includes('Union Station Market'));
+    expect(transaction?.textContent).toContain('Food shopping');
+  });
+
+  it('saves the selected reporting timezone and uses it in the next report', async () => {
+    await renderApp();
+    await act(async () => openView('Accounts & settings'));
+
+    const select = container!.querySelector<HTMLSelectElement>('select[aria-label="Reporting timezone"]')!;
+    expect(select.value).toBe('America/Toronto');
+    await act(async () => {
+      select.value = 'Asia/Shanghai';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(fetchSpy).toHaveBeenCalledWith('/api/preferences', expect.objectContaining({
+      method: 'PATCH',
+      body: expect.stringContaining('"reportingTimezone":"Asia/Shanghai"'),
+    }));
+    expect(select.value).toBe('Asia/Shanghai');
+    expect(reportCalls.some(url => url.searchParams.get('timeZone') === 'Asia/Shanghai')).toBe(true);
   });
 
   it('persists the total spending currency and requests it as a reporting target', async () => {

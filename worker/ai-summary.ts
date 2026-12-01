@@ -1,8 +1,11 @@
+import {convertAnalysisSpending} from './ai-conversion';
+import {summarizeMerchants} from './ai-merchants';
 import type {D1Database} from './db-types';
 import {assertFinancialAuthority,type FinancialContext} from './financial-authority';
 import {notSupersededAlertTransactionPredicate} from './ledger-reports';
-interface SummaryPeriod {from:string;to:string;detail:boolean;includeTransfers?:boolean}
+interface SummaryPeriod {from:string;to:string;detail:boolean;includeTransfers?:boolean;includeMerchants?:boolean;reportingCurrency?:string|null}
 interface SummaryTransaction {date:string;merchant:string;category:string;currency:string;kind:string;amountMinor:number;account:string;note:string|null;source:string}
+type StoredTransaction=SummaryTransaction & {lockDate:string};
 interface SummaryGroup {category:string;currency:string;kind:string;amountMinor:number;count:number}
 function validateDate(value:string):number {
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new RangeError('Invalid analysis period');
@@ -29,10 +32,18 @@ function groupTransactions(rows:SummaryTransaction[]):SummaryGroup[] {
 export async function readAiLedgerSummary(db:D1Database,context:FinancialContext,period:SummaryPeriod) {
   validatePeriod(period);
   await assertFinancialAuthority(db,context,'ledger:read');
-  const rows=await db.prepare(`SELECT t.date,t.merchant,t.category,t.currency,t.kind,t.amount_minor AS amountMinor,a.name AS account,t.note,t.source FROM effective_transactions t JOIN accounts a ON a.id=t.account_id AND a.ledger_id=t.ledger_id
+  const rows=await db.prepare(`SELECT t.date,COALESCE(t.fx_lock_date,t.date) AS lockDate,t.merchant,t.category,t.currency,t.kind,t.amount_minor AS amountMinor,a.name AS account,t.note,t.source FROM effective_transactions t JOIN accounts a ON a.id=t.account_id AND a.ledger_id=t.ledger_id
     WHERE t.ledger_id=? AND t.date>=? AND t.date<=? AND t.status='confirmed' AND (?=1 OR t.kind<>'transfer')
     AND ${notSupersededAlertTransactionPredicate('t')} ORDER BY t.date,t.id LIMIT 3001`)
-    .bind(context.ledgerId,period.from,period.to,period.includeTransfers?1:0).all<SummaryTransaction>();
+    .bind(context.ledgerId,period.from,period.to,period.includeTransfers?1:0).all<StoredTransaction>();
   if(rows.results.length>3000) throw new RangeError('Too many transactions for analysis');
-  return {from:period.from,to:period.to,groups:groupTransactions(rows.results),...(period.detail?{transactions:rows.results}:{})};
+  const converted=await convertAnalysisSpending(db,rows.results,period.reportingCurrency);
+  return {
+    from:period.from,
+    to:period.to,
+    groups:groupTransactions(converted.rows),
+    fx:converted.fx,
+    ...(period.includeMerchants?{merchants:summarizeMerchants(converted.rows)}:{}),
+    ...(period.detail?{transactions:rows.results.map(({lockDate,...row})=>row)}:{}),
+  };
 }
