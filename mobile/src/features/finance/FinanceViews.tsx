@@ -89,10 +89,10 @@ export function Status({dark,state,onRetry,label}:Theme&{state:LoadState<unknown
     <Action dark={dark} label={`Refresh ${label}`} onPress={onRetry} disabled={state.phase==='loading'}/>
   </View>;
 }
-function MoneyRows({dark,label,values,featured=false}:Theme&{label:string;values:{currency:string;amountMinor:string}[];featured?:boolean}) {
+function MoneyRows({dark,label,values,featured=false,emptyMessage='No supported amount is available.'}:Theme&{label:string;values:{currency:string;amountMinor:string}[];featured?:boolean;emptyMessage?:string}) {
   const p=palette(dark);
   const ink=featured?'#F8F5EE':p.text;
-  return <View style={[styles.card,featured&&styles.featuredTotal,{backgroundColor:featured?'#1D302B':p.surface,borderColor:featured?'#1D302B':p.border}]}><Text accessibilityRole="header" style={[styles.copy,{color:ink}]}>{label}</Text>{values.length?values.map(v=><Text key={v.currency} style={[styles.total,{color:ink}]}>{formatMoney(v.amountMinor,v.currency)} <Text style={styles.currency}>{v.currency}</Text></Text>):<Text style={[styles.copy,{color:ink}]}>No supported amount is available.</Text>}</View>;
+  return <View style={[styles.card,featured&&styles.featuredTotal,{backgroundColor:featured?'#1D302B':p.surface,borderColor:featured?'#1D302B':p.border}]}><Text accessibilityRole="header" style={[styles.copy,{color:ink}]}>{label}</Text>{values.length?values.map(v=><Text key={v.currency} style={[styles.total,{color:ink}]}>{formatMoney(v.amountMinor,v.currency)} <Text style={styles.currency}>{v.currency}</Text></Text>):<Text style={[styles.copy,{color:ink}]}>{emptyMessage}</Text>}</View>;
 }
 function SourceNote({dark,report,sourceTotals,convertedTotal}:{dark:boolean;report:Report;sourceTotals:{currency:string;amount:string}[];convertedTotal:string|null}) {
   const target=report.reportingCurrency;
@@ -186,11 +186,11 @@ export function OverviewView({dark,state,previous,snapshot,lens,currencies,onLen
     {!report?reportFilters:null}
     {report&&view?<>
       <Text style={[styles.reportPeriod,{color:palette(dark).muted}]}>{shortDate(report.from)??'Full history'}  –  {shortDate(report.to)??'today'}</Text>
-      <MoneyRows dark={dark} featured label={`Net spending ${lens.window==='Today'?'today':lens.window==='Week'?'this week':lens.window==='Month'?'this month':'for this period'}${report.reportingCurrency?' · converted':''}`} values={view.totals.map(v=>({currency:v.currency,amountMinor:v.amount}))}/>
+      <MoneyRows dark={dark} featured label={`Net spending ${lens.window==='Today'?'today':lens.window==='Week'?'this week':lens.window==='Month'?'this month':'for this period'}${report.reportingCurrency?' · converted':''}`} values={view.totals.map(v=>({currency:v.currency,amountMinor:v.amount}))} emptyMessage={view.unavailable?'Converted total unavailable.':undefined}/>
       {report.reportingCurrency?<Copy dark={dark} error={!report.fx.complete}>{report.fx.complete
         ? 'Locked to purchase dates using Frankfurter daily rates.'
         : report.fx.unavailableSourceCurrencies.length
-          ? `Entries without rates were excluded in ${report.fx.unavailableSourceCurrencies.join(', ')}.`
+          ? `${view.unavailable?'':'Partial conversion. '}Entries without rates were excluded in ${report.fx.unavailableSourceCurrencies.join(', ')}.`
           : 'Some locked rates are unavailable. See Report details.'}</Copy>:null}
       <SourceNote dark={dark} report={report} sourceTotals={view.sourceTotals} convertedTotal={view.totals[0]?.amount??null}/>
       <Text style={[styles.reportNote,{color:palette(dark).muted}]}>{lens.include?'Includes provisional activity':'Confirmed activity only'}{report.reviewCount?` · ${report.reviewCount} need review`:''}</Text>

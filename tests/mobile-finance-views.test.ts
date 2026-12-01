@@ -303,9 +303,10 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(bar.props.accessibilityState.selected).toBe(false);
   });
   it('does not invent zero days when conversion is incomplete',()=>{
-    const partial={...report,reportingCurrency:'CAD',convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'100',provisionalMinorUnits:'0'}]};
+    const partial={...report,reportingCurrency:'CAD',convertedTotals:{confirmedMinorUnits:'100',provisionalMinorUnits:'0',confirmedCount:1,provisionalCount:0},convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'100',provisionalMinorUnits:'0'}]};
     const tree=render(OverviewView,{...actions,dark:false,state:ready(partial),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Oct 16, 2026, CAD'))).toHaveLength(0);
+    expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Oct 17, 2026, CAD'))).toHaveLength(1);
   });
   it('uses a compact source note and states which missing rates were excluded',()=>{
     const partial={...report,reportingCurrency:'CAD',convertedTotals:{confirmedMinorUnits:'1500',provisionalMinorUnits:'0',confirmedCount:2,provisionalCount:0},convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'1500',provisionalMinorUnits:'0'}],fx:{...report.fx,unavailableSourceCurrencies:['CNY']}};
@@ -313,6 +314,24 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(text(tree)).toContain('Foreign spending included:');
     expect(text(tree)).toContain('Entries without rates were excluded in CNY.');
     expect(text(tree)).not.toContain('Source currency audit');
+  });
+  it.each([false,true])('distinguishes unavailable conversion from covered zero (covered: %s)', (covered)=>{
+    const conversion={
+      ...report,
+      currencyTotals:covered?[{...report.currencyTotals[1],confirmedMinorUnits:'0'}]:[report.currencyTotals[0]],
+      reportingCurrency:'CAD',
+      convertedTotals:{confirmedMinorUnits:'0',provisionalMinorUnits:'0',confirmedCount:covered?2:0,provisionalCount:0},
+      convertedDailyTotals:covered?[{date:'2026-10-17',confirmedMinorUnits:'0',provisionalMinorUnits:'0'}]:[],
+      fx:{...report.fx,complete:covered,unavailableSourceCurrencies:covered?[]:['CNY']},
+    };
+    const tree=render(OverviewView,{...actions,dark:false,state:ready(conversion),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
+    expect(text(tree)).toContain(covered?'$0.00':'Converted total unavailable');
+    if(!covered){
+      expect(text(tree)).not.toContain('$0.00');
+      expect(text(tree)).not.toContain('Foreign spending included');
+      expect(text(tree)).toContain('Entries without rates were excluded in CNY.');
+      expect(text(tree)).toContain('Chart unavailable');
+    }
   });
   it('keeps report filters available when a report cannot load',()=>{
     const tree=render(OverviewView,{...actions,dark:false,state:{phase:'error',data:null,message:'Unavailable'},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});

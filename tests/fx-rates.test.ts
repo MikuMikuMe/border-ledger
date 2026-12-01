@@ -38,6 +38,24 @@ describe('Frankfurter FX rates', () => {
     expect(snapshot.rates).toEqual({ USD: '1.0000000000000001' });
   });
 
+  it('locks supported quotes from the latest single observation on or before the requested day', async () => {
+    const sunday = '2024-05-19';
+    const friday = '2024-05-17';
+    const rows = [
+      { date: sunday, base: 'EUR', quote: 'AAVE', rate: 0.01 },
+      { date: sunday, base: 'EUR', quote: 'EUR', rate: 1 },
+      { date: friday, base: 'EUR', quote: 'XPF', rate: 119.33 },
+      { date: sunday, base: 'EUR', quote: 'CAD', rate: 1.4795 },
+      { date: sunday, base: 'EUR', quote: 'USD', rate: 1.0864 },
+      { date: sunday, base: 'EUR', quote: 'CNY', rate: 7.845 },
+    ];
+    const fetcher = async () => Response.json(rows);
+    const snapshot = await fetchFrankfurterSnapshot(sunday, fetcher);
+    expect(snapshot).toMatchObject({ requestedDate: sunday, effectiveDate: sunday });
+    expect(snapshot.rates).toEqual({ CAD: '1.4795', USD: '1.0864', CNY: '7.845' });
+    await expect(fetchFrankfurterSnapshot(friday, fetcher)).rejects.toThrow();
+  });
+
   it('uses EUR as the identity quote and inverts source quotes exactly', () => {
     expect(convertMinorUnits({
       amountMinorUnits: 100,

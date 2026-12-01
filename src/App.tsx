@@ -41,7 +41,7 @@ import { formatDate, formatMoney } from './domain/format';
 import { LedgerApiError } from './domain/api';
 import { serializeTransactionsCsv } from './domain/export';
 import { openPlaidLink, type PlaidAccountMetadata, type PlaidInstitutionMetadata } from './plaid-link';
-import { formatReportingDay, getReportWindows, type ReportingTimezone, type WeekStartsOn, type ReportCurrencyTotal, type ReportDailyTotal } from './domain/reporting';
+import { formatReportingDay, getReportWindows, reportConversionState, type ReportingTimezone, type WeekStartsOn, type ReportCurrencyTotal, type ReportDailyTotal } from './domain/reporting';
 import type { Account, ReportWindow, Transaction } from './domain/types';
 import { CustomWindowPicker, CustomChartNote } from './components/CustomWindowPicker';
 import { getCurrencyMeta, supportedCurrencyCodes, type CurrencyCode } from './domain/currencies';
@@ -177,15 +177,9 @@ function reportTotals(report: OverviewReport, includeProvisional: boolean) {
 
 function convertedReportTotal(report: OverviewReport, includeProvisional: boolean) {
   if (!report.reportingCurrency || !report.convertedTotals) return null;
+  if (reportConversionState(report, includeProvisional) === 'unavailable') return null;
   const amount = report.convertedTotals.confirmedMinorUnits + (includeProvisional ? report.convertedTotals.provisionalMinorUnits : 0);
   return Number.isSafeInteger(amount) ? amount : null;
-}
-
-function conversionState(report: OverviewReport): 'complete' | 'partial' | 'unavailable' | null {
-  if (!report.reportingCurrency) return null;
-  if (report.fx.complete) return 'complete';
-  const convertedCount = (report.convertedTotals?.confirmedCount ?? 0) + (report.convertedTotals?.provisionalCount ?? 0);
-  return convertedCount > 0 ? 'partial' : 'unavailable';
 }
 
 function chartCurrenciesForReport(report: OverviewReport, preferredCurrency: CurrencyCode | null = null) {
@@ -1261,7 +1255,7 @@ function OverviewSpendingTotals({ report, monthReport, selectedWindow, preferred
   const summary = reportTotals(report, includeProvisional);
   const monthSummary = reportTotals(monthReport, includeProvisional);
   const reportingCurrency = report.reportingCurrency;
-  const conversion = conversionState(report);
+  const conversion = reportConversionState(report, includeProvisional);
   const convertedTotal = convertedReportTotal(report, includeProvisional);
   const monthConvertedTotal = convertedReportTotal(monthReport, includeProvisional);
   const reportCurrencies = orderedCurrencies(Object.keys(summary), preferredCurrency);
@@ -1273,7 +1267,7 @@ function OverviewSpendingTotals({ report, monthReport, selectedWindow, preferred
   const sourceAmount = (totals: CurrencyTotals) => primaryCurrency ? totals[primaryCurrency] ?? null : null;
   const primaryAmount = reportingCurrency ? convertedTotal : sourceAmount(summary);
   const monthAmount = reportingCurrency ? monthConvertedTotal : sourceAmount(monthSummary);
-  const monthConversion = conversionState(monthReport);
+  const monthConversion = reportConversionState(monthReport, includeProvisional);
   const recordBasis = includeProvisional ? 'Confirmed + provisional' : 'Confirmed only';
 
   return (
@@ -1319,6 +1313,9 @@ function CurrencyLane({ currency, amount, recordBasis }: { currency: CurrencyCod
 }
 
 function SpendingChart({ range, report, includeProvisional, selectedWindow, preferredCurrency }: { range: ChartRange; report: OverviewReport; includeProvisional: boolean; selectedWindow: ReportWindow; preferredCurrency: CurrencyCode | null }) {
+  if (reportConversionState(report, includeProvisional) === 'unavailable') {
+    return <p>Chart unavailable because no dated rates were available.</p>;
+  }
   const entries = chartDataForRange(range, report, includeProvisional, selectedWindow);
   const currencies = chartCurrenciesForReport(report, preferredCurrency);
   const max = Math.max(...entries.map((entry) => currencies.reduce((total, currency) => total + Math.abs(entry.totals[currency] ?? 0), 0)), 1);

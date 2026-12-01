@@ -1,5 +1,6 @@
 import type {ActivityQuery,Report,ReportQuery,Transaction,Reporting,Operation} from './contracts';
 import currencies from '../../../../contracts/currencies.json';
+import {reportConversionState} from '../../../../src/domain/reporting';
 export const recurringCurrencies=['CAD','CNY','USD','HKD',...currencies.map(c=>c.code).filter(c=>!['CAD','CNY','USD','HKD'].includes(c))];
 export const reportingCurrencies=currencies.map(c=>c.code).sort();
 export type Window = 'Today'|'Week'|'Month';
@@ -89,8 +90,14 @@ export function fillReportDays(lane:ReturnType<typeof reportLanes>[number],from:
 }
 function convertedTotals({report,include}:{report:Report;include:boolean}){const target=report.reportingCurrency;return target&&report.convertedTotals?[{currency:target,amount:moneyTotal({...report.convertedTotals,include})}]:[];}
 export function reportView(report:Report,include:boolean,source:string|null) {
-  const sourceValues=sourceTotals({report,include,source}),daily=dailyTotals({report,source}),target=report.reportingCurrency;
-  return {totals:target?convertedTotals({report,include}):sourceValues,sourceTotals:sourceValues,lanes:reportLanes({daily,include}),unavailable:Boolean(target&&!report.fx.complete&&!daily.length)};
+  const sourceValues=sourceTotals({report,include,source});
+  const unavailable=reportConversionState(report,include)==='unavailable';
+  return {
+    totals:report.reportingCurrency?(unavailable?[]:convertedTotals({report,include})):sourceValues,
+    sourceTotals:sourceValues,
+    lanes:unavailable?[]:reportLanes({daily:dailyTotals({report,source}),include}),
+    unavailable,
+  };
 }
 function matchesFacets(transaction:Transaction,q:Partial<ActivityQuery>){return (!q.currency||transaction.currency===q.currency)&&(!q.category||transaction.category===q.category)&&(!q.status||transaction.status===q.status)&&(!q.source||transaction.sourceLabel===q.source);}
 function searchableValues(transaction:Transaction){return [transaction.merchant,transaction.accountLabel,transaction.status,transaction.sourceLabel,transaction.category,transaction.note];}

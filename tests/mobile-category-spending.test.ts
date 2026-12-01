@@ -14,6 +14,30 @@ describe('mobile category spending',()=>{it('uses the selected report period and
  await act(async()=>tree.root.findByProps({accessibilityLabel:'View category activity'}).props.onPress());
  expect(native.readTransactions).toHaveBeenCalledWith(expect.objectContaining({category:'Food',from:'2026-10-01',to:'2026-10-31'}));expect(JSON.stringify(tree.toJSON())).toContain('Coffee');act(()=>tree.root.findByProps({accessibilityLabel:'Open activity: Coffee'}).props.onPress());expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id:'tx'}));act(()=>tree.unmount());
 });
+it.each([0,1])('shows only covered spending for incomplete FX (covered records: %s)',async(covered)=>{
+ const service={...native,readReport:vi.fn(async()=>({
+  currencyTotals:[{currency:'CNY',confirmedMinorUnits:'1200',provisionalMinorUnits:'0'}],
+  reportingCurrency:'CAD',
+  convertedTotals:{confirmedMinorUnits:covered?'1500':'0',provisionalMinorUnits:covered?'200':'0',confirmedCount:covered,provisionalCount:covered},
+  fx:{complete:false,unavailableSourceCurrencies:['CNY']},
+ }))};
+ const props={dark:false,from:'2026-10-01',to:'2026-10-31',timeZone:'America/Toronto',includeProvisional:true,currency:null,reportingCurrency:'CAD'};
+ let tree:any;
+ await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},React.createElement(CategorySpending,props)));});
+ try{
+  act(()=>tree.root.findByProps({accessibilityLabel:'Choose spending category'}).props.onPress());
+  await act(async()=>tree.root.findByProps({accessibilityLabel:'Food'}).props.onPress());
+  expect(service.readReport).toHaveBeenCalledWith(expect.objectContaining({reportingCurrency:'CAD'}));
+  const visible=tree.root.findAllByType('Text').map((node:any)=>node.children.join('')).join(' ');
+  expect(visible).toContain(covered?'Partial conversion: CAD':'Converted total unavailable');
+  expect(visible).toContain('Excluded entries without rates in CNY.');
+  expect(visible).toContain('12.00');
+  expect(visible).not.toContain('$0.00');
+  if(covered)expect(visible).toContain('17.00');
+ } finally {
+  act(()=>tree.unmount());
+ }
+});
 it('refreshes categories after an activity edit',async()=>{
  native.readCategories.mockResolvedValueOnce(JSON.stringify({categories:[{name:'Food',archived:false}]})).mockResolvedValueOnce(JSON.stringify({categories:[{name:'Travel',archived:false}]}));
  const props={dark:false,from:'2026-10-01',to:'2026-10-31',timeZone:'America/Toronto',includeProvisional:false,currency:null,reportingCurrency:null,refreshVersion:0};let tree:any;

@@ -108,7 +108,10 @@ export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=
   const selectProvider=(next:Provider)=>{setProvider(next);setModel('');setCredential('');reset();};
   const save=()=>void action(async()=>{
     const needsConsent=!configuration?.sharingConfirmed;
-    if(needsConsent && (!await confirmProviderSharing(provider)||!pending.current)) return;
+    if(needsConsent) {
+      if(!await confirmProviderSharing(provider)) return;
+      if(!pending.current) return;
+    }
     await call('configuration',{provider,endpoint,model,credential,...(needsConsent?{sharingConfirmed:true}:{})});
     setCredential(current=>current===credential?'':current);
     reset();

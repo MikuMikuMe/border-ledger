@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowUpRight, BarChart3, CalendarDays, CircleAlert, Coins, Download, Landmark, RefreshCw, Scale, ShieldCheck, UploadCloud, WalletCards, X } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
 import type { CanonicalInstrument } from '../../domain/wealth-types';
@@ -48,6 +48,7 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
   if (!state.snapshot || !state.report) return <WealthState status="error" message={state.error} onRetry={state.reload} />;
   if (accounts.length === 0 && !accountFormOpen && !accountManagementOpen) return <WealthEmpty onAdd={() => openAccountForm()} onImport={() => setAccountManagementOpen(true)} />;
   const { snapshot, report } = state;
+  const openSubview = (next: WealthSubview) => { setAccountManagementOpen(false); setSubview(next); setSelectedInstrument(null); };
   const exportWealth = async () => { try { const response = await api('/api/wealth/export?format=json'); const csv = isRecord(response) && typeof response.csv === 'string' ? response.csv : null; if (!csv) throw new Error('The canonical wealth export was not available.'); downloadText('border-ledger-wealth.csv', csv); setNotice('Canonical wealth CSV exported.'); } catch (cause) { setNotice(errorMessage(cause)); } };
   const forms = <>
       {accountFormOpen ? <WealthAccountForm key={editingAccount?.id ?? 'new'} api={api} revision={state.snapshot.revision} account={editingAccount ?? undefined} hasHoldingsData={editingAccount ? state.snapshot.positions.some((position) => position.accountId === editingAccount.id) || state.snapshot.cash.some((cash) => cash.accountId === editingAccount.id) : false} linkedAccounts={linkedAccounts} onSaved={onSaved} onCancel={() => { setAccountFormOpen(false); setEditingAccount(null); }} /> : null}
@@ -61,8 +62,12 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
       <button type="button" onClick={() => { setEventFormOpen(true); setShowTools(false); }}>Record event</button>
       <button type="button" onClick={() => { setValuationFormOpen(true); setShowTools(false); }}>Add dated value</button>
     </div>}
-    {forms}
   </>;
+  const panels = accountManagementOpen ? null : subview === 'overview'
+    ? overviewPanels({ api, snapshot, report, selectedAccountId, onSelectAccount: setSelectedAccountId, showCadEstimate, setShowCadEstimate })
+    : subview === 'investments'
+      ? investmentPanels({ api, snapshot, report, selectedAccountId, selectedInstrument, setSelectedInstrument, setSelectedAccountId })
+      : cashFlowPanels({ api, linkedAccounts, report, snapshot });
 
   return <div className="wealth-page">
     <header className="wealth-page-intro">
@@ -75,19 +80,20 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
     </header>
     {state.status === 'loading' ? <div className="wealth-notice" role="status"><RefreshCw size={16} className="is-spinning" /><span>Refreshing the selected dated period…</span></div> : null}{state.status === 'error' ? <div className="wealth-coverage is-incomplete" role="alert"><CircleAlert size={15} /><span>{state.error}</span></div> : null}
     {notice ? <div className="wealth-notice" role="status"><ShieldCheck size={16} /><span>{notice}</span><button type="button" className="icon-button" onClick={() => setNotice(null)} aria-label="Dismiss wealth notice"><X size={15} /></button></div> : null}
-    <nav className="wealth-subnav" aria-label="Wealth sections">{([['overview', 'Overview'], ['investments', 'Investments'], ['cashflow', 'Cash flow']] as const).map(([id, label]) => <button type="button" key={id} aria-pressed={subview === id} className={subview === id ? 'is-active' : ''} onClick={() => { setSubview(id); setSelectedInstrument(null); }}>{label}</button>)}</nav>
-    {accountManagementOpen ? <section className="wealth-management-view" aria-labelledby="wealth-management-title">
-      <div className="wealth-management-heading">
-        <button type="button" className="quiet-button" onClick={() => { setAccountManagementOpen(false); setSubview('overview'); setSelectedInstrument(null); }}>← Back to Overview</button>
+    <nav className="wealth-subnav" aria-label="Wealth sections">{([['overview', 'Overview'], ['investments', 'Investments'], ['cashflow', 'Cash flow']] as const).map(([id, label]) => {
+      const active = !accountManagementOpen && subview === id;
+      return <button type="button" key={id} aria-pressed={active} className={active ? 'is-active' : ''} onClick={() => openSubview(id)}>{label}</button>;
+    })}</nav>
+    <section className={accountManagementOpen ? 'wealth-management-view' : 'wealth-page'} aria-labelledby={accountManagementOpen ? 'wealth-management-title' : undefined}>
+      {accountManagementOpen ? <div className="wealth-management-heading">
+        <button type="button" className="quiet-button" onClick={() => openSubview('overview')}>← Back to Overview</button>
         <h2 id="wealth-management-title">Manage wealth accounts</h2>
-      </div>
+      </div> : panels?.metrics}
+      {!accountManagementOpen && tools}
       {forms}
-      <WealthAccounts api={api} snapshot={snapshot} onSaved={onSaved} onNotice={setNotice} onAddAccount={() => openAccountForm()} onEditAccount={openAccountForm} onAddEvent={() => setEventFormOpen(true)} onAddValue={() => setValuationFormOpen(true)} selectedAccountId={selectedAccountId} setSelectedAccountId={setSelectedAccountId} />
-    </section> : <>
-      {subview === 'overview' && <WealthOverview api={api} snapshot={snapshot} report={report} tools={tools} selectedAccountId={selectedAccountId} onSelectAccount={setSelectedAccountId} showCadEstimate={showCadEstimate} setShowCadEstimate={setShowCadEstimate} />}
-      {subview === 'investments' && <WealthInvestments api={api} snapshot={snapshot} report={report} tools={tools} selectedAccountId={selectedAccountId} selectedInstrument={selectedInstrument} setSelectedInstrument={setSelectedInstrument} setSelectedAccountId={setSelectedAccountId} />}
-      {subview === 'cashflow' && <WealthCashFlow api={api} linkedAccounts={linkedAccounts} report={report} snapshot={snapshot} tools={tools} />}
-    </>}
+      {accountManagementOpen ? <WealthAccounts api={api} snapshot={snapshot} onSaved={onSaved} onNotice={setNotice} onAddAccount={() => openAccountForm()} onEditAccount={openAccountForm} onAddEvent={() => setEventFormOpen(true)} onAddValue={() => setValuationFormOpen(true)} selectedAccountId={selectedAccountId} setSelectedAccountId={setSelectedAccountId} />
+        : <><CoverageNotice coverage={report.coverage} />{panels?.details}</>}
+    </section>
   </div>;
 }
 
@@ -200,20 +206,20 @@ function WealthOverviewFxOptions({ fx, showCadEstimate, setShowCadEstimate }: { 
   return <div className="wealth-view-options"><label className="wealth-switch"><input type="checkbox" checked={showCadEstimate} onChange={(event) => setShowCadEstimate(event.target.checked)} /><span aria-hidden="true" />Show dated CAD estimate</label><div className="wealth-fx-context"><span>{fxEstimateStatus(fx, showCadEstimate)}</span>{provenance ? <span className="wealth-fx-provenance">{provenance}</span> : null}</div></div>;
 }
 
-function WealthOverview({ api, snapshot, report, tools, showCadEstimate, setShowCadEstimate, selectedAccountId, onSelectAccount }: { api: LedgerApi; snapshot: WealthPayload; report: WealthReportPayload; tools: ReactNode; showCadEstimate: boolean; setShowCadEstimate: (value: boolean) => void; selectedAccountId: string | null; onSelectAccount: (id: string | null) => void }) {
+function overviewPanels({ api, snapshot, report, showCadEstimate, setShowCadEstimate, selectedAccountId, onSelectAccount }: { api: LedgerApi; snapshot: WealthPayload; report: WealthReportPayload; showCadEstimate: boolean; setShowCadEstimate: (value: boolean) => void; selectedAccountId: string | null; onSelectAccount: (id: string | null) => void }) {
   const assets = wealthBreakdown(snapshot, false);
   const debts = wealthBreakdown(snapshot, true);
   const currencies = [...new Set([...Object.keys(snapshot.totalByCurrency), ...Object.keys(assets.values), ...Object.keys(debts.values)])].sort((left, right) => left === 'CAD' ? -1 : right === 'CAD' ? 1 : left.localeCompare(right));
   const firstCurrency = currencies[0] ?? 'CAD';
   const cadEstimate = report.fx.complete ? report.fx.convertedCadMinor : null;
-  return <>
-    <WealthOverviewMetrics snapshot={snapshot} assets={assets} debts={debts} currencies={currencies} firstCurrency={firstCurrency} cadEstimate={cadEstimate} showCadEstimate={showCadEstimate} />
-    {tools}
-    <CoverageNotice coverage={report.coverage} />
-    <WealthOverviewFxOptions fx={report.fx} showCadEstimate={showCadEstimate} setShowCadEstimate={setShowCadEstimate} />
-    <section className="wealth-overview-grid"><div className="wealth-panel wealth-history-panel"><div className="wealth-section-heading"><div><h2>Net worth history</h2><p>Only observations that exist in the ledger are plotted.</p></div><BarChart3 size={18} aria-hidden="true" /></div><WealthHistoryChart history={report.history} showCadEstimate={showCadEstimate} preferredCurrency={firstCurrency} /></div><WealthAccountBreakdown snapshot={snapshot} onSelectAccount={onSelectAccount} /></section>
-    {selectedAccountId ? <WealthAccountHistory api={api} snapshot={snapshot} accountId={selectedAccountId} onClose={() => onSelectAccount(null)} /> : null}
-  </>;
+  return {
+    metrics: <WealthOverviewMetrics snapshot={snapshot} assets={assets} debts={debts} currencies={currencies} firstCurrency={firstCurrency} cadEstimate={cadEstimate} showCadEstimate={showCadEstimate} />,
+    details: <>
+      <WealthOverviewFxOptions fx={report.fx} showCadEstimate={showCadEstimate} setShowCadEstimate={setShowCadEstimate} />
+      <section className="wealth-overview-grid"><div className="wealth-panel wealth-history-panel"><div className="wealth-section-heading"><div><h2>Net worth history</h2><p>Only observations that exist in the ledger are plotted.</p></div><BarChart3 size={18} aria-hidden="true" /></div><WealthHistoryChart history={report.history} showCadEstimate={showCadEstimate} preferredCurrency={firstCurrency} /></div><WealthAccountBreakdown snapshot={snapshot} onSelectAccount={onSelectAccount} /></section>
+      {selectedAccountId ? <WealthAccountHistory api={api} snapshot={snapshot} accountId={selectedAccountId} onClose={() => onSelectAccount(null)} /> : null}
+    </>,
+  };
 }
 
 function accountHasExplicitZeroHoldings(account: WealthPayload['accounts'][number], positions: WealthPayload['positions'], cash: WealthPayload['cash']): boolean {
@@ -295,10 +301,13 @@ function WealthPerformancePanel({ report, summary, accounts }: { report: WealthR
   return <div className="wealth-panel wealth-performance-panel"><div className="wealth-section-heading"><div><h2>Performance</h2><p>Modified Dietz requires complete dated start/end values and external flows.</p></div><Scale size={18} aria-hidden="true" /></div>{rows.map(({ label, result }) => <div className="wealth-performance-result" key={label}><span>{label}</span><strong>{result.available ? formatWealthPercent(result.value) : 'Unavailable'}</strong><small>{result.available ? 'Complete period inputs' : result.reason ? `Missing ${result.reason.replaceAll('_', ' ')}` : 'Add dated valuations and external flows'}</small></div>)}<WealthAllocationPanel allocations={summary.allocations} accounts={accounts} hasInvestmentData={summary.positions.length > 0 || Object.keys(summary.cashByCurrency).length > 0} /></div>;
 }
 
-function WealthInvestments({ api, snapshot, report, tools, selectedAccountId, selectedInstrument, setSelectedInstrument, setSelectedAccountId }: { api: LedgerApi; snapshot: WealthPayload; report: WealthReportPayload; tools: ReactNode; selectedAccountId: string | null; selectedInstrument: { accountId: string; instrument: CanonicalInstrument } | null; setSelectedInstrument: (value: { accountId: string; instrument: CanonicalInstrument } | null) => void; setSelectedAccountId: (id: string | null) => void }) {
+function investmentPanels({ api, snapshot, report, selectedAccountId, selectedInstrument, setSelectedInstrument, setSelectedAccountId }: { api: LedgerApi; snapshot: WealthPayload; report: WealthReportPayload; selectedAccountId: string | null; selectedInstrument: { accountId: string; instrument: CanonicalInstrument } | null; setSelectedInstrument: (value: { accountId: string; instrument: CanonicalInstrument } | null) => void; setSelectedAccountId: (id: string | null) => void }) {
   const summary = investmentSummary(snapshot, report.allocations, selectedAccountId);
   const openHolding = (position: WealthPayload['positions'][number]) => { setSelectedAccountId(position.accountId); setSelectedInstrument({ accountId: position.accountId, instrument: position.instrument }); };
-  return <><WealthInvestmentMetrics summary={summary} asOf={snapshot.asOf} />{tools}<CoverageNotice coverage={report.coverage} /><section className="wealth-investment-grid"><WealthHoldingsPanel snapshot={snapshot} summary={summary} onSelectHolding={openHolding} /><WealthPerformancePanel report={report} summary={summary} accounts={snapshot.accounts} /></section>{selectedAccountId ? <WealthAccountHistory api={api} snapshot={snapshot} accountId={selectedAccountId} instrument={selectedInstrument?.accountId === selectedAccountId ? selectedInstrument.instrument : undefined} onClose={() => { setSelectedAccountId(null); setSelectedInstrument(null); }} /> : null}</>;
+  return {
+    metrics: <WealthInvestmentMetrics summary={summary} asOf={snapshot.asOf} />,
+    details: <><section className="wealth-investment-grid"><WealthHoldingsPanel snapshot={snapshot} summary={summary} onSelectHolding={openHolding} /><WealthPerformancePanel report={report} summary={summary} accounts={snapshot.accounts} /></section>{selectedAccountId ? <WealthAccountHistory api={api} snapshot={snapshot} accountId={selectedAccountId} instrument={selectedInstrument?.accountId === selectedAccountId ? selectedInstrument.instrument : undefined} onClose={() => { setSelectedAccountId(null); setSelectedInstrument(null); }} /> : null}</>,
+  };
 }
 
 function performanceRows(report: WealthReportPayload): Array<{ label: string; result: WealthReportPayload['modifiedDietz'] }> {
@@ -421,7 +430,7 @@ function flowMetric(values: Readonly<Record<string, number>>, emptyLabel: string
   return Object.keys(values).length ? formatCurrencyLanes(values, false, true) : emptyLabel;
 }
 
-function WealthCashFlow({ api, linkedAccounts, report, snapshot, tools }: { api: LedgerApi; linkedAccounts: readonly { id: string; name: string }[]; report: WealthReportPayload; snapshot: WealthPayload; tools: ReactNode }) {
+function cashFlowPanels({ api, linkedAccounts, report, snapshot }: { api: LedgerApi; linkedAccounts: readonly { id: string; name: string }[]; report: WealthReportPayload; snapshot: WealthPayload }) {
   const rows = displayedCashFlowRows(report);
   const transferRows = investmentTransferRows(report, rows);
   const income = cashFlowTotals(rows, isHouseholdIncome);
@@ -429,7 +438,10 @@ function WealthCashFlow({ api, linkedAccounts, report, snapshot, tools }: { api:
   const contributions = cashFlowTotals(transferRows, (row) => row.eventKind === 'contribution' || row.classification === 'external_contribution');
   const withdrawals = cashFlowTotals(transferRows, (row) => row.eventKind === 'withdrawal' || row.classification === 'external_withdrawal');
   const net = netCashFlowTotals(income, expenses);
-  return <><section className="wealth-metric-grid wealth-cashflow-metrics"><div className="wealth-lead-metric"><span>Money in</span><strong>{flowMetric(income, 'No household income')}</strong><small>Confirmed income and refunds · original currencies</small></div><div className="wealth-source-metric"><span>Money out</span><strong>{flowMetric(expenses, 'No household expenses')}</strong><small>Confirmed expenses and fees · original currencies</small></div><div className="wealth-source-metric"><span>Net cash flow</span><strong>{flowMetric(net, 'No household movement')}</strong><small>Money in minus money out · each currency separate</small></div><div className="wealth-source-metric"><span>External investment flows</span><strong>{Object.keys(contributions).length || Object.keys(withdrawals).length ? `${flowMetric(contributions, '—')} in · ${flowMetric(withdrawals, '—')} out` : 'No external investment flows this period'}</strong><small>Explicit wealth links only</small></div></section>{tools}<CoverageNotice coverage={report.coverage} /><section className="wealth-panel wealth-cashflow-panel"><div className="wealth-section-heading"><div><h2>Household cash flow</h2><p>Bank categories explain household movement; only explicit wealth links affect investment performance.</p></div><CalendarDays size={18} aria-hidden="true" /></div>{rows.length ? <div className="wealth-table-wrap"><table><caption>Household cash flows from {snapshot.asOf} report</caption><thead><tr><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Category</th><th scope="col">Type</th><th scope="col">Amount</th><th scope="col">Wealth link</th><th scope="col">Record</th></tr></thead><tbody>{rows.map((row) => <tr key={row.sourceId}><th scope="row">{row.date}</th><td>{cashFlowAccountLabel(row, snapshot, linkedAccounts)}</td><td><span className={`wealth-status-mark is-${row.classification}`}>{cashFlowLabel(row)}</span>{row.linkConflict ? <small>Link needs review</small> : null}</td><td>{cashFlowTypeLabel(row)}</td><td>{cashFlowAmountLabel(row)}</td><td>{row.includedInPerformance ? 'Included in performance' : 'Household only'}</td><td><WealthCashFlowDetails api={api} row={row} /></td></tr>)}</tbody></table></div> : <div className="wealth-empty-copy"><strong>No household cash flows in this period.</strong><span>Confirmed income, expenses, refunds, and fees will appear here.</span></div>}</section></>;
+  return {
+    metrics: <section className="wealth-metric-grid wealth-cashflow-metrics"><div className="wealth-lead-metric"><span>Money in</span><strong>{flowMetric(income, 'No household income')}</strong><small>Confirmed income and refunds · original currencies</small></div><div className="wealth-source-metric"><span>Money out</span><strong>{flowMetric(expenses, 'No household expenses')}</strong><small>Confirmed expenses and fees · original currencies</small></div><div className="wealth-source-metric"><span>Net cash flow</span><strong>{flowMetric(net, 'No household movement')}</strong><small>Money in minus money out · each currency separate</small></div><div className="wealth-source-metric"><span>External investment flows</span><strong>{Object.keys(contributions).length || Object.keys(withdrawals).length ? `${flowMetric(contributions, '—')} in · ${flowMetric(withdrawals, '—')} out` : 'No external investment flows this period'}</strong><small>Explicit wealth links only</small></div></section>,
+    details: <section className="wealth-panel wealth-cashflow-panel"><div className="wealth-section-heading"><div><h2>Household cash flow</h2><p>Bank categories explain household movement; only explicit wealth links affect investment performance.</p></div><CalendarDays size={18} aria-hidden="true" /></div>{rows.length ? <div className="wealth-table-wrap"><table><caption>Household cash flows from {snapshot.asOf} report</caption><thead><tr><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Category</th><th scope="col">Type</th><th scope="col">Amount</th><th scope="col">Wealth link</th><th scope="col">Record</th></tr></thead><tbody>{rows.map((row) => <tr key={row.sourceId}><th scope="row">{row.date}</th><td>{cashFlowAccountLabel(row, snapshot, linkedAccounts)}</td><td><span className={`wealth-status-mark is-${row.classification}`}>{cashFlowLabel(row)}</span>{row.linkConflict ? <small>Link needs review</small> : null}</td><td>{cashFlowTypeLabel(row)}</td><td>{cashFlowAmountLabel(row)}</td><td>{row.includedInPerformance ? 'Included in performance' : 'Household only'}</td><td><WealthCashFlowDetails api={api} row={row} /></td></tr>)}</tbody></table></div> : <div className="wealth-empty-copy"><strong>No household cash flows in this period.</strong><span>Confirmed income, expenses, refunds, and fees will appear here.</span></div>}</section>,
+  };
 }
 
 function uniqueInstruments(snapshot: WealthPayload): WealthQuoteInstrumentOption[] {

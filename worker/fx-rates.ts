@@ -314,12 +314,29 @@ function readPayloadRow(row: unknown): { date: string; base: string; quote: stri
   return { date: row.date, base: row.base, quote: row.quote, rate: row.rate };
 }
 
-export function parseFrankfurterRates(payload: unknown): ValidatedFxRates {
+function boundedRows(payload: unknown): unknown[] {
   if (!Array.isArray(payload) || payload.length === 0 || payload.length > MAX_RATE_ROWS) return invalidRates();
+  return payload;
+}
+
+function registeredProviderQuote(row: unknown): boolean {
+  if (!isRecord(row) || typeof row.quote !== 'string') return invalidRates();
+  return row.quote !== 'EUR' && getCurrencyMeta(row.quote) !== null;
+}
+
+function providerObservation(payload: unknown, requestedDate: string): ValidatedFxRates {
+  // The public feed includes non-currency assets, EUR itself and older observations for some quotes.
+  const rows = boundedRows(payload).filter(registeredProviderQuote).map(readPayloadRow);
+  const latestDate = rows.map((row) => row.date).sort().at(-1);
+  if (latestDate && latestDate > requestedDate) return invalidRates();
+  return parseFrankfurterRates(rows.filter((row) => row.date === latestDate));
+}
+
+export function parseFrankfurterRates(payload: unknown): ValidatedFxRates {
 
   let effectiveDate: string | null = null;
   const rates: Record<string, string> = {};
-  for (const candidate of payload) {
+  for (const candidate of boundedRows(payload)) {
     const row = readPayloadRow(candidate);
     if (!isSupportedFxDate(row.date) || row.base !== 'EUR' || row.quote === 'EUR' || !CURRENCY_CODE_PATTERN.test(row.quote) || !getCurrencyMeta(row.quote)) {
       return invalidRates();
@@ -479,7 +496,7 @@ export async function fetchFrankfurterSnapshot(requestedDate: string, fetcher: t
     const text = await readBoundedBody(response, controller.signal);
     if (text.trim().length === 0) throw new FxProviderError('empty_response', 'The Frankfurter response is empty.');
     const payload = parseLosslessJson(text);
-    const parsed = parseFrankfurterRates(payload);
+    const parsed = providerObservation(payload, requestedDate);
     return {
       provider: FRANKFURTER_PROVIDER,
       requestedDate,

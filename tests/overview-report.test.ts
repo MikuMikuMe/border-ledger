@@ -46,14 +46,15 @@ function partialConversionReport(url: URL) {
   };
 }
 
-function installPartialConversionFetch(reportCalls: URL[]) {
+function installPartialConversionFetch(reportCalls: URL[], override?: (report: ReturnType<typeof partialConversionReport>) => ReturnType<typeof partialConversionReport>) {
   privateFetchSpy().mockImplementation(async (input) => {
     const url = new URL(String(input), 'https://ledger.example.test');
     if (url.pathname === '/api/accounts') return jsonResponse({ accounts: [{ id: 'usd-account', name: 'USD account', institution: 'Bank of China', currency: 'USD', kind: 'chequing', status: 'import_only', last_synced_at: null, plaid_item_id: null }] });
     if (url.pathname === '/api/preferences') return jsonResponse({ reportingTimezone: 'America/Toronto', weekStart: 1, preferredCurrency: 'CAD', revision: 4 });
     if (url.pathname === '/api/reports/summary') {
       reportCalls.push(url);
-      return jsonResponse(partialConversionReport(url));
+      const report = partialConversionReport(url);
+      return jsonResponse(report.reportingCurrency && override ? override(report) : report);
     }
     return jsonResponse({ transactions: [
       { id: 'usd-row', account_id: 'usd-account', date: '2026-10-10', merchant: 'USD row', amount_minor: -8000, currency: 'USD', category: 'Other', kind: 'expense', status: 'confirmed', source: 'statement', fingerprint: 'usd-row' },
@@ -198,6 +199,47 @@ describe('full-window Overview report', () => {
     root = createRoot(container);
     await renderOverview(root, 4);
     assertPartialConversionOverview(container, reportCalls);
+  });
+
+  it('shows unavailable conversion for the selected range and month when no records are covered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true }).setSystemTime(new Date('2026-10-14T16:00:00Z'));
+    installPartialConversionFetch([], (report) => ({
+      ...report,
+      convertedTotals: { confirmedMinorUnits: 0, provisionalMinorUnits: 0, confirmedCount: 0, provisionalCount: 0 },
+      convertedDailyTotals: [],
+      fx: { ...report.fx, unavailableSourceCurrencies: ['JPY', 'USD'], chineseBankBand: null },
+    }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await renderOverview(root, 4);
+
+    expect(container.querySelector('.primary-amount')!.textContent).toBe('UnavailableCAD');
+    expect(container.querySelector('.fx-report-status')!.textContent).toContain('JPY, USD');
+    expect(container.querySelector('.chart-panel')!.textContent).toContain('Chart unavailable');
+    expect(container.querySelector('.chart-data-table')).toBeNull();
+
+    await act(async () => container!.querySelector<HTMLButtonElement>('.window-picker button')!.click());
+    await settle();
+    expect(container.querySelector('.summary-month')!.textContent).toBe('This month: unavailable');
+  });
+
+  it('keeps a valid zero for covered same-currency spending', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true }).setSystemTime(new Date('2026-10-14T16:00:00Z'));
+    installPartialConversionFetch([], (report) => ({
+      ...report,
+      currencyTotals: [{ currency: 'CAD', confirmedMinorUnits: 0, provisionalMinorUnits: 0, confirmedCount: 2, provisionalCount: 0 }],
+      convertedTotals: { confirmedMinorUnits: 0, provisionalMinorUnits: 0, confirmedCount: 2, provisionalCount: 0 },
+      convertedDailyTotals: [{ date: '2026-10-10', confirmedMinorUnits: 0, provisionalMinorUnits: 0 }],
+      fx: { ...report.fx, complete: true, unavailableSourceCurrencies: [], chineseBankBand: null },
+    }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await renderOverview(root, 4);
+
+    expect(container.querySelector('.primary-amount')!.textContent).toContain('$0.00');
+    expect(container.querySelector('.fx-report-status')!.textContent).toContain('Complete conversion');
   });
 
   it('keeps refund direction in the chart and exposes a signed accessible data table', async () => {

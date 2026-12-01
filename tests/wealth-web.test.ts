@@ -528,6 +528,42 @@ describe('wealth web view', () => {
     } finally { view.close(); }
   });
 
+  it.each([
+    ['Record event', 'wealth-event-form-title', 'input[placeholder="SHOP"]', 'VTI'],
+    ['Add dated value', 'wealth-valuation-form-title', 'input[placeholder="0.00"]', '123.45'],
+  ])('keeps the %s draft while switching Wealth views', async (action, formTitle, field, value) => {
+    const view = await mount(captureApi([], snapshot, report));
+    try {
+      const input = () => view.node.querySelector<HTMLInputElement>(`form[aria-labelledby="${formTitle}"] ${field}`);
+      await clickButton(view.node, 'Add data');
+      await clickButton(view.node, action);
+      await act(async () => { setInputValue(input()!, value); });
+
+      for (const destination of ['Investments', 'Cash flow', 'Manage accounts', '← Back to Overview']) {
+        await clickButton(view.node, destination);
+        expect(input()?.value, destination).toBe(value);
+      }
+    } finally { view.close(); }
+  });
+
+  it('keeps an account draft when leaving and reopening management', async () => {
+    const view = await mount(captureApi([], snapshot, report));
+    try {
+      const name = () => view.node.querySelector<HTMLInputElement>('input[name="account-name"]');
+      await clickButton(view.node, 'Manage accounts');
+      await clickButton(view.node, 'Edit account');
+      await act(async () => { setInputValue(name()!, 'Renamed brokerage'); });
+
+      await clickButton(view.node, '← Back to Overview');
+      expect(name()?.value).toBe('Renamed brokerage');
+      await clickButton(view.node, 'Manage accounts');
+      expect(name()?.value).toBe('Renamed brokerage');
+      await clickButton(view.node, 'Investments');
+      expect(view.node.querySelector('#wealth-management-title')).toBeNull();
+      expect(name()?.value).toBe('Renamed brokerage');
+    } finally { view.close(); }
+  });
+
   it('keeps an open form while validating a changed report period', async () => {
     const api = (async (path: string) => path.startsWith('/api/wealth/report') ? report : snapshot) as LedgerApi;
     const view = await mount(api);
