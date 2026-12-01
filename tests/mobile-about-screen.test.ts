@@ -43,7 +43,9 @@ describe('About screen light theme typography',()=>{
     expect(textStyle(tree,'Designed around consent')).toMatchObject({
       color:'#18201F',fontFamily:'Newsreader',fontSize:23,lineHeight:28,marginTop:18,
     });
-    expect(textStyle(tree,'Every screen is a React Native view. Secure sign-in, financial records, capture, bank connections, and files continue through the app’s Android-protected services.')).toMatchObject({
+    const consentCopy='Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. '
+      +'Financial data stays locked whenever the owner session is unavailable.';
+    expect(textStyle(tree,consentCopy)).toMatchObject({
       color:'#4F5C56',fontFamily:'DMSans',fontSize:15,lineHeight:23,marginTop:9,
     });
   });

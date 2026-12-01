@@ -1581,6 +1581,7 @@ CREATE TABLE ai_credentials (
   ciphertext TEXT NOT NULL,
   iv TEXT NOT NULL,
   revision TEXT NOT NULL,
+  sharing_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(sharing_confirmed IN (0,1)),
   PRIMARY KEY(ledger_id,user_id,provider)
 );
 CREATE TABLE ai_sharing_settings (

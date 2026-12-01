@@ -1,0 +1,111 @@
+import React,{useEffect,useState} from 'react';
+import {Pressable,StyleSheet,View} from 'react-native';
+import {Action,Copy,DetailModal,LedgerRow,MutationStatus,Status} from '../finance/FinanceViews';
+import {useAccessibilityReturnFocus,type FocusTarget} from '../finance/accessibilityFocus';
+import type {LoadState} from '../finance/model';
+import type {MutationState} from '../finance/contracts';
+import type {Account,AccountsData,Connection,LinkSnapshot,LunchFlowBinding,LunchFlowSelection} from './contracts';
+import type {LunchFlowActions} from './LunchFlowControls';
+import {LunchFlowSection} from './LunchFlowAccounts';
+import {ConnectionCard} from './ConnectionCard';
+
+type Base={dark:boolean;mutation:MutationState;onRetry():void;onLoadMore():void};
+type FocusRecorder=(ref:FocusTarget)=>void;
+const styles=StyleSheet.create({section:{marginTop:16,gap:12},choice:{minHeight:48,padding:12,borderWidth:1,borderColor:'#68706D',borderRadius:12}});
+
+const outcomeMessages:Record<string,string>={
+  canceled:'Connection canceled. No account was added.',
+  failed:'Bank authorization failed. Refresh the native operation status before trying again.',
+  reconciliation_required:'The bank connection is being reconciled. Keep this app open or return later; do not start another connection yet.',
+  unsupported:'Bank authorization is unavailable on this device.',
+};
+const stateMessages:Record<string,string>={
+  pending:'Choose accounts. This review expires in 15 minutes; the server verifies the selected IDs.',
+  connected:'Bank connected. Only selected accounts are active; refresh is requested separately.',
+  loading:'Preparing secure bank authorization…',
+  linking:'Complete authorization with your bank…',
+};
+function linkMessage(link:LinkSnapshot|undefined){
+  if(!link)return '';
+  return outcomeMessages[link.outcomeCode??'']??stateMessages[link.state]??'';
+}
+
+function ConnectionCards({dark,data,disabled,onConnect,onDisconnect,onActivate}:{dark:boolean;data:AccountsData;disabled:boolean;onConnect(reconnect:string|null):void;onDisconnect(connection:Connection):void;onActivate:FocusRecorder}){
+  if(!data.connections.length)return <Copy dark={dark}>No active bank connections are available.</Copy>;
+  return <>{data.connections.map(connection=><ConnectionCard key={connection.connectionId} dark={dark} connection={connection} disabled={disabled} onConnect={onConnect} onDisconnect={onDisconnect} onActivate={onActivate}/>)}</>;
+}
+
+function AccountCards({dark,data,onSelect,onActivate}:{dark:boolean;data:AccountsData;onSelect(account:Account):void;onActivate:FocusRecorder}){
+  return <>{!data.page.accounts.length?<Copy dark={dark}>No selected accounts are available.</Copy>:null}{data.page.accounts.map(account=><LedgerRow key={account.providerAccountId} dark={dark} label={`Open account ${account.name}`} title={account.name} details={[`${account.currency} · ${account.kind} · ${account.mask?`••${account.mask}`:'mask unavailable'}`]} onActivate={onActivate} onPress={()=>onSelect(account)}/>)}</>;
+}
+
+function PendingAccountChooser({dark,link,disabled,selected,setSelected,onSelect,onCancel}:{dark:boolean;link:LinkSnapshot;disabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onSelect(ids:string[]):void;onCancel():void}){
+  return <><Copy dark={dark} heading>Choose accounts</Copy>{link.accounts.map(account=>{const checked=selected.includes(account.providerAccountId);return <Pressable key={account.providerAccountId} accessibilityRole="checkbox" accessibilityLabel={`Select account ${account.name}, ${account.currency}, ending ${account.mask??'unavailable'}`} accessibilityState={{checked,disabled}} disabled={disabled} onPress={()=>setSelected(ids=>checked?ids.filter(id=>id!==account.providerAccountId):[...ids,account.providerAccountId])} style={styles.choice}><Copy dark={dark}>{account.name} · {account.kind} · {account.currency} · {account.mask?`••${account.mask}`:'mask unavailable'} · {checked?'Selected':'Select'}</Copy></Pressable>;})}<Action dark={dark} label="Confirm selected accounts" disabled={disabled||!selected.length} onPress={()=>onSelect(selected)}/><Action dark={dark} label="Cancel pending connection" disabled={disabled} onPress={onCancel}/></>;
+}
+
+function AccountModals({dark,state,account,disconnect,disabled,onCloseAccount,onConfirmDisconnect,onCloseDisconnect}:{dark:boolean;state:LoadState<AccountsData>;account:Account|null;disconnect:Connection|null;disabled:boolean;onCloseAccount():void;onConfirmDisconnect():void;onCloseDisconnect():void}){
+  return <>{account&&state.phase!=='locked'?<DetailModal dark={dark} title="Account detail" onClose={onCloseAccount} dismissOutside compactClose closeLabel="Close account detail"><Copy dark={dark} heading>{account.name}</Copy><Copy dark={dark}>Currency: {account.currency}</Copy><Copy dark={dark}>Kind: {account.kind} · Subtype: {account.subtype??'unavailable'}</Copy><Copy dark={dark}>Mask: {account.mask?`••${account.mask}`:'unavailable'}</Copy><Copy dark={dark}>Provider account: {account.providerAccountId}</Copy></DetailModal>:null}{disconnect&&state.phase!=='locked'?<DetailModal dark={dark} title="Confirm disconnect" onClose={onCloseDisconnect}><Copy dark={dark}>Disconnect {disconnect.institution??'this bank'}? The provider connection will be removed. Cleanup may remain pending.</Copy><Action dark={dark} label="Confirm disconnect" disabled={disabled} onPress={onConfirmDisconnect}/><Action dark={dark} label="Keep connection" onPress={onCloseDisconnect}/></DetailModal>:null}</>;
+}
+
+function AccountPagination({dark,data,state,onLoadMore}:{dark:boolean;data:AccountsData;state:LoadState<AccountsData>;onLoadMore():void}){
+  return data.page.nextCursor?<Action dark={dark} label="Load more accounts" disabled={state.phase==='loading'} onPress={onLoadMore}/>:null;
+}
+
+function ConnectionFlow({dark,link,disabled,selected,setSelected,onSelect,onCancel,onConnect}:{dark:boolean;link:LinkSnapshot|undefined;disabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onSelect(ids:string[]):void;onCancel():void;onConnect(reconnect:string|null):void}){
+  if(link?.state==='pending'&&link)return <PendingAccountChooser dark={dark} link={link} disabled={disabled} selected={selected} setSelected={setSelected} onSelect={onSelect} onCancel={onCancel}/>;
+  return <Action dark={dark} label="Start bank connection" disabled={disabled||link?.state==='loading'||link?.state==='linking'} onPress={()=>onConnect(null)}/>;
+}
+
+function AccountsDataSection({lunchFlowActions,dark,state,data,link,disabled,lunchFlowDisabled,selected,setSelected,onLoadMore,onConnect,onSelect,onCancel,onSync,onDisconnect,onDisconnectActivate,onOpenAccount,onAccountActivate,onLunchFlowSelection,onLunchFlowSync}:{lunchFlowActions:LunchFlowActions;dark:boolean;state:LoadState<AccountsData>;data:AccountsData;link:LinkSnapshot|undefined;disabled:boolean;lunchFlowDisabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onLoadMore():void;onConnect(reconnect:string|null):void;onSelect(ids:string[]):void;onCancel():void;onSync():void;onDisconnect(connection:Connection):void;onDisconnectActivate:FocusRecorder;onOpenAccount(account:Account):void;onAccountActivate:FocusRecorder;onLunchFlowSelection(selections:LunchFlowSelection[]):void;onLunchFlowSync():void}){
+  const connectionDisabled=disabled||link?.state==='pending'||link?.state==='loading'||link?.state==='linking';
+  return <>
+    <AccountCards dark={dark} data={data} onSelect={onOpenAccount} onActivate={onAccountActivate}/>
+    <AccountPagination dark={dark} data={data} state={state} onLoadMore={onLoadMore}/>
+    <Copy dark={dark} heading>Bank connections</Copy>
+    <ConnectionCards dark={dark} data={data} disabled={connectionDisabled} onConnect={onConnect} onDisconnect={onDisconnect} onActivate={onDisconnectActivate}/>
+    <Action dark={dark} label="Request bank sync" disabled={disabled} onPress={onSync}/>
+    <Copy dark={dark}>Sync requests can queue. Last sync updates after the bank reports success.</Copy>
+    <ConnectionFlow dark={dark} link={link} disabled={disabled} selected={selected} setSelected={setSelected} onSelect={onSelect} onCancel={onCancel} onConnect={onConnect}/>
+    <LunchFlowSection dark={dark} value={data.lunchFlow} connection={data.lunchFlowConnection} actions={lunchFlowActions} disabled={lunchFlowDisabled} onSave={onLunchFlowSelection} onSync={onLunchFlowSync}/>
+  </>;
+}
+
+function AccountsBody({lunchFlowActions,dark,state,data,link,disabled,lunchFlowDisabled,selected,setSelected,message,onRetry,onCancelConnect,onLoadMore,onConnect,onSelect,onCancel,onSync,onDisconnect,onDisconnectActivate,onOpenAccount,onAccountActivate,onLunchFlowSelection,onLunchFlowSync}:{lunchFlowActions:LunchFlowActions;dark:boolean;state:LoadState<AccountsData>;data:AccountsData|null;link:LinkSnapshot|undefined;disabled:boolean;lunchFlowDisabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;message:string;onRetry():void;onCancelConnect():void;onLoadMore():void;onConnect(reconnect:string|null):void;onSelect(ids:string[]):void;onCancel():void;onSync():void;onDisconnect(connection:Connection):void;onDisconnectActivate:FocusRecorder;onOpenAccount(account:Account):void;onAccountActivate:FocusRecorder;onLunchFlowSelection(selections:LunchFlowSelection[]):void;onLunchFlowSync():void}){
+  const canCancel=link?.state==='linking'&&!!link.canCancel;
+  return <><Status dark={dark} state={state} onRetry={onRetry} label="bank status"/>{message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{message}</Copy></View>:null}{canCancel?<View><Copy dark={dark}>Authorization has not opened yet. You can safely cancel this handoff.</Copy><Action dark={dark} label="Cancel bank authorization" disabled={state.phase!=='ready'} onPress={onCancelConnect}/></View>:null}{data?<AccountsDataSection lunchFlowActions={lunchFlowActions} dark={dark} state={state} data={data} link={link} disabled={disabled} lunchFlowDisabled={lunchFlowDisabled} selected={selected} setSelected={setSelected} onLoadMore={onLoadMore} onConnect={onConnect} onSelect={onSelect} onCancel={onCancel} onSync={onSync} onDisconnect={onDisconnect} onDisconnectActivate={onDisconnectActivate} onOpenAccount={onOpenAccount} onAccountActivate={onAccountActivate} onLunchFlowSelection={onLunchFlowSelection} onLunchFlowSync={onLunchFlowSync}/>:null}</>;
+}
+
+function useAccountInteractions(state:LoadState<AccountsData>,onDisconnect:(id:string)=>void){
+  const [selected,setSelected]=useState<string[]>([]),[account,setAccount]=useState<Account|null>(null),[disconnect,setDisconnect]=useState<Connection|null>(null);
+  const pendingConnectionId=state.data?.link?.pendingConnectionId;
+  useEffect(()=>{setSelected([]);},[pendingConnectionId]);
+  useEffect(()=>{if(state.phase==='locked'){setAccount(null);setDisconnect(null);setSelected([]);}},[state.phase]);
+  const confirmDisconnect=()=>{if(disconnect){onDisconnect(disconnect.connectionId);setDisconnect(null);}};
+  return {selected,setSelected,account,setAccount,disconnect,setDisconnect,confirmDisconnect};
+}
+
+type AccountsProps=Base&{lunchFlowMessage?:string|null;onLunchFlowAuthorize?():void;onLunchFlowCancel?():void;onLunchFlowDisconnect?(binding:LunchFlowBinding):void;state:LoadState<AccountsData>;lunchFlowBusy?:boolean;onConnect(reconnect:string|null):void;onCancelConnect():void;onSelect(ids:string[]):void;onCancel():void;onSync():void;onDisconnect(id:string):void;onLunchFlowSelection?(selections:LunchFlowSelection[]):void;onLunchFlowSync?():void};
+
+function accountLunchFlowOptions({lunchFlowMessage=null,onLunchFlowAuthorize=()=>{},onLunchFlowCancel=()=>{},onLunchFlowDisconnect=()=>{},lunchFlowBusy=false,onLunchFlowSelection=()=>{},onLunchFlowSync=()=>{}}:AccountsProps){
+  return {
+    actions:{message:lunchFlowMessage,authorize:onLunchFlowAuthorize,cancel:onLunchFlowCancel,disconnect:onLunchFlowDisconnect},
+    busy:lunchFlowBusy,onSelection:onLunchFlowSelection,onSync:onLunchFlowSync,
+  };
+}
+
+export function AccountsView(props:AccountsProps) {
+  const {dark,state,mutation,onRetry,onLoadMore,onConnect,onCancelConnect,onSelect,onCancel,onSync,onDisconnect}=props;
+  const lunchFlow=accountLunchFlowOptions(props);
+  const data=state.data,link=data?.link;
+  const {selected,setSelected,account,setAccount,disconnect,setDisconnect,confirmDisconnect}=useAccountInteractions(state,onDisconnect);
+  const {remember:rememberAccount}=useAccessibilityReturnFocus(!!account&&state.phase!=='locked');
+  const {remember:rememberDisconnect}=useAccessibilityReturnFocus(!!disconnect&&state.phase!=='locked');
+  const disabled=state.phase!=='ready'||mutation.blocked||mutation.status==='revision_conflict'||link?.state==='reconciliation_required';
+  const lunchFlowDisabled=disabled||lunchFlow.busy;
+  const message=linkMessage(link);
+  return <View style={styles.section}>
+    <AccountsBody lunchFlowActions={lunchFlow.actions} dark={dark} state={state} data={data} link={link} disabled={disabled} lunchFlowDisabled={lunchFlowDisabled} selected={selected} setSelected={setSelected} message={message} onRetry={onRetry} onCancelConnect={onCancelConnect} onLoadMore={onLoadMore} onConnect={onConnect} onSelect={onSelect} onCancel={onCancel} onSync={onSync} onDisconnect={connection=>setDisconnect(connection)} onDisconnectActivate={rememberDisconnect} onOpenAccount={setAccount} onAccountActivate={rememberAccount} onLunchFlowSelection={lunchFlow.onSelection} onLunchFlowSync={lunchFlow.onSync}/>
+    <MutationStatus dark={dark} mutation={mutation}/>
+    <AccountModals dark={dark} state={state} account={account} disconnect={disconnect} disabled={disabled} onCloseAccount={()=>setAccount(null)} onConfirmDisconnect={confirmDisconnect} onCloseDisconnect={()=>setDisconnect(null)}/>
+  </View>;
+}

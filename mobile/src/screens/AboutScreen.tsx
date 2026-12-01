@@ -20,10 +20,6 @@ export function AboutScreen({ dark = false }: { dark?: boolean }) {
         <Text style={[styles.body, theme.muted]}>
           Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. Financial data stays locked whenever the owner session is unavailable.
         </Text>
-        <Text style={[styles.heading, theme.text]}>Built for quiet confidence</Text>
-        <Text style={[styles.body, theme.muted]}>
-          Every screen is a React Native view. Secure sign-in, financial records, capture, bank connections, and files continue through the app’s Android-protected services.
-        </Text>
       </ScrollView>
     </SafeAreaView>
   );

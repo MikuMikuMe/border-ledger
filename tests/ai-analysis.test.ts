@@ -41,6 +41,36 @@ describe('analysis consent',()=>{
       expect(JSON.stringify(preview)).toContain('missingRateCount');
     }finally{f.close();}
   });
+  it('sends grouped income in both modes and grouped transfers only in ledger mode',async()=>{
+    const f=createSqliteD1Fixture();
+    try {
+      await configureBudget(f.db,context,'CAD','2026-10');
+      await f.db.prepare("INSERT INTO accounts(id,name,institution,currency,kind,status,ledger_id) VALUES('acct','Account','Bank','CAD','chequing','connected','personal')").run();
+      await f.db.prepare(`INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id) VALUES
+        ('pay1','acct','2026-10-03','Employer',2000,'CAD','Pay','income','confirmed','manual','pay1','personal'),
+        ('pay2','acct','2026-10-05','Employer',1000,'CAD','Pay','income','confirmed','manual','pay2','personal'),
+        ('transfer','acct','2026-10-05','Transfer',-500,'CAD','Transfers','transfer','confirmed','manual','transfer','personal')`).run();
+      await saveAiConfiguration(f.db,context,{provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'test',credential:'test-key'},{secret,appOrigin:origin});
+      const sent:string[]=[];
+      const fetcher:typeof fetch=async(_url,init)=>{
+        sent.push(String(init?.body));
+        return Response.json({choices:[{message:{content:'advice'}}]});
+      };
+      const income={category:'Pay',currency:'CAD',kind:'income',amountMinor:3000,count:2};
+      const transfer={category:'Transfers',currency:'CAD',kind:'transfer',amountMinor:-500,count:1};
+
+      for(const mode of ['ledger','budget'] as const) {
+        const selection={provider:'openai' as const,from:'2026-10-01',to:'2026-10-10',detail:false,mode};
+        const preview=await previewAiAnalysis(f.db,context,selection);
+        await runAiAnalysis(f.db,context,{...selection,configurationRevision:preview.configurationRevision,confirmed:true},{secret,origin,fetcher});
+        const body=JSON.parse(sent.at(-1)!);
+        const payload=JSON.parse(body.messages[0].content.split('\n').at(-1));
+        expect(payload.ledger.groups).toEqual(mode==='ledger'?[income,transfer]:[income]);
+        expect('budget' in payload).toBe(mode==='budget');
+      }
+      expect(sent).toHaveLength(2);
+    } finally {f.close();}
+  });
   it('rejects a stale preview after a provider is removed and recreated',async()=>{
     const f=createSqliteD1Fixture();try {
       const original={provider:'openai' as const,endpoint:'https://api.openai.com/v1/chat/completions',model:'test',credential:'test-key'};

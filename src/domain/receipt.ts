@@ -74,6 +74,18 @@ export function receiptScanMessage(suggestion:ReceiptSuggestion) {
     ? 'Review the suggested details before saving.'
     : 'Some details could not be identified. Review them or try another photo with the receipt flat, in focus, and evenly lit.';
 }
+const imageProviderNames={azure:'Microsoft Document Intelligence',openai:'OpenAI',anthropic:'Anthropic'};
+export function receiptImageConsentMessage({provider,endpoint}:{provider:keyof typeof imageProviderNames;endpoint:string}) {
+  const azure=provider==='azure';
+  return [
+    `To ${imageProviderNames[provider]} at ${endpoint}`,
+    azure?'Shares the receipt image.':'Shares the receipt image and active category names.',
+    azure
+      ?'Microsoft may store the image and result for up to 24 hours. The app requests earlier deletion when possible.'
+      :'The provider may retain the image and categories under its policy.',
+    'Provider charges may apply.',
+  ].join('\n');
+}
 export function receiptProviderMessage(result:{amountConflict:boolean;deletionRequested:boolean|null}) {
   const review=result.amountConflict?'The totals disagree. Verify and enter the amount before saving.':'Review the suggested details before saving.';
   return result.deletionRequested===false?`${review} Microsoft deletion could not be requested; its retention policy applies.`:review;

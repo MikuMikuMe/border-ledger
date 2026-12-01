@@ -38,9 +38,20 @@ function BudgetDetails({data,snapshot,accounts,busy,save,remove,onInvalid,state}
 }
 function BudgetDetailsContent({data,accounts,busy,remove,assign,target,transfer,cash,state}:{data:BudgetViewData;state:ReturnType<typeof useBudget>;accounts:Account[];busy:boolean;remove(id:string):Promise<void>;assign(category:string,value:string):void;target(category:string,value:string):void;transfer(from:string,to:string,value:string):void;cash(value:{name:string;currency:string;amount:string;accountId:string}):void}) {
   const currency=data.settings.currency;
+  const hasMissingCategoryRates=data.summary.categories.some(row=>row.missingTransactionIds.length>0);
   return <>
-    <section className="budget-overview" aria-label="Budget totals"><div><span>Available to assign</span><strong>{money(data.summary.unassignedMinor,currency)}</strong><p>{data.summary.month===data.currentMonth?'After category balances and future assignments.':'Available to assign is shown for the current month only.'}</p></div><div><span>Current cash</span><strong>{money(data.summary.cashMinor,currency)}</strong><p>As of {new Date(data.asOf).toLocaleString()} · credit accounts excluded</p></div></section>
-    <section className="budget-section"><h2>Categories</h2><p>Assign money to categories, then expand a row to edit its assignment, target or rollover.</p><div className="budget-ledger-heading" aria-hidden="true"><span>Category</span><span>Assigned</span><span>Activity</span><span>Available</span></div>{data.summary.categories.length?data.summary.categories.map(row=><BudgetCategoryRow key={row.category} row={row} data={data} state={state} currency={currency} onAllocate={assign} onTarget={target} busy={busy}/>):<p>No categories yet. Add an assignment to get started.</p>}<CategoryEditor busy={busy} onSave={assign}/>{data.summary.categories.length>1?<TransferEditor categories={data.summary.categories} busy={busy} onTransfer={transfer}/>:null}</section>
+    <table className="budget-totals-table" aria-label="Budget totals"><tbody>
+      <tr><th scope="row">Available to assign</th><td><strong>{money(data.summary.unassignedMinor,currency)}</strong>{data.summary.month!==data.currentMonth&&<><br/><small>Current month only</small></>}</td></tr>
+      <tr><th scope="row">Current cash</th><td><strong>{money(data.summary.cashMinor,currency)}</strong>{data.summary.cashMinor!==null&&<><br/><small>As of {new Date(data.asOf).toLocaleString()}</small></>}</td></tr>
+    </tbody></table>
+    <section className="budget-section">
+      <h2>Categories</h2>
+      <div className="budget-ledger-heading" aria-hidden="true"><span>Category</span><span>Assigned</span><span>Activity</span><span>Available</span></div>
+      {data.summary.categories.length?data.summary.categories.map(row=><BudgetCategoryRow key={row.category} row={row} data={data} state={state} currency={currency} onAllocate={assign} onTarget={target} busy={busy}/>):<p>No categories yet. Add an assignment to get started.</p>}
+      {hasMissingCategoryRates&&<p id="budget-category-fx">Category amounts can be unavailable when a dated exchange rate is missing.</p>}
+      <CategoryEditor busy={busy} onSave={assign}/>
+      {data.summary.categories.length>1?<TransferEditor categories={data.summary.categories} busy={busy} onTransfer={transfer}/>:null}
+    </section>
     <BudgetTransactions activity={data.activity} currency={currency}/>
     <section className="budget-section"><h2>Funding balances</h2><p>Custom account balances replace the linked balance for that account. Unavailable or stale balances make the total unavailable.</p>{data.balances.map(item=><div className="budget-balance" key={`${item.source}:${item.id}`}><div><strong>{item.name}</strong><p>{item.source==='excluded'?'Account is no longer eligible for funding':item.source==='unavailable'?'Balance unavailable or stale':item.source==='manual'?'Custom balance':'Lunch Flow balance'}{item.observedAt?` · ${new Date(item.observedAt).toLocaleString()}`:''}</p>{item.sourceMinor!==null && item.sourceCurrency!==currency?<p>Original {money(item.sourceMinor,item.sourceCurrency)} · Approx. rate {item.rate??'unavailable'} · Rate date {item.rateDate??'unavailable'}</p>:null}</div><strong>{money(item.amountMinor,currency)}</strong>{(item.source==='manual'||item.source==='excluded')?<button type="button" disabled={busy} onClick={()=>void remove(item.id)}>Remove</button>:null}</div>)}<CashEditor accounts={accounts} busy={busy} onSave={cash}/></section>
   </>;
@@ -57,7 +68,7 @@ function BudgetBody({state,accounts}:{state:ReturnType<typeof useBudget>;account
 }
 export function BudgetView({api,initialMonth,accounts}:{api:LedgerApi;initialMonth:string;accounts:Account[]}) {
   const state=useBudget(api,initialMonth);
-  return <div className="budget-page"><header className="page-intro"><div><h1>Budget</h1><p>{state.mode==='tracking'?'Compare your monthly plans with confirmed income and spending.':'Give your available money a job, then adjust as life changes.'}</p></div><label>Budget month<input type="month" disabled={state.busy} value={state.month} onChange={e=>state.setMonth(e.target.value)}/></label></header>
+  return <div className="budget-page"><header className="page-intro"><h1>Budget</h1><label>Budget month<input type="month" disabled={state.busy} value={state.month} onChange={e=>state.setMonth(e.target.value)}/></label></header>
     {state.snapshot?.settings?<div className="budget-toolbar"><div className="budget-mode" role="group" aria-label="Budget mode">{(['envelope','tracking'] as const).map(mode=><button key={mode} type="button" aria-pressed={state.mode===mode} disabled={state.busy||state.loading} onClick={()=>void state.changeMode(mode).catch(()=>undefined)}>{mode==='envelope'?'Envelope':'Tracking'}</button>)}</div><p>Budget currency <strong>{state.currency}</strong> · {state.mode==='tracking'?'Forecasts only':'Actual cash funding'}</p></div>:null}
     {state.error?<p role="alert" className="budget-error">{state.error}</p>:null}{state.busy?<p role="status">Saving budget…</p>:state.loading?<p role="status">Loading budget…</p>:null}<BudgetBody state={state} accounts={accounts}/>
   </div>;

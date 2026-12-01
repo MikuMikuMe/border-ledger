@@ -42,7 +42,6 @@ function installLedgerFixture(f:ReturnType<typeof createSqliteD1Fixture>){
 }
 
 function ownerRows(tree:any){return tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Open activity: owner'));}
-function showsEditedDate(tree:any){return tree.root.findAll((node:any)=>node.type==='Text').some((node:any)=>typeof node.props.children==='string'&&node.props.children.includes('2026-10-25'));}
 
 describe('transaction screen and ledger integration',()=>{
  it('edits, deletes and restores a transaction through the real controller and storage',async()=>{
@@ -58,8 +57,11 @@ describe('transaction screen and ledger integration',()=>{
    act(()=>tree.root.findByProps({accessibilityLabel:'Date (YYYY-MM-DD)'}).props.onChangeText('2026-10-25'));
    await act(async()=>{tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.onPress();await settle();});
    expect((await read()).items.find(row=>row.id==='owner-tx-1')?.occurredAt).toBe('2026-10-25');
+   expect(ownerRows(tree)[0].props.accessibilityLabel).toContain('Oct 25, 2026');
    await act(async()=>{open();await settle();});
-   expect(showsEditedDate(tree)).toBe(true);
+   const detail=tree.root.findByType('Modal');
+   const detailText=detail.findAllByType('Text').map((node:any)=>node.children.join(''));
+   expect(detailText).toEqual(expect.arrayContaining([expect.stringMatching(/^2026-10-25 · /)]));
    act(()=>tree.root.findByProps({accessibilityLabel:'Delete transaction'}).props.onPress());
    await act(async()=>{mock.alert.mock.calls.at(-1)![2].find((item:any)=>item.text==='Delete').onPress();await settle();});
    expect((await read()).items.map(row=>row.id)).not.toContain('owner-tx-1');

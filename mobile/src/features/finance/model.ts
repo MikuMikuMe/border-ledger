@@ -1,5 +1,6 @@
 import type {ActivityQuery,Report,ReportQuery,Transaction,Reporting,Operation} from './contracts';
 import currencies from '../../../../contracts/currencies.json';
+import {reportConversionState} from '../../../../src/domain/reporting';
 export const recurringCurrencies=['CAD','CNY','USD','HKD',...currencies.map(c=>c.code).filter(c=>!['CAD','CNY','USD','HKD'].includes(c))];
 export const reportingCurrencies=currencies.map(c=>c.code).sort();
 export type Window = 'Today'|'Week'|'Month';
@@ -55,16 +56,16 @@ function groupInteger({value,separator,primary,secondary}:{value:string;separato
   while(whole.length>size){chunks.unshift(whole.slice(-size));whole=whole.slice(0,-size);size=secondary;}
   chunks.unshift(whole);return chunks.join(separator);
 }
-function formatExactMoney({value,currency,digits}:{value:string;currency:string;digits:number}){
-  const formatter=new Intl.NumberFormat(currency==='CAD'||currency==='CNY'?undefined:'zh-CN',{style:'currency',currency,minimumFractionDigits:digits,maximumFractionDigits:digits});
+function formatExactMoney({value,currency,digits,currencyDisplay}:{value:string;currency:string;digits:number;currencyDisplay:'symbol'|'code'}){
+  const formatter=new Intl.NumberFormat(currency==='CAD'||currency==='CNY'?undefined:'zh-CN',{style:'currency',currency,currencyDisplay,minimumFractionDigits:digits,maximumFractionDigits:digits});
   const amount=exactAmount({value,digits}),shape=grouping(formatter),localized=localDigits(formatter);
   const whole=localizeDigits({value:groupInteger({value:amount.integer.toString(),separator:shape.separator,primary:shape.primary,secondary:shape.secondary}),digits:localized});
   const fraction=localizeDigits({value:amount.fraction,digits:localized});
   return formatter.formatToParts(amount.negative?-1:1).map(part=>part.type==='fraction'?fraction:part.type==='integer'?whole:part.value).join('');
 }
-export function formatMoney(value:string,currency:string):string {
+export function formatMoney(value:string,currency:string,currencyDisplay:'symbol'|'code'='symbol'):string {
   const meta:CurrencyMeta|undefined=currencies.find(c=>c.code===currency);
-  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits}):`${currency} ${value}`;
+  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay}):`${currency} ${value}`;
 }
 const sum=({confirmed,provisional,include}:{confirmed:string;provisional:string;include:boolean})=>(BigInt(confirmed)+(include?BigInt(provisional):0n)).toString();
 const moneyTotal=({confirmedMinorUnits,provisionalMinorUnits,include}:{confirmedMinorUnits:string;provisionalMinorUnits:string;include:boolean})=>sum({confirmed:confirmedMinorUnits,provisional:provisionalMinorUnits,include});
@@ -89,8 +90,14 @@ export function fillReportDays(lane:ReturnType<typeof reportLanes>[number],from:
 }
 function convertedTotals({report,include}:{report:Report;include:boolean}){const target=report.reportingCurrency;return target&&report.convertedTotals?[{currency:target,amount:moneyTotal({...report.convertedTotals,include})}]:[];}
 export function reportView(report:Report,include:boolean,source:string|null) {
-  const sourceValues=sourceTotals({report,include,source}),daily=dailyTotals({report,source}),target=report.reportingCurrency;
-  return {totals:target?convertedTotals({report,include}):sourceValues,sourceTotals:sourceValues,lanes:reportLanes({daily,include}),unavailable:Boolean(target&&!report.fx.complete&&!daily.length)};
+  const sourceValues=sourceTotals({report,include,source});
+  const unavailable=reportConversionState(report,include)==='unavailable';
+  return {
+    totals:report.reportingCurrency?(unavailable?[]:convertedTotals({report,include})):sourceValues,
+    sourceTotals:sourceValues,
+    lanes:unavailable?[]:reportLanes({daily:dailyTotals({report,source}),include}),
+    unavailable,
+  };
 }
 function matchesFacets(transaction:Transaction,q:Partial<ActivityQuery>){return (!q.currency||transaction.currency===q.currency)&&(!q.category||transaction.category===q.category)&&(!q.status||transaction.status===q.status)&&(!q.source||transaction.sourceLabel===q.source);}
 function searchableValues(transaction:Transaction){return [transaction.merchant,transaction.accountLabel,transaction.status,transaction.sourceLabel,transaction.category,transaction.note];}

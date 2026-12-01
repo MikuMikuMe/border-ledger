@@ -63,9 +63,9 @@ describe('registered extra-currency workspace data', () => {
       await Promise.resolve();
     });
 
-    const currencyStack = container.querySelector('.currency-stack')?.textContent ?? '';
-    expect(currencyStack.indexOf('CAD')).toBeLessThan(currencyStack.indexOf('CNY'));
-    expect(currencyStack.indexOf('CNY')).toBeLessThan(currencyStack.indexOf('USD'));
+    const spending = container.querySelector('[aria-label="Spending summary"]')!.textContent;
+    expect(container.querySelector('.primary-amount sup')!.textContent).toBe('CAD');
+    expect(spending).toMatch(/CAD.*CNY.*USD/);
     expect(container.querySelector('.chart-legend')?.textContent).toContain('USD');
 
     const transactionsButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Transactions');
@@ -77,7 +77,7 @@ describe('registered extra-currency workspace data', () => {
     expect(currencyOptions).toEqual(['all', 'CAD', 'CNY', 'USD']);
   });
 
-  it('renders an overview for a USD/HKD-only ledger without inventing a CAD total', async () => {
+  it.each(['USD/HKD', 'no spending'] as const)('renders a %s report without inventing source totals', async (spending) => {
     privateFetchSpy().mockImplementation(async (input) => {
       const url = String(input);
       if (url.includes('/api/accounts')) {
@@ -92,11 +92,11 @@ describe('registered extra-currency workspace data', () => {
           from: '2026-10-01',
           to: '2026-10-14',
           includeProvisional: false,
-          currencyTotals: [
+          currencyTotals: spending === 'no spending' ? [] : [
             { currency: 'USD', confirmedMinorUnits: 12_000, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
             { currency: 'HKD', confirmedMinorUnits: 8_000, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
           ],
-          dailyTotals: [
+          dailyTotals: spending === 'no spending' ? [] : [
             { date: '2026-10-13', currency: 'USD', confirmedMinorUnits: 12_000, provisionalMinorUnits: 0 },
             { date: '2026-10-14', currency: 'HKD', confirmedMinorUnits: 8_000, provisionalMinorUnits: 0 },
           ],
@@ -123,10 +123,16 @@ describe('registered extra-currency workspace data', () => {
     });
 
     expect(container.querySelector('.workspace-state-panel')).toBeNull();
-    const primaryAmount = container.querySelector('.primary-amount')?.textContent ?? '';
-    expect(primaryAmount).toMatch(/USD|HKD/);
-    expect(primaryAmount).not.toContain('CAD');
-    expect(container.querySelector('.currency-stack')?.textContent).toContain('USD');
-    expect(container.querySelector('.currency-stack')?.textContent).toContain('HKD');
+    const sourceTotals = container.querySelector('[aria-label="Spending summary"]')!;
+    expect(sourceTotals.textContent).not.toMatch(/CAD|CNY/);
+    if (spending === 'no spending') {
+      expect(sourceTotals.textContent).toContain('No spending in this period');
+      expect(sourceTotals.querySelector('.currency-stack')).toBeNull();
+      return;
+    }
+    expect(sourceTotals.querySelector('.primary-amount sup')!.textContent).toBe('HKD');
+    expect(sourceTotals.querySelector('.primary-amount')!.textContent).toContain('80.00');
+    expect(sourceTotals.querySelectorAll('.currency-lane')).toHaveLength(1);
+    expect(sourceTotals.querySelector('.currency-stack')!.textContent).toMatch(/USD.*120.00/);
   });
 });

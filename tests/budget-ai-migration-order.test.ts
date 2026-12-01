@@ -4,8 +4,8 @@ import type {D1Database} from '../worker/db-types';
 import {configureBudget,setBudgetAllocation,readBudgetSettings,readBudgetAllocations} from '../worker/budget-store';
 import {saveBudgetTarget,saveManualCash,listBudgetTargets,listManualCash} from '../worker/budget-inputs';
 import {readBudgetState,saveBudgetMode,saveTrackingPlan,readTrackingPlans} from '../worker/budget-planning-store';
-import {saveAiConfiguration,listAiConfigurations} from '../worker/ai-store';
-import {openAiCredential,type AiProvider,type SealedAiCredential} from '../worker/ai-crypto';
+import {listAiConfigurations} from '../worker/ai-store';
+import {openAiCredential,sealAiCredential,type AiProvider,type SealedAiCredential} from '../worker/ai-crypto';
 
 const owner={userId:'owner',ledgerId:'personal'};
 const options={secret:'ab'.repeat(32),appOrigin:'https://ledger.example'};
@@ -16,7 +16,9 @@ afterEach(async()=>{for(const fixture of fixtures.splice(0))await fixture.dispos
 
 async function saveProvider(db:D1Database,provider:AiProvider) {
  const endpoints={openai:'https://api.openai.com/v1/chat/completions',anthropic:'https://api.anthropic.com/v1/messages',deepseek:'https://api.deepseek.com/chat/completions'};
- await saveAiConfiguration(db,owner,{provider,endpoint:endpoints[provider],model:'test',credential:provider+'-synthetic-key'},options);
+ const sealed=await sealAiCredential(provider+'-synthetic-key',options.secret,{...owner,provider});
+ await db.prepare('INSERT INTO ai_credentials(ledger_id,user_id,provider,endpoint,model,revision,ciphertext,iv) VALUES(?,?,?,?,?,?,?,?)')
+   .bind(owner.ledgerId,owner.userId,provider,endpoints[provider],'test',crypto.randomUUID(),sealed.ciphertext,sealed.iv).run();
 }
 async function budgetSnapshot(db:D1Database) {
  return {settings:await readBudgetSettings(db,owner),allocations:await readBudgetAllocations(db,owner),targets:await listBudgetTargets(db,owner),cash:await listManualCash(db,owner)};
@@ -49,9 +51,11 @@ describe('tracking and official-provider migration compatibility',()=>{
   const keysAfter=await credentialRows(db);
   expect(keysAfter.filter(row=>row.provider==='openai')).toEqual(keysBefore);
   for(const row of keysAfter)expect(await openAiCredential(row,options.secret,{...owner,provider:row.provider})).toBe(row.provider+'-synthetic-key');
-  expect((await listAiConfigurations(db,owner)).map(row=>row.provider)).toEqual(['deepseek','openai']);
   await applyMigrations(db,[tracking,official]);
   expect(await credentialRows(db)).toEqual(keysAfter);
+  await applyMigrations(db,['0040-ai-provider-consent.sql']);
+  expect(await credentialRows(db)).toEqual(keysAfter.map(row=>({...row,sharing_confirmed:0})));
+  expect((await listAiConfigurations(db,owner)).map(row=>[row.provider,row.sharingConfirmed])).toEqual([['deepseek',false],['openai',false]]);
   expect(await readBudgetState(db,owner)).toEqual({preferredMode:'tracking',revision:2});
  },30000);
 });

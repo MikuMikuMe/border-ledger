@@ -3,9 +3,9 @@ import {StyleSheet,Text,View} from 'react-native';
 import {analysisFxNotes,hasExcludedConversion} from '../../../../shared/analysis-currency';
 import {merchantHighlightRows} from '../../../../shared/merchant-patterns';
 import {Card,Copy} from '../finance/FinanceViews';
-import type {AnalysisPreview} from './AnalysisReview';
+import type {AnalysisReportData} from '../../../../shared/analysis-report';
 
-function FxNote({dark,preview}:{dark:boolean;preview:AnalysisPreview}) {
+function FxNote({dark,preview}:{dark:boolean;preview:AnalysisReportData}) {
   const notes=analysisFxNotes(preview.fx,preview.reportingCurrency);
   const excluded=hasExcludedConversion([...(preview.fx?.current??[]),...(preview.fx?.previous??[])]);
   if(!notes.length)return null;
@@ -16,7 +16,7 @@ function FxNote({dark,preview}:{dark:boolean;preview:AnalysisPreview}) {
   </View>;
 }
 
-export function AnalysisContext({dark,preview}:{dark:boolean;preview:AnalysisPreview|null}) {
+export function AnalysisContext({dark,preview}:{dark:boolean;preview:AnalysisReportData|null}) {
   if(!preview)return null;
   const muted={color:dark?'#B1BDB5':'#4F5C56'};
   const ink={color:dark?'#EEF1E8':'#18201F'};

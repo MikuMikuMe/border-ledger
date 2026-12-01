@@ -2,10 +2,6 @@ import type {AnalysisReportData} from '../../shared/analysis-report';
 import {analysisPeriodLabel,spendingComparisonText} from '../../shared/spending-comparison';
 import {analysisBlocks,observationParts,type AnalysisBlock} from '../../shared/analysis-format';
 export type AnalysisPreview={provider:'openai'|'anthropic'|'deepseek';endpoint:string;model:string;configurationRevision:string;from:string;to:string;detail:boolean;mode:'budget'|'ledger';summary:unknown} & AnalysisReportData;
-export function AnalysisReview({preview,busy,onSend}:{preview:AnalysisPreview|null;busy:boolean;onSend(preview:AnalysisPreview):void}) {
-  if(!preview) return busy?<p role="status">Preparing the request…</p>:null;
-  return <div className="budget-form"><h3>Review before sending</h3><p>{preview.provider} · {preview.model}</p><p>{preview.endpoint}</p><p>{preview.from} to {preview.to} · {preview.detail?'Transaction details':'Aggregated summaries'}</p><p>Your selected provider will receive this financial information.{preview.comparison?` Includes category totals for ${preview.comparison.from} to ${preview.comparison.to} for comparison.`:''}{preview.merchantPatterns==='share'?' Includes merchant names, totals and payment counts from the selected dates.':''}{preview.detail?' Transaction details include dates, merchants, amounts, categories, accounts, notes, and sources.':''}</p><button type="button" disabled={busy} onClick={()=>onSend(preview)}>{busy?'Generating observations…':'Send for analysis'}</button></div>;
-}
 export function AnalysisError({message}:{message:string}) {
   return message?<p role="alert" className="budget-error">{message}</p>:null;
 }

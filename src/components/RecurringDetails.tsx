@@ -20,8 +20,8 @@ const classifications: Array<{ value: RecurringClassification; label: string }> 
   { value: 'excluded', label: 'Exclude from totals' },
 ];
 
-function displayAmount(amountMinor: number, currency: CurrencyCode) {
-  return formatMoney(Math.abs(amountMinor), currency, { signDisplay: 'never' });
+function displayAmount(amountMinor: number | null, currency: CurrencyCode) {
+  return amountMinor === null ? 'Unavailable' : formatMoney(Math.abs(amountMinor), currency, { signDisplay: 'never' });
 }
 
 function detailError(error: unknown) {
@@ -76,7 +76,7 @@ export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetail
   return (
     <aside className="panel recurring-details-panel" aria-label="Recurring payment details">
       <div className="section-heading">
-        <div><p className="eyebrow">STREAM DETAIL</p><h2>{detail?.stream.merchantName ?? 'Recurring payment'}</h2></div>
+        <h2>{detail?.stream.merchantName ?? 'Recurring payment'}</h2>
         <button type="button" className="icon-button" aria-label="Close recurring details" onClick={onClose}><X size={17} /></button>
       </div>
       {status === 'loading' ? <div className="recurring-detail-state" role="status"><RefreshCw size={17} className="is-spinning" /><span>Reading payment history…</span></div> : null}
@@ -84,7 +84,7 @@ export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetail
       {status === 'ready' && detail ? (
         <>
           <div className="recurring-detail-summary">
-            <div><span>Typical amount</span><strong>{displayAmount(detail.stream.lastAmountMinor ?? detail.stream.averageAmountMinor ?? 0, detail.stream.currency)}</strong></div>
+            <div><span>Typical amount</span><strong>{displayAmount(detail.stream.lastAmountMinor ?? detail.stream.averageAmountMinor, detail.stream.currency)}</strong><small>Source estimate · {detail.stream.currency}</small></div>
             <div><span>Frequency</span><strong>{detail.stream.frequency === 'UNKNOWN' ? detail.stream.sourceFrequency : detail.stream.frequency.replace('_', ' ')}</strong></div>
             <div><span>Next expected</span><strong>{detail.stream.predictedNextDate ? formatDate(detail.stream.predictedNextDate) : 'Not predicted'}</strong></div>
           </div>
@@ -93,13 +93,18 @@ export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetail
             <span className={`recurring-source-status ${detail.stream.sourceStatus.toLowerCase()}`}><CircleCheck size={13} /> {detail.stream.sourceStatus.replace('_', ' ')}</span>
           </div>
           {saveError ? <p className="recurring-inline-error" role="alert">{saveError}</p> : null}
-          <div className="recurring-history-heading"><div><p className="eyebrow">POSTED MEMBERS</p><h3>Payment history</h3></div><span>{detail.history.length} shown</span></div>
-          {detail.history.length > 0 ? <div className="recurring-history-list">{detail.history.map((payment) => <div className="recurring-history-row" key={`${payment.providerTransactionId}-${payment.date}`}><span className={`recurring-history-icon ${payment.status === 'pending' ? 'is-pending' : ''}`}>{payment.status === 'pending' ? <Clock3 size={13} /> : payment.amountMinor < 0 ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}</span><span><strong>{formatDate(payment.date)}</strong><small>{payment.status === 'pending' ? 'Pending source member' : 'Posted source member'}</small></span><b className={payment.amountMinor > 0 ? 'is-credit' : undefined}>{displayAmount(payment.amountMinor, payment.currency)}</b></div>)}</div> : <div className="recurring-empty-history"><Clock3 size={17} /><strong>No linked posted members yet.</strong><span>The provider has identified the stream, but the ledger has not linked a confirmed payment.</span></div>}
-          <p className="recurring-detail-note"><ArrowDownLeft size={14} /> Estimates come from the provider stream. Only linked, confirmed ledger members affect actual posted cost.</p>
+          <PaymentHistory history={detail.history} />
         </>
       ) : null}
     </aside>
   );
+}
+
+function PaymentHistory({ history }: { history: RecurringDetailPage['history'] }) {
+  return <>
+    <div className="recurring-history-heading"><h3>Payment history</h3><span>{history.length} shown</span></div>
+    {history.length > 0 ? <div className="recurring-history-list">{history.map((payment) => <div className="recurring-history-row" key={`${payment.providerTransactionId}-${payment.date}`}><span className={`recurring-history-icon ${payment.status === 'pending' ? 'is-pending' : ''}`}>{payment.status === 'pending' ? <Clock3 size={13} /> : payment.amountMinor < 0 ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}</span><span><strong>{formatDate(payment.date)}</strong><small>{payment.status === 'pending' ? 'Pending source member' : 'Posted source member'}</small></span><b className={payment.amountMinor > 0 ? 'is-credit' : undefined}>{displayAmount(payment.amountMinor, payment.currency)}</b></div>)}</div> : <div className="recurring-empty-history"><Clock3 size={17} /><strong>No linked posted members yet.</strong><span>The provider has identified the stream, but the ledger has not linked a confirmed payment.</span></div>}
+  </>;
 }
 
 export default RecurringDetails;

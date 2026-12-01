@@ -403,6 +403,26 @@ describe('wealth web view', () => {
     try { const investments = [...view.node.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Investments'); expect(investments).toBeTruthy(); await act(async () => { investments?.click(); }); expect(view.node.textContent).toContain('Holdings'); expect(view.node.textContent).toContain('Modified Dietz'); const account = [...view.node.querySelectorAll('button')].find((button) => button.textContent?.includes('Questrade')); expect(account).toBeTruthy(); await act(async () => { account?.click(); await new Promise((resolve) => setTimeout(resolve, 0)); }); expect(paths.some((path) => path.startsWith('/api/wealth/events?accountId=brokerage'))).toBe(true); expect(paths.some((path) => path.startsWith('/api/wealth/valuations?accountId=brokerage'))).toBe(true); expect(view.node.textContent).toContain('SHOP'); expect(view.node.textContent).toContain('Valuation history'); } finally { view.close(); }
   });
 
+  it('keeps known investment values available in currencies without missing prices', async () => {
+    const unpriced = {
+      ...etfSnapshot.positions[0],
+      valuation: null,
+      marketValueMinor: null,
+      unrealizedGainMinor: null,
+    };
+    const mixed = { ...snapshot, positions: [...snapshot.positions, unpriced] };
+    const view = await mount(captureApi([], mixed, { ...report, ...mixed }));
+    try {
+      await clickButton(view.node, 'Investments');
+      const metrics = view.node.querySelector('.wealth-investment-metrics');
+      expect(metrics?.textContent).toContain('$300.00 CAD');
+      expect(metrics?.textContent).toContain('Unavailable USD');
+      expect(metrics?.textContent).toContain('$60.00 CAD');
+      const holding = [...view.node.querySelectorAll('.wealth-holding-row')].find((row) => row.textContent?.includes('VTI'));
+      expect(holding?.textContent).toContain('Add a dated price');
+    } finally { view.close(); }
+  });
+
   it('scopes security drilldown history to the selected instrument', async () => {
     const view = await mount(securityHistoryApi());
     try {
@@ -505,6 +525,42 @@ describe('wealth web view', () => {
       const subtotals = view.node.querySelector('.wealth-overview-subtotals');
       expect(subtotals?.textContent).toContain('No debts recorded');
       expect(subtotals?.textContent).not.toContain('Unavailable');
+    } finally { view.close(); }
+  });
+
+  it.each([
+    ['Record event', 'wealth-event-form-title', 'input[placeholder="SHOP"]', 'VTI'],
+    ['Add dated value', 'wealth-valuation-form-title', 'input[placeholder="0.00"]', '123.45'],
+  ])('keeps the %s draft while switching Wealth views', async (action, formTitle, field, value) => {
+    const view = await mount(captureApi([], snapshot, report));
+    try {
+      const input = () => view.node.querySelector<HTMLInputElement>(`form[aria-labelledby="${formTitle}"] ${field}`);
+      await clickButton(view.node, 'Add data');
+      await clickButton(view.node, action);
+      await act(async () => { setInputValue(input()!, value); });
+
+      for (const destination of ['Investments', 'Cash flow', 'Manage accounts', '← Back to Overview']) {
+        await clickButton(view.node, destination);
+        expect(input()?.value, destination).toBe(value);
+      }
+    } finally { view.close(); }
+  });
+
+  it('keeps an account draft when leaving and reopening management', async () => {
+    const view = await mount(captureApi([], snapshot, report));
+    try {
+      const name = () => view.node.querySelector<HTMLInputElement>('input[name="account-name"]');
+      await clickButton(view.node, 'Manage accounts');
+      await clickButton(view.node, 'Edit account');
+      await act(async () => { setInputValue(name()!, 'Renamed brokerage'); });
+
+      await clickButton(view.node, '← Back to Overview');
+      expect(name()?.value).toBe('Renamed brokerage');
+      await clickButton(view.node, 'Manage accounts');
+      expect(name()?.value).toBe('Renamed brokerage');
+      await clickButton(view.node, 'Investments');
+      expect(view.node.querySelector('#wealth-management-title')).toBeNull();
+      expect(name()?.value).toBe('Renamed brokerage');
     } finally { view.close(); }
   });
 

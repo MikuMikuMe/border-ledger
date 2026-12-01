@@ -89,10 +89,10 @@ export function Status({dark,state,onRetry,label}:Theme&{state:LoadState<unknown
     <Action dark={dark} label={`Refresh ${label}`} onPress={onRetry} disabled={state.phase==='loading'}/>
   </View>;
 }
-function MoneyRows({dark,label,values,featured=false}:Theme&{label:string;values:{currency:string;amountMinor:string}[];featured?:boolean}) {
+function MoneyRows({dark,label,values,featured=false,emptyMessage='No supported amount is available.'}:Theme&{label:string;values:{currency:string;amountMinor:string}[];featured?:boolean;emptyMessage?:string}) {
   const p=palette(dark);
   const ink=featured?'#F8F5EE':p.text;
-  return <View style={[styles.card,featured&&styles.featuredTotal,{backgroundColor:featured?'#1D302B':p.surface,borderColor:featured?'#1D302B':p.border}]}><Text accessibilityRole="header" style={[styles.copy,{color:ink}]}>{label}</Text>{values.length?values.map(v=><Text key={v.currency} style={[styles.total,{color:ink}]}>{formatMoney(v.amountMinor,v.currency)} <Text style={styles.currency}>{v.currency}</Text></Text>):<Text style={[styles.copy,{color:ink}]}>No supported amount is available.</Text>}</View>;
+  return <View style={[styles.card,featured&&styles.featuredTotal,{backgroundColor:featured?'#1D302B':p.surface,borderColor:featured?'#1D302B':p.border}]}><Text accessibilityRole="header" style={[styles.copy,{color:ink}]}>{label}</Text>{values.length?values.map(v=><Text key={v.currency} style={[styles.total,{color:ink}]}>{formatMoney(v.amountMinor,v.currency)} <Text style={styles.currency}>{v.currency}</Text></Text>):<Text style={[styles.copy,{color:ink}]}>{emptyMessage}</Text>}</View>;
 }
 function SourceNote({dark,report,sourceTotals,convertedTotal}:{dark:boolean;report:Report;sourceTotals:{currency:string;amount:string}[];convertedTotal:string|null}) {
   const target=report.reportingCurrency;
@@ -102,13 +102,11 @@ function SourceNote({dark,report,sourceTotals,convertedTotal}:{dark:boolean;repo
   const covered=foreign.filter(value=>!unavailable.includes(value.currency));
   const sourceText=covered.map(value=>`${formatMoney(value.amount,value.currency)} ${value.currency}`).join(' · ');
   const nativeTotal=sourceTotals.find(value=>value.currency===target)?.amount??'0';
-  const foreignContribution=convertedTotal===null?null:(BigInt(convertedTotal)-BigInt(nativeTotal)).toString();
-  return <View style={{gap:4}}>
-    <Text style={[styles.reportNote,{color:palette(dark).muted}]}>{foreignContribution===null
-      ? 'Converted total unavailable.'
-      : `Foreign spending included: ${formatMoney(foreignContribution,target)} ${target}.${sourceText?` Covered sources: ${sourceText}.`:''}`}</Text>
-    {unavailable.length?<Text style={[styles.reportNote,{color:palette(dark).muted}]}>{`Entries without rates were excluded in ${unavailable.join(', ')}.`}</Text>:null}
-  </View>;
+  if(convertedTotal===null)return null;
+  const foreignContribution=(BigInt(convertedTotal)-BigInt(nativeTotal)).toString();
+  return <Text style={[styles.reportNote,{color:palette(dark).muted}]}>
+    {`Foreign spending included: ${formatMoney(foreignContribution,target)} ${target}.${sourceText?` Covered sources: ${sourceText}.`:''}`}
+  </Text>;
 }
 function shortDate(value:string|null) {
   if(!value)return null;
@@ -188,8 +186,12 @@ export function OverviewView({dark,state,previous,snapshot,lens,currencies,onLen
     {!report?reportFilters:null}
     {report&&view?<>
       <Text style={[styles.reportPeriod,{color:palette(dark).muted}]}>{shortDate(report.from)??'Full history'}  –  {shortDate(report.to)??'today'}</Text>
-      {report.reportingCurrency?<Copy dark={dark} error={!report.fx.complete}>{report.fx.complete?'Locked to purchase dates using Frankfurter daily rates.':`Partial conversion. Unavailable source currencies: ${report.fx.unavailableSourceCurrencies.join(', ')||'see source audit'}.`}</Copy>:null}
-      <MoneyRows dark={dark} featured label={`Net spending ${lens.window==='Today'?'today':lens.window==='Week'?'this week':lens.window==='Month'?'this month':'for this period'}${report.reportingCurrency?' · converted':''}`} values={view.totals.map(v=>({currency:v.currency,amountMinor:v.amount}))}/>
+      <MoneyRows dark={dark} featured label={`Net spending ${lens.window==='Today'?'today':lens.window==='Week'?'this week':lens.window==='Month'?'this month':'for this period'}${report.reportingCurrency?' · converted':''}`} values={view.totals.map(v=>({currency:v.currency,amountMinor:v.amount}))} emptyMessage={view.unavailable?'Converted total unavailable.':undefined}/>
+      {report.reportingCurrency?<Copy dark={dark} error={!report.fx.complete}>{report.fx.complete
+        ? 'Locked to purchase dates using Frankfurter daily rates.'
+        : report.fx.unavailableSourceCurrencies.length
+          ? `${view.unavailable?'':'Partial conversion. '}Entries without rates were excluded in ${report.fx.unavailableSourceCurrencies.join(', ')}.`
+          : 'Some locked rates are unavailable. See Report details.'}</Copy>:null}
       <SourceNote dark={dark} report={report} sourceTotals={view.sourceTotals} convertedTotal={view.totals[0]?.amount??null}/>
       <Text style={[styles.reportNote,{color:palette(dark).muted}]}>{lens.include?'Includes provisional activity':'Confirmed activity only'}{report.reviewCount?` · ${report.reviewCount} need review`:''}</Text>
       <Text style={[styles.sectionHeading,{color:palette(dark).text}]} accessibilityRole="header">Spending over time</Text>
@@ -208,7 +210,7 @@ export function OverviewView({dark,state,previous,snapshot,lens,currencies,onLen
     </>:state.phase==='ready'?<Copy dark={dark}>No report is available. Connect an account and refresh the owner snapshot.</Copy>:null}
   </View>;
 }
-export type ActivityProps=Theme&{state:LoadState<Transactions>;facetRows?:Transaction[];filters:Partial<ActivityQuery>;selected:Transaction|null;draft?:{category:string;note:string};mutation?:MutationState;onRetry():void;onFilter(value:Partial<ActivityQuery>):void;onOpen(id:string):void;onLoadMore():void;onClose():void;onDraft(value:{category:string;note:string}):void;onSave():void;onEdit?():void;onDelete?():void;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>};
+export type ActivityProps=Theme&{state:LoadState<Transactions>;facetRows?:Transaction[];timeZone?:string;filters:Partial<ActivityQuery>;selected:Transaction|null;draft?:{category:string;note:string};mutation?:MutationState;onRetry():void;onFilter(value:Partial<ActivityQuery>):void;onOpen(id:string):void;onLoadMore():void;onClose():void;onDraft(value:{category:string;note:string}):void;onSave():void;onEdit?():void;onDelete?():void;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>};
 type ActivityFacetName='currency'|'category'|'status'|'source';
 const activityFacetNames:ActivityFacetName[]=['currency','category','status','source'];
 function activityFacetLabel(name:ActivityFacetName){return name==='status'?'State':name[0].toUpperCase()+name.slice(1);}
@@ -224,16 +226,24 @@ function ActivityFilters({dark,facetRows,filters,onFilter}:{dark:boolean;facetRo
     <FilterDisclosure dark={dark} modal label="Activity filters" summary={`${activityFacetNames.filter(name=>filters[name]).length} active`}>{activityFacetNames.map(name=><ActivityFacet key={name} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} name={name}/>)}</FilterDisclosure>
   </>;
 }
-function ActivityRow({dark,transaction,onOpen,onActivate}:{dark:boolean;transaction:Transaction;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
-  const title=transaction.merchant??'Merchant unavailable';
-  const date=transaction.occurredAt.replace('T',' ').replace(/Z$/,' UTC');
-  const details=[`${date} · ${transaction.status} · ${transaction.kind}`,transaction.category??'Uncategorized'];
-  return <LedgerRow dark={dark} label={`Open activity: ${title}`} title={title} amount={`${formatMoney(transaction.signedMinorUnits,transaction.currency)} ${transaction.currency}`} details={details} accessibilityDetails={[...details,`Account: ${transaction.accountLabel??'unavailable'} · Source: ${transaction.sourceLabel??'unavailable'}`]} onActivate={onActivate} onPress={()=>onOpen(transaction.id)}/>;
+function activityDate(value:string,formatter:Intl.DateTimeFormat) {
+  if(/^\d{4}-\d{2}-\d{2}$/.test(value))return shortDate(value);
+  const date=new Date(value);
+  return Number.isNaN(date.getTime())?value:formatter.format(date);
 }
-function ActivityResults({dark,state,rows,onLoadMore,onOpen,onActivate}:{dark:boolean;state:LoadState<Transactions>;rows:Transaction[];onLoadMore():void;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
+function ActivityRow({dark,transaction,formatter,onOpen,onActivate}:{dark:boolean;transaction:Transaction;formatter:Intl.DateTimeFormat;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
+  const title=transaction.merchant??'Merchant unavailable';
+  const status=transaction.status.replaceAll('_',' ');
+  const details=[[activityDate(transaction.occurredAt,formatter),status==='confirmed'?null:status,transaction.category??'Uncategorized'].filter(Boolean).join(' · ')];
+  const provenance=['Account: '+(transaction.accountLabel??'unavailable'),'Source: '+(transaction.sourceLabel??'unavailable')];
+  const accessibilityDetails=status==='confirmed'?[...details,status,transaction.kind,...provenance]:[...details,transaction.kind,...provenance];
+  return <LedgerRow dark={dark} label={'Open activity: '+title} title={title} amount={formatMoney(transaction.signedMinorUnits,transaction.currency,'code')} details={details} accessibilityDetails={accessibilityDetails} onActivate={onActivate} onPress={()=>onOpen(transaction.id)}/>;
+}
+function ActivityResults({dark,state,rows,timeZone,onLoadMore,onOpen,onActivate}:{dark:boolean;state:LoadState<Transactions>;rows:Transaction[];timeZone:string;onLoadMore():void;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
+  const formatter=React.useMemo(()=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone}),[timeZone]);
   return <>
     {state.data&&rows.length===0?<Copy dark={dark}>No activity matches this search.</Copy>:null}
-    {rows.map(transaction=><ActivityRow key={transaction.id} dark={dark} transaction={transaction} onOpen={onOpen} onActivate={onActivate}/>)}
+    {rows.map(transaction=><ActivityRow key={transaction.id} dark={dark} transaction={transaction} formatter={formatter} onOpen={onOpen} onActivate={onActivate}/>)}
     {state.data?.nextCursor?<Action dark={dark} label="Load more Activity" onPress={onLoadMore} disabled={state.phase==='loading'}/>:null}
   </>;
 }
@@ -252,7 +262,7 @@ export function ActivityDetail({dark,selected,draft,mutation,onDraft,onSave,onCl
     onClose();
   };
   return <DetailModal dark={dark} title="Activity detail" onClose={close} dismissOutside compactClose>
-    <Copy dark={dark}>{selected.merchant??'Merchant unavailable'} · {selected.currency} {formatMoney(selected.signedMinorUnits,selected.currency)}</Copy>
+    <Copy dark={dark}>{selected.merchant??'Merchant unavailable'} · {formatMoney(selected.signedMinorUnits,selected.currency,'code')}</Copy>
     <Copy dark={dark}>{selected.occurredAt} · {selected.status} · {selected.kind}</Copy>
     <Copy dark={dark}>Account: {selected.accountLabel??'unavailable'} · Source: {selected.sourceLabel??'unavailable'} · Revision {selected.revision}</Copy>
     {onEdit?<Action dark={dark} variant="primary" label="Edit transaction" onPress={onEdit} disabled={blocked||selected.editRevision==null||selected.sourceAmountMinor==null||!selected.accountId}/>:null}
@@ -267,13 +277,13 @@ export function ActivityDetail({dark,selected,draft,mutation,onDraft,onSave,onCl
 
   </DetailModal>;
 }
-export function ActivityView({dark,state,facetRows=state.data?.items??[],filters,selected,draft={category:'',note:''},mutation={blocked:true,status:'checking'},onRetry,onFilter,onOpen,onLoadMore,onClose,onDraft,onSave,onCategoryCleanup,onEdit,onDelete}:ActivityProps) {
+export function ActivityView({dark,state,facetRows=state.data?.items??[],timeZone="UTC",filters,selected,draft={category:'',note:''},mutation={blocked:true,status:'checking'},onRetry,onFilter,onOpen,onLoadMore,onClose,onDraft,onSave,onCategoryCleanup,onEdit,onDelete}:ActivityProps) {
   const rows=state.data?.items??[],visibleRows=filterActivity(rows,filters);
   const {remember:rememberOpener}=useAccessibilityReturnFocus(Boolean(selected));
   return <View style={styles.section}>
     <ActivityFilters dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter}/>
     <Status dark={dark} state={state} onRetry={onRetry} label="Activity"/>
-    <ActivityResults dark={dark} state={state} rows={visibleRows} onLoadMore={onLoadMore} onOpen={onOpen} onActivate={rememberOpener}/>
+    <ActivityResults dark={dark} state={state} rows={visibleRows} timeZone={timeZone} onLoadMore={onLoadMore} onOpen={onOpen} onActivate={rememberOpener}/>
     {selected?<ActivityDetail dark={dark} selected={selected} draft={draft} mutation={mutation} onDraft={onDraft} onSave={onSave} onClose={onClose} onCategoryCleanup={onCategoryCleanup} onEdit={onEdit} onDelete={onDelete}/>:null}
   </View>;
 }
@@ -297,20 +307,26 @@ function mutationError(status:string){return status==='revision_conflict'||statu
 export function RecurringView({dark,state,filters,currencies,onRetry,onFilter,onOpen,onLoadMore,selected,onClose,onClassify,mutation}:Theme&{state:LoadState<RecurringData>;filters:{currency?:string|null;classification?:string|null};currencies:string[];onRetry():void;onFilter(value:{currency?:string|null;classification?:string|null}):void;onOpen(id:string):void;onLoadMore():void;selected?:Stream|null;onClose?():void;onClassify?(classification:string):void;mutation?:MutationState}) {
   const page=state.data?.page,summary=state.data?.summary;
   const {remember:rememberRecurring}=useAccessibilityReturnFocus(Boolean(selected));
-  const row=(s:Stream,support:string,key:string)=><LedgerRow dark={dark} key={key} label={`Open recurring: ${s.merchantName??'Merchant unavailable'}`} title={s.merchantName??'Merchant unavailable'} amount={s.averageAmountMinor===null?'Unavailable':formatMoney(s.averageAmountMinor,s.currency)} details={[`${s.currency} · ${s.classification} · ${s.frequency} · Source ${s.sourceStatus}`,`Next expected: ${s.predictedNextDate??'unavailable'} · ${support}`]} onActivate={rememberRecurring} onPress={()=>onOpen(s.id)}/>;
+  const warnings=[...new Set([...(page?.coverageWarnings??[]),...(summary?.coverageWarnings??[])])];
+  const errors=[...new Set([page?.lastError,summary?.lastError].filter(Boolean))];
+  const rows=(s:Stream,key:string,support?:string)=><LedgerRow dark={dark} key={key} label={`Open recurring: ${s.merchantName??'Merchant unavailable'}`} title={s.merchantName??'Merchant unavailable'} amount={s.averageAmountMinor===null?'Unavailable':formatMoney(s.averageAmountMinor,s.currency)} details={[`${s.currency} · ${s.classification} · ${s.frequency} · Source ${s.sourceStatus}`,`Next expected: ${s.predictedNextDate??'unavailable'}${support?` · ${support}`:''}`]} onActivate={rememberRecurring} onPress={()=>onOpen(s.id)}/>;
   return <View style={styles.section}>
-    <Copy dark={dark}>Expected commitments stay separate from actual posted cost.</Copy>
+    <Copy dark={dark} heading>Detected payments</Copy>
+    <Status dark={dark} state={state} onRetry={onRetry} label="Recurring"/>
+    {page&&(page.state!=='ready'||!page.items.length)?<Copy dark={dark}>{recurringMessage(page.state)}</Copy>:null}
+    {summary&&summary.state!=='ready'&&summary.state!==page?.state?<Copy dark={dark}>{recurringMessage(summary.state)}</Copy>:null}
+    {warnings.map(w=><Copy key={w} dark={dark}>{w}</Copy>)}
+    {errors.map(error=><Copy key={error} dark={dark} error>Source error: {error}</Copy>)}
+    <RecurringMoneySummary dark={dark} summary={summary??null}/>
     <FilterDisclosure dark={dark} modal label="Recurring filters" summary={`${filters.currency??'All currencies'} / ${filters.classification??'All classifications'}`}><Choices dark={dark} label="Recurring currency" values={currencies} value={filters.currency??null} onChange={currency=>onFilter({...filters,currency})}/>
     <Choices dark={dark} label="Classification" values={['unclassified','subscription','bill','other','excluded']} value={filters.classification??null} onChange={classification=>onFilter({...filters,classification})}/></FilterDisclosure>
-    <Status dark={dark} state={state} onRetry={onRetry} label="Recurring"/>
-    {page?<><Copy dark={dark}>{page.state} · Checked {page.checkedAt??'unavailable'} · Source updated {page.sourceUpdatedAt??'unavailable'}</Copy>{page.state!=='ready'||!page.items.length?<Copy dark={dark}>{recurringMessage(page.state)}</Copy>:null}{page.coverageWarnings.map((w,i)=><Copy key={i} dark={dark}>{w}</Copy>)}{page.lastError?<Copy dark={dark} error>Source error: {page.lastError}</Copy>:null}</>:null}
     {summary?<>
-      <RecurringMoneySummary dark={dark} summary={summary}/>
-      <Copy dark={dark}>{summary.state} · {summary.streamCount} stream(s) · Checked {summary.checkedAt??'unavailable'}</Copy>{summary.coverageWarnings.map((w,i)=><Copy dark={dark} key={i}>{w}</Copy>)}{summary.lastError?<Copy dark={dark} error>Source error: {summary.lastError}</Copy>:null}
-      <Copy dark={dark} heading>Upcoming · next 30 days</Copy>{summary.upcoming.map((u,i)=>row(u.stream,`Expected ${u.nextExpectedAmountMinor===null?'amount unavailable':formatMoney(u.nextExpectedAmountMinor,u.stream.currency)}`,`upcoming-${i}`))}
-      <Copy dark={dark} heading>Latest payment changes</Copy>{summary.latestPaymentChanges.map(s=>row(s,'Amount changed',`change-${s.id}`))}
+      <Copy dark={dark} heading>Upcoming · next 30 days</Copy>{summary.upcoming.map((u,i)=>rows(u.stream,`upcoming-${i}`,`Expected ${u.nextExpectedAmountMinor===null?'amount unavailable':formatMoney(u.nextExpectedAmountMinor,u.stream.currency)}`))}
+      {summary.latestPaymentChanges.length?<Copy dark={dark} heading>Latest payment changes</Copy>:null}
+      {summary.latestPaymentChanges.map(s=>rows(s,`change-${s.id}`,'Amount changed'))}
     </>:null}
-    {page?.items.map(s=>row(s,`Revision ${s.revision}`,s.id))}
+    {page?.items.map(s=>rows(s,s.id))}
+    {page?.checkedAt||page?.sourceUpdatedAt?<Copy dark={dark}>Checked {page.checkedAt??'unavailable'} · Source updated {page.sourceUpdatedAt??'unavailable'}</Copy>:null}
     {page?.nextCursor?<Action dark={dark} label="Load more Recurring" disabled={state.phase==='loading'} onPress={onLoadMore}/>:null}
     {selected?<DetailModal dark={dark} title={selected.merchantName??'Merchant unavailable'} onClose={()=>{if(mutation?.status!=='saving')onClose?.();}} dismissOutside compactClose closeLabel={'Close recurring selection'}><Copy dark={dark}>{selected.currency} · {selected.classification} · Revision {selected.revision}</Copy><Copy dark={dark}>Classification</Copy><View style={styles.wrap}>{['unclassified','subscription','bill','other','excluded'].map(c=><Action key={c} dark={dark} label={`Classify as ${c}`} selected={selected.classification===c} disabled={(mutation?.blocked??true)||mutation?.status==='revision_conflict'} onPress={()=>onClassify?.(c)}/>)}</View>{mutation?<MutationStatus dark={dark} mutation={mutation}/>:null}</DetailModal>:null}
   </View>;
@@ -318,7 +334,7 @@ export function RecurringView({dark,state,filters,currencies,onRetry,onFilter,on
 const styles=StyleSheet.create({
   moneySummaryRow:{paddingVertical:12,gap:4},moneySummaryValue:{fontFamily:'DMSans',fontSize:18,lineHeight:25,fontWeight:'600',fontVariant:['tabular-nums']},
   quietRefresh:{minHeight:48,alignSelf:'flex-start',justifyContent:'center',paddingVertical:8},status:{gap:12,marginVertical:8},
-  ledgerRow:{minHeight:64,paddingVertical:14,borderBottomWidth:1,gap:4},ledgerTop:{flexDirection:'row',justifyContent:'space-between',alignItems:'baseline',gap:12},ledgerTitle:{fontFamily:'DMSans',fontSize:17,lineHeight:24,fontWeight:'600',flexShrink:1},ledgerAmount:{fontFamily:'DMSans',fontSize:16,lineHeight:24,fontWeight:'600',fontVariant:['tabular-nums'],flexShrink:1,textAlign:'right'},ledgerMeta:{fontFamily:'DMSans',fontSize:13,lineHeight:20},rowPressed:{opacity:0.65},
+  ledgerRow:{minHeight:64,paddingVertical:14,borderBottomWidth:1,gap:4},ledgerTop:{flexDirection:'row',justifyContent:'space-between',alignItems:'baseline',gap:12},ledgerTitle:{fontFamily:'DMSans',fontSize:17,lineHeight:24,fontWeight:'600',flexShrink:1},ledgerAmount:{fontFamily:'DMSans',fontSize:16,lineHeight:24,fontWeight:'600',fontVariant:['tabular-nums'],maxWidth:'100%',textAlign:'right'},ledgerMeta:{fontFamily:'DMSans',fontSize:13,lineHeight:20},rowPressed:{opacity:0.65},
   dailyRow:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:4,paddingVertical:8,borderBottomWidth:StyleSheet.hairlineWidth},dailyAmount:{fontVariant:['tabular-nums']},
   sheetBackdrop:{flex:1,justifyContent:'flex-end',backgroundColor:'#00000080'},sheet:{maxHeight:'85%',borderTopLeftRadius:20,borderTopRightRadius:20},sheetHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:20,paddingTop:12},sheetClose:{minHeight:48,justifyContent:'center',paddingHorizontal:8},sheetContent:{paddingHorizontal:20,paddingBottom:32,gap:8},
   disclosureLabel:{fontFamily:'DMSans',fontSize:15,lineHeight:22,fontWeight:'600'},

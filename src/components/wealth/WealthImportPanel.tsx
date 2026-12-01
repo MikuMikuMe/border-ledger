@@ -273,7 +273,7 @@ function ImportMappingControls({ headers, fields, mapping, busy, onChange, onReb
   if (!headers.length) return null;
   return <details className="wealth-import-mapping">
     <summary>Match source columns (optional)</summary>
-    <p className="wealth-import-mapping-help">The server uses the canonical names when they are present. Choose a source column only when your file uses a different heading; values are previewed again before import.</p>
+    <p className="wealth-import-mapping-help">Match any different headings to columns in your CSV, then rebuild the preview to check the results.</p>
     <div className="wealth-import-mapping-grid">
       {fields.map((field) => <label key={field} className="wealth-import-mapping-field"><span>{IMPORT_MAPPING_LABELS[field] ?? field}</span><select value={mapping[field] ?? ''} onChange={(event) => onChange(field, event.target.value)} disabled={busy} aria-label={`Source column for ${IMPORT_MAPPING_LABELS[field] ?? field}`}><option value="">Leave unchanged</option>{headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></label>)}
     </div>
@@ -403,7 +403,7 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
   };
 
   return <section className="wealth-import-panel" aria-labelledby="wealth-import-title">
-    <div className="wealth-section-heading"><div><h3 id="wealth-import-title">CSV activity import</h3><p>Download the template, let the server map and validate the file, then preview errors and duplicates before committing.</p></div><UploadCloud size={18} aria-hidden="true" /></div>
+    <div className="wealth-section-heading"><h3 id="wealth-import-title">CSV activity import</h3><UploadCloud size={18} aria-hidden="true" /></div>
     <div className="wealth-import-actions"><button type="button" className="outline-button" onClick={() => { void downloadCanonicalTemplate(api, onNotice); }} disabled={busy}><Download size={15} /> Download CSV template</button><label className="wealth-file-button"><UploadCloud size={15} /> Choose CSV<input type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; input.value = ''; if (file) void parse(file); }} /></label></div>
     {filename ? <p className="wealth-import-file"><strong>{filename}</strong> · {rows.length} server rows previewed · {duplicates} duplicates</p> : null}
     <ImportErrorNotice errors={errors} />

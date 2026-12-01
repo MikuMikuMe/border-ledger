@@ -1,17 +1,25 @@
 import {useEffect,useRef,useState} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {formatDate,formatMoney} from '../domain/format';
+import {reportConversionState, type ReportCurrencyTotal} from '../domain/reporting';
 import type {Transaction} from '../domain/types';
 import {TransactionDetail} from './TransactionDetail';
 type Category={name:string;archived:boolean};
 type Total={currency:string;confirmedMinorUnits:number;provisionalMinorUnits:number};
-type Report={currencyTotals:Total[];reportingCurrency:string|null;convertedTotals:{confirmedMinorUnits:number;provisionalMinorUnits:number}|null;fx?:{complete:boolean}};
+type Report={currencyTotals:Total[];reportingCurrency:string|null;convertedTotals:Omit<ReportCurrencyTotal,'currency'>|null;fx?:{complete:boolean;unavailableSourceCurrencies:string[]}};
 type Item=Omit<Transaction,'fingerprint'|'annotationRevision'|'note'>&{note:string|null;revision:number};
 type Page={items:Item[];page:{nextCursor:string|null}};
 type Props={api:LedgerApi;from:string;to:string;timeZone:string;includeProvisional:boolean;reportingCurrency:string|null;onChanged?():Promise<void>};
 function CategoryTotals({report,includeProvisional}:{report:Report;includeProvisional:boolean}) {
- const converted=report.convertedTotals;
- return <div aria-live="polite">{report.currencyTotals.length?report.currencyTotals.map(total=><p key={total.currency}>{total.currency}: {formatMoney(total.confirmedMinorUnits+(includeProvisional?total.provisionalMinorUnits:0),total.currency)}</p>):<p>No spending in this period.</p>}{converted&&report.reportingCurrency?<p>Converted: {report.fx?.complete===false?'Unavailable for some transactions':formatMoney(converted.confirmedMinorUnits+(includeProvisional?converted.provisionalMinorUnits:0),report.reportingCurrency)}</p>:null}</div>;
+ const {convertedTotals:converted,reportingCurrency,fx}=report;
+ const state=reportConversionState(report,includeProvisional);
+ const missing=fx?.unavailableSourceCurrencies;
+ const label=state==='partial'?'Partial conversion':'Converted';
+ return <div aria-live="polite">
+  {report.currencyTotals.length?report.currencyTotals.map(total=><p key={total.currency}>{total.currency}: {formatMoney(total.confirmedMinorUnits+(includeProvisional?total.provisionalMinorUnits:0),total.currency)}</p>):<p>No spending in this period.</p>}
+  {state==='unavailable'?<p>Converted total unavailable.</p>:converted&&reportingCurrency?<p>{label}: {formatMoney(converted.confirmedMinorUnits+(includeProvisional?converted.provisionalMinorUnits:0),reportingCurrency,{currencyDisplay:'code'})}</p>:null}
+  {missing?.length?<p>Excluded entries without rates in {missing.join(', ')}.</p>:null}
+ </div>;
 }
 function CategoryActivity({items,cursor,busy,load,setSelected}:{items:Item[];cursor:string|null;busy:boolean;load(next:string|null):Promise<void>;setSelected(value:Transaction):void}) {
  return <><p>All activity in this category and period, including items excluded from spending.</p><ul>{items.map(item=><li key={item.id}><button type="button" className="text-button" onClick={()=>setSelected({...item,note:item.note??undefined,fingerprint:'',annotationRevision:item.revision})}>{item.merchant}</button> · {formatDate(item.date)} · {item.kind} · {item.status} · {item.kind==='income'||item.kind==='refund'?'+':item.kind==='transfer'?'↔ ':'− '}{formatMoney(Math.abs(item.amountMinor),item.currency,{signDisplay:'never'})}</li>)}</ul>{cursor?<button type="button" className="outline-button" disabled={busy} onClick={()=>{void load(cursor);}}>Load more</button>:null}</>;

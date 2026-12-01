@@ -10,6 +10,7 @@ export function RecurringPlanForm({draft,setDraft,accounts,accountCurrencies,bus
       <label>Direction<select value={draft.direction} onChange={e=>setDraft({...draft,direction:e.target.value as Draft['direction']})}><option value="expense">Expense</option><option value="income">Income</option></select></label>
       <label>Repeats<select value={draft.frequency} onChange={e=>setDraft({...draft,frequency:e.target.value as Draft['frequency']})}><option value="weekly">Weekly</option><option value="biweekly">Every two weeks</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>
       <label>First date<input required type="date" value={draft.startDate} onChange={e=>setDraft({...draft,startDate:e.target.value})}/></label><label>End date (optional)<input type="date" value={draft.endDate} onChange={e=>setDraft({...draft,endDate:e.target.value})}/></label>
+      <p>Dates are estimates. A transaction matches the same account, currency, payee and amount within seven days.</p>
       <div><button className="outline-button" disabled={busy} type="submit">Save plan</button> <button className="quiet-button" type="button" onClick={()=>setDraft(null)}>Cancel</button></div>
     </form>;
 }

@@ -4,14 +4,14 @@ import {financialAuthorityPredicate,type FinancialContext} from './financial-aut
 import {sealAiCredential,type AiProvider} from './ai-crypto';
 import {validateAiEndpoint} from './ai-provider';
 import {validateProviderEndpoint} from './ai-endpoint';
-export interface AiConfiguration {provider:AiProvider;endpoint:string;model:string;credential:string}
+export interface AiConfiguration {provider:AiProvider;endpoint:string;model:string;credential:string;sharingConfirmed?:boolean}
 function validateProvider(provider:unknown):asserts provider is AiProvider {
   if(!['openai','anthropic','deepseek'].includes(provider as string)) throw new RangeError('Invalid provider');
 }
 export async function listAiConfigurations(db:D1Database,context:FinancialContext) {
   const authority=financialAuthorityPredicate(context,'ledger:read');
-  const rows=await db.prepare(`SELECT provider,endpoint,model,revision FROM ai_credentials WHERE ledger_id=? AND user_id=? AND ${authority.sql} ORDER BY provider`).bind(context.ledgerId,context.userId,...authority.bindings).all<{provider:AiProvider;endpoint:string;model:string;revision:string}>();
-  return rows.results;
+  const rows=await db.prepare(`SELECT provider,endpoint,model,revision,sharing_confirmed AS sharingConfirmed FROM ai_credentials WHERE ledger_id=? AND user_id=? AND ${authority.sql} ORDER BY provider`).bind(context.ledgerId,context.userId,...authority.bindings).all<{provider:AiProvider;endpoint:string;model:string;revision:string;sharingConfirmed:number}>();
+  return rows.results.map(row=>({...row,sharingConfirmed:row.sharingConfirmed===1}));
 }
 interface ConfigurationOptions {secret:string;appOrigin:string;allowedHosts?:string}
 function validateModel(model:unknown):void {
@@ -33,10 +33,18 @@ export async function saveAiConfiguration(db:D1Database,context:FinancialContext
   const endpoint=validateConfiguration(input,options);
   const sealed=await sealAiCredential(input.credential,options.secret,{userId:context.userId,ledgerId:context.ledgerId,provider:input.provider});
   const authority=financialAuthorityPredicate(context,'preferences:write');
-  const result=await db.prepare(`INSERT INTO ai_credentials(ledger_id,user_id,provider,endpoint,model,ciphertext,iv,revision) SELECT ?,?,?,?,?,?,?,? WHERE ${authority.sql}
-    ON CONFLICT(ledger_id,user_id,provider) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,ciphertext=excluded.ciphertext,iv=excluded.iv,revision=excluded.revision WHERE ${authority.sql}`)
-    .bind(context.ledgerId,context.userId,input.provider,endpoint,input.model,sealed.ciphertext,sealed.iv,crypto.randomUUID(),...authority.bindings,...authority.bindings).run();
+  const result=await db.prepare(`INSERT INTO ai_credentials(ledger_id,user_id,provider,endpoint,model,ciphertext,iv,revision,sharing_confirmed) SELECT ?,?,?,?,?,?,?,?,? WHERE ${authority.sql}
+    ON CONFLICT(ledger_id,user_id,provider) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,ciphertext=excluded.ciphertext,iv=excluded.iv,revision=excluded.revision,sharing_confirmed=MAX(ai_credentials.sharing_confirmed,excluded.sharing_confirmed) WHERE ${authority.sql}`)
+    .bind(context.ledgerId,context.userId,input.provider,endpoint,input.model,sealed.ciphertext,sealed.iv,crypto.randomUUID(),Number(input.sharingConfirmed===true),...authority.bindings,...authority.bindings).run();
   if(result.meta?.changes!==1) throw new Error('AI settings authority invalid');
+}
+export async function confirmAiSharing(db:D1Database,context:FinancialContext,provider:unknown,revision:unknown) {
+  validateProvider(provider);
+  if(typeof revision!=='string') throw new RangeError('Provider revision required');
+  const authority=financialAuthorityPredicate(context,'preferences:write');
+  const result=await db.prepare(`UPDATE ai_credentials SET sharing_confirmed=1 WHERE ledger_id=? AND user_id=? AND provider=? AND revision=? AND ${authority.sql}`)
+    .bind(context.ledgerId,context.userId,provider,revision,...authority.bindings).run();
+  if(result.meta?.changes!==1) throw new RangeError('Provider settings changed; review the request again');
 }
 export async function removeAiConfiguration(db:D1Database,context:FinancialContext,provider:AiProvider) {
   validateProvider(provider);

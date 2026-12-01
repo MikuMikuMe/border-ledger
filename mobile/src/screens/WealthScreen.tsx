@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { AppState, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
 import type { Operation } from '../features/finance/contracts';
 import { WealthController } from '../features/wealth/WealthController';
 import type { WealthBankAccount, WealthBankTransaction, WealthCsvMapping, WealthCsvState, WealthEventRow, WealthInvestmentDetail, WealthPorts, WealthService, WealthView, WealthWireSnapshot } from '../features/wealth/contracts';
@@ -439,7 +439,6 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
     {!data && state.phase !== 'loading' ? <View accessibilityLiveRegion="polite"><WealthError dark={dark} message={state.message ?? message} onRetry={retry}/></View> : null}
     {data ? <>
       <WealthTabs dark={dark} selected={selected} onSelect={chooseView}/>
-      {selected !== 'overview' ? <Pressable accessibilityRole="button" accessibilityLabel="Open Wealth Overview" onPress={() => chooseView('overview')} style={styles.overviewLink}><Text style={[styles.overviewLinkText, { color: dark ? '#83C9B1' : '#1B6B5B' }]}>Overview</Text></Pressable> : null}
       {selected === 'overview' ? <WealthOverview dark={dark} data={data} onAction={onAction}/> : null}
       {selected === 'investments' ? <WealthInvestments dark={dark} data={data} revision={data.revision} events={investmentEvents ?? data.events} eventsError={investmentEventsError} bankAccounts={bankAccounts} bankTransactions={bankTransactions} quote={quoteSettings ?? data.quote} csv={csvPreview ?? data.csv} csvSourceOperationId={csvSourceOperationId} detail={investmentDetail} detailError={detailError} detailLoading={detailLoading} operation={investmentOperation} onCsvImport={detailService.startCsvImport ? startCsvImport : undefined} onCsvRemap={detailService.startCsvRemap ? remapCsv : undefined} onCsvTemplate={detailService.startCsvTemplate ? saveCsvTemplate : undefined} onRetryDetail={() => { if (detailBody) loadInvestmentDetail({ body: detailBody }); }} onRetryEvents={refreshInvestmentEvents} onCloseDetail={closeInvestmentDetail} onAction={onAction}/> : null}
       {selected === 'cash-flow' ? <WealthCashFlow dark={dark} data={data} periodStart={periodStart} periodEnd={periodEnd} periodError={periodError} onPeriod={choosePeriod} onAction={onAction}/> : null}
@@ -453,6 +452,4 @@ const styles = StyleSheet.create({
   root: { gap: 12, paddingTop: 4 },
   message: { fontFamily: 'DMSans', fontSize: 15, lineHeight: 22 },
   mutation: { fontFamily: 'DMSans', fontSize: 15, lineHeight: 22, paddingVertical: 8 },
-  overviewLink: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 4 },
-  overviewLinkText: { fontFamily: 'DMSans', fontSize: 15, fontWeight: '700' },
 });

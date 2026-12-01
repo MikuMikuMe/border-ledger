@@ -63,6 +63,18 @@ export interface ReportCurrencyTotal {
   provisionalCount: number;
 }
 
+export function reportConversionState(report: {
+  reportingCurrency: string | null;
+  convertedTotals: Pick<ReportCurrencyTotal, 'confirmedCount' | 'provisionalCount'> | null;
+  fx?: { complete: boolean };
+}, includeProvisional: boolean) {
+  if (!report.reportingCurrency) return null;
+  if (report.fx?.complete !== false) return 'complete';
+  const totals = report.convertedTotals;
+  const covered = totals && (totals.confirmedCount > 0 || (includeProvisional && totals.provisionalCount > 0));
+  return covered ? 'partial' : 'unavailable';
+}
+
 export interface ReportDailyTotal {
   date: string;
   currency: string;

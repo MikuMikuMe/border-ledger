@@ -24,12 +24,12 @@ function CategoryAmounts({row,currency,onAllocate,onTarget,busy}:Omit<Props,'dat
  </div>;
 }
 function CategoryContext({row,currency}:{row:SuggestedCategory;currency:string}) {
- return <><p>Carried {money(row.openingMinor,currency)} · Target {row.targetMinor===null?'Not set':money(row.targetMinor,currency)}</p>{row.suggestedMinor!==null?<p>Suggested {money(row.suggestedMinor,currency)}</p>:null}{row.missingTransactionIds.length?<p>Some dated exchange rates are unavailable.</p>:null}</>;
+ return <><p>Carried {money(row.openingMinor,currency)} · Target {row.targetMinor===null?'Not set':money(row.targetMinor,currency)}</p>{row.suggestedMinor!==null?<p>Suggested {money(row.suggestedMinor,currency)}</p>:null}</>;
 }
 export function BudgetCategoryRow(props:Props) {
  const {row,currency,data,state}=props,policy=rolloverPolicy(data,row.category);
  return <details className="budget-ledger-row">
-  <summary><span className="budget-row-name">{row.category}<small>{rolloverLabel[policy]}</small></span><span><span className="budget-cell-label">Assigned </span>{money(row.assignedMinor,currency)}</span><span><span className="budget-cell-label">Activity </span>{money(row.activityMinor,currency)}</span><strong><span className="budget-cell-label">Available </span>{money(row.availableMinor,currency)}</strong></summary>
+  <summary aria-describedby={row.missingTransactionIds.length?'budget-category-fx':undefined}><span className="budget-row-name">{row.category}<small>{rolloverLabel[policy]}</small></span><span><span className="budget-cell-label">Assigned </span>{money(row.assignedMinor,currency)}</span><span><span className="budget-cell-label">Activity </span>{money(row.activityMinor,currency)}</span><strong><span className="budget-cell-label">Available </span>{money(row.availableMinor,currency)}</strong></summary>
   <div className="budget-row-editor"><CategoryContext row={row} currency={currency}/><CategoryAmounts {...props}/><BudgetRollover category={row.category} month={data.summary.month} currency={currency} currentPolicy={policy} state={state}/></div>
  </details>;
 }

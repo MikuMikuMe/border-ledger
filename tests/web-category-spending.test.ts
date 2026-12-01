@@ -15,6 +15,27 @@ describe('category spending',()=>{it('loads the period total and opens paginated
  expect(el.textContent).toContain('Activity detail');
  act(()=>root.unmount());el.remove();
  });
+ it.each([0,1])('shows only covered spending for incomplete FX (covered records: %s)',async(covered)=>{
+  const api=vi.fn(async(path:string)=>path==='/api/categories'
+   ? {categories:[{name:'Food',archived:false}]}
+   : {currencyTotals:[{currency:'CNY',confirmedMinorUnits:1200,provisionalMinorUnits:0}],
+      reportingCurrency:'CAD',
+      convertedTotals:{confirmedMinorUnits:covered?1500:0,provisionalMinorUnits:covered?200:0,confirmedCount:covered,provisionalCount:covered},
+      fx:{complete:false,unavailableSourceCurrencies:['CNY']}});
+  const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+  try {
+   await act(async()=>root.render(createElement(CategorySpending,{api:api as never,from:'2026-10-01',to:'2026-10-31',timeZone:'America/Toronto',includeProvisional:true,reportingCurrency:'CAD'})));
+   await act(async()=>{const select=el.querySelector('select')!;select.value='Food';select.dispatchEvent(new Event('change',{bubbles:true}));});
+   expect(api).toHaveBeenCalledWith(expect.stringContaining('reportingCurrency=CAD'));
+   expect(el.textContent).toContain(covered?'Partial conversion: CAD':'Converted total unavailable');
+   expect(el.textContent).toContain('Excluded entries without rates in CNY.');
+   expect(el.textContent).toContain('12.00');
+   expect(el.textContent).not.toContain('$0.00');
+   if(covered)expect(el.textContent).toContain('17.00');
+  } finally {
+   act(()=>root.unmount());el.remove();
+  }
+ });
  it('announces loading and allows retry after a report failure',async()=>{
   let resolveReport:(value:unknown)=>void=()=>{};const api=vi.fn((path:string)=>path==='/api/categories'?Promise.resolve({categories:[{name:'Food',archived:false}]}):new Promise((resolve)=>{resolveReport=resolve;}));
   const el=document.createElement('div');document.body.append(el);const root=createRoot(el);

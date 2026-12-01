@@ -4,12 +4,22 @@ import {useContext} from 'react';
 import {CategoryServicesContext,type CategoryServices} from './categoryServices';
 import type {Report,Transaction} from './contracts';
 import {formatMoney} from './model';
+import {reportConversionState} from '../../../../src/domain/reporting';
 import {Action,Card,Copy} from './FinanceViews';
 type Category={name:string;archived:boolean};
 type Props={dark:boolean;from:string;to:string;timeZone:string;includeProvisional:boolean;currency:string|null;reportingCurrency:string|null;onOpen?(item:Transaction):void;refreshVersion?:number};
 function sum(confirmed:string,provisional:string,include:boolean){return (BigInt(confirmed)+(include?BigInt(provisional):0n)).toString();}
 function CategoryTotals({dark,report,includeProvisional,busy,load}:{dark:boolean;report:Report;includeProvisional:boolean;busy:boolean;load(next:string|null):Promise<void>}) {
- return <View accessibilityLiveRegion="polite">{report.currencyTotals.length?report.currencyTotals.map(total=><Copy key={total.currency} dark={dark}>{total.currency}: {formatMoney(sum(total.confirmedMinorUnits,total.provisionalMinorUnits,includeProvisional),total.currency)}</Copy>):<Copy dark={dark}>No spending in this period.</Copy>}{report.reportingCurrency&&report.convertedTotals?<Copy dark={dark}>Converted: {report.fx.complete?formatMoney(sum(report.convertedTotals.confirmedMinorUnits,report.convertedTotals.provisionalMinorUnits,includeProvisional),report.reportingCurrency):'Unavailable for some transactions'}</Copy>:null}<Action dark={dark} label="View category activity" disabled={busy} onPress={()=>{void load(null);}}/></View>;
+ const {convertedTotals:converted,reportingCurrency,fx}=report;
+ const state=reportConversionState(report,includeProvisional);
+ const missing=fx.unavailableSourceCurrencies;
+ const label=state==='partial'?'Partial conversion':'Converted';
+ return <View accessibilityLiveRegion="polite">
+  {report.currencyTotals.length?report.currencyTotals.map(total=><Copy key={total.currency} dark={dark}>{total.currency}: {formatMoney(sum(total.confirmedMinorUnits,total.provisionalMinorUnits,includeProvisional),total.currency)}</Copy>):<Copy dark={dark}>No spending in this period.</Copy>}
+  {state==='unavailable'?<Copy dark={dark}>Converted total unavailable.</Copy>:converted&&reportingCurrency?<Copy dark={dark}>{label}: {formatMoney(sum(converted.confirmedMinorUnits,converted.provisionalMinorUnits,includeProvisional),reportingCurrency,'code')}</Copy>:null}
+  {missing?.length?<Copy dark={dark}>Excluded entries without rates in {missing.join(', ')}.</Copy>:null}
+  <Action dark={dark} label="View category activity" disabled={busy} onPress={()=>{void load(null);}}/>
+ </View>;
 }
 function CategoryReport({category,report,dark,includeProvisional,busy,load}:{category:string;report:Report|null;dark:boolean;includeProvisional:boolean;busy:boolean;load(next:string|null):Promise<void>}) {
  if(!category||!report)return null;

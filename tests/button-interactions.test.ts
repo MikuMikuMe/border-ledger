@@ -117,7 +117,10 @@ describe('button interactions', () => {
   }
 
   function openView(label: string) {
-    clickButton(label);
+    const nav = container!.querySelector('nav[aria-label="Main navigation"]')!;
+    const item = Array.from(nav.querySelectorAll('button')).find(button => button.querySelector('span')?.textContent === label);
+    expect(item).toBeDefined();
+    act(() => item!.click());
   }
 
   it('opens notifications and routes to the review desk', async () => {
@@ -132,6 +135,56 @@ describe('button interactions', () => {
 
     expect(container?.textContent).toContain('Import & review');
     expect(container?.querySelector('[role="region"][aria-label="Notifications"]')).toBeNull();
+  });
+
+  it('keeps ledger review counts separate from the statement preview', async () => {
+    await renderApp();
+    openView('Import & review');
+
+    expect(container?.textContent).toContain('1 transaction needs review');
+    expect(container?.textContent).not.toMatch(/rows? ready|Nothing waiting yet/);
+    expect(container?.querySelector('input[type="file"]')).not.toBeNull();
+  });
+
+  it('previews parsed rows and preserves the file after a failed commit', async () => {
+    const fetchWorkspace = fetchSpy.getMockImplementation()!;
+    let attempts = 0;
+    fetchSpy.mockImplementation(async (input, init) => {
+      if (!String(input).endsWith('/api/imports/commit')) return fetchWorkspace(input, init);
+      attempts += 1;
+      return attempts === 1
+        ? new Response(JSON.stringify({ error: 'Try again.' }), { status: 503 })
+        : new Response(JSON.stringify({ accepted: 1, duplicates: 0, needsReview: 0 }));
+    });
+    vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new Uint8Array(32).buffer);
+    await renderApp();
+    openView('Import & review');
+    const surface = container!;
+    const input = surface.querySelector<HTMLInputElement>('input[type="file"]')!;
+    async function selectStatement(rows: string) {
+      const csv = 'Date,Description,Amount,Currency\n' + rows;
+      const file = new File([csv], 'statement.csv', { type: 'text/csv' });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    }
+
+    await selectStatement('2026-10-14,Example Market,-12.34,CNY\nbad-date,Bad row,-1,CNY');
+    expect(surface.textContent).toContain('1 valid row');
+    expect(surface.textContent).toContain('1 issue to fix');
+    expect(surface.textContent).toContain('Row 3');
+    expect(surface.textContent).toContain('1 transaction needs review');
+    expect(attempts).toBe(0);
+
+    await selectStatement('2026-10-14,Example Market,-12.34,CNY');
+    expect(surface.textContent).toContain('1 row ready');
+    expect(surface.textContent).toContain('Example Market');
+    expect(attempts).toBe(0);
+    await act(async () => clickButton('Commit 1 row'));
+    expect(surface.textContent).toContain('Try again.');
+    expect(surface.textContent).toContain('Example Market');
+    await act(async () => clickButton('Commit 1 row'));
+    expect(attempts).toBe(2);
+    expect(surface.textContent).toContain('1 row saved');
   });
 
   it('opens the profile menu with the active access boundary', async () => {
@@ -157,22 +210,28 @@ describe('button interactions', () => {
 
   it('responds to export and exposes additional transaction filters', async () => {
     await renderApp();
-    openView('Transactions');
+    await act(async () => openView('Transactions'));
+
+    const tools = container!.querySelector<HTMLDetailsElement>('details.transaction-tools')!;
+    const firstRecord = container!.querySelector('.transaction-open')!;
+    expect(container!.querySelector('[aria-label="Search transactions"]')?.compareDocumentPosition(firstRecord)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(tools.open).toBe(false);
+    act(() => tools.querySelector('summary')!.click());
+    expect(tools.open).toBe(true);
+    expect(tools.querySelector('select[aria-label="Source"]')).not.toBeNull();
 
     clickButton('Export ledger');
     expect(container?.textContent).toContain('CSV export prepared for 12 ledger records.');
-
-    clickButton('More filters');
-    expect(container?.querySelector('[role="region"][aria-label="Additional transaction filters"]')).not.toBeNull();
-    expect(container?.querySelector('select[aria-label="Source"]')).not.toBeNull();
   });
 
   it('responds to reporting rules and data policy controls', async () => {
     await renderApp();
-    openView('Accounts & settings');
+    await act(async () => openView('Accounts & settings'));
 
-    clickButton('Reporting rules');
-    expect(container?.textContent).toContain('Reporting rules are below.');
+    for (const sectionId of ['reporting-settings', 'category-settings', 'data-policy']) {
+      expect(container?.querySelector('a[href="#' + sectionId + '"]')).not.toBeNull();
+      expect(container?.querySelector('#' + sectionId)).not.toBeNull();
+    }
 
     clickButton('Read the data policy');
     expect(container?.querySelector('[role="region"][aria-label="Data policy"]')).not.toBeNull();

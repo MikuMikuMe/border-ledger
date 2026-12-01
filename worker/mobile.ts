@@ -524,7 +524,7 @@ async function handleMobileBudgetRequest(request:Request,env:MobileRouteEnv,conf
 async function handleMobileAiRequest(request:Request,env:MobileRouteEnv,config:MobileAuthConfig,url:URL) {
   const root='/api/mobile/v1/analysis';
   if(url.pathname!==root && !url.pathname.startsWith(`${root}/`)) return null;
-  const scope=request.method==='PUT' || request.method==='DELETE' ? 'preferences:write' : 'ledger:read';
+  const scope=request.method==='PUT' || request.method==='DELETE' || url.pathname===root+'/consent' ? 'preferences:write' : 'ledger:read';
   const owner=await authenticateOwner(bearer(request),env.DB,config,scope);
   authorizeMobileRoute(owner,url.pathname,scope);
   return handleAiApi(request,{db:env.DB,context:owner,root,env:{secret:env.AI_CREDENTIAL_ENCRYPTION_KEY??'',origin:env.LEDGER_APP_ORIGIN??'',allowedHosts:env.AI_ALLOWED_ENDPOINT_HOSTS,egress:env.AI_EGRESS,egressSecret:env.AI_EGRESS_AUTH_KEY,azureEndpoint:env.RECEIPT_AZURE_ENDPOINT,azureKey:env.RECEIPT_AZURE_KEY}});

@@ -48,9 +48,33 @@ describe('detail view fixtures and accessibility',()=>{
   });
   it('shows bounded review evidence and preserves the annotation draft during revision conflict',()=>{
     const tree=render(ReviewView,{...actions,dark:false,state:ready({items:[alert],nextCursor:'next',limit:50}),selected:alert,draft:{category:'Travel',note:'Preserve me'},mutation:{blocked:false,status:'revision_conflict'}});
-    expect(json(tree)).toContain('Bank reference: REF1');expect(json(tree)).toContain('Candidate transaction comparison');expect(json(tree).replaceAll(',','')).toContain('90071992547409.93');expect(json(tree)).toContain('r7');
+    const before=json(tree);
+    expect(before).toContain('Possible duplicate purchase');
+    expect(before).toContain('Fixture merchant');
+    expect(before).toContain('Candidate transaction comparison');
+    expect(before).not.toContain('REF1');
+    expect(before).not.toContain(alert.eventId);
+    expect(before).not.toContain('POSSIBLE_DUPLICATE');
     expect(tree.root.findAll((n:any)=>n.type==='TextInput'&&n.props.accessibilityLabel==='Review note')[0].props.value).toBe('Preserve me');
     expect(button(tree,'Keep separate').props.disabled).toBe(true);expect(button(tree,'Save category and note').props.disabled).toBe(true);
+    expect(button(tree,'Technical details').props.accessibilityState.expanded).toBe(false);
+    act(()=>button(tree,'Technical details').props.onPress());
+    expect(button(tree,'Technical details').props.accessibilityState.expanded).toBe(true);
+    const expanded=json(tree);
+    expect(expanded).toContain('Bank reference: REF1');
+    expect(expanded.replaceAll(',','')).toContain('90071992547409.93');
+    expect(expanded).toContain(alert.eventId);
+    expect(expanded).toContain('POSSIBLE_DUPLICATE');
+    expect(expanded).toContain('r7');
+  });
+  it('gives an unknown review reason a readable fallback and preserves the raw reason in technical details',()=>{
+    const unknown={...alert,reasonCodes:['FUTURE_REASON_42'],sourceEvidence:null};
+    const tree=render(ReviewView,{...actions,dark:false,state:ready({items:[unknown],nextCursor:null,limit:50}),selected:unknown,mutation});
+    expect(json(tree)).toContain('Check the alert details');
+    expect(json(tree)).toContain('Bank alert');
+    expect(json(tree)).not.toContain('FUTURE_REASON_42');
+    act(()=>button(tree,'Technical details').props.onPress());
+    expect(json(tree)).toContain('FUTURE_REASON_42');
   });
   it.each(['loading','offline','error','locked'])('renders recoverable %s without enabling Review actions',phase=>{
     const tree=render(ReviewView,{...actions,dark:false,state:{phase,data:null,message:phase==='loading'?null:'Recoverable fixture status'},selected:null,mutation});
@@ -66,7 +90,12 @@ describe('detail view fixtures and accessibility',()=>{
   });
   it('displays account metadata, connection errors and confirms disconnect before emitting an action',()=>{
     let disconnected='';const tree=render(AccountsView,{...actions,dark:true,state:ready({page:{accounts:[account],nextCursor:null,limit:50},connections:[{...connection,lastError:'ITEM_LOGIN_REQUIRED',cleanupState:'pending'}],link}),mutation,onDisconnect:(id:string)=>{disconnected=id;}});
-    expect(json(tree)).toContain('ITEM_LOGIN_REQUIRED');expect(json(tree)).toContain('Cleanup: pending');
+    expect(json(tree)).toContain('Reconnect to resume bank sync.');
+    expect(json(tree)).toContain('Provider cleanup is pending.');
+    expect(button(tree,'Reconnect Fixture Bank').props.disabled).toBe(false);
+    expect(json(tree)).not.toContain('ITEM_LOGIN_REQUIRED');
+    act(()=>button(tree,'Connection details for Fixture Bank').props.onPress());
+    expect(json(tree)).toContain('ITEM_LOGIN_REQUIRED');
     act(()=>button(tree,'Open account Everyday CAD').props.onPress());expect(json(tree)).toContain('Subtype: checking');expect(json(tree)).toContain('account_1');act(()=>button(tree,'Close account detail').props.onPress());
     act(()=>button(tree,'Disconnect Fixture Bank').props.onPress());expect(disconnected).toBe('');expect(json(tree)).toContain('Confirm disconnect');
     act(()=>button(tree,'Confirm disconnect').props.onPress());expect(disconnected).toBe('connection_1');

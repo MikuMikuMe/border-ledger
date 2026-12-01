@@ -1,11 +1,12 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Alert,NativeModules,View} from 'react-native';
-import {parseReceipt,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../../../../src/domain/receipt';
+import {parseReceipt,receiptImageConsentMessage,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../../../../src/domain/receipt';
 import {Action,Copy} from './FinanceViews';
 import {ReceiptOcrSettings,type OcrConfiguration} from './ReceiptOcrSettings';
 
 type Configuration={provider:string;model:string;revision:string};
-type Props={dark:boolean;disabled:boolean;sessionKey:number;onBegin():void;onBusy(value:boolean):void;onResult(value:ReceiptSuggestion,clearMissingDate?:boolean,clearMissingAmount?:boolean):void};
+type Props={dark:boolean;disabled:boolean;preparing?:boolean;allowRescan?:boolean;onBusy(value:boolean):void;onResult(value:ReceiptSuggestion,clearMissingDate?:boolean,clearMissingAmount?:boolean):void;onInitialCancel?():void;onEnterManually?():void};
+type ScanOperation={busy:boolean};
 const supportedProviders=new Set(['openai','anthropic','deepseek']);
 function AiControls({dark,configurations,provider,disabled,onProvider,onImprove}:{dark:boolean;configurations:Configuration[];provider:string;disabled:boolean;onProvider(value:string):void;onImprove():void}) {
   return <><Copy dark={dark}>AI provider</Copy>{configurations.map(item=><Action key={item.provider} dark={dark} label={`${item.provider} · ${item.model}`} radio selected={provider===item.provider} disabled={disabled} onPress={()=>onProvider(item.provider)}/>)}<Action dark={dark} label="Improve with AI" disabled={disabled} onPress={onImprove}/></>;
@@ -23,75 +24,126 @@ function configurationsFrom(value:unknown):Configuration[] {
   const configurations=(value as Record<string,unknown>).configurations;
   return Array.isArray(configurations)?configurations.filter(isConfiguration):[];
 }
-function ScanStatus({dark,busy,message}:{dark:boolean;busy:boolean;message:string}) {return <>{busy?<Copy dark={dark}>Reading receipt…</Copy>:null}{message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{message}</Copy></View>:null}</>;}
-function hasAiOptions(text:string,configurations:Configuration[]) {return !!text && configurations.length>0;}
+function ScanStatus({dark,busy,message}:{dark:boolean;busy:boolean;message:string}) {return <>{busy?<Copy dark={dark}>Reading receipt…</Copy>:null}{!busy&&message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{message}</Copy></View>:null}</>;}
 async function executeOcr(action:string,body:string) {const {default:analysis}=await import('../../native/specs/NativeAnalysis');return analysis.execute(action,body);}
 function cloudScan(value:unknown):{text:string;image:string;contentType:string}|null {
   if(typeof value!=='string')return null;
   try {const item=JSON.parse(value) as Record<string,unknown>;return typeof item.text==='string' && typeof item.image==='string' && typeof item.contentType==='string'?{text:item.text,image:item.image,contentType:item.contentType}:null;}catch{return null;}
 }
-export function ReceiptScan({dark,disabled,sessionKey,onBegin,onBusy,onResult}:Props) {
+export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,onBusy,onResult,onInitialCancel,onEnterManually}:Props) {
   const [text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [configurations,setConfigurations]=useState<Configuration[]>([]),[provider,setProvider]=useState('');
   const [ocrConfiguration,setOcrConfiguration]=useState<OcrConfiguration|null>(null);
-  const active=useRef(0);
-  const mounted=useRef(true);
-  const current=(token:number)=>mounted.current&&token===active.current;
-  useEffect(()=>{onBusy(busy);},[busy]);
-  useEffect(()=>{active.current++;setText('');setConfigurations([]);setProvider('');setMessage('');setBusy(false);},[sessionKey]);
-  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;active.current++;onBusy(false);};},[]);
-  async function scan() {
-    const token=++active.current;setText('');setConfigurations([]);setMessage('');setBusy(true);onBegin();
+  const active=useRef<ScanOperation|null>(null),autoStarted=useRef(false);
+  const blocked=useRef(disabled);
+  blocked.current=disabled;
+  const current=(operation:ScanOperation)=>operation===active.current;
+  const canSend=(operation:ScanOperation)=>current(operation)&&!blocked.current;
+  useEffect(()=>{onBusy(busy);},[busy,onBusy]);
+  useLayoutEffect(()=>{
+    active.current={busy:false};
+    return()=>{active.current=null;};
+  },[]);
+  const shouldAutoStart=preparing&&!disabled;
+  useEffect(()=>{
+    if(!shouldAutoStart||autoStarted.current)return;
+    const timer=setTimeout(()=>{autoStarted.current=true;void scan(true);},0);
+    return()=>clearTimeout(timer);
+  },[shouldAutoStart]);
+  function start() {
+    if(!active.current)return null;
+    if(blocked.current||active.current.busy)return null;
+    const operation={busy:true};
+    active.current=operation;
+    setBusy(true);
+    return operation;
+  }
+  function finish(operation:ScanOperation) {
+    operation.busy=false;
+    if(current(operation))setBusy(false);
+  }
+  async function scan(initial:boolean) {
+    const operation=start();
+    if(!operation)return;
     try {
       const recognized:unknown=await NativeModules.NativeReceiptScanner.scan();
-      if(!current(token))return;
-      if(recognized===null)return;
+      if(!current(operation))return;
+      if(recognized===null){if(initial)onInitialCancel?.();return;}
       if(!validText(recognized))throw new Error();
       const suggestion=parseReceipt(recognized);
-      setText(recognized);onResult(suggestion);setMessage(receiptScanMessage(suggestion));
-      void loadSettings(token);
-    }catch {if(current(token))setMessage('Could not read this receipt. Try again or enter the details manually.');}
-    finally {if(current(token))setBusy(false);}
+      setText(recognized);
+      setConfigurations([]);
+      setProvider('');
+      onResult(suggestion);
+      setMessage(receiptScanMessage(suggestion));
+      void loadSettings(operation);
+    }catch {if(current(operation))setMessage('Could not read this receipt. Try again or enter the details manually.');}
+    finally {finish(operation);}
   }
-  async function loadSettings(token:number) {
-    try {const {default:analysis}=await import('../../native/specs/NativeAnalysis');if(!current(token))return;const configurations=configurationsFrom(JSON.parse(await analysis.execute('settings','{}')));if(current(token)){setConfigurations(configurations);setProvider(configurations[0]?.provider??'');}}catch {/* Local suggestions remain available. */}
+  async function loadSettings(operation:ScanOperation) {
+    try {
+      const {default:analysis}=await import('../../native/specs/NativeAnalysis');
+      if(!current(operation))return;
+      const configurations=configurationsFrom(JSON.parse(await analysis.execute('settings','{}')));
+      if(current(operation)){
+        setConfigurations(configurations);
+        setProvider(configurations[0]?.provider??'');
+      }
+    }catch {/* Local suggestions remain available. */}
   }
-  async function send(chosen:Configuration,consentToken:number,consentText:string) {
-    if(!current(consentToken))return;
-    const token=++active.current;setBusy(true);
-    try {const {default:analysis}=await import('../../native/specs/NativeAnalysis');if(!current(token))return;const result=JSON.parse(await analysis.execute('receipt',JSON.stringify({provider:chosen.provider,configurationRevision:chosen.revision,text:consentText,confirmed:true}))) as {suggestion:ReceiptSuggestion;amountConflict:boolean};if(current(token)){onResult(result.suggestion,false,result.amountConflict);setMessage(receiptProviderMessage({...result,deletionRequested:null}));}}
-    catch {if(current(token))setMessage('AI interpretation was unavailable. Your local suggestions are still here.');}
-    finally {if(current(token)){setText('');setBusy(false);}}
+  async function send(chosen:Configuration,consentOperation:ScanOperation,consentText:string) {
+    if(!canSend(consentOperation))return;
+    const operation=start();
+    if(!operation)return;
+    try {
+      const {default:analysis}=await import('../../native/specs/NativeAnalysis');
+      if(!canSend(operation))return;
+      const result=JSON.parse(await analysis.execute('receipt',JSON.stringify({provider:chosen.provider,configurationRevision:chosen.revision,text:consentText,confirmed:true}))) as {suggestion:ReceiptSuggestion;amountConflict:boolean};
+      if(current(operation)){
+        onResult(result.suggestion,false,result.amountConflict);
+        setMessage(receiptProviderMessage({...result,deletionRequested:null}));
+      }
+    }catch {if(current(operation))setMessage('AI interpretation was unavailable. Your local suggestions are still here.');}
+    finally {if(current(operation))setText('');finish(operation);}
   }
   function improve() {
-    const chosen=configurations.find(item=>item.provider===provider);if(!chosen)return;
-    const consentToken=active.current,consentText=text;
-    Alert.alert('Send receipt text?',`Send recognized text and your active category names to ${chosen.provider} (${chosen.model})? The text may contain sensitive information.`,[{text:'Cancel',style:'cancel'},{text:'Send',onPress:()=>{if(current(consentToken))void send(chosen,consentToken,consentText);}}]);
+    const chosen=configurations.find(item=>item.provider===provider);
+    const consentOperation=active.current;
+    if(!chosen||!consentOperation)return;
+    Alert.alert('Send receipt text?',`Send recognized text and your active category names to ${chosen.provider} (${chosen.model})? The text may contain sensitive information.`,[{text:'Cancel',style:'cancel'},{text:'Send',onPress:()=>void send(chosen,consentOperation,text)}]);
   }
-  async function scanWithProvider(chosen:OcrConfiguration,consentToken:number) {
-    if(!current(consentToken))return;
-    const token=++active.current;setBusy(true);setMessage('');onBegin();
+  async function scanWithProvider(chosen:OcrConfiguration,consentOperation:ScanOperation) {
+    if(!canSend(consentOperation))return;
+    const operation=start();
+    if(!operation)return;
+    setMessage('');
     let submitted=false;
     try {
-      const raw:unknown=await NativeModules.NativeReceiptScanner.scanForCloud();if(!current(token) || raw===null)return;
+      const raw:unknown=await NativeModules.NativeReceiptScanner.scanForCloud();if(!current(operation) || raw===null)return;
       const image=cloudScan(raw);if(!image)throw new Error();
       setText(image.text);onResult(parseReceipt(image.text));
-      if(!current(token))return;
+      const {default:analysis}=await import('../../native/specs/NativeAnalysis');
+      if(!canSend(operation))return;
       submitted=true;
-      const result=JSON.parse(await executeOcr('ocr_scan',JSON.stringify({configurationRevision:chosen.revision,...image,confirmed:true}))) as {suggestion:ReceiptSuggestion;deletionRequested:boolean|null;amountConflict:boolean};
-      if(current(token)){onResult(result.suggestion,false,result.amountConflict);setMessage(receiptProviderMessage(result));}
-    }catch {if(current(token))setMessage(!submitted?'Could not read the image. Try a receipt photo under 3.75 MB.':chosen.provider==='azure'?'Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.':'Provider analysis was unavailable. You can use local scanning or enter the details manually.');}
-    finally {if(current(token))setBusy(false);}
+      const result=JSON.parse(await analysis.execute('ocr_scan',JSON.stringify({configurationRevision:chosen.revision,...image,confirmed:true}))) as {suggestion:ReceiptSuggestion;deletionRequested:boolean|null;amountConflict:boolean};
+      if(current(operation)){onResult(result.suggestion,false,result.amountConflict);setMessage(receiptProviderMessage(result));}
+    }catch {if(current(operation))setMessage(!submitted?'Could not read the image. Try a receipt photo under 3.75 MB.':chosen.provider==='azure'?'Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.':'Provider analysis was unavailable. You can use local scanning or enter the details manually.');}
+    finally {finish(operation);}
   }
   function confirmProviderScan() {
-    const chosen=ocrConfiguration;if(!chosen)return;
-    const token=active.current;
-    const retention=chosen.provider==='azure'?'Microsoft may store the image and result for up to 24 hours; the app will request earlier deletion.':'Your active category names will also be sent. The provider may retain the image and categories according to its own policy.';
-    Alert.alert('Send receipt image?',`Send a receipt image to ${chosen.endpoint}? ${retention} Provider charges may apply.`,[{text:'Cancel',style:'cancel'},{text:'Continue',onPress:()=>{if(current(token))void scanWithProvider(chosen,token);}}]);
+    const chosen=ocrConfiguration;
+    const consentOperation=active.current;
+    if(!chosen||!consentOperation)return;
+    Alert.alert('Send receipt image?',receiptImageConsentMessage(chosen),[{text:'Cancel',style:'cancel'},{text:'Continue',onPress:()=>void scanWithProvider(chosen,consentOperation)}]);
   }
-  return <View style={{gap:8}}><Copy dark={dark}>For a clearer scan, keep the receipt flat, in focus, and evenly lit.</Copy><Action dark={dark} label="Scan receipt" disabled={disabled||busy} onPress={()=>{void scan();}}/><ScanStatus dark={dark} busy={busy} message={message}/>
+  if(preparing)return <><ScanStatus dark={dark} busy={busy||!message} message={message}/>
+    {message&&!busy?<><Action dark={dark} label="Try again" disabled={disabled} onPress={()=>{void scan(true);}}/><Action dark={dark} label="Enter manually" onPress={()=>{setMessage('');onEnterManually?.();}}/></>:null}
+  </>;
+  return <View style={{gap:8}}>
+    {allowRescan?<Action dark={dark} label="Scan again" disabled={disabled||busy} onPress={()=>{void scan(false);}}/>:null}
+    <ScanStatus dark={dark} busy={busy} message={message}/>
     <ReceiptOcrSettings dark={dark} disabled={disabled||busy} execute={executeOcr} onConfiguration={setOcrConfiguration}/>
     {ocrConfiguration?<Action dark={dark} label="Scan with OCR provider" disabled={disabled||busy} onPress={confirmProviderScan}/>:null}
-    {hasAiOptions(text,configurations)?<AiControls dark={dark} configurations={configurations} provider={provider} disabled={disabled||busy} onProvider={setProvider} onImprove={improve}/>:null}
+    {Boolean(text)&&configurations.length>0?<AiControls dark={dark} configurations={configurations} provider={provider} disabled={disabled||busy} onProvider={setProvider} onImprove={improve}/>:null}
   </View>;
 }

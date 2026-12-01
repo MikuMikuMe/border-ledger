@@ -12,6 +12,11 @@ describe('recurring plan screen', () => {
     expect(element.textContent).toContain('Transit');
     expect(element.textContent).toContain('Unable to assess');
     expect(element.textContent).toContain('CAD');
+    expect(element.textContent).not.toContain('within seven days');
+    const add = [...element.querySelectorAll('button')].find((button) => button.textContent === 'Add plan');
+    expect(add).toBeDefined();
+    act(() => add?.click());
+    expect(element.querySelector('form')?.textContent).toContain('within seven days');
     act(() => root.unmount()); element.remove();
   });
 });

@@ -1,5 +1,5 @@
 import type {AiProvider} from './ai-crypto';
-import {listAiConfigurations,saveAiConfiguration,removeAiConfiguration,readAiSharing,setAiSharing,type AiConfiguration} from './ai-store';
+import {confirmAiSharing,listAiConfigurations,saveAiConfiguration,removeAiConfiguration,readAiSharing,setAiSharing,type AiConfiguration} from './ai-store';
 import {previewAiAnalysis,runAiAnalysis} from './ai-analysis';
 import {json,type Route} from './ai-http-common';
 import {runReceiptAnalysis} from './receipt-ai';
@@ -31,6 +31,7 @@ export async function postRoute(path:string,body:Record<string,unknown>,route:Ro
   const {db,context,env}=route;
   if(path==='/ocr/scan')return json(await runReceiptOcr(db,context,body as unknown as Parameters<typeof runReceiptOcr>[2],env));
   if(path==='/receipt') return json(await runReceiptAnalysis(db,context,body as unknown as Parameters<typeof runReceiptAnalysis>[2],env));
+  if(path==='/consent') {await confirmAiSharing(db,context,body.provider,body.configurationRevision);return json({ok:true});}
   if(path==='/preview') return json(await previewAiAnalysis(db,context,body as unknown as Selection));
   if(path==='/run') return json(await runAiAnalysis(db,context,body as unknown as Confirmation,env));
   return null;

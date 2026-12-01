@@ -2,7 +2,7 @@ import {describe,expect,it,vi} from 'vitest';
 import {createRequire} from 'node:module';
 
 const shared=vi.hoisted(()=>({
-  alertButtons:[] as Array<{text:string;onPress?:()=>void}>,
+  alert:vi.fn<(title:string,message:string,buttons:Array<{text:string;style?:string;onPress?:()=>void}>)=>void>(),
   native:{scan:vi.fn<()=>Promise<string|null>>(),scanForCloud:vi.fn<()=>Promise<string|null>>(),execute:vi.fn<(command:string,payload:string)=>Promise<string>>()},
   settingsPayload:'{}',
   ocrSettingsPayload:'null',
@@ -12,7 +12,7 @@ const React=require('../mobile/node_modules/react');
 const {act,create}=require('react-test-renderer');
 
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
-  Alert:{alert:(_:string,__ :string,buttons:Array<{text:string;onPress?:()=>void}>)=>{shared.alertButtons=buttons;}},
+  Alert:{alert:shared.alert},
   NativeModules:{NativeReceiptScanner:{scan:()=>shared.native.scan(),scanForCloud:()=>shared.native.scanForCloud()}},
   Text:'Text',View:'View',Pressable:'Pressable',ActivityIndicator:'ActivityIndicator',TextInput:'TextInput',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',
   AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(value:unknown)=>value},
@@ -23,7 +23,7 @@ const {ReceiptScan}=await import('../mobile/src/features/finance/ReceiptScan');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
 
 function resetNative(settingsPayload='{}') {
-  shared.alertButtons=[];
+  shared.alert.mockClear();
   shared.settingsPayload=settingsPayload;
   shared.ocrSettingsPayload='null';
   shared.native.scan.mockReset().mockResolvedValue('COFFEE SHOP\n2026-11-20\nTOTAL 12.50');
@@ -31,19 +31,22 @@ function resetNative(settingsPayload='{}') {
   shared.native.execute.mockReset().mockImplementation(async(command:string)=>command==='settings'?shared.settingsPayload:command==='ocr_settings'?shared.ocrSettingsPayload:JSON.stringify({suggestion:{merchant:'AI SHOP',date:'2026-11-20',amount:'13.50',currency:'CAD'},amountConflict:false}));
 }
 
-async function renderScan() {
-  const onResult=vi.fn(),onBusy=vi.fn(),onBegin=vi.fn();
+async function renderScan(overrides: Record<string, unknown>={}) {
+  const onResult=vi.fn(),onBusy=vi.fn();
   let tree:any;
-  await act(async()=>{tree=create(React.createElement(ReceiptScan,{dark:false,disabled:false,sessionKey:0,onResult,onBusy,onBegin}));});
-  return {tree,onResult,onBusy,onBegin};
+  await act(async()=>{tree=create(React.createElement(ReceiptScan,{dark:false,disabled:false,allowRescan:true,onResult,onBusy,...overrides}));});
+  return {tree,onResult,onBusy};
 }
 
 async function scan(tree:any) {
-  await act(async()=>{tree.root.findByProps({accessibilityLabel:'Scan receipt'}).props.onPress();await new Promise(resolve=>setTimeout(resolve,0));await new Promise(resolve=>setTimeout(resolve,0));});
+  await act(async()=>{tree.root.findByProps({accessibilityLabel:'Scan again'}).props.onPress();await new Promise(resolve=>setTimeout(resolve,0));await new Promise(resolve=>setTimeout(resolve,0));});
+}
+function alertButton(text:string) {
+  return shared.alert.mock.lastCall?.[2].find(button=>button.text===text);
 }
 function openConsent(tree:any) {
   act(()=>tree.root.findByProps({accessibilityLabel:'Improve with AI'}).props.onPress());
-  return shared.alertButtons.find(button=>button.text==='Send')?.onPress;
+  return alertButton('Send')?.onPress;
 }
 async function readyForConsent() {
   resetNative(JSON.stringify({configurations:[{provider:'openai',model:'gpt',revision:'r1'}]}));
@@ -59,11 +62,59 @@ async function scanRemoteReceipt(amountConflict:boolean) {
   shared.native.scanForCloud.mockResolvedValue(JSON.stringify({text:'STORE\nTOTAL 12.50',image:'/9j/2Q==',contentType:'image/jpeg'}));
   shared.native.execute.mockImplementation(async(command:string)=>command==='ocr_settings'?shared.ocrSettingsPayload:command==='ocr_scan'?JSON.stringify({suggestion:{merchant:'Store',date:null,amount:amountConflict?null:'12.50',currency:null},deletionRequested:true,amountConflict}):'{}');
   const rendered=await renderScan();act(()=>rendered.tree.root.findByProps({accessibilityLabel:'Scan with OCR provider'}).props.onPress());
-  await act(async()=>{shared.alertButtons.find(button=>button.text==='Continue')?.onPress?.();await new Promise(resolve=>setTimeout(resolve,0));});
+  await act(async()=>{alertButton('Continue')?.onPress?.();await new Promise(resolve=>setTimeout(resolve,0));});
   return rendered;
 }
 
+const visionDisclosure=['Shares the receipt image and active category names.','The provider may retain the image and categories under its policy.'];
 describe('mobile receipt scanner safety',()=>{
+  it('starts the local picker once from the Activity shortcut', async()=>{
+    resetNative();
+    const {tree,onResult}=await renderScan({preparing:true,onInitialCancel:vi.fn(),onEnterManually:vi.fn()});
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+    expect(shared.native.scan).toHaveBeenCalledOnce();
+    expect(onResult).toHaveBeenCalledWith(expect.objectContaining({merchant:'COFFEE SHOP',amount:'12.50'}));
+    expect(shared.native.execute).not.toHaveBeenCalledWith('receipt',expect.any(String));
+    expect(shared.native.execute).not.toHaveBeenCalledWith('ocr_scan',expect.any(String));
+    act(()=>tree.unmount());
+  });
+  it('closes an initial canceled picker without staging a suggestion', async()=>{
+    resetNative();
+    shared.native.scan.mockResolvedValue(null);
+    const onInitialCancel=vi.fn();
+    const {tree,onResult}=await renderScan({preparing:true,onInitialCancel,onEnterManually:vi.fn()});
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+    expect(onInitialCancel).toHaveBeenCalledOnce();
+    expect(onResult).not.toHaveBeenCalled();
+    act(()=>tree.unmount());
+  });
+  it.each(['permission denied','empty recognition'])('can recover from %s without submitting data',async outcome=>{
+    resetNative();
+    if(outcome==='permission denied')shared.native.scan.mockRejectedValueOnce({code:'permission_denied'});
+    else shared.native.scan.mockResolvedValueOnce('  ');
+    const onEnterManually=vi.fn();
+    const {tree,onResult}=await renderScan({preparing:true,onEnterManually});
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+    expect(tree.root.findByProps({accessibilityLabel:'Try again'})).toBeTruthy();
+    act(()=>tree.root.findByProps({accessibilityLabel:'Enter manually'}).props.onPress());
+    expect(onEnterManually).toHaveBeenCalledOnce();
+    expect(onResult).not.toHaveBeenCalled();
+    expect(shared.native.execute).not.toHaveBeenCalled();
+    act(()=>tree.unmount());
+  });
+  it('allows only one outstanding scan from a repeated press',async()=>{
+    resetNative();
+    let finish!:(value:string|null)=>void;
+    shared.native.scan.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    const {tree,onResult}=await renderScan();
+    const press=tree.root.findByProps({accessibilityLabel:'Scan again'}).props.onPress;
+    act(()=>{press();press();});
+    expect(shared.native.scan).toHaveBeenCalledOnce();
+    act(()=>tree.unmount());
+    await act(async()=>{finish('STORE\nTOTAL CAD 13.50');});
+    expect(onResult).not.toHaveBeenCalled();
+    expect(shared.native.execute).not.toHaveBeenCalledWith('receipt',expect.any(String));
+  });
   it('warns and requires manual amount entry when text AI disagrees',async()=>{
     const {tree,onResult,send}=await readyForConsent();
     shared.native.execute.mockResolvedValue(JSON.stringify({suggestion:{merchant:'Shop',date:null,amount:null,currency:null},amountConflict:true}));
@@ -76,17 +127,40 @@ describe('mobile receipt scanner safety',()=>{
     const {tree}=await renderScan();
     act(()=>tree.root.findByProps({accessibilityLabel:'Scan with OCR provider'}).props.onPress());
     expect(shared.native.scanForCloud).not.toHaveBeenCalled();
-    const send=shared.alertButtons.find(button=>button.text==='Continue')?.onPress;expect(send).toBeDefined();
+    const send=alertButton('Continue')?.onPress;expect(send).toBeDefined();
     await act(async()=>{send?.();await Promise.resolve();});
     expect(shared.native.scanForCloud).toHaveBeenCalledOnce();
     expect(shared.native.execute).not.toHaveBeenCalledWith('ocr_scan',expect.any(String));
     act(()=>tree.unmount());
   });
-  it('sends the captured image only after confirmation and applies the returned suggestion',async()=>{
-    const {tree,onResult}=await scanRemoteReceipt(false);
-    expect(shared.native.execute).toHaveBeenCalledWith('ocr_scan',expect.stringContaining('"confirmed":true'));
-    expect(onResult).toHaveBeenLastCalledWith(expect.objectContaining({amount:'12.50'}),false,false);
-    act(()=>tree.unmount());
+  it.each([
+    {provider:'azure',name:'Microsoft Document Intelligence',endpoint:'https://receipt.cognitiveservices.azure.com',details:['Shares the receipt image.','Microsoft may store the image and result for up to 24 hours. The app requests earlier deletion when possible.']},
+    {provider:'openai',name:'OpenAI',endpoint:'https://api.openai.com/v1/chat/completions',details:visionDisclosure},
+    {provider:'anthropic',name:'Anthropic',endpoint:'https://api.anthropic.com/v1/messages',details:visionDisclosure},
+  ])('discloses the $provider upload and requires per-image confirmation',async({provider,name,endpoint,details})=>{
+    resetNative();
+    const revision=`reviewed-${provider}`;
+    shared.ocrSettingsPayload=JSON.stringify({provider,endpoint,model:provider==='azure'?'':'test-vision',revision});
+    const capture={text:'STORE\nTOTAL 12.50',image:'/9j/2Q==',contentType:'image/jpeg'};
+    shared.native.scanForCloud.mockResolvedValue(JSON.stringify(capture));
+    const {tree,onResult}=await renderScan();
+    const open=()=>act(()=>tree.root.findByProps({accessibilityLabel:'Scan with OCR provider'}).props.onPress());
+    try {
+      open();
+      expect(shared.alert.mock.lastCall?.slice(0,2)).toEqual(['Send receipt image?',[`To ${name} at ${endpoint}`,...details,'Provider charges may apply.'].join('\n')]);
+      expect(alertButton('Cancel')).toEqual({text:'Cancel',style:'cancel'});
+      expect(shared.native.scanForCloud).not.toHaveBeenCalled();
+      expect(shared.native.execute).not.toHaveBeenCalledWith('ocr_scan',expect.any(String));
+
+      open();
+      const send=alertButton('Continue')?.onPress;
+      if(!send)throw new Error('The image consent action was not rendered.');
+      await act(async()=>{send();send();await new Promise(resolve=>setTimeout(resolve,0));});
+      expect(shared.native.scanForCloud).toHaveBeenCalledOnce();
+      const uploads=shared.native.execute.mock.calls.filter(([command])=>command==='ocr_scan');
+      expect(uploads).toEqual([['ocr_scan',JSON.stringify({configurationRevision:revision,...capture,confirmed:true})]]);
+      expect(onResult).toHaveBeenLastCalledWith(expect.objectContaining({amount:'13.50'}),false,false);
+    } finally {act(()=>tree.unmount());}
   });
   it('marks a conflicting total for manual entry',async()=>{
     const {tree,onResult}=await scanRemoteReceipt(true);
@@ -98,7 +172,7 @@ describe('mobile receipt scanner safety',()=>{
     shared.native.scanForCloud.mockResolvedValue(JSON.stringify({text:'',image:'/9j/2Q==',contentType:'image/jpeg'}));
     shared.native.execute.mockImplementation(async(command:string)=>command==='ocr_settings'?shared.ocrSettingsPayload:command==='ocr_scan'?JSON.stringify({suggestion:{merchant:'Second',date:null,amount:null,currency:null},deletionRequested:true,amountConflict:false}):'{}');
     const {tree,onResult}=await renderScan();act(()=>tree.root.findByProps({accessibilityLabel:'Scan with OCR provider'}).props.onPress());
-    await act(async()=>{shared.alertButtons.find(button=>button.text==='Continue')?.onPress?.();await new Promise(resolve=>setTimeout(resolve,0));});
+    await act(async()=>{alertButton('Continue')?.onPress?.();await new Promise(resolve=>setTimeout(resolve,0));});
     expect(onResult).toHaveBeenNthCalledWith(1,expect.objectContaining({amount:null}));
     act(()=>tree.unmount());
   });
@@ -143,9 +217,9 @@ describe('mobile receipt scanner safety',()=>{
 
   it('remains usable after StrictMode replays its effects',async()=>{
     resetNative();
-    const onResult=vi.fn(),onBusy=vi.fn(),onBegin=vi.fn();
+    const onResult=vi.fn(),onBusy=vi.fn();
     let tree:any;
-    await act(async()=>{tree=create(React.createElement(React.StrictMode,null,React.createElement(ReceiptScan,{dark:false,disabled:false,sessionKey:0,onResult,onBusy,onBegin})));});
+    await act(async()=>{tree=create(React.createElement(React.StrictMode,null,React.createElement(ReceiptScan,{dark:false,disabled:false,allowRescan:true,onResult,onBusy})));});
     await scan(tree);
 
     expect(onResult).toHaveBeenCalledTimes(1);

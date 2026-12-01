@@ -72,6 +72,10 @@ describe('recurring workspace view', () => {
     return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
   }
 
+  function textAt(selector: string) {
+    return container?.querySelector(selector)?.textContent ?? '';
+  }
+
   async function renderApp(fetchMock: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
     privateFetchSpy().mockImplementation(fetchMock);
     container = document.createElement('div');
@@ -87,30 +91,46 @@ describe('recurring workspace view', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   }
 
-  it('loads the private recurring feed, exposes filters, and opens detail history', async () => {
-    const calls: Array<{ url: string; method: string }> = [];
-    await renderApp(async (input, init) => {
-      const url = String(input);
-      calls.push({ url, method: init?.method ?? 'GET' });
-      if (url.endsWith('/api/accounts')) return jsonResponse({ accounts: [] });
-      if (url.endsWith('/api/transactions')) return jsonResponse({ transactions: [] });
-      if (url.includes('/api/recurring/summary')) return jsonResponse(summary);
-      if (url.includes('/api/recurring/item-1%3Astream-1')) return jsonResponse({ stream: { ...stream, memberships: [{ providerTransactionId: 'posted-1', pendingProviderTransactionId: null, date: '2026-10-01', amountMinor: -1234, currency: 'CAD', status: 'posted', kind: 'expense' }] }, history: [{ providerTransactionId: 'posted-1', pendingProviderTransactionId: null, date: '2026-10-01', amountMinor: -1234, currency: 'CAD', status: 'posted', kind: 'expense' }], nextCursor: null, classification: 'unclassified' });
-      if (url.includes('/api/recurring?')) return jsonResponse(page);
-      return jsonResponse({ error: 'not found' }, 404);
+  function renderRecurringResponses(responses: Record<string, unknown>, requests: string[] = []) {
+    const routes: Record<string, unknown> = {
+      '/api/accounts': { accounts: [] },
+      '/api/transactions': { transactions: [] },
+      '/api/recurring-plans': { plans: [] },
+      '/api/recurring-plans/occurrences': { occurrences: [] },
+      ...responses,
+    };
+    return renderApp(async (input) => {
+      const url = new URL(String(input), 'https://fixture.test');
+      requests.push(url.href);
+      if (!Object.hasOwn(routes, url.pathname)) return jsonResponse({ error: 'not found' }, 404);
+      const response = routes[url.pathname];
+      return jsonResponse(typeof response === 'function' ? response(url) : response);
     });
+  }
+
+  async function clickButton(name: string) {
+    const button = Array.from(container?.querySelectorAll('button') ?? []).find((item) => item.textContent?.includes(name));
+    expect(button).toBeDefined();
+    await act(async () => { button?.click(); });
+  }
+
+  it('loads the private recurring feed, exposes filters, and opens detail history', async () => {
+    const calls: string[] = [];
+    const payment = { providerTransactionId: 'posted-1', pendingProviderTransactionId: null, date: '2026-10-01', amountMinor: -1234, currency: 'CAD', status: 'posted', kind: 'expense' };
+    await renderRecurringResponses({
+      '/api/recurring': page,
+      '/api/recurring/summary': summary,
+      '/api/recurring/item-1%3Astream-1': { stream: { ...stream, memberships: [payment] }, history: [payment], nextCursor: null, classification: 'unclassified' },
+    }, calls);
 
     expect(container?.textContent).toContain('Recurring payments');
     expect(container?.textContent).toContain('Monthly run-rate');
     expect(container?.textContent).toContain('Transit pass');
     expect(container?.querySelector('select[aria-label="Recurring currency"]')).not.toBeNull();
 
-    const streamButton = Array.from(container?.querySelectorAll('button') ?? []).find((button) => button.textContent?.includes('Transit pass'));
-    expect(streamButton).toBeDefined();
-    act(() => streamButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await clickButton('Transit pass');
     expect(container?.textContent).toContain('Payment history');
-    expect(calls.some((call) => call.url.includes('/api/recurring/item-1%3Astream-1'))).toBe(true);
+    expect(calls.some((url) => url.includes('/api/recurring/item-1%3Astream-1'))).toBe(true);
   });
 
   it('renders a private waiting state without inventing recurring data', async () => {
@@ -127,25 +147,71 @@ describe('recurring workspace view', () => {
     expect(container?.textContent).not.toContain('Transit pass');
   });
 
-  it('loads the next bounded page without replacing the first page', async () => {
-    const calls: string[] = [];
-    await renderApp(async (input) => {
-      const url = String(input);
-      calls.push(url);
-      if (url.endsWith('/api/accounts')) return jsonResponse({ accounts: [] });
-      if (url.endsWith('/api/transactions')) return jsonResponse({ transactions: [] });
-      if (url.includes('/api/recurring/summary')) return jsonResponse(summary);
-      if (url.includes('cursor=cursor-1')) {
-        return jsonResponse({ ...page, streams: [{ ...stream, id: 'item-1:stream-2', streamId: 'stream-2', merchantName: 'Gym membership' }], nextCursor: null });
-      }
-      if (url.includes('/api/recurring?')) return jsonResponse({ ...page, nextCursor: 'cursor-1' });
-      return jsonResponse({ error: 'not found' }, 404);
+  it.each([
+    { state: 'unavailable', checkedAt: null, lastError: null, amount: 'Unavailable' },
+    { state: 'empty', checkedAt: page.checkedAt, lastError: null, amount: '$0.00' },
+    { state: 'stale', checkedAt: page.checkedAt, lastError: null, amount: '$0.00' },
+    { state: 'error', checkedAt: null, lastError: 'Synthetic provider error', amount: 'Unavailable' },
+    { state: 'error', checkedAt: page.checkedAt, lastError: 'Synthetic provider error', amount: '$0.00' },
+  ] as const)('reports $state with last snapshot $checkedAt beside the saved local plan', async ({ state, checkedAt, lastError, amount }) => {
+    const totals = { CAD: 0, CNY: 0 };
+    await renderRecurringResponses({
+      '/api/recurring-plans': { plans: [{ id: 'local', accountId: 'account-cad', currency: 'CAD', merchant: 'Planned transit', direction: 'expense', amountMinor: 1250, frequency: 'monthly', startDate: '2026-10-01', endDate: null, enabled: true, revision: 0 }] },
+      '/api/recurring/summary': { ...summary, state, checkedAt, lastError, monthlyByCurrency: totals, yearlyByCurrency: totals, actualCostByCurrency: totals, streamCount: 0, upcoming: [] },
+      '/api/recurring': { ...page, state, checkedAt, lastError, streams: [] },
     });
 
-    const loadMore = Array.from(container?.querySelectorAll('button') ?? []).find((button) => button.textContent?.includes('Load more streams'));
-    expect(loadMore).toBeDefined();
-    act(() => loadMore?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(textAt('section[aria-labelledby="plans-title"]')).toContain('Planned transit');
+    expect(textAt('.recurring-summary-total strong')).toBe(amount);
+    const notice = textAt('.recurring-state-panel strong');
+    expect(notice).toBeTruthy();
+    expect(textAt('.recurring-empty-state')).not.toContain(notice);
+    expect(textAt('.recurring-summary-meta')).toBe(checkedAt ? 'Last good snapshot Oct 13, 2026' : '');
+  });
+
+  it.each([
+    { monthly: 0, observed: [], missing: ['CAD'], amount: 'Unavailable', status: 'CAD estimate unavailable' },
+    { monthly: 0, observed: ['CAD'], missing: ['CAD'], amount: '$0.00', status: 'CAD partial estimate' },
+    { monthly: 0, observed: ['CAD'], missing: [], amount: '$0.00', status: 'CAD source estimate' },
+    { monthly: -390, observed: ['CAD'], missing: ['CAD'], amount: '$3.90', status: 'CAD partial estimate' },
+  ])('renders $status from the aggregate coverage in a dated snapshot', async ({ monthly, observed, missing, amount, status }) => {
+    await renderRecurringResponses({
+      '/api/recurring': { ...page, nextCursor: 'another-page' },
+      '/api/recurring/summary': {
+        ...summary,
+        monthlyByCurrency: { CAD: monthly, CNY: 0 },
+        observedMonthlyEstimateCurrencies: observed,
+        missingMonthlyEstimateCurrencies: missing,
+        actualCostByCurrency: { CAD: 0, CNY: 0 },
+      },
+    });
+
+    expect(textAt('.recurring-summary-total strong')).toBe(amount);
+    expect(textAt('.recurring-summary-total span')).toBe(status);
+    expect(textAt('.recurring-summary-cell.actual')).toBe('CAD · Confirmed cost$0.00');
+  });
+
+  it('keeps a missing typical amount unavailable in provider stream details', async () => {
+    const unknown = { ...stream, lastAmountMinor: null, averageAmountMinor: null };
+    await renderRecurringResponses({
+      '/api/recurring/summary': summary,
+      '/api/recurring/item-1%3Astream-1': { stream: unknown, history: [], nextCursor: null, classification: 'unclassified' },
+      '/api/recurring': { ...page, streams: [unknown] },
+    });
+
+    await clickButton('Transit pass');
+    expect(textAt('.recurring-detail-summary')).toContain('Typical amountUnavailable');
+  });
+
+  it('loads the next bounded page without replacing the first page', async () => {
+    const calls: string[] = [];
+    const second = { ...page, streams: [{ ...stream, id: 'item-1:stream-2', streamId: 'stream-2', merchantName: 'Gym membership' }], nextCursor: null };
+    await renderRecurringResponses({
+      '/api/recurring': (url: URL) => url.searchParams.get('cursor') === 'cursor-1' ? second : { ...page, nextCursor: 'cursor-1' },
+      '/api/recurring/summary': summary,
+    }, calls);
+
+    await clickButton('Load more streams');
     expect(container?.textContent).toContain('Transit pass');
     expect(container?.textContent).toContain('Gym membership');
     expect(calls.some((url) => url.includes('cursor=cursor-1'))).toBe(true);

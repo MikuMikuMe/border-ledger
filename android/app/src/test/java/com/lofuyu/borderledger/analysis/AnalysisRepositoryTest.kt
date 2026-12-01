@@ -20,9 +20,11 @@ class AnalysisRepositoryTest {
         val api = HttpWorkerAnalysisApi("https://pf.example", "sandbox", ownerCredentials("owner-token"), RecurringHttpTransport {
             request=it; RecurringHttpResponse(200,"{}".encodeToByteArray())
         })
-        api.execute("preview", "{}")
+        val body = """{"provider":"openai","configurationRevision":"saved-revision"}"""
+        api.execute("consent", body)
+        assertEquals(body, request?.body?.decodeToString())
         assertEquals("POST",request?.method)
-        assertEquals("https://pf.example/api/mobile/v1/analysis/preview",request?.url)
+        assertEquals("https://pf.example/api/mobile/v1/analysis/consent",request?.url)
         assertEquals("Bearer owner-token",request?.headers?.get("Authorization"))
         assertThrows(IllegalArgumentException::class.java) { analysisRoute("../other", "{}") }
     }
