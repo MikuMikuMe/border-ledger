@@ -6,34 +6,29 @@ import {DetailModal} from './DetailModal';
 import {palette} from './palette';
 
 type Theme={dark:boolean};
-const firstDate='0001-01-01';
-const lastMonth='9999-12';
+const firstDate=new Date('0001-01-01T00:00:00Z');
+const lastMonth=new Date('9999-12-01T00:00:00Z');
 const weekdayNames=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const dateFormat=new Intl.DateTimeFormat('en',{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
 const weekdayFormat=new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'});
 const monthFormat=new Intl.DateTimeFormat('en',{month:'long',timeZone:'UTC'});
 const monthNames=Array.from({length:12},(_,i)=>monthFormat.format(new Date(Date.UTC(2000,i,1))));
-const isDate=(value:string)=>validDateRange(value,value);
-const monthDate=(month:string)=>new Date(`${month}-01T00:00:00Z`);
-const monthYear=(month:string)=>Number(month.slice(0,4));
-const monthIndex=(month:string)=>Number(month.slice(5))-1;
-
-function isoMonth(year:number,index:number) {
-  return `${String(year).padStart(4,'0')}-${String(index+1).padStart(2,'0')}`;
+function parseDate(value:string) {
+  return validDateRange(value,value)?new Date(`${value}T00:00:00Z`):null;
+}
+function startOfMonth(date:Date,{year=date.getUTCFullYear(),month=date.getUTCMonth()}:{year?:number;month?:number}={}) {
+  const result=new Date(date);
+  result.setUTCFullYear(year,month,1);
+  return result;
+}
+function atLeast(date:Date,minimum:Date) {
+  return date<minimum?minimum:date;
 }
 function localToday() {
-  const date=new Date();
-  return `${isoMonth(date.getFullYear(),date.getMonth())}-${String(date.getDate()).padStart(2,'0')}`;
-}
-function startingMonth(value:string,minimum:string,monthOnly:boolean) {
-  const date=monthOnly?`${value}-01`:value;
-  const selected=isDate(date)?date:localToday();
-  return (selected<minimum?minimum:selected).slice(0,7);
-}
-function shiftMonth(month:string,amount:number) {
-  const next=monthDate(month);
-  next.setUTCMonth(next.getUTCMonth()+amount);
-  return isoMonth(next.getUTCFullYear(),next.getUTCMonth());
+  const now=new Date();
+  const date=new Date(0);
+  date.setUTCFullYear(now.getFullYear(),now.getMonth(),now.getDate());
+  return date;
 }
 type ButtonProps=Theme&{label:string;text?:string;accessibilityValue?:{text:string};onPress():void;disabled?:boolean;selected?:boolean;style?:StyleProp<ViewStyle>;primary?:boolean;today?:boolean;expanded?:boolean;buttonRef?:FocusTarget};
 function CalendarButton({dark,label,text,accessibilityValue,onPress,disabled=false,selected,style,primary,today,expanded,buttonRef}:ButtonProps) {
@@ -46,31 +41,33 @@ function CalendarButton({dark,label,text,accessibilityValue,onPress,disabled=fal
     <Text style={[styles.controlText,{color:primary?colors.onAccent:colors.accent}]}>{text??label}</Text>
   </Pressable>;
 }
-function MonthChoices({dark,month,minimum,value,choose}:Theme&{month:string;minimum:string;value:string;choose(month:string):void}) {
-  const year=monthYear(month);
+type ChoiceProps=Theme&{month:Date;minimum:Date;selected:Date|null;choose(date:Date):void};
+function MonthChoices({dark,month,minimum,selected,choose}:ChoiceProps) {
+  const year=month.getUTCFullYear();
+  const selectedMonth=selected===null?null:startOfMonth(selected);
   return <View accessibilityRole="radiogroup" style={styles.monthChoices}>{monthNames.map((name,index)=>{
-    const key=isoMonth(year,index);
-    return <CalendarButton key={key} dark={dark} label={`${name} ${year}`} text={name} style={styles.monthChoice}
-      selected={value.slice(0,7)===key} disabled={key<minimum} onPress={()=>choose(key)}/>;
+    const date=startOfMonth(month,{month:index});
+    return <CalendarButton key={date.getTime()} dark={dark} label={`${name} ${year}`} text={name} style={styles.monthChoice}
+      selected={date.getTime()===selectedMonth?.getTime()} disabled={date<minimum} onPress={()=>choose(date)}/>;
   })}</View>;
 }
-function DayChoices({dark,month,minimum,value,choose}:Theme&{month:string;minimum:string;value:string;choose(date:string):void}) {
+function DayChoices({dark,month,minimum,selected,choose}:ChoiceProps) {
   const [width,setWidth]=useState(344);
   const cellWidth=Math.floor(width/7),calendar=cellWidth>=44;
-  const today=localToday(),colors=palette(dark);
+  const today=localToday().getTime(),colors=palette(dark);
   const dayStyle:ViewStyle=calendar?{width:cellWidth,minWidth:cellWidth}:{width:'100%'};
-  const first=monthDate(month),last=monthDate(month);
+  const last=new Date(month);
   last.setUTCMonth(last.getUTCMonth()+1,0);
   return <View accessibilityRole="radiogroup" onLayout={event=>setWidth(event.nativeEvent.layout.width)} style={styles.dayChoices}>
     {calendar?<>
       {weekdayNames.map(day=><Text key={day} style={[styles.weekday,{color:colors.muted,width:cellWidth}]}>{day}</Text>)}
-      {Array.from({length:first.getUTCDay()},(_,index)=><View key={index} style={{width:cellWidth}}/>)}
+      {Array.from({length:month.getUTCDay()},(_,index)=><View key={index} style={{width:cellWidth}}/>)}
     </>:null}
     {Array.from({length:last.getUTCDate()},(_,index)=>{
-      const day=index+1,key=`${month}-${String(day).padStart(2,'0')}`;
-      const date=new Date(`${key}T00:00:00Z`);
-      return <CalendarButton key={key} dark={dark} label={dateFormat.format(date)} text={calendar?String(day):`${weekdayFormat.format(date)} ${day}`}
-        style={[styles.day,dayStyle]} today={key===today} selected={key===value} disabled={key<minimum} onPress={()=>choose(key)}/>;
+      const day=index+1,date=new Date(month);
+      const timestamp=date.setUTCDate(day);
+      return <CalendarButton key={timestamp} dark={dark} label={dateFormat.format(date)} text={calendar?String(day):`${weekdayFormat.format(date)} ${day}`}
+        style={[styles.day,dayStyle]} today={timestamp===today} selected={timestamp===selected?.getTime()} disabled={date<minimum} onPress={()=>choose(date)}/>;
     })}
   </View>;
 }
@@ -87,37 +84,41 @@ function YearChoice({dark,year,firstYear,onChoose}:Theme&{year:number;firstYear:
     <CalendarButton dark={dark} label="Go to year" disabled={!valid} onPress={choose} primary/>
   </View>;
 }
-const calendarSteps={month:{months:1,precision:7},year:{months:12,precision:4}};
-function CalendarNavigation({dark,month,minimum,showMonths,onMonth,onChooseMonth,onChooseYear}:Theme&{month:string;minimum:string;showMonths:boolean;onMonth(month:string):void;onChooseMonth():void;onChooseYear():void}) {
+const calendarSteps={
+  month:{months:1,position:(date:Date)=>date.getTime()},
+  year:{months:12,position:(date:Date)=>date.getUTCFullYear()},
+};
+function CalendarNavigation({dark,month,minimum,showMonths,onMonth,onChooseMonth,onChooseYear}:Theme&{month:Date;minimum:Date;showMonths:boolean;onMonth(month:Date):void;onChooseMonth():void;onChooseYear():void}) {
   const unit=showMonths?'year':'month';
-  const {months,precision}=calendarSteps[unit];
-  const period=(value:string)=>value.slice(0,precision);
-  const displayedMonth=monthNames[monthIndex(month)],displayedYear=String(monthYear(month));
-  const previous=shiftMonth(month,-months);
-  const next=shiftMonth(month,months);
+  const {months,position}=calendarSteps[unit];
+  const index=month.getUTCMonth();
+  const displayedMonth=monthNames[index],displayedYear=String(month.getUTCFullYear());
+  const previous=startOfMonth(month,{month:index-months});
+  const next=startOfMonth(month,{month:index+months});
   return <View style={styles.navigation}>
-    <CalendarButton dark={dark} label={`Previous ${unit}`} text="‹" disabled={period(month)<=period(minimum)}
-      onPress={()=>onMonth(previous<minimum?minimum:previous)}/>
+    <CalendarButton dark={dark} label={`Previous ${unit}`} text="‹" disabled={position(month)<=position(minimum)}
+      onPress={()=>onMonth(atLeast(previous,minimum))}/>
     <View style={styles.periodControls}>
       {!showMonths?<CalendarButton dark={dark} label="Choose month" text={displayedMonth} accessibilityValue={{text:displayedMonth}} onPress={onChooseMonth}/>:null}
       <CalendarButton dark={dark} label="Choose year" text={displayedYear} accessibilityValue={{text:displayedYear}} onPress={onChooseYear}/>
     </View>
-    <CalendarButton dark={dark} label={`Next ${unit}`} text="›" disabled={period(month)>=period(lastMonth)} onPress={()=>onMonth(next)}/>
+    <CalendarButton dark={dark} label={`Next ${unit}`} text="›" disabled={position(month)>=position(lastMonth)} onPress={()=>onMonth(next)}/>
   </View>;
 }
 
 type PickerProps=Theme&{title:string;value:string;minimum?:string;monthOnly?:boolean;onChoose(value:string):void;onClose():void};
-export function DatePicker({dark,title,value,minimum=firstDate,monthOnly=false,onChoose,onClose}:PickerProps) {
-  const first=isDate(minimum)?minimum:firstDate,firstMonth=first.slice(0,7);
+export function DatePicker({dark,title,value,minimum='',monthOnly=false,onChoose,onClose}:PickerProps) {
+  const first=parseDate(minimum)??firstDate,firstMonth=startOfMonth(first);
+  const selected=parseDate(monthOnly?`${value}-01`:value);
   const home=monthOnly?'months':'days';
-  const [month,setMonth]=useState(()=>startingMonth(value,first,monthOnly));
+  const [month,setMonth]=useState(()=>atLeast(startOfMonth(selected??localToday()),firstMonth));
   const [pane,setPane]=useState<'days'|'months'>(home);
   const [choosingYear,setChoosingYear]=useState(false);
-  const choose=(date:string)=>{onChoose(date);onClose();};
-  const browse=(target:string)=>{setMonth(target);setPane(home);};
+  const choose=(date:Date)=>{onChoose(date.toISOString().slice(0,monthOnly?7:10));onClose();};
+  const browse=(target:Date)=>{setMonth(target);setPane(home);};
   const chooseYear=(year:number)=>{
-    const target=isoMonth(year,monthIndex(month));
-    setMonth(target<firstMonth?firstMonth:target);
+    const target=startOfMonth(month,{year});
+    setMonth(atLeast(target,firstMonth));
     setChoosingYear(false);
   };
   const close=()=>{
@@ -126,28 +127,28 @@ export function DatePicker({dark,title,value,minimum=firstDate,monthOnly=false,o
     else onClose();
   };
   return <DetailModal dark={dark} title={title} onClose={close} sheet dismissOutside compactClose contentPadding={6}>
-    {choosingYear?<YearChoice dark={dark} year={monthYear(month)} firstYear={monthYear(first)} onChoose={chooseYear}/>:<>
+    {choosingYear?<YearChoice dark={dark} year={month.getUTCFullYear()} firstYear={first.getUTCFullYear()} onChoose={chooseYear}/>:<>
       <CalendarNavigation dark={dark} month={month} minimum={firstMonth} showMonths={pane==='months'}
         onMonth={setMonth} onChooseMonth={()=>setPane('months')} onChooseYear={()=>setChoosingYear(true)}/>
-      {pane==='months'?<MonthChoices dark={dark} month={month} minimum={firstMonth} value={value} choose={monthOnly?choose:browse}/>:
-        <DayChoices dark={dark} month={month} minimum={first} value={value} choose={choose}/>}
+      {pane==='months'?<MonthChoices dark={dark} month={month} minimum={firstMonth} selected={selected} choose={monthOnly?choose:browse}/>:
+        <DayChoices dark={dark} month={month} minimum={first} selected={selected} choose={choose}/>}
     </>}
   </DetailModal>;
 }
 
-function typedDateError(value:string,validate:boolean|undefined,blurred:boolean) {
+type FieldProps=Theme&{label:string;title?:string;value:string;minimum?:string;monthOnly?:boolean;disabled?:boolean;error?:string;validate?:boolean;onChange(value:string):void};
+function typedDateError({value,validate,blurred}:Pick<FieldProps,'value'|'validate'>&{blurred:boolean}) {
   if(!validate||!value)return '';
   if(!blurred&&value.length<10)return '';
-  return isDate(value)?'':'Enter a valid date as YYYY-MM-DD.';
+  return parseDate(value)?'':'Enter a valid date as YYYY-MM-DD.';
 }
 
-type FieldProps=Theme&{label:string;title?:string;value:string;minimum?:string;monthOnly?:boolean;disabled?:boolean;error?:string;validate?:boolean;onChange(value:string):void};
 export function DateField({dark,label,title,value,minimum,monthOnly,disabled,error,validate,onChange}:FieldProps) {
   const [open,setOpen]=useState(false),[blurred,setBlurred]=useState(false);
   const colors=palette(dark),{remember}=useAccessibilityReturnFocus(open);
   const trigger=useRef<React.ComponentRef<typeof View>>(null);
   const pickerTitle=title??`Choose ${label.replace(/ \((?:optional )?YYYY-MM-DD\)$/,'')}`;
-  const message=error??typedDateError(value,validate,blurred);
+  const message=error??typedDateError({value,validate,blurred});
   return <View style={styles.field}>
     <Text style={[styles.fieldLabel,{color:colors.text}]}>{label}</Text>
     <View style={styles.fieldRow}>
