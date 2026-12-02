@@ -1,13 +1,16 @@
 import {CategorySpending} from './CategorySpending';
 import {CategoryPicker,type CategoryCleanup} from './CategoryPicker';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
-import React,{useContext,useEffect,useRef,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {validDateRange} from '../../../../src/domain/reporting';
-import {ReducedMotionContext} from '../auth/presentationPolicy';
-import {AccessibilityInfo,ActivityIndicator,Alert,findNodeHandle,KeyboardAvoidingView,Modal,NativeModules,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
+import {ActivityIndicator,Alert,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
+import {DateField} from '../../components/ui/DatePicker';
+import {DetailModal} from '../../components/ui/DetailModal';
 import type {ActivityQuery,Report,Snapshot,Transaction,Transactions,Stream,Lens,RecurringData,MutationState} from './contracts';
 import {comparableTotals,fillReportDays,filterActivity,formatMoney,recurringMessage,reportView,type LoadState} from './model';
+
+export {DetailModal};
 
 type Theme={dark:boolean};
 type ActionVariant='primary'|'danger'|'disclosure'|'selector';
@@ -15,28 +18,6 @@ export function Copy({dark,children,heading=false,error=false,muted=false}:Theme
   const p=palette(dark);return <Text accessibilityRole={heading?'header':undefined} style={[styles.copy,{color:error?p.error:muted?p.muted:p.text},heading&&styles.heading]}>{children}</Text>;
 }
 export function Card({dark,children}:Theme&{children:React.ReactNode}) {const p=palette(dark);return <View style={[styles.card,{backgroundColor:p.surface,borderColor:p.border}]}>{children}</View>;}
-export function DetailModal({dark,title,onClose,children,dismissOutside=false,compactClose=false,closeLabel,sheet=false}:Theme&{title:string;onClose():void;children:React.ReactNode;dismissOutside?:boolean;compactClose?:boolean;closeLabel?:string;sheet?:boolean}) {
-  const heading=useRef<React.ElementRef<typeof Text>>(null);
-  const previousTitle=useRef(title);
-  const reducedMotion=useContext(ReducedMotionContext),p=palette(dark);
-  const focusHeading=()=>{const node=findNodeHandle(heading.current);if(node)AccessibilityInfo.setAccessibilityFocus(node);};
-  useEffect(()=>{
-    if(previousTitle.current!==title)focusHeading();
-    previousTitle.current=title;
-  },[title]);
-  return <Modal transparent visible animationType={reducedMotion?'none':sheet?'slide':'fade'} onRequestClose={onClose} onShow={focusHeading}>
-    <KeyboardAvoidingView behavior="padding" style={[sheet?styles.sheetBackdrop:styles.dialogBackdrop,{backgroundColor:p.scrim}]}>
-      {dismissOutside?<Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${title}`} onPress={onClose} style={StyleSheet.absoluteFill}/>:null}
-      <View accessibilityViewIsModal style={[sheet?styles.sheet:styles.dialog,{backgroundColor:p.surface}]}>
-        <View style={styles.sheetHeader}>
-          <Text ref={heading} accessible accessibilityRole="header" style={[styles.modalTitle,{color:p.text}]}>{title}</Text>
-          {compactClose?<Pressable accessibilityRole="button" accessibilityLabel={closeLabel??`Close ${title}`} onPress={onClose} android_ripple={{color:p.ripple}} style={styles.sheetClose}><Text style={[styles.disclosureLabel,{color:p.accent}]}>Close</Text></Pressable>:null}
-        </View>
-        <ScrollView keyboardShouldPersistTaps="handled" style={{flexShrink:1}} contentContainerStyle={styles.sheetContent}>{children}</ScrollView>
-      </View>
-    </KeyboardAvoidingView>
-  </Modal>;
-}
 function actionBackground(dark:boolean,radio:boolean,selected?:boolean,variant?:ActionVariant) {
   const p=palette(dark);
   if(variant==='disclosure')return 'transparent';
@@ -199,28 +180,11 @@ function activePeriod(report:Report|null,lens:Lens) {
   if(lens.window==='Custom')return periodDate(lens.startDate,lens.endDate);
   return periodLabels[lens.window];
 }
-function DateField({dark,label,value,onChange,onPickerError}:Theme&{label:'Start'|'End';value:string;onChange(value:string):void;onPickerError(failed:boolean):void}) {
-  const p=palette(dark),inputLabel=`${label} date (YYYY-MM-DD)`;
-  const choose=async()=>{
-    try {
-      onPickerError(false);
-      const date:string|null=await NativeModules.NativeDatePicker.pick(value);
-      if(date)onChange(date);
-    } catch {onPickerError(true);}
-  };
-  return <>
-    <Copy dark={dark}>{inputLabel}</Copy>
-    <TextInput accessibilityLabel={inputLabel} value={value} onChangeText={onChange} placeholder="YYYY-MM-DD" placeholderTextColor={p.muted} selectionColor={p.accent} autoCapitalize="none" style={[styles.input,{color:p.text,borderColor:p.inputBorder}]}/>
-    <Action dark={dark} label={`Choose ${label.toLowerCase()} date`} onPress={()=>{void choose();}}/>
-  </>;
-}
 function CustomRangeFields({dark,range,onChange,onApply}:Theme&{range:ReportRange;onChange:React.Dispatch<React.SetStateAction<ReportRange|null>>;onApply():void}) {
-  const [pickerError,setPickerError]=useState(false);
   const valid=validDateRange(range.start,range.end);
   return <>
-    <DateField dark={dark} label="Start" value={range.start} onChange={start=>onChange(current=>current?{...current,start}:current)} onPickerError={setPickerError}/>
-    <DateField dark={dark} label="End" value={range.end} onChange={end=>onChange(current=>current?{...current,end}:current)} onPickerError={setPickerError}/>
-    {pickerError?<Copy dark={dark} error>Could not open the calendar. Enter the date above.</Copy>:null}
+    <DateField dark={dark} label="Start date (YYYY-MM-DD)" title="Choose start date" value={range.start} onChange={start=>onChange(current=>current?{...current,start}:current)}/>
+    <DateField dark={dark} label="End date (YYYY-MM-DD)" title="Choose end date" value={range.end} onChange={end=>onChange(current=>current?{...current,end}:current)}/>
     {!valid?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>Enter valid dates with the start on or before the end.</Copy></View>:null}
     <Action dark={dark} variant="primary" label="Apply range" disabled={!valid} onPress={()=>{if(valid)onApply();}}/>
   </>;
@@ -454,14 +418,6 @@ const styles=StyleSheet.create({
   rowPressed:{opacity:0.65},
   dailyRow:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:4,paddingVertical:8,borderBottomWidth:StyleSheet.hairlineWidth},
   dailyAmount:{fontVariant:['tabular-nums']},
-  sheetBackdrop:{flex:1,justifyContent:'flex-end'},
-  dialogBackdrop:{flex:1,justifyContent:'center',padding:18},
-  sheet:{maxHeight:'85%',borderTopLeftRadius:20,borderTopRightRadius:20},
-  dialog:{maxHeight:'90%',borderRadius:16},
-  sheetHeader:{flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:20,paddingTop:12,paddingBottom:8},
-  modalTitle:{flex:1,fontFamily:'Newsreader',fontSize:26,lineHeight:32},
-  sheetClose:{minHeight:48,minWidth:48,justifyContent:'center',alignItems:'center',paddingHorizontal:8},
-  sheetContent:{paddingHorizontal:20,paddingBottom:24,gap:10},
   disclosureLabel:{fontFamily:'DMSans',fontSize:15,lineHeight:22,fontWeight:'600'},
   filterTrigger:{minHeight:48,paddingVertical:6},
   overview:{gap:8},

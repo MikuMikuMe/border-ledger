@@ -81,6 +81,17 @@ describe('Android dialog focus restoration',()=>{
   act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Custom date range'}).props.onPress());
   act(()=>vi.runAllTimers());expect(nativeFocus).toHaveBeenCalledWith(99);act(()=>tree.unmount());
  });
+ it('returns focus to the nested date field when Android Back closes its calendar',()=>{
+  vi.useFakeTimers();let tree:any;
+  const viewProps={...actions,dark:false,state:{phase:'ready',data:report,message:null},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']};
+  act(()=>{tree=create(React.createElement(OverviewView,viewProps),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Choose start date'?109:17,scrollTo:()=>{}})});});
+  for (const accessibilityLabel of ['Choose spending period','Report window: Custom','Choose start date']) act(()=>tree.root.findByProps({accessibilityLabel}).props.onPress());
+  act(()=>tree.root.findAllByType('Modal').at(-1).props.onRequestClose());
+  act(()=>vi.runAllTimers());
+  expect(nativeFocus).toHaveBeenCalledWith(109);
+  expect(tree.root.findByProps({accessibilityLabel:'Start date (YYYY-MM-DD)'}).props.value).toBe('2026-10-01');
+  act(()=>tree.unmount());
+ });
  it('returns focus to the budget month trigger after dismissal',()=>{
   vi.useFakeTimers();let tree:any;
   act(()=>{tree=create(React.createElement(BudgetScreen,{dark:false,showAnalysis:false}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Choose budget month'?101:17})});});

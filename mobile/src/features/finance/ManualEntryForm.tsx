@@ -2,6 +2,7 @@ import React,{useRef,useState} from 'react';
 import {Alert,TextInput,View} from 'react-native';
 import {parseMoneyMinor} from '../../../../src/domain/currencies';
 import {palette} from '../../components/ui/palette';
+import {DateField} from '../../components/ui/DatePicker';
 import {Action,Copy,DetailModal,MutationStatus} from './FinanceViews';
 import {CurrencyPicker} from './CurrencyPicker';
 import {CategoryPicker,type CategoryCleanup} from './CategoryPicker';
@@ -58,7 +59,7 @@ export function ManualEntryForm({dark,accounts,draft,onDraft,mutation,onSave,onC
     <CurrencyPicker dark={dark} accountCurrency={selected?.currencies[0]} value={draft.currency} disabled={mutation.blocked} onChange={code=>update('currency',code)}/>
     {!currencyConfirmed?<Action dark={dark} label="Confirm receipt currency" onPress={()=>onConfirmCurrency?.()}/>:null}
     <Field dark={dark} disabled={mutation.blocked} label="Description" value={draft.merchant} onChange={value=>update('merchant',value)}/>
-    <Field dark={dark} disabled={mutation.blocked} label="Date (YYYY-MM-DD)" error={fieldError(error,'Enter a valid date')} value={draft.date} onChange={value=>update('date',value)}/>
+    <DateField dark={dark} disabled={mutation.blocked} label="Date (YYYY-MM-DD)" title="Choose date" error={fieldError(error,'Enter a valid date')} value={draft.date} onChange={value=>update('date',value)}/>
     <Copy dark={dark}>Account</Copy>{accounts.map(account=><Action key={account.id} dark={dark} label={`${account.institution??''} ${account.displayName}`} disabled={mutation.blocked} radio selected={draft.accountId===account.id} onPress={()=>{if(draft.accountId!==account.id)onDraft({...draft,accountId:account.id,currency:account.currencies[0]??''});}}/>)}
     </>:null}
     {receipt}

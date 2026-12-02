@@ -3,9 +3,8 @@ import {describe,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');
 const {create,act}=require('react-test-renderer');
-const pickDate=vi.hoisted(()=>vi.fn());
 const confirmDiscard=vi.hoisted(()=>vi.fn());
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeDatePicker:{pick:pickDate}},Alert:{alert:confirmDiscard},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{},Alert:{alert:confirmDiscard},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
 // Runtime import keeps RN ambient declarations out of the independent React 18 web typecheck.
 const viewModule='../mobile/src/features/finance/FinanceViews';
 const {OverviewView,ActivityView,RecurringView,Action}=await import(viewModule);
@@ -61,6 +60,33 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(dayHeadings).toEqual(['Oct 17, 2026','Oct 16, 2026']);
     for(const row of tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Open activity:'))) act(()=>row.props.onPress());
     expect(onOpen.mock.calls).toEqual([['a'],['b'],['c']]);
+    act(()=>tree.unmount());
+  });
+  it('selects a leap day in the manual draft by jumping to a year and month',()=>{
+    const draft={accountId:'account',date:'2026-10-01',merchant:'Coffee',amount:'1.00',currency:'CAD',kind:'expense',direction:'out',category:'Food',note:''};
+    const onDraft=vi.fn(),onSave=vi.fn();
+    const tree=render(ManualEntryForm,{dark:true,accounts:[],draft,onDraft,mutation:{blocked:false,status:'ready'},onSave,onClose:()=>{}});
+    press(tree,'Choose date');
+    press(tree,'Choose year');
+    act(()=>tree.root.findByProps({accessibilityLabel:'Calendar year'}).props.onChangeText('2024'));
+    press(tree,'Go to year');
+    press(tree,'Choose month');
+    press(tree,'February 2024');
+    press(tree,'February 29, 2024');
+    expect(onDraft).toHaveBeenCalledExactlyOnceWith({...draft,date:'2024-02-29'});
+    expect(onSave).not.toHaveBeenCalled();
+    act(()=>tree.unmount());
+  });
+  it('keeps the recurring end-date calendar within the plan range',()=>{
+    const draft={accountId:'account',merchant:'Coffee',amount:'1.00',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const onChange=vi.fn(),onSave=vi.fn();
+    const tree=render(PlanEditor,{dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:true,busy:false,onChange,onSave,onClose:()=>{}});
+    press(tree,'Choose end date');
+    expect(tree.root.findByProps({accessibilityLabel:'Previous month'}).props.disabled).toBe(true);
+    expect(tree.root.findByProps({accessibilityLabel:'May 9, 2035'}).props.disabled).toBe(true);
+    press(tree,'May 10, 2035');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({...draft,endDate:'2035-05-10'});
+    expect(onSave).not.toHaveBeenCalled();
     act(()=>tree.unmount());
   });
   it('visually distinguishes actions from selection controls in both themes',()=>{
@@ -274,23 +300,27 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(confirmDiscard).toHaveBeenCalledTimes(1);
     expect(tree.root.findByProps({accessibilityLabel:'Start date (YYYY-MM-DD)'}).props.value).toBe('2026-09-01');
   });
-  it('lets the user pick a start date while keeping typed input available',async()=>{
-    pickDate.mockResolvedValueOnce('2026-09-15');
-    const tree=render(OverviewView,{...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
+  it('opens on the committed start date and updates the range draft after day selection',()=>{
+    const onLens=vi.fn();
+    const tree=render(OverviewView,{...actions,onLens,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
     openCustomRange(tree);
-    await act(async()=>{tree.root.findByProps({accessibilityLabel:'Choose start date'}).props.onPress();});
-    expect(pickDate).toHaveBeenCalledWith('2026-10-01');
+    press(tree,'Choose start date');
+    expect(tree.root.findByProps({accessibilityLabel:'October 1, 2026'}).props.accessibilityState.checked).toBe(true);
+    press(tree,'Previous month');
+    press(tree,'September 15, 2026');
     expect(tree.root.findByProps({accessibilityLabel:'Start date (YYYY-MM-DD)'}).props.value).toBe('2026-09-15');
+    expect(onLens).not.toHaveBeenCalled();
+    act(()=>tree.unmount());
   });
-  it('keeps the typed date when the calendar is canceled or unavailable',async()=>{
-    pickDate.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('unavailable'));
+  it('preserves a typed date when the calendar is canceled after browsing',()=>{
     const tree=render(OverviewView,{...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
     openCustomRange(tree);
-    await act(async()=>{tree.root.findByProps({accessibilityLabel:'Choose end date'}).props.onPress();});
-    expect(tree.root.findByProps({accessibilityLabel:'End date (YYYY-MM-DD)'}).props.value).toBe('2026-10-17');
-    await act(async()=>{tree.root.findByProps({accessibilityLabel:'Choose end date'}).props.onPress();});
-    expect(text(tree)).toContain('Could not open the calendar');
-    expect(tree.root.findByProps({accessibilityLabel:'End date (YYYY-MM-DD)'}).props.value).toBe('2026-10-17');
+    act(()=>tree.root.findByProps({accessibilityLabel:'End date (YYYY-MM-DD)'}).props.onChangeText('2026-10-20'));
+    press(tree,'Choose end date');
+    press(tree,'Next month');
+    act(()=>tree.root.findAllByType('Modal').at(-1).props.onRequestClose());
+    expect(tree.root.findByProps({accessibilityLabel:'End date (YYYY-MM-DD)'}).props.value).toBe('2026-10-20');
+    act(()=>tree.unmount());
   });
   it('keeps reporting currency in Settings and leaves source filtering in Overview',()=>{
     const tree=render(OverviewView,{...actions,dark:true,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});

@@ -1,6 +1,7 @@
 import React,{useRef} from 'react';
 import {Alert,TextInput,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
+import {DateField} from '../../components/ui/DatePicker';
 import {Action,Copy,DetailModal} from './FinanceViews';
 import type {PlanDraft} from '../../native/specs/NativeRecurring';
 export type PlanAccount={id:string;displayName:string;currencies:string[]};
@@ -28,7 +29,7 @@ export function PlanEditor({dark,draft,accounts,editing,busy,saving=false,onChan
     <Field dark={dark} label="Payee" value={draft.merchant} onChange={merchant=>update({merchant})}/><Field dark={dark} label="Amount" value={draft.amount} onChange={amount=>update({amount})}/>
     <Choices dark={dark} label="Direction" values={['expense','income']} current={draft.direction} onChoose={direction=>update({direction})}/>
     <Choices dark={dark} label="Repeats" values={['weekly','biweekly','monthly','yearly']} current={draft.frequency} onChoose={frequency=>update({frequency})}/>
-    <Field dark={dark} label="First date (YYYY-MM-DD)" value={draft.startDate} onChange={startDate=>update({startDate})}/><Field dark={dark} label="End date (optional YYYY-MM-DD)" value={draft.endDate??''} onChange={endDate=>update({endDate:endDate||null})}/>
+    <DateField dark={dark} label="First date (YYYY-MM-DD)" title="Choose first date" value={draft.startDate} onChange={startDate=>update({startDate})}/><DateField dark={dark} label="End date (optional YYYY-MM-DD)" title="Choose end date" minimum={draft.startDate} value={draft.endDate??''} onChange={endDate=>update({endDate:endDate||null})}/>
     <Copy dark={dark}>Dates are estimates. Matching checks the account, currency, payee and amount within seven days.</Copy>
     <Action dark={dark} label="Save recurring plan" disabled={busy||!draft.accountId||!draft.merchant.trim()} onPress={onSave}/>
   </DetailModal>;

@@ -90,7 +90,7 @@ describe('Android Wealth typed write flow', () => {
     expect(JSON.stringify(tree.toJSON())).toContain('Enter a valid date');
     fill({ label: 'Event date (YYYY-MM-DD)', value: '2024-02-01' });
     choose({ label: 'Choose Event date' });
-    choose({ label: 'Dismiss Event date picker' });
+    act(()=>tree.root.findAllByType('Modal').at(-1).props.onRequestClose());
     expect(tree.root.findByProps({ accessibilityLabel: 'Event date (YYYY-MM-DD)' }).props.value).toBe('2024-02-01');
     choose({ label: 'Choose Event date' });
     choose({ label: 'February 29, 2024' });

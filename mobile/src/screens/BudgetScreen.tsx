@@ -2,6 +2,7 @@ import {useAccessibilityReturnFocus} from '../features/finance/accessibilityFocu
 import React,{useEffect,useState} from 'react';
 import {BackHandler,TextInput,View} from 'react-native';
 import {palette} from '../components/ui/palette';
+import {DatePicker} from '../components/ui/DatePicker';
 import {Action,Copy,DetailModal,MutationStatus} from '../features/finance/FinanceViews';
 import {getCurrencyMeta} from '../../../src/domain/currencies';
 import {BudgetContent} from '../features/budget/BudgetContent';
@@ -11,11 +12,6 @@ import {CopyPlanPreview,RolloverChangePreview} from '../features/budget/BudgetPr
 import type {BudgetService} from '../features/budget/budgetService';
 
 type State=ReturnType<typeof useMobileBudget>;
-const monthNames=['January','February','March','April','May','June','July','August','September','October','November','December'];
-function BudgetMonthPicker({dark,month,onChoose,onClose}:{dark:boolean;month:string;onChoose(value:string):void;onClose():void}) {
- const [year,setYear]=useState(Number(month.slice(0,4)));
- return <DetailModal dark={dark} title="Choose budget month" onClose={onClose} dismissOutside compactClose><View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8}}><Action dark={dark} label="Previous year" text="Previous" disabled={year<=1} onPress={()=>setYear(year-1)}/><Copy dark={dark} heading>{year}</Copy><Action dark={dark} label="Next year" text="Next" disabled={year>=9999} onPress={()=>setYear(year+1)}/></View><View accessibilityRole="radiogroup" style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{monthNames.map((name,index)=>{const value=`${String(year).padStart(4,'0')}-${String(index+1).padStart(2,'0')}`;return <Action key={name} dark={dark} label={`${name} ${year}`} text={name} radio selected={value===month} onPress={()=>{onChoose(value);onClose();}}/>;})}</View></DetailModal>;
-}
 function BudgetStatus({dark,state}:{dark:boolean;state:State}) {
   return <>{state.error?<View accessibilityRole="alert"><Copy dark={dark} error>{state.error}</Copy></View>:null}{state.loading?<Copy dark={dark}>Loading budget…</Copy>:null}<MutationStatus dark={dark} mutation={state.mutation}/>{state.mutation.blocked&&state.mutation.status!=='saving'?<Action dark={dark} label="Refresh submitted operation status" onPress={()=>void state.recover()}/>:null}</>;
 }
@@ -49,7 +45,7 @@ export function BudgetScreen({dark,service}:{dark:boolean;service?:BudgetService
       <View style={{flex:1}}><Action dark={dark} label="Choose budget month" onActivate={rememberMonth} text={state.month} value={state.month} disabled={busy} onPress={()=>setPickingMonth(true)}/></View>
       <View style={{minWidth:48}}><Action dark={dark} label="Next budget month" text="›" disabled={busy} onPress={()=>state.shiftMonth(1)}/></View>
     </View>
-    {pickingMonth?<BudgetMonthPicker dark={dark} month={state.month} onChoose={state.chooseMonth} onClose={()=>setPickingMonth(false)}/>:null}
+    {pickingMonth?<DatePicker dark={dark} title="Choose budget month" monthOnly value={state.month} onChoose={state.chooseMonth} onClose={()=>setPickingMonth(false)}/>:null}
     <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8}}>
       {state.configured?<View accessibilityRole="radiogroup" style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{(['envelope','tracking'] as const).map(mode=><Action key={mode} dark={dark} label={mode==='envelope'?'Envelope':'Tracking'} radio selected={state.mode===mode} disabled={busy} onPress={()=>state.selectMode(mode)}/>)}</View>:null}
       <Action dark={dark} label="Refresh budget" text="Refresh" disabled={state.loading||state.mutation.blocked} onPress={()=>void state.load()}/>
