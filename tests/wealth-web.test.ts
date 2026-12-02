@@ -83,6 +83,20 @@ function captureApi(writes: CapturedWrite[], snapshotValue: unknown, reportValue
   }) as LedgerApi;
 }
 
+it('keeps an unavailable original currency beside the valued net worth lanes', async () => {
+  const missingCurrency = { ...incompleteCurrencySnapshot,
+    accounts: incompleteCurrencySnapshot.accounts.filter((account) => account.id !== 'known-cny'),
+    totalByCurrency: { CAD: 35000 },
+  };
+  const view = await mount(captureApi([], missingCurrency, { ...report, ...missingCurrency }));
+  try {
+    const summary = view.node.querySelector('[aria-label="Net worth summary"]');
+    expect(summary?.textContent).toMatch(/CAD.*CNY totalUnavailableIncomplete valuation/);
+  } finally {
+    view.close();
+  }
+});
+
 function revisionConflictApi(writes: CapturedWrite[]): LedgerApi {
   let attempts = 0;
   return (async (path: string, init?: RequestInit) => {

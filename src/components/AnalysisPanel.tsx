@@ -118,9 +118,9 @@ function useAnalysisSettings(api:LedgerApi,onError:(message:string)=>void) {
 
 function AnalysisResults({preview,answer,onNew}:{preview:Preview|null;answer:string;onNew:()=>void}) {
   return <section className="budget-section" ref={focusResult} tabIndex={-1} aria-label="Analysis results">
+    <AnalysisResult answer={answer}/>
     <SpendingChanges preview={preview}/>
     <AnalysisContext preview={preview}/>
-    <AnalysisResult answer={answer}/>
     <button type="button" onClick={onNew}>New analysis</button>
   </section>;
 }
@@ -150,9 +150,9 @@ export function AnalysisPanel({api,month,through=monthEnd(month)}:{api:LedgerApi
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const newAnalysis=()=>{setShareMerchants(false);invalidate();};
   if(answer)return <AnalysisResults preview={preview} answer={answer} onNew={newAnalysis}/>;
-  return <section className="budget-section"><p>Compare confirmed spending with the previous month and get a short AI explanation. Your provider may charge for requests.</p>
+  return <section className="budget-section analysis-setup"><h2>Prepare an analysis</h2><p>Compare confirmed spending with the previous month. Your provider may charge for requests.</p>
     <AnalysisError message={error}/>
-    <details><summary>Provider and privacy settings</summary><div className="budget-form">
+    <details><summary>Provider setup and privacy</summary><div className="budget-form">
       <label>Provider<select value={provider} onChange={e=>{const next=e.target.value as Provider;setProvider(next);setModel('');setCredential('');invalidate();}}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="deepseek">DeepSeek</option></select></label>
       <p style={{overflowWrap:'anywhere'}}>Official endpoint: {endpoint}</p><label>Model<input value={model} onChange={e=>setModel(e.target.value)}/></label><label>API key<input type="password" value={credential} onChange={e=>setCredential(e.target.value)} autoComplete="off"/></label><button type="button" disabled={busy||!credential||!model} onClick={save}>Save or replace key</button>
       {configurations.map(item=><div className="budget-balance" key={item.provider}><span>{item.provider} · {item.model}</span><button type="button" disabled={busy} onClick={()=>void action(async()=>{await send(api,`/configuration/${item.provider}`,'DELETE');invalidate();await refresh();})}>Remove key</button></div>)}

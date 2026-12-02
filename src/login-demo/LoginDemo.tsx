@@ -8,8 +8,6 @@ export function LoginDemo() {
   return <main className="login-demo-page">
     <section className="thread-login login-demo-device" aria-label="Border Ledger login concept">
       <ThreadField />
-      <div className="thread-grain" aria-hidden="true" />
-      <div className="thread-status" aria-hidden="true"><span>9:41</span><span>●● ▰</span></div>
       <header className="thread-brand"><span>Border Ledger</span></header>
       <div className="thread-copy"><h1>See the flow.<br />Keep the perspective.</h1></div>
       <div className="thread-card-wrap"><form className="thread-card" onSubmit={event => event.preventDefault()}>
@@ -20,7 +18,6 @@ export function LoginDemo() {
         <div className="thread-separator" />
         <footer className="thread-card-footer"><ShieldCheck aria-hidden="true" /><span>Bank passwords never enter Border Ledger.</span></footer>
       </form></div>
-      <div className="thread-homebar" aria-hidden="true" />
     </section>
   </main>;
 }

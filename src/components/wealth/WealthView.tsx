@@ -194,11 +194,21 @@ function fxEstimateStatus(fx: WealthReportPayload['fx'], showCadEstimate: boolea
 function WealthOverviewMetrics({ snapshot, assets, debts, currencies, firstCurrency, cadEstimate, showCadEstimate }: { snapshot: WealthPayload; assets: WealthBreakdown; debts: WealthBreakdown; currencies: readonly string[]; firstCurrency: string; cadEstimate: number | null; showCadEstimate: boolean }) {
   const sourceLaneCurrencies = showCadEstimate ? currencies : currencies.slice(1);
   const leadValue = showCadEstimate ? formatWealthMoney(cadEstimate, 'CAD') : formatSourceTotal(snapshot, firstCurrency);
-  const leadNote = showCadEstimate ? (cadEstimate === null ? 'CAD estimate unavailable · conversion coverage incomplete' : 'CAD estimate · server conversion complete') : `As of ${snapshot.asOf} · ${firstCurrency} total`;
+  const leadNote = showCadEstimate ? (cadEstimate === null ? 'CAD estimate unavailable · conversion coverage incomplete' : 'CAD estimate · server conversion complete') : `${firstCurrency} total`;
   return <>
-    <section className="wealth-metric-grid" aria-label="Net worth summary"><div className="wealth-lead-metric"><span>Net worth</span><strong>{leadValue}</strong><small>{leadNote}</small></div>{sourceLaneCurrencies.map((currency) => <div className="wealth-source-metric" key={currency}><span>{currency} total</span><strong>{formatSourceTotal(snapshot, currency)}</strong><small>{snapshot.totalStatusByCurrency[currency] === 'incomplete' ? 'Incomplete valuation · no complete total shown' : 'Original currency'}</small></div>)}</section>
+    <section className="wealth-net-worth" aria-label="Net worth summary">
+      <header><h2>Net worth</h2><span>As of <time dateTime={snapshot.asOf}>{snapshot.asOf}</time></span></header>
+      <dl className="wealth-net-worth-amounts">
+        <div><dt>{leadNote}</dt><dd>{leadValue}</dd>{!showCadEstimate && <ValuationGap snapshot={snapshot} currency={firstCurrency} />}</div>
+        {sourceLaneCurrencies.map((currency) => <div className="wealth-source-metric" key={currency}><dt>{currency} total</dt><dd>{formatSourceTotal(snapshot, currency)}</dd><ValuationGap snapshot={snapshot} currency={currency} /></div>)}
+      </dl>
+    </section>
     <section className="wealth-metric-grid wealth-overview-subtotals" aria-label="Assets and debts"><div className="wealth-source-metric"><span>Assets</span><strong>{breakdownMetric(assets, 'No assets recorded')}</strong><small>Assets by original currency</small></div><div className="wealth-source-metric"><span>Debts</span><strong>{breakdownMetric(debts, 'No debts recorded')}</strong><small>Liabilities by original currency</small></div></section>
   </>;
+}
+
+function ValuationGap({ snapshot, currency }: { snapshot: WealthPayload; currency: string }) {
+  return snapshot.totalStatusByCurrency[currency] === 'incomplete' ? <dd className="wealth-valuation-gap">Incomplete valuation · no complete total shown</dd> : null;
 }
 
 function WealthOverviewFxOptions({ fx, showCadEstimate, setShowCadEstimate }: { fx: WealthReportPayload['fx']; showCadEstimate: boolean; setShowCadEstimate: (value: boolean) => void }) {
@@ -209,7 +219,7 @@ function WealthOverviewFxOptions({ fx, showCadEstimate, setShowCadEstimate }: { 
 function overviewPanels({ api, snapshot, report, showCadEstimate, setShowCadEstimate, selectedAccountId, onSelectAccount }: { api: LedgerApi; snapshot: WealthPayload; report: WealthReportPayload; showCadEstimate: boolean; setShowCadEstimate: (value: boolean) => void; selectedAccountId: string | null; onSelectAccount: (id: string | null) => void }) {
   const assets = wealthBreakdown(snapshot, false);
   const debts = wealthBreakdown(snapshot, true);
-  const currencies = [...new Set([...Object.keys(snapshot.totalByCurrency), ...Object.keys(assets.values), ...Object.keys(debts.values)])].sort((left, right) => left === 'CAD' ? -1 : right === 'CAD' ? 1 : left.localeCompare(right));
+  const currencies = [...new Set([...Object.keys(snapshot.totalStatusByCurrency), ...Object.keys(snapshot.totalByCurrency), ...Object.keys(assets.values), ...Object.keys(debts.values)])].sort((left, right) => left === 'CAD' ? -1 : right === 'CAD' ? 1 : left.localeCompare(right));
   const firstCurrency = currencies[0] ?? 'CAD';
   const cadEstimate = report.fx.complete ? report.fx.convertedCadMinor : null;
   return {

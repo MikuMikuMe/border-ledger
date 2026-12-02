@@ -39,7 +39,7 @@ export function RecurringPlans({api,accounts,today}:{api:LedgerApi;accounts:Acco
     <div className="section-heading recurring-plan-heading"><h2 id="plans-title">Your recurring plans</h2><button type="button" className="outline-button" onClick={()=>{operationId.current=null;setEditing(null);setDraft(emptyDraft(accounts,today));}} disabled={!accounts.length || busy}>Add plan</button></div>
     {error?<p role="alert">{error}</p>:null}
     {draft?<RecurringPlanForm draft={draft} setDraft={setDraft} accounts={accounts} accountCurrencies={accountCurrencies} busy={busy} onSubmit={event=>void submit(event)}/>:null}
-    <RecurringPlanRows plans={plans} occurrences={occurrences} busy={busy} onEdit={plan=>{setEditing(plan);setDraft(editDraft(plan));}} onToggle={plan=>void toggle(plan)}/>
+    <RecurringPlanRows plans={plans} occurrences={occurrences} today={today} busy={busy} onEdit={plan=>{setEditing(plan);setDraft(editDraft(plan));}} onToggle={plan=>void toggle(plan)}/>
     <div className="recurring-load-more"><button type="button" className="quiet-button" disabled={busy} onClick={()=>void load().catch(()=>setError('Could not refresh plans.'))}>Refresh plans</button></div>
   </section>;
 }

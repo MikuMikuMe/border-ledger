@@ -162,8 +162,6 @@ export default function MobileAuthorizationPage({
 
   return (
     <main className="mobile-authorization-page">
-      <div className="mobile-authorization-orbit mobile-authorization-orbit-one" aria-hidden="true" />
-      <div className="mobile-authorization-orbit mobile-authorization-orbit-two" aria-hidden="true" />
       <div className="mobile-authorization-wrap">
         <header className="mobile-authorization-header">
           <a className="mobile-authorization-brand" href="/" aria-label="Border Ledger home">
@@ -173,7 +171,6 @@ export default function MobileAuthorizationPage({
         </header>
 
         <section className="mobile-authorization-card" aria-labelledby="mobile-authorization-title">
-          <div className="mobile-authorization-icon" aria-hidden="true"><ShieldCheck size={22} strokeWidth={1.8} /></div>
           <h1 id="mobile-authorization-title">{linkError ? 'Restart Android sign-in' : 'Sign in to Border Ledger on Android?'}</h1>
           {!linkError && <p className="mobile-authorization-intro">
             Approve this browser session to finish signing in. No bank credentials are entered here.
