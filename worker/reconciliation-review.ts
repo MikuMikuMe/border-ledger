@@ -25,18 +25,21 @@ interface ReviewLinkRow {
   revision: number;
 }
 
+function equalReviewTarget(existing: ReviewLinkRow, input: AlertReviewInput) {
+  if (existing.from_event_id !== input.alertEventId) return false;
+  return existing.to_event_id === (input.targetAlertEventId ?? null) &&
+    existing.to_transaction_id === (input.statementTransactionId ?? null);
+}
+
+function equalReviewAllocation(existing: ReviewLinkRow, input: AlertReviewInput) {
+  return existing.allocated_currency === (input.allocatedCurrency ?? null) &&
+    existing.allocated_amount_minor === (input.allocatedAmountMinor ?? null);
+}
+
 function equalReviewLink(existing: ReviewLinkRow, { input, relation }: ReviewRequest) {
-  const comparableFields = [
-    [existing.from_event_id, input.alertEventId],
-    [existing.to_event_id, input.targetAlertEventId ?? null],
-    [existing.to_transaction_id, input.statementTransactionId ?? null],
-    [existing.relation, relation],
-    [existing.allocated_currency, input.allocatedCurrency ?? null],
-    [existing.allocated_amount_minor, input.allocatedAmountMinor ?? null],
-    [existing.evidence_basis, input.evidenceBasis],
-    [existing.revision, input.revision],
-  ];
-  return comparableFields.every(([stored, requested]) => stored === requested);
+  if (!equalReviewTarget(existing, input) || existing.relation !== relation) return false;
+  if (!equalReviewAllocation(existing, input)) return false;
+  return existing.evidence_basis === input.evidenceBasis && existing.revision === input.revision;
 }
 
 async function replayReview(request: ReviewRequest) {
