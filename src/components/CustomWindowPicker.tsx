@@ -1,4 +1,5 @@
 import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
+import { DateField } from './DateField';
 import { ChevronDown } from 'lucide-react';
 import { validDateRange } from '../domain/reporting';
 import type { ReportWindow } from '../domain/types';
@@ -63,8 +64,8 @@ function CustomPeriodForm({ selectedWindow, onApply, onCancel }: Pick<WindowPick
     event.preventDefault();
     if (valid) onApply(start, end);
   }}>
-    <label>Start date<input ref={startInput} type="date" value={start} onChange={(event) => setStart(event.target.value)} required /></label>
-    <label>End date<input type="date" value={end} onChange={(event) => setEnd(event.target.value)} required /></label>
+    <DateField label="Start date" ref={startInput} value={start} onValueChange={setStart} required />
+    <DateField label="End date" value={end} onValueChange={setEnd} required />
     {!valid && <p role="alert">Enter valid dates with the start on or before the end.</p>}
     <div className="period-actions"><button type="button" className="outline-button" onClick={onCancel}>Cancel</button><button type="submit" className="primary-button" disabled={!valid}>Apply range</button></div>
   </form>;

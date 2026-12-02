@@ -35,6 +35,30 @@ it('discards an unapplied range and restores focus to the selected period', asyn
   }
 });
 
+it('lets the calendar update a custom range draft without applying the report', async () => {
+  const selectedWindow: ReportWindow = { key: 'custom', label: 'Custom', start: '2024-02-28', end: '2024-03-02' };
+  const onApply = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(CustomWindowPicker, { windows: [], selectedWindow, onPreset: vi.fn(), onApply })));
+    await openPeriodPicker(host);
+    await act(async () => host.querySelector<HTMLButtonElement>('.period-options [aria-pressed]')!.click());
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Choose Start date"]');
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-calendar-value="2024-02-29"]')!.click());
+    expect(host.querySelector<HTMLInputElement>('input[type=date]')!.value).toBe('2024-02-29');
+    expect(document.activeElement).toBe(trigger);
+    expect(onApply).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(onApply).toHaveBeenCalledWith('2024-02-29', '2024-03-02');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 async function openPeriodPicker(host: HTMLElement) {
   const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
   expect(trigger).not.toBeNull();

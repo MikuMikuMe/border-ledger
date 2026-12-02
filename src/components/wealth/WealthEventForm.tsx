@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { DateField } from '../DateField';
 import { CircleAlert, X } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
 import type { WealthAccount } from '../../domain/wealth-types';
@@ -56,7 +57,7 @@ function EventIdentityFields({ draft, accounts, setField }: EventFieldProps & { 
   return <>
     <label>Event<select value={draft.kind} onChange={(event) => setField('kind', event.target.value as EventKind)}>{eventKinds.map((eventKind) => <option key={eventKind} value={eventKind}>{eventKind.replaceAll('_', ' ')}</option>)}</select></label>
     <label>Account<select value={draft.accountId} disabled={draft.kind === 'correction'} onChange={(event) => selectEventAccount(setField, accounts, event.target.value)}>{accounts.map((account) => <option key={account.id} value={account.id}>{accountOptionLabel(account)}</option>)}</select></label>
-    <label>{draft.kind === 'correction' ? 'Correction date' : 'Date'}<input type="date" value={draft.date} onChange={(event) => setField('date', event.currentTarget.value)} onInput={(event) => setField('date', event.currentTarget.value)} /></label>
+    <DateField label={draft.kind === 'correction' ? 'Correction date' : 'Date'} value={draft.date} onValueChange={(date) => setField('date', date)} onInput={(event) => setField('date', event.currentTarget.value)} />
     <TransferFieldsWhenNeeded draft={draft} accounts={accounts} setField={setField} />
     <InstrumentFieldsWhenNeeded draft={draft} setField={setField} />
   </>;
@@ -77,7 +78,7 @@ function CorrectionReplacementFields({ draft, setField }: EventFieldProps) {
   return <>
     <div className="wealth-form-wide"><strong>Replacement record</strong><small>Enter the ordinary event that should replace the selected record. Corrections cannot contain another correction or reversal.</small></div>
     <label>Replacement event<select aria-label="Replacement event type" value={draft.replacementKind ?? 'buy'} onChange={(event) => setField('replacementKind', event.target.value as EventDraft['replacementKind'])}>{correctionReplacementKinds.map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}</select></label>
-    <label>Replacement date<input type="date" value={draft.replacementDate ?? draft.date} onChange={(event) => setField('replacementDate', event.currentTarget.value)} onInput={(event) => setField('replacementDate', event.currentTarget.value)} /></label>
+    <DateField label="Replacement date" value={draft.replacementDate ?? draft.date} onValueChange={(date) => setField('replacementDate', date)} onInput={(event) => setField('replacementDate', event.currentTarget.value)} />
   </>;
 }
 

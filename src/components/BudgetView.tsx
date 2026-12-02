@@ -1,4 +1,5 @@
 import {useRef,useState} from 'react';
+import { DateField } from './DateField';
 import {useBudget} from './useBudget';
 import type {LedgerApi} from '../domain/api';
 import {getCurrencyMeta,parseMoneyMinor,supportedCurrencyCodes} from '../domain/currencies';
@@ -69,7 +70,7 @@ function BudgetBody({state,accounts}:{state:ReturnType<typeof useBudget>;account
 }
 export function BudgetView({api,initialMonth,accounts}:{api:LedgerApi;initialMonth:string;accounts:Account[]}) {
   const state=useBudget(api,initialMonth);
-  return <div className="budget-page"><header className="page-intro"><h1>Budget</h1><label>Budget month<input type="month" disabled={state.busy} value={state.month} onChange={e=>state.setMonth(e.target.value)}/></label></header>
+  return <div className="budget-page"><header className="page-intro"><h1>Budget</h1><DateField label="Budget month" type="month" disabled={state.busy} value={state.month} onValueChange={state.setMonth}/></header>
     {state.snapshot?.settings?<div className="budget-toolbar"><div className="budget-mode" role="group" aria-label="Budget mode">{(['envelope','tracking'] as const).map(mode=><button key={mode} type="button" aria-pressed={state.mode===mode} disabled={state.busy||state.loading} onClick={()=>void state.changeMode(mode).catch(()=>undefined)}>{mode==='envelope'?'Envelope':'Tracking'}</button>)}</div><p>Budget currency <strong>{state.currency}</strong> · {state.mode==='tracking'?'Forecasts only':'Actual cash funding'}</p></div>:null}
     {state.error?<p role="alert" className="budget-error">{state.error}</p>:null}{state.busy?<p role="status">Saving budget…</p>:state.loading?<p role="status">Loading budget…</p>:null}<BudgetBody state={state} accounts={accounts}/>
   </div>;

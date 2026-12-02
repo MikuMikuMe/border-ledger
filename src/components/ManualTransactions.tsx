@@ -1,4 +1,5 @@
 import {CategoryPicker} from './CategoryPicker';
+import { DateField } from './DateField';
 import {ReceiptScan} from './ReceiptScan';
 import {beginReceiptScan,markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSuggestion} from '../domain/receipt';
 import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode } from 'react';
@@ -69,7 +70,7 @@ function EntryForm({api,accounts,entry,setEntry,busy,scanBusy,uncertain,message,
       <AmountField entry={entry} update={update} error={amountError}/>
       <CurrencyField selected={selected} value={entry.currency} onChange={value=>update('currency',value)}/>{needsCurrencyConfirmation?<label><input type="checkbox" checked={false} onChange={onConfirmCurrency}/> I confirm the selected currency for this receipt.</label>:null}
       <label>Description<input required maxLength={160} value={entry.merchant} onChange={event=>update('merchant',event.target.value)}/></label>
-      <label>Date<input type="date" required value={entry.date} onChange={event=>update('date',event.target.value)}/></label>
+      <DateField label="Date" required value={entry.date} onValueChange={value=>update('date',value)}/>
       <div className="manual-receipt-action">{children}</div>
       <label>Account<select required value={entry.accountId} onChange={event=>{const account=accounts.find(item=>item.id===event.target.value);setEntry(current=>({...current,accountId:event.target.value,currency:account?.currency??''}));}}>{accounts.map(account=><option key={account.id} value={account.id}>{account.institution} · {account.name}</option>)}</select></label>
       <label>Type<select value={entry.kind} onChange={event=>update('kind',event.target.value)}>{['expense','income','transfer','refund','fee'].map(kind=><option key={kind} value={kind}>{kind}</option>)}</select></label>

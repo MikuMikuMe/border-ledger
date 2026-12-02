@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { DateField } from '../DateField';
 import { CircleAlert, X } from 'lucide-react';
 import type { WealthAccount } from '../../domain/wealth-types';
 import type { InstrumentType } from '../../domain/wealth-types';
@@ -135,7 +136,7 @@ export function WealthValuationForm({ api, revision = 0, accounts, positions = [
     {error ? <p className="wealth-form-error" role="alert"><CircleAlert size={15} />{error}</p> : null}
     <div className="wealth-form-grid">
       <label>Account<select value={draft.accountId} disabled={Boolean(draft.instrumentKey)} onChange={(event) => { const accountId = event.target.value; setDraft((current) => ({ ...current, accountId, instrumentKey: '', ticker: '', currency: accounts.find((account) => account.id === accountId)?.currency ?? current.currency })); }}>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.currency ? ` · ${account.currency}` : ''}</option>)}</select></label>
-      <label>Observation date<input type="date" value={draft.date} onChange={(event) => setField('date', event.currentTarget.value)} onInput={(event) => setField('date', event.currentTarget.value)} /></label>
+      <DateField label="Observation date" value={draft.date} onValueChange={(date) => setField('date', date)} onInput={(event) => setField('date', event.currentTarget.value)} />
       <label className="wealth-form-wide">Existing holding/security<select value={draft.instrumentKey} onChange={(event) => selectInstrument(event.target.value)}><option value="">Manual instrument or account total</option>{instruments.map((instrument) => <option key={optionKey(instrument)} value={optionKey(instrument)}>{instrument.accountName} · {instrument.exchange}:{instrument.ticker} · {instrument.type.toUpperCase()} · {instrument.currency}</option>)}</select></label>
       <label>Instrument ticker (optional)<input value={draft.ticker} onChange={(event) => setField('ticker', event.target.value)} placeholder="SHOP" /></label>
       <label>Exchange<input list="wealth-supported-exchanges" value={draft.exchange} readOnly={Boolean(draft.instrumentKey)} onChange={(event) => setField('exchange', event.target.value)} placeholder="TSX or NYSE ARCA" /><datalist id="wealth-supported-exchanges"><option value="TSX" /><option value="TSXV" /><option value="NEO" /><option value="CSE" /><option value="NYSE" /><option value="NASDAQ" /><option value="AMEX" /><option value="ARCA" /><option value="NYSE ARCA" /><option value="BATS" /></datalist></label>

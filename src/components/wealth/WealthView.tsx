@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { DateField } from '../DateField';
 import { ArrowUpRight, BarChart3, CalendarDays, CircleAlert, Coins, Download, Landmark, RefreshCw, Scale, ShieldCheck, UploadCloud, WalletCards, X } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
 import type { CanonicalInstrument } from '../../domain/wealth-types';
@@ -73,8 +74,8 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
     <header className="wealth-page-intro">
       <h1>Wealth</h1>
       <div className="wealth-page-actions">
-        <label className="wealth-date-field">From<input type="date" value={range.from} max={range.to} onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))} aria-label="Report start date" /></label>
-        <label className="wealth-date-field">To<input type="date" value={range.to} min={range.from} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} aria-label="Report end date" /></label>
+        <DateField className="wealth-date-field" label="From" value={range.from} max={range.to} onValueChange={(from) => setRange((current) => ({ ...current, from }))} aria-label="Report start date" />
+        <DateField className="wealth-date-field" label="To" value={range.to} min={range.from} onValueChange={(to) => setRange((current) => ({ ...current, to }))} aria-label="Report end date" />
         <button type="button" className="quiet-button" onClick={() => { void state.reload(); }}><RefreshCw size={15} /> Refresh</button>
       </div>
     </header>

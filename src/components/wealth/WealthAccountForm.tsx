@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type ChangeEvent, type FormEvent } from 'react';
+import { DateField } from '../DateField';
 import { CircleAlert, X } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
 import type { WealthAccountMutationRequest, WealthAccountMutationResponse, WealthAccountView, WealthModeTransitionRequest, WealthOpeningPositionRequest } from '../../domain/wealth-api-types';
@@ -89,7 +90,7 @@ function TransitionFields() {
 function EffectiveDateField() {
   const { values, actions } = useAccountFormContext();
   const update = (event: FormEvent<HTMLInputElement>) => actions.update({ date: event.currentTarget.value });
-  return <label>Effective date<input type="date" value={values.date} onChange={update} onInput={update} /></label>;
+  return <DateField label="Effective date" value={values.date} onValueChange={(date) => actions.update({ date })} onInput={update} />;
 }
 
 function OpeningCashField({ show, optional }: { show: boolean; optional: boolean }) {
