@@ -13,13 +13,12 @@ export function readTheme(): Theme {
 }
 
 export function applyTheme(theme: Theme) {
-  const root = document.documentElement;
-  root.dataset.theme = theme;
-  const meta = document.querySelector<HTMLMetaElement>('#theme-color-override');
-  if (meta) {
-    meta.content = getComputedStyle(root).backgroundColor;
-    meta.media = theme === 'system' ? 'not all' : 'all';
-  }
+  document.documentElement.dataset.theme = theme;
+  const override = document.querySelector<HTMLMetaElement>('#theme-color-override');
+  if (!override) return;
+  const source = document.querySelector<HTMLMetaElement>(`meta[name="theme-color"][media="(prefers-color-scheme: ${theme})"]`);
+  override.content = source?.content ?? '';
+  override.media = source ? 'all' : 'not all';
 }
 
 export function setTheme(theme: Theme) {

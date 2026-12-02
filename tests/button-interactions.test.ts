@@ -8,6 +8,8 @@ import App from '../src/App';
 import { demoAccounts, demoTransactions } from '../src/domain/demo-data';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+HTMLDialogElement.prototype.showModal = function() { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close = function() { this.removeAttribute('open'); };
 
 describe('button interactions', () => {
   let container: HTMLDivElement | null = null;
@@ -150,6 +152,17 @@ describe('button interactions', () => {
     expect(reviewText).not.toContain('盒马鲜生');
     expect(container?.textContent).not.toMatch(/rows? ready|Nothing waiting yet/);
     expect(container?.querySelector('input[type="file"]')).not.toBeNull();
+  });
+
+  it('starts statement comparison for the flagged transaction account', async () => {
+    await renderApp();
+    openView('Import & review');
+    await act(async () => container!.querySelector<HTMLButtonElement>('.ledger-review-record')!.click());
+    expect(container!.querySelector('dialog[open]')?.textContent).toContain('Mainland account');
+    clickButton('Compare with a statement');
+    expect(container!.querySelector<HTMLSelectElement>('#statement-import select')!.value).toBe('boc-cny');
+    expect(document.activeElement).toBe(container!.querySelector('input[aria-label="Statement CSV"]'));
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
   it('previews parsed rows and preserves the file after a failed commit', async () => {

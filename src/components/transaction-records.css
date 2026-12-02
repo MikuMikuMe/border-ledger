@@ -72,10 +72,14 @@
 .transaction-detail-facts dd { margin: 0; }
 .transaction-detail-kind { text-transform: capitalize; }
 .transaction-detail .transaction-detail-form textarea { border-color: var(--deep-rule); }
+.transaction-reconciliation { margin-block-start: .75rem; padding: .75rem; border-radius: 8px; background: var(--review-soft); }
+.transaction-reconciliation button { min-height: 44px; }
+.transaction-reconciliation p { margin: .45rem 0 0; color: var(--ink); font-size: .875rem; }
 
 .transaction-entry .manual-form fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .transaction-entry .manual-form :is(input, select) { border-color: var(--deep-rule); }
-.transaction-entry .receipt-scan { margin-block: 1rem; }
+.manual-receipt-action { grid-column: 1 / -1; }
+.transaction-entry .receipt-scan { margin-block: 0; }
 .transaction-entry .manual-match-list {
   margin-block: 1rem;
   padding-block: .5rem;
@@ -97,6 +101,8 @@
   .transaction-entry .manual-form fieldset { grid-template-columns: minmax(0, 1fr); }
   .manual-match-evidence div { grid-template-columns: minmax(0, 1fr) auto; }
   .manual-match-evidence dt { grid-column: 1 / -1; }
+  .statement-preview .transaction-table :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(5)) { display: none; }
+  .statement-preview .transaction-table td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (max-width: 24rem) {
   .transaction-entry > .section-heading { flex-wrap: wrap; }

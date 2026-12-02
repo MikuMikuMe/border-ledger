@@ -1,9 +1,10 @@
 import {CategorySpending} from './components/CategorySpending';
 import {useDismissible} from './components/useDismissible';
 import { TransactionDetail } from './components/TransactionDetail';
-import { ActivityRecords, LedgerReview, reviewCountLabel } from './components/TransactionRecords';
+import { ActivityRecords, reviewCountLabel } from './components/TransactionRecords';
+import { ImportsView } from './components/ImportsView';
 import {ChartRangePicker,chartRangeLabels,type ChartRange} from './components/ChartRangePicker';
-import {StateBadge,TransactionTable} from './components/TransactionTable';
+import {TransactionTable} from './components/TransactionTable';
 import type { LedgerApi } from './domain/api';
 import {AnalysisPanel} from './components/AnalysisPanel';
 import {BudgetView} from './components/BudgetView';
@@ -30,13 +31,11 @@ import {
   Search,
   Settings2,
   ShieldCheck,
-  UploadCloud,
   WalletCards,
   X,
 } from 'lucide-react';
 import { calculateSpending, filterTransactions } from './domain/ledger';
-import { parseStatementCsv } from './domain/imports';
-import { demoAccounts, demoDaily, demoTransactions } from './domain/demo-data';
+import { demoAccounts, demoTransactions } from './domain/demo-data';
 import { formatDate, formatMoney } from './domain/format';
 import { LedgerApiError } from './domain/api';
 import { serializeTransactionsCsv } from './domain/export';
@@ -300,6 +299,13 @@ function mapApiTransactionSource(value: unknown): Transaction['source'] | null {
   return ['statement', 'plaid', 'alert', 'manual', 'lunchflow'].includes(sourceValue) ? sourceValue as Transaction['source'] : null;
 }
 
+function mapSourceTime(value: unknown): Transaction['sourceTime'] {
+  if (!isRecord(value) || typeof value.time !== 'string' || !value.time.trim()) return undefined;
+  const { kind, time, zone, precision } = value;
+  if (kind !== 'bank' && kind !== 'notification') return undefined;
+  return { kind, time, zone: typeof zone === 'string' ? zone : null, precision: typeof precision === 'string' ? precision : null };
+}
+
 function mapApiTransaction(value: Record<string, unknown>): Transaction | null {
   const currency = typeof value.currency === 'string' && getCurrencyMeta(value.currency) ? value.currency : null;
   const kind = ['expense', 'income', 'transfer', 'refund', 'fee'].includes(value.kind as string) ? value.kind as Transaction['kind'] : null;
@@ -317,6 +323,7 @@ function mapApiTransaction(value: Record<string, unknown>): Transaction | null {
     kind,
     status,
     source,
+    sourceTime: mapSourceTime(value.source_time),
     fingerprint: value.fingerprint,
     note: typeof value.note === 'string' ? value.note : undefined,
     annotationRevision: nonNegativeSafeInteger(value.annotation_revision) ?? undefined,
@@ -954,7 +961,7 @@ function WorkspaceApp() {
               setIncludeProvisional={setIncludeProvisional}
               transactions={transactions}
               onNavigate={setActiveView}
-            /><CategorySpending api={ledgerApi} from={selectedWindow.start} to={selectedWindow.end} timeZone={reportingTimezone} includeProvisional={includeProvisional} reportingCurrency={preferredCurrency} onChanged={()=>refreshWorkspace(true)}/></>
+            /><CategorySpending api={ledgerApi} accounts={accounts} from={selectedWindow.start} to={selectedWindow.end} timeZone={reportingTimezone} includeProvisional={includeProvisional} reportingCurrency={preferredCurrency} onChanged={()=>refreshWorkspace(true)}/></>
           ) : null}
           {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>AI analysis</h1></header><AnalysisPanel api={ledgerApi} month={monthWindow.end.slice(0,7)} through={monthWindow.end}/></div> : null}
           {activeView === 'budget' ? <BudgetView api={ledgerApi} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /> : null}
@@ -983,16 +990,9 @@ function landingTransactionsForWindow(window: ReportWindow) {
   return demoTransactions.filter((transaction) => transaction.date >= window.start && transaction.date <= window.end);
 }
 
-function landingChartDataForWindow(window: ReportWindow) {
-  if (window.key === 'today') return demoDaily.slice(-1);
-  if (window.key === 'week') return demoDaily.slice(-7);
-  return demoDaily;
-}
-
 function LandingPage() {
   const [selectedWindow, setSelectedWindow] = useState<ReportWindow>(landingWindows[2]);
   const [includeProvisional, setIncludeProvisional] = useState(false);
-  const [pulse, setPulse] = useState(0);
   const windowTransactions = useMemo(() => landingTransactionsForWindow(selectedWindow), [selectedWindow]);
   const summary = useMemo(
     () => calculateSpending(windowTransactions, { includeProvisional }),
@@ -1000,14 +1000,8 @@ function LandingPage() {
   );
   const reviewCount = windowTransactions.filter((transaction) => transaction.status !== 'confirmed').length;
 
-  useEffect(() => {
-    const interval = window.setInterval(() => setPulse((current) => current + 1), 5000);
-    return () => window.clearInterval(interval);
-  }, []);
-
   return (
     <main className="landing-page">
-      <div className="landing-rule-field" aria-hidden="true" />
       <header className="landing-header">
         <a className="landing-brand" href="/" aria-label="Border Ledger home">
           <span className="brand-mark" aria-hidden="true"><span>↗</span><span>↙</span></span>
@@ -1022,7 +1016,7 @@ function LandingPage() {
       <div className="landing-body">
         <section className="landing-hero" aria-labelledby="landing-title">
           <div className="landing-hero-copy">
-            <h1 id="landing-title">See the whole border, <em>one ledger at a time.</em></h1>
+            <h1 id="landing-title">Your spending, across currencies.</h1>
             <p className="landing-lede">Track spending in CAD and CNY. See which transactions are confirmed and which still need review.</p>
             <div className="landing-actions">
               <a className="primary-button landing-primary-action" href="/app">Enter private ledger <ArrowUpRight size={16} /></a>
@@ -1038,7 +1032,6 @@ function LandingPage() {
             windowTransactions={windowTransactions}
             summary={summary}
             reviewCount={reviewCount}
-            pulse={pulse}
           />
         </section>
 
@@ -1051,17 +1044,14 @@ function LandingPage() {
             <article className="landing-sequence-row">
               <div className="landing-sequence-icon"><CloudUpload size={19} /></div>
               <div><h3>Bring in the source</h3><p>Connect a supported bank feed or import a statement locally. Every entry keeps its original currency and date.</p></div>
-              <span className="landing-sequence-tag">IMPORT</span>
             </article>
             <article className="landing-sequence-row">
               <div className="landing-sequence-icon"><BadgeCheck size={19} /></div>
               <div><h3>Check before it counts</h3><p>Transfers, refunds, and provisional alerts stay distinct so a tidy total never hides a messy source.</p></div>
-              <span className="landing-sequence-tag">REVIEW</span>
             </article>
             <article className="landing-sequence-row">
               <div className="landing-sequence-icon"><ShieldCheck size={19} /></div>
               <div><h3>Trust the shape of it</h3><p>Read CAD and CNY side by side, then choose when a converted view is useful—and see the rate date with it.</p></div>
-              <span className="landing-sequence-tag">RECONCILE</span>
             </article>
           </div>
         </section>
@@ -1100,7 +1090,6 @@ function LandingLedgerSnapshot({
   windowTransactions,
   summary,
   reviewCount,
-  pulse,
 }: {
   selectedWindow: ReportWindow;
   setSelectedWindow: (window: ReportWindow) => void;
@@ -1109,19 +1098,13 @@ function LandingLedgerSnapshot({
   windowTransactions: Transaction[];
   summary: CurrencyTotals;
   reviewCount: number;
-  pulse: number;
 }) {
-  const chartData = landingChartDataForWindow(selectedWindow);
-  const chartMax = Math.max(...chartData.map((entry) => entry.CAD + entry.CNY), 1);
   const statusLabel = includeProvisional ? 'Provisional included' : 'Confirmed only';
   const activity = windowTransactions.slice(0, 3);
 
   return (
     <section className="landing-snapshot" aria-label="Interactive ledger snapshot">
-      <div className="landing-snapshot-topline">
-        <div><p className="snapshot-kicker">LIVE LEDGER SNAPSHOT</p><h2>What the ledger keeps visible</h2></div>
-        <span className="snapshot-updated"><span className="live-dot" />{pulse % 2 === 0 ? 'Updated moments ago' : 'Updated just now'}</span>
-      </div>
+      <h2>Sample spending</h2>
       <div className="landing-window-picker" role="group" aria-label="Snapshot reporting window">
         {landingWindows.map((window) => (
           <button key={window.key} type="button" className={selectedWindow.key === window.key ? 'is-selected' : ''} onClick={() => setSelectedWindow(window)} aria-pressed={selectedWindow.key === window.key}>
@@ -1129,22 +1112,14 @@ function LandingLedgerSnapshot({
           </button>
         ))}
       </div>
-      <div className="landing-snapshot-total">
-        <span className="snapshot-label">CONFIRMED SPENDING · {selectedWindow.label.toUpperCase()}</span>
-        <strong>{formatMoney(summary.CAD, 'CAD')}</strong>
-        <span>{statusLabel} · after transfers and refunds</span>
-      </div>
       <div className="landing-currency-grid">
-        <div className="landing-currency-cell cad"><span>CAD</span><strong>{formatMoney(summary.CAD, 'CAD')}</strong><small>Canadian dollars</small></div>
-        <div className="landing-currency-cell cny"><span>CNY</span><strong>{formatMoney(summary.CNY, 'CNY')}</strong><small>Chinese yuan</small></div>
+        <div className="landing-currency-cell"><span>CAD</span><strong>{formatMoney(summary.CAD, 'CAD', { style: 'decimal' })}</strong></div>
+        <div className="landing-currency-cell"><span>CNY</span><strong>{formatMoney(summary.CNY, 'CNY', { style: 'decimal' })}</strong></div>
       </div>
+      <p className="landing-snapshot-basis">{statusLabel} · transfers excluded, refunds netted</p>
       <div className="landing-snapshot-controls">
         <button type="button" className="landing-toggle" onClick={onToggleProvisional} aria-pressed={includeProvisional}><span className={`landing-toggle-track ${includeProvisional ? 'is-on' : ''}`} aria-hidden="true"><span /></span>Include provisional alerts</button>
         <span>{reviewCount} held outside confirmed totals</span>
-      </div>
-      <div className="landing-mini-chart" role="img" aria-label={`${selectedWindow.label} spending rhythm in CAD and CNY`}>
-        <div className="landing-mini-chart-labels"><span>spending rhythm</span><span>{selectedWindow.label.toUpperCase()}</span></div>
-        <div className="landing-mini-bars">{chartData.map((entry) => <span key={entry.day} className="landing-mini-column"><i className="landing-mini-bar cny" style={{ height: `${Math.max(3, (entry.CNY / chartMax) * 100)}%` }} /><i className="landing-mini-bar cad" style={{ height: `${Math.max(3, (entry.CAD / chartMax) * 100)}%` }} /></span>)}</div>
       </div>
       <div className="landing-activity">
         <div className="landing-activity-heading"><span>Recent ledger entries</span><span>{windowTransactions.length} records</span></div>
@@ -1395,120 +1370,8 @@ function TransactionsView({ accounts, transactions, onExport, api, onChanged }: 
       </details>
       <ActivityRecords transactions={filtered} onOpen={setSelectedTransaction} />
     </ManualTransactions>
-    {selectedTransaction ? <TransactionDetail transaction={selectedTransaction} api={api} onChanged={onChanged} onClose={() => setSelectedTransaction(null)} /> : null}
+    {selectedTransaction ? <TransactionDetail transaction={selectedTransaction} account={accounts.find(item => item.id === selectedTransaction.accountId)} api={api} onChanged={onChanged} onClose={() => setSelectedTransaction(null)} /> : null}
   </div>;
-}
-
-async function sha256File(file: File) {
-  if (!crypto.subtle) throw new Error('The statement could not be identified safely.');
-  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
-}
-
-type ImportPreview = ReturnType<typeof parseStatementCsv> & { filename: string; fileSha256: string | null };
-
-function ImportPreviewPanel({ preview, saving, onClear, onCommit }: { preview: ImportPreview; saving: boolean; onClear: () => void; onCommit: () => void }) {
-  const rowCount = preview.transactions.length;
-  const issueCount = preview.errors.length;
-  const rowLabel = rowCount === 1 ? 'row' : 'rows';
-  return <section className="panel table-panel statement-preview" aria-labelledby="statement-preview-title">
-    <div className="table-heading">
-      <div className="section-heading">
-        <h2 id="statement-preview-title">Statement preview</h2>
-        <button type="button" className="quiet-button" disabled={saving} onClick={onClear}>Clear preview <X size={14} /></button>
-      </div>
-      <p className="statement-filename">{preview.filename}</p>
-      <p role="status">
-        {issueCount ? `${rowCount} valid ${rowLabel} · ${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to fix` : `${rowCount} ${rowLabel} ready`}
-      </p>
-      {issueCount ? <div className="statement-issues">
-        <p>Correct the CSV and choose it again.</p>
-        <ul>{preview.errors.map((error) => <li key={error}>{error}</li>)}</ul>
-      </div> : rowCount ? <button type="button" className="primary-button" onClick={onCommit} disabled={saving}>
-        {saving ? 'Saving…' : `Commit ${rowCount} ${rowLabel}`} <ArrowUpRight size={15} />
-      </button> : <p>The CSV has no transactions. Choose a statement with data rows.</p>}
-    </div>
-    {rowCount ? <TransactionTable transactions={preview.transactions} compact /> : null}
-  </section>;
-}
-
-function ImportsView({ accounts, reviewTransactions, api, notice, onChanged, onImport, onClearNotice }: {
-  accounts: AppAccount[];
-  reviewTransactions: Transaction[];
-  api: LedgerApi;
-  notice: string | null;
-  onChanged(): Promise<void>;
-  onImport(transactions: Transaction[], errors: string[], fileSha256: string | null, filename: string): Promise<boolean>;
-  onClearNotice(): void;
-}) {
-  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
-  const [dragActive, setDragActive] = useState(false);
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [selectedAccount, setSelectedAccount] = useState('');
-  const [phase, setPhase] = useState<'reading' | 'saving' | null>(null);
-  const account = accounts.find((item) => item.id === selectedAccount) ?? accounts[0];
-  const fileInputDisabled = !account || phase !== null;
-
-  const loadFile = async (file: File) => {
-    if (!account || phase) return;
-    const filename = file.name || 'statement.csv';
-    onClearNotice();
-    setPreview(null);
-    setPhase('reading');
-    try {
-      if (file.size > 10 * 1024 * 1024) throw new Error('Statement files are limited to 10 MiB.');
-      const fileSha256 = await sha256File(file);
-      const result = parseStatementCsv(await file.text(), { accountId: account.id, source: 'statement', defaultCurrency: account.currency, fileSha256 });
-      setPreview({ ...result, fileSha256, filename });
-    } catch (error) {
-      setPreview({ transactions: [], errors: [error instanceof Error ? error.message : 'Could not read the statement.'], filename, fileSha256: null });
-    } finally {
-      setPhase(null);
-    }
-  };
-
-  const commitPreview = async () => {
-    if (!preview || phase) return;
-    setPhase('saving');
-    try {
-      if (await onImport(preview.transactions, preview.errors, preview.fileSha256, preview.filename)) setPreview(null);
-    } finally {
-      setPhase(null);
-    }
-  };
-
-  return <>
-    <h1 className="compact-page-title">Import &amp; review</h1>
-    {notice ? <div className="notice-banner statement-notice" role="status"><span>{notice}</span><button type="button" className="icon-button" onClick={onClearNotice} aria-label="Dismiss import notice"><X size={16} /></button></div> : null}
-    <div className="review-desk">
-      <LedgerReview transactions={reviewTransactions} onOpen={setSelectedTransaction} />
-      <section className="import-panel" id="statement-import" tabIndex={-1}>
-        <h2>Import a statement</h2>
-        <label className="account-select">
-          <span>Import into</span>
-          <select value={account?.id ?? ''} disabled={fileInputDisabled} onChange={(event) => { setSelectedAccount(event.target.value); setPreview(null); onClearNotice(); }}>
-            {!account ? <option value="">No accounts available</option> : null}
-            {accounts.map((item) => <option key={item.id} value={item.id}>{item.institution} · {item.name} · {item.currency}</option>)}
-          </select>
-        </label>
-        <label className={`dropzone${dragActive ? ' is-dragging' : ''}`}
-          onDragOver={(event) => { event.preventDefault(); if (!fileInputDisabled) setDragActive(true); }}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={(event) => { event.preventDefault(); setDragActive(false); const file = event.dataTransfer.files[0]; if (file) void loadFile(file); }}
-        >
-          <input type="file" accept=".csv,text/csv" aria-label="Statement CSV" aria-describedby="statement-format" disabled={fileInputDisabled}
-            onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadFile(file); }} />
-          <UploadCloud size={20} aria-hidden="true" />
-          <strong>Choose a statement CSV</strong>
-          <span>or drop it here</span>
-        </label>
-        <p id="statement-format" className="import-format">UTF-8 CSV up to 10 MiB. Include Date, Description and Amount. Currency defaults to the selected account when the column is omitted.</p>
-        {phase === 'reading' ? <p role="status">Reading statement…</p> : null}
-      </section>
-    </div>
-    {preview ? <ImportPreviewPanel preview={preview} saving={phase === 'saving'} onClear={() => { setPreview(null); onClearNotice(); }} onCommit={() => { void commitPreview(); }} /> : null}
-    {selectedTransaction ? <TransactionDetail transaction={selectedTransaction} api={api} onChanged={onChanged} onClose={() => setSelectedTransaction(null)} /> : null}
-  </>;
 }
 
 function PlaidAccountSelectionDialog({
@@ -1583,14 +1446,14 @@ function AccountsView({
 
   return <>
     <h1 className="compact-page-title">Accounts &amp; settings</h1>
+    {accounts.length ? <section className="account-grid" aria-label="Accounts">
+      {accounts.map((account) => <AccountCard key={account.id} account={account} connectionBusy={connectionBusy} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} />)}
+    </section> : null}
     <nav className="account-settings-links" aria-label="Account settings">
       <a className="text-button" href="#reporting-settings">Reporting</a>
       <a className="text-button" href="#category-settings">Categories</a>
       <a className="text-button" href="#data-policy">Data policy</a>
     </nav>
-    {accounts.length ? <section className="account-grid" aria-label="Accounts">
-      {accounts.map((account) => <AccountCard key={account.id} account={account} connectionBusy={connectionBusy} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} />)}
-    </section> : null}
     {pendingConnection ? <PlaidAccountSelectionDialog connection={pendingConnection} busy={connectionBusy} onConfirm={onConfirmConnection} onCancel={onCancelConnection} /> : null}
     <section className="panel add-account-card">
       <h2>Plaid bank connection</h2>
@@ -1639,6 +1502,10 @@ function AccountsView({
   </>;
 }
 
+const accountConnectionLabels: Record<AppAccount['status'], string> = {
+  connected: 'Connected', import_only: 'Statement imports', needs_attention: 'Connection needs attention',
+};
+
 function AccountCard({ account, connectionBusy, onSync, onDisconnect, onNavigate }: { account: AppAccount; connectionBusy: boolean; onSync: () => void; onDisconnect: (itemId: string, institution: string) => void; onNavigate: (view: View) => void }) {
   const isConnected = account.status === 'connected';
   const isLunchFlow = account.provider === 'lunchflow';
@@ -1651,12 +1518,11 @@ function AccountCard({ account, connectionBusy, onSync, onDisconnect, onNavigate
   const optionsTitleId = `${optionsId}-title`;
 
   return (
-    <div className={`panel account-card ${account.currency.toLowerCase()}`} ref={optionsRef}>
-      <div className="account-card-top"><div className="institution-mark">{isLunchFlow ? 'LF' : account.institution === 'RBC Royal Bank' ? 'RBC' : 'BOC'}</div><StateBadge status={isConnected ? 'confirmed' : 'provisional'} /></div>
-      <p className="account-institution">{account.institution}{providerSuffix}</p>
-      <h2>{account.name}</h2>
-      <div className="account-currency"><span>{account.currency}</span><span>{account.kind}</span></div>
-      <div className="account-card-foot"><span>{isConnected ? <><span className="live-dot" /> Last synced {syncTimestampLabel(account.lastSyncedAt)}</> : <><CircleAlert size={14} /> Import only · connection needed</>}</span><button type="button" className={`icon-button ${optionsOpen ? 'is-active' : ''}`} aria-label={`${optionsOpen ? 'Close' : 'Open'} ${account.name} options`} aria-expanded={optionsOpen} aria-controls={optionsPanelId} onClick={() => setOptionsOpen((open) => !open)}><MoreHorizontal size={17} /></button></div>
+    <div className="account-card" ref={optionsRef}>
+      <div className="account-card-top">
+        <div><h2>{account.name}</h2><p className="account-institution">{account.institution}{providerSuffix} · {account.currency} {account.kind}</p></div>
+        <div className="account-card-foot"><span className={`account-connection-status ${account.status}`}>{accountConnectionLabels[account.status]}</span><button type="button" className={`icon-button ${optionsOpen ? 'is-active' : ''}`} aria-label={`${optionsOpen ? 'Close' : 'Open'} ${account.name} options`} aria-expanded={optionsOpen} aria-controls={optionsPanelId} onClick={() => setOptionsOpen((open) => !open)}><MoreHorizontal size={17} aria-hidden="true" /></button></div>
+      </div>
       {optionsOpen ? <AccountOptions account={account} connectionBusy={connectionBusy} isConnected={isConnected} isLunchFlow={isLunchFlow} isPlaid={isPlaid} optionsPanelId={optionsPanelId} optionsTitleId={optionsTitleId} onClose={dismissOptions} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} /> : null}
     </div>
   );
@@ -1675,6 +1541,7 @@ function AccountOptions({ account, connectionBusy, isConnected, isLunchFlow, isP
       <h3 id={optionsTitleId}>Account options</h3>
       <button type="button" className="icon-button" aria-label="Close account options" onClick={onClose}><X size={16} /></button>
     </div>
+    {account.lastSyncedAt && <p className="account-options-copy">Last synced {syncTimestampLabel(account.lastSyncedAt)}</p>}
     <AccountOptionsActions account={account} connectionBusy={connectionBusy} isConnected={isConnected} isLunchFlow={isLunchFlow} isPlaid={isPlaid} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} />
   </section>;
 }

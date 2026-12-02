@@ -43,8 +43,8 @@ describe('public landing page', () => {
     renderLandingPage();
 
     expect(container?.querySelector('main.landing-page')).not.toBeNull();
-    expect(container?.textContent).toContain('See the whole border, one ledger at a time.');
-    expect(container?.textContent).toContain('LIVE LEDGER SNAPSHOT');
+    expect(container?.textContent).toContain('Your spending, across currencies.');
+    expect(container?.textContent).toContain('Sample spending');
     expect(container?.textContent?.toLowerCase()).not.toContain('demo');
     expect(container?.querySelector('a.landing-primary-action[href="/app"]')?.textContent).toContain('Enter private ledger');
   });
@@ -53,7 +53,7 @@ describe('public landing page', () => {
     renderLandingPage();
 
     clickButton('Today');
-    expect(container?.textContent).toContain('TODAY');
+    expect(container?.querySelector('[aria-label="Snapshot reporting window"] [aria-pressed=true]')?.textContent?.trim()).toBe('Today');
 
     clickButton('Include provisional alerts');
     expect(container?.textContent).toContain('Provisional included');
