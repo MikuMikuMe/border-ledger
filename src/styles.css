@@ -394,6 +394,8 @@ h2 { margin-bottom: 0; font: 400 1.65rem/1.05 var(--font-title); letter-spacing:
   .recurring-plan-overview { grid-template-columns: minmax(0,.65fr) minmax(0,1fr); }
   .recurring-plan-amount { grid-column: 2; text-align: start; }
   .recurring-plan-form { padding-inline: 16px; }
+  .recurring-state-panel { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; }
+  .recurring-state-panel button { grid-column: 2; justify-self: start; margin-inline-start: 0; }
 }
 .recurring-plan-heading { padding: 20px 25px; gap: 18px; flex-wrap: wrap; }
 .recurring-plan-heading > div { min-width: 0; flex: 1 1 260px; }
