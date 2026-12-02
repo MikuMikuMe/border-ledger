@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { palette } from '../components/ui/palette';
 import type { Operation } from '../features/finance/contracts';
 import { WealthController } from '../features/wealth/WealthController';
 import type { WealthBankAccount, WealthBankTransaction, WealthCsvMapping, WealthCsvState, WealthEventRow, WealthInvestmentDetail, WealthPorts, WealthService, WealthView, WealthWireSnapshot } from '../features/wealth/contracts';
@@ -427,14 +428,16 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
     writeWealthAction({ action, body, draftId, runtime: { controller, operationIdentities: operationIdentities.current, refreshQuoteSettings, applyQuoteReceipt, refreshInvestmentEvents, clearCsvPreview: () => setCsvPreview(null), setWriteError } });
   };
 
+  const colors = palette(dark);
   const state = controller.state.current();
   const data = state.data;
   const mutation = controller.mutation.current();
   const message = controller.message();
+  const overviewCoverage = selected === 'overview' && state.phase === 'ready' && (data?.stale || data?.missingData?.length);
   const retry = () => { void controller.load(); };
 
   return <View style={styles.root}>
-    {message && data ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.message, { color: dark ? '#FFB4AB' : '#A83F3F' }]}>{message}</Text> : null}
+    {message && data && !overviewCoverage ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.message, { color: colors.error }]}>{message}</Text> : null}
     {!data && state.phase === 'loading' ? <WealthLoading dark={dark}/> : null}
     {!data && state.phase !== 'loading' ? <View accessibilityLiveRegion="polite"><WealthError dark={dark} message={state.message ?? message} onRetry={retry}/></View> : null}
     {data ? <>
@@ -442,8 +445,8 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
       {selected === 'overview' ? <WealthOverview dark={dark} data={data} onAction={onAction}/> : null}
       {selected === 'investments' ? <WealthInvestments dark={dark} data={data} revision={data.revision} events={investmentEvents ?? data.events} eventsError={investmentEventsError} bankAccounts={bankAccounts} bankTransactions={bankTransactions} quote={quoteSettings ?? data.quote} csv={csvPreview ?? data.csv} csvSourceOperationId={csvSourceOperationId} detail={investmentDetail} detailError={detailError} detailLoading={detailLoading} operation={investmentOperation} onCsvImport={detailService.startCsvImport ? startCsvImport : undefined} onCsvRemap={detailService.startCsvRemap ? remapCsv : undefined} onCsvTemplate={detailService.startCsvTemplate ? saveCsvTemplate : undefined} onRetryDetail={() => { if (detailBody) loadInvestmentDetail({ body: detailBody }); }} onRetryEvents={refreshInvestmentEvents} onCloseDetail={closeInvestmentDetail} onAction={onAction}/> : null}
       {selected === 'cash-flow' ? <WealthCashFlow dark={dark} data={data} periodStart={periodStart} periodEnd={periodEnd} periodError={periodError} onPeriod={choosePeriod} onAction={onAction}/> : null}
-      {writeError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.mutation, { color: dark ? '#FFB4AB' : '#A83F3F' }]}>Wealth save could not be applied: {writeError}</Text> : null}
-      {mutation.status !== 'ready' && mutation.status !== 'checking' ? <Text accessibilityLiveRegion="polite" style={[styles.mutation, { color: mutation.status === 'completed' ? (dark ? '#83C9B1' : '#1B6B5B') : (dark ? '#FFB4AB' : '#A83F3F') }]}>{mutation.status === 'saving' ? 'Saving Wealth change…' : mutation.status === 'completed' ? 'Saved. Refreshing server-calculated Wealth…' : `Wealth action ${mutation.status.replaceAll('_', ' ')}. Review the current report before retrying.`}</Text> : null}
+      {writeError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.mutation, { color: colors.error }]}>Wealth save could not be applied: {writeError}</Text> : null}
+      {mutation.status !== 'ready' && mutation.status !== 'checking' ? <Text accessibilityLiveRegion="polite" style={[styles.mutation, { color: mutation.status === 'completed' ? colors.accent : colors.error }]}>{mutation.status === 'saving' ? 'Saving Wealth change…' : mutation.status === 'completed' ? 'Saved. Refreshing server-calculated Wealth…' : `Wealth action ${mutation.status.replaceAll('_', ' ')}. Review the current report before retrying.`}</Text> : null}
     </> : null}
   </View>;
 }

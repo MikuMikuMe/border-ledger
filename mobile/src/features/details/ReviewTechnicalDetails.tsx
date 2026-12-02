@@ -4,7 +4,7 @@ import {Action,Copy} from '../finance/FinanceViews';
 import {formatMoney} from '../finance/model';
 import type {Alert} from './contracts';
 
-export const money=(value:Alert['affectedMoney'])=>value?`${value.currency} · ${formatMoney(value.amountMinor,value.currency)}`:'unavailable';
+export const money=(value:Alert['affectedMoney'])=>value?formatMoney(value.amountMinor,value.currency,'code'):'unavailable';
 
 function SourceEvidence({dark,evidence}:{dark:boolean;evidence:Alert['sourceEvidence']}){
   if(!evidence)return null;

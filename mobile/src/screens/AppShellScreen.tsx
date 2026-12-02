@@ -17,7 +17,7 @@ function DestinationPanel({dark, selected, onOpen, isFocused, addRequest}: {dark
   useEffect(() => setRecurringId(null), [selected]);
   if (selected === 'budget') return <BudgetScreen dark={dark}/>;
   if (selected === 'wealth') return <WealthScreen dark={dark} isFocused={isFocused}/>;
-  if (selected === 'overview' || selected === 'activity') return <FinanceScreen dark={dark} destination={selected} addRequest={addRequest}/>;
+  if (selected === 'overview' || selected === 'activity') return <FinanceScreen dark={dark} destination={selected} addRequest={addRequest} onOpenReview={() => onOpen('review')}/>;
   if (selected === 'recurring') return <>
     <FinanceScreen dark={dark} destination="recurring" onOpenRecurring={setRecurringId}/>
     <DetailsScreen dark={dark} destination="recurring" recurringId={recurringId} onCloseRecurring={() => setRecurringId(null)}/>

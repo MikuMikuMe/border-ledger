@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
 import {parseMoneyMinor} from '../../../../src/domain/currencies';
 import {BudgetActivityRow,BudgetDisclosure,BudgetField,budgetDecimal,budgetMoney,budgetSpokenMoney,useBudgetDisclosure,useBudgetDraft,type BudgetWrite} from './BudgetControls';
@@ -9,8 +10,9 @@ function TrackingRow({dark,row,view,busy,onWrite,status}:{dark:boolean;row:Track
  const {expanded,setExpanded,remember}=useBudgetDisclosure(busy),[amount,setAmount]=useBudgetDraft(budgetDecimal(row.plannedMinor,view.settings.currency));
  const [error,setError]=useState(false);
  const c=view.settings.currency,spokenValue=`Planned ${budgetSpokenMoney(row.plannedMinor,c)}. Actual ${budgetSpokenMoney(row.actualMinor,c)}. ${row.direction==='expense'?'Remaining':'Difference'} ${budgetSpokenMoney(row.varianceMinor,c)}.`;
- return <View style={{borderTopWidth:1,borderColor:dark?'#43534B':'#D2CCC0',paddingVertical:4}}>
-  <BudgetDisclosure dark={dark} label={`Edit ${row.direction} ${row.category}`} spokenValue={spokenValue} expanded={expanded} onActivate={remember} onPress={()=>setExpanded(!expanded)}><Copy dark={dark} heading>{row.category}</Copy><Copy dark={dark}>Planned {budgetMoney(row.plannedMinor,view.settings.currency)} · Actual {budgetMoney(row.actualMinor,view.settings.currency)}</Copy><Copy dark={dark}>{row.direction==='expense'?'Remaining':'Difference'} {budgetMoney(row.varianceMinor,view.settings.currency)}</Copy></BudgetDisclosure>
+ return <View style={{borderTopWidth:1,borderColor:palette(dark).border,paddingVertical:4}}>
+  <BudgetDisclosure dark={dark} label={`Edit ${row.direction} ${row.category}`} spokenValue={spokenValue} expanded={expanded} onActivate={remember} onPress={()=>setExpanded(!expanded)}><Copy dark={dark} heading>{row.category}</Copy><Copy dark={dark}>{row.direction==='expense'?'Remaining':'Difference'} {budgetMoney(row.varianceMinor,c)}</Copy><Copy dark={dark}>Planned {budgetMoney(row.plannedMinor,c)} · Actual {budgetMoney(row.actualMinor,c)}</Copy></BudgetDisclosure>
+  {row.missingTransactionIds.length?<Copy dark={dark} error>Actual amount unavailable: some exchange rates are missing.</Copy>:null}
   {expanded?<DetailModal dark={dark} title={`Edit ${row.category} plan`} onClose={()=>{if(!busy)setExpanded(false);}} dismissOutside compactClose closeLabel="Close plan editor"><View style={{gap:8,paddingBottom:16}}>{status}{row.missingTransactionIds.length?<Copy dark={dark} error>Actual amount unavailable: some exchange rates are missing.</Copy>:null}<BudgetField dark={dark} numeric label={`Planned ${row.direction} for ${row.category}`} value={amount} onChange={value=>{setAmount(value);setError(false);}}/>{error?<View accessibilityRole="alert"><Copy dark={dark} error>Enter a valid amount.</Copy></View>:null}<Action dark={dark} label={`Save ${row.direction} plan for ${row.category}`} disabled={busy} onPress={()=>{let plannedMinor:number;try{plannedMinor=parseMoneyMinor(amount.trim(),view.settings.currency);}catch{setError(true);return;}onWrite('tracking-plans',operationId=>({month:view.summary.month,direction:row.direction,category:row.category,plannedMinor,expectedRevision:view.settings.revision,operationId}));}}/></View></DetailModal>:null}
  </View>;
 }

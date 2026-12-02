@@ -13,8 +13,10 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
 }));
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
 vi.mock('@/components/ui/text',()=>({Text:'Text'}));
+vi.mock('../mobile/src/native/specs/NativePreferences',()=>({
+  default:{getConstants:()=>({versionName:'9.41-qa',versionCode:'420137'})},
+}));
 vi.mock('@/features/auth/presentationPolicy',()=>({
-  DARK_TEXT_COLORS:{accent:'#EEF1E8'},
   statusBarStyle:()=> 'dark-content',
 }));
 
@@ -26,9 +28,9 @@ const flattenStyle=(style:unknown):Record<string,unknown>=>{
   return style&&typeof style==='object'?style as Record<string,unknown>:{};
 };
 
-const render=()=>{
+const render=(dark=false)=>{
   let tree:any;
-  act(()=>{tree=create(React.createElement(AboutScreen,{dark:false}));});
+  act(()=>{tree=create(React.createElement(AboutScreen,{dark}));});
   return tree;
 };
 
@@ -41,12 +43,21 @@ describe('About screen light theme typography',()=>{
   it('keeps section headings and body copy at their intended hierarchy',()=>{
     const tree=render();
     expect(textStyle(tree,'Designed around consent')).toMatchObject({
-      color:'#18201F',fontFamily:'Newsreader',fontSize:23,lineHeight:28,marginTop:18,
+      color:'#192722',fontFamily:'Newsreader',fontSize:23,lineHeight:28,marginTop:18,
     });
     const consentCopy='Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. '
       +'Financial data stays locked whenever the owner session is unavailable.';
     expect(textStyle(tree,consentCopy)).toMatchObject({
-      color:'#4F5C56',fontFamily:'DMSans',fontSize:15,lineHeight:23,marginTop:9,
+      color:'#52605A',fontFamily:'DMSans',fontSize:15,lineHeight:23,marginTop:9,
     });
   });
+});
+
+it.each([false,true])('shows installed version and build immediately after the app heading (dark=%s)',dark=>{
+  const tree=render(dark);
+  const copy=tree.root.findAllByType('Text');
+  expect(copy[1].children.join('')).toBe('Version 9.41-qa (build 420137)');
+  expect(copy[0].children.join('')).toBe('Border Ledger');
+  expect(copy[0].props.accessibilityRole).toBe('header');
+  act(()=>tree.unmount());
 });

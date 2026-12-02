@@ -66,9 +66,11 @@ describe('transaction screen and ledger integration',()=>{
    await act(async()=>{mock.alert.mock.calls.at(-1)![2].find((item:any)=>item.text==='Delete').onPress();await settle();});
    expect((await read()).items.map(row=>row.id)).not.toContain('owner-tx-1');
    expect(ownerRows(tree)).toHaveLength(0);
+   act(()=>tree.root.findByProps({accessibilityLabel:'More options'}).props.onPress());
    await act(async()=>{tree.root.findByProps({accessibilityLabel:'Recently deleted'}).props.onPress();await settle();});
    await act(async()=>{tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Restore owner,'))[0].props.onPress();await settle();});
    expect((await read()).items.find(row=>row.id==='owner-tx-1')).toMatchObject({occurredAt:'2026-10-25',editRevision:3});
+   act(()=>tree.root.findByType('Modal').props.onRequestClose());
    expect(ownerRows(tree)).toHaveLength(1);
   }finally{if(tree)act(()=>tree.unmount());f.close();}
  });

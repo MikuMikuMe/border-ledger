@@ -137,7 +137,7 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,onB
     Alert.alert('Send receipt image?',receiptImageConsentMessage(chosen),[{text:'Cancel',style:'cancel'},{text:'Continue',onPress:()=>void scanWithProvider(chosen,consentOperation)}]);
   }
   if(preparing)return <><ScanStatus dark={dark} busy={busy||!message} message={message}/>
-    {message&&!busy?<><Action dark={dark} label="Try again" disabled={disabled} onPress={()=>{void scan(true);}}/><Action dark={dark} label="Enter manually" onPress={()=>{setMessage('');onEnterManually?.();}}/></>:null}
+    {message&&!busy?<><Action dark={dark} label="Try again" variant="primary" disabled={disabled} onPress={()=>{void scan(true);}}/><Action dark={dark} label="Enter manually" onPress={()=>{setMessage('');onEnterManually?.();}}/></>:null}
   </>;
   return <View style={{gap:8}}>
     {allowRescan?<Action dark={dark} label="Scan again" disabled={disabled||busy} onPress={()=>{void scan(false);}}/>:null}

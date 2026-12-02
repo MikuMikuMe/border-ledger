@@ -57,6 +57,22 @@ describe('native screen controller',()=>{
     f.ports.ledger.readTransactions=async()=>{throw {code:'offline'};};await c.loadActivity();
     expect(c.activity.current()).toMatchObject({phase:'offline',data:{items:[transaction]}});c.dispose();
   });
+  it('refreshes the loaded Activity depth and includes a restored record once',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);
+    const existing=Array.from({length:60},(_,index)=>({...transaction,id:`activity-${index}`}));
+    const restored={...transaction,id:'restored',revision:4};
+    let serverRows=existing;
+    f.ports.ledger.readTransactions=async query=>{
+      const offset=Number(query.cursor??0),next=offset+query.limit;
+      if(query.category!=='Food')throw new Error('Expected the Activity category filter');
+      return {items:serverRows.slice(offset,next),nextCursor:next<serverRows.length?String(next):null,limit:query.limit};
+    };
+    await c.filterActivity({category:'Food'});await c.loadActivity(true);
+    expect(c.activity.current().data?.items).toHaveLength(60);
+    serverRows=[restored,...existing];await c.reload();
+    expect(c.activity.current().data?.items.map(row=>row.id)).toEqual(['restored',...existing.map(row=>row.id)]);
+    c.dispose();
+  });
   it('submits the displayed revision exactly once and refreshes after a completed annotation',async()=>{
     const f=fixture(),c=new FinanceController(f.ports);await c.start();
     await c.annotate('fixture_write',transaction,{category:'Food',note:'Draft'});

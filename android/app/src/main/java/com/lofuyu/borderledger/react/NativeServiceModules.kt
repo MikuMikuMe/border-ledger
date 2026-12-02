@@ -1,6 +1,7 @@
 package com.lofuyu.borderledger.react
 
 import android.net.Uri
+import androidx.core.content.pm.PackageInfoCompat
 import com.facebook.react.bridge.*
 import com.lofuyu.borderledger.LedgerRepository
 import com.lofuyu.borderledger.api.*
@@ -457,6 +458,16 @@ class ReviewModule(context: ReactApplicationContext, private val r: NativeServic
 
 class PreferencesModule(context: ReactApplicationContext, private val r: NativeServiceRuntime) : NativePreferencesSpec(context) {
     private val s = BridgeSupport(r)
+
+    @Suppress("DEPRECATION")
+    override fun getTypedExportedConstants(): Map<String, Any> {
+        val context = reactApplicationContext
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        return mapOf(
+            "versionName" to info.versionName.orEmpty(),
+            "versionCode" to PackageInfoCompat.getLongVersionCode(info).toString(),
+        )
+    }
 
     private fun snapshot() = BridgePayloads.display(r.container.deviceDisplayPreferencesStore.read())
 

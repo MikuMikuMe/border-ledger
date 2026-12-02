@@ -6,6 +6,7 @@ export type Display = {appearanceMode: string; filter: string; reducedMotion: bo
 export type Reporting = {reportingTimezone: string; weekStart: number; preferredCurrency: string | null; revision: number; updatedAt: string | null};
 export type ReportingUpdate = {reportingTimezone: string; weekStart: number; preferredCurrency: string | null};
 export interface Spec extends TurboModule {
+  getConstants(): {versionName: string; versionCode: string};
   getSnapshot(): Promise<Display>;
   updateDisplay(value: Display): Promise<Display>;
   readReporting(): Promise<Reporting>;

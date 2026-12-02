@@ -4,7 +4,7 @@ const nativeFocus=vi.hoisted(()=>vi.fn());
 const animationTrace=vi.hoisted(()=>({durations:[] as number[],delays:[] as number[]}));
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');const {create,act}=require('react-test-renderer');
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:any)=>node?.tag??null,Text:'Text',View:'View',Pressable:'Pressable',Modal:'Modal',ScrollView:'ScrollView',useWindowDimensions:()=>({width:412,height:915,fontScale:1}),StyleSheet:{create:(v:unknown)=>v}}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:any)=>node?.tag??null,Text:'Text',View:'View',Pressable:'Pressable',Modal:'Modal',ScrollView:'ScrollView',useColorScheme:()=> 'light',useWindowDimensions:()=>({width:412,height:915,fontScale:1}),StyleSheet:{create:(v:unknown)=>v}}));
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:52,bottom:24,left:0,right:0})}));
 vi.mock('@/components/ui/button',()=>({Button:'Pressable'}));
 vi.mock('@/components/ui/text',()=>({NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:any)=>node?.tag??null,Text:'Text'}));

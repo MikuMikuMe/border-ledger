@@ -1,6 +1,7 @@
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import React,{useEffect,useState} from 'react';
 import {Pressable,Text,TextInput,View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import {Action,Card,Copy,DetailModal,Status} from '../finance/FinanceViews';
 import {formatMoney,reportingCurrencies} from '../finance/model';
 import {ToolsController,canAuthorize,canCommit} from './ToolsController';
@@ -18,13 +19,11 @@ const choices={flexDirection:'row' as const,flexWrap:'wrap' as const,gap:8};
 const blocked=(controller:ToolsController)=>controller.mutation.current().blocked||controller.mutation.current().status==='revision_conflict';
 const ready=(phase:string)=>phase==='ready';
 
-const toolColors=(dark:boolean)=>dark?{text:'#EEF1E8',muted:'#B1BDB5',surface:'#1D2925',border:'#43534B',accent:'#83C9B1',ripple:'#FFFFFF33'}:{text:'#18201F',muted:'#4F5C56',surface:'#FBF9F4',border:'#D2CCC0',accent:'#1B6B5B',ripple:'#1B6B5B33'};
 function ToolSection({dark,title,children}: {dark:boolean;title:string;children:React.ReactNode}){
- const p=toolColors(dark);
- return <View style={{padding:16,borderWidth:1,borderRadius:14,borderColor:p.border,backgroundColor:p.surface,gap:12}}><Text accessibilityRole="header" style={{fontFamily:'DMSans',fontSize:19,lineHeight:26,fontWeight:'600',color:p.text}}>{title}</Text>{children}</View>;
+ return <View style={{paddingTop:16,borderTopWidth:1,borderColor:palette(dark).border,gap:12}}><Copy dark={dark} heading>{title}</Copy>{children}</View>;
 }
 function ToolLabel({dark,children}:{dark:boolean;children:React.ReactNode}){
- return <Text style={{fontFamily:'DMSans',fontSize:14,lineHeight:21,color:toolColors(dark).muted}}>{children}</Text>;
+ return <Text style={{fontFamily:'DMSans',fontSize:14,lineHeight:21,color:palette(dark).muted}}>{children}</Text>;
 }
 
 function Disclosure({dark,label,text,children}:{dark:boolean;label:string;text?:string;children:React.ReactNode}){
@@ -33,11 +32,13 @@ function Disclosure({dark,label,text,children}:{dark:boolean;label:string;text?:
 }
 
 function Check({dark,label,checked,onPress,disabled=false}:{dark:boolean;label:string;checked:boolean;onPress():void;disabled?:boolean}){
- return <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{checked,disabled}} disabled={disabled} onPress={onPress} android_ripple={{color:dark?'#FFFFFF33':'#1B6B5B33'}} style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:10,opacity:disabled?0.6:1}}><View accessibilityElementsHidden importantForAccessibility="no" style={{width:22,height:22,borderWidth:2,borderRadius:4,borderColor:dark?'#83C9B1':'#1B6B5B',backgroundColor:checked?(dark?'#83C9B1':'#1B6B5B'):'transparent',alignItems:'center',justifyContent:'center'}}>{checked?<View style={{width:11,height:6,borderLeftWidth:2,borderBottomWidth:2,borderColor:dark?'#101715':'#FFFFFF',transform:[{rotate:'-45deg'}],marginTop:-2}}/>:null}</View><Text style={{color:dark?'#EEF1E8':'#18201F',fontFamily:'DMSans',fontSize:15,flexShrink:1}}>{label}</Text></Pressable>;
+ const colors=palette(dark);
+ return <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{checked,disabled}} disabled={disabled} onPress={onPress} android_ripple={{color:colors.ripple}} style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:10,opacity:disabled?0.6:1}}><View accessibilityElementsHidden importantForAccessibility="no" style={{width:22,height:22,borderWidth:2,borderRadius:4,borderColor:colors.accent,backgroundColor:checked?colors.accent:'transparent',alignItems:'center',justifyContent:'center'}}>{checked?<View style={{width:11,height:6,borderLeftWidth:2,borderBottomWidth:2,borderColor:colors.onAccent,transform:[{rotate:'-45deg'}],marginTop:-2}}/>:null}</View><Text style={{color:colors.text,fontFamily:'DMSans',fontSize:15,flexShrink:1}}>{label}</Text></Pressable>;
 }
 
 function Field({dark,label,value,onChange}:{dark:boolean;label:string;value:string;onChange(v:string):void}){
- return <View style={{gap:6}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} value={value} onChangeText={onChange} autoCapitalize="none" style={{minHeight:48,padding:12,borderWidth:1,borderRadius:12,borderColor:dark?'#43534B':'#D2CCC0',color:dark?'#EEF1E8':'#18201F',fontFamily:'DMSans',fontSize:15}}/></View>;
+ const colors=palette(dark);
+ return <View style={{gap:6}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} value={value} onChangeText={onChange} autoCapitalize="none" style={{minHeight:48,padding:12,borderWidth:1,borderRadius:12,borderColor:colors.inputBorder,color:colors.text,fontFamily:'DMSans',fontSize:15}}/></View>;
 }
 
 function CaptureProfileCard({dark,controller,snapshot,state,profile,setConsent}:{dark:boolean;controller:ToolsController;snapshot:CaptureSnapshot;state:CaptureState;profile:CaptureSnapshot['profiles'][number];setConsent(value:boolean):void}){
@@ -174,7 +175,7 @@ function WeekStartChoices({dark,weekStart,onChange}:{dark:boolean;weekStart:numb
 
 function CurrencyChooser({dark,draft,setDraft,search,setSearch,onClose}:{dark:boolean;draft:ReportingUpdate;setDraft(value:ReportingUpdate):void;search:string;setSearch(value:string):void;onClose():void}){
  const query=search.trim().toUpperCase(),currencies=[null,...reportingCurrencies.filter(currency=>currency.includes(query))];
- return <DetailModal dark={dark} title="Total spending currency" onClose={onClose} dismissOutside compactClose><Field dark={dark} label="Search ISO currency" value={search} onChange={setSearch}/>{currencies.map(currency=><Action dark={dark} key={currency??'source'} label={`Reporting currency: ${currency??'Source currencies'}`} radio selected={draft.preferredCurrency===currency} onPress={()=>{setDraft({...draft,preferredCurrency:currency});onClose();}}/>)}</DetailModal>;
+ return <DetailModal dark={dark} title="Total spending currency" onClose={onClose} dismissOutside compactClose><Field dark={dark} label="Search ISO currency" value={search} onChange={setSearch}/>{currencies.map(currency=><Action dark={dark} key={currency??'source'} label={`Reporting currency: ${currency??'Source currencies'}`} text={currency??'Source currencies'} radio selected={draft.preferredCurrency===currency} onPress={()=>{setDraft({...draft,preferredCurrency:currency});onClose();}}/>)}</DetailModal>;
 }
 
 type DevicePreferenceProps={dark:boolean;controller:ToolsController;display:ReturnType<ToolsController['display']['current']>};
@@ -237,7 +238,7 @@ function ChooseStatement({dark,controller,accounts,account,snapshot,canUse,opera
 
 function ImportRows({dark,controller,rows,draftReady}:{dark:boolean;controller:ToolsController;rows:RowsState;draftReady:boolean}){
  const data=rows.data;if(!data)return null;
- return <>{data.items.map(row=>{const disabled=!draftReady||!ready(rows.phase),p=toolColors(dark);return <Pressable key={row.rowId} accessibilityRole="checkbox" accessibilityLabel={`Select import row ${row.rowIndex} · ${row.merchant} · ${formatMoney(row.amountMinor,row.currency)} · ${row.currency} · ${row.date} · ${row.category} · ${row.kind} · ${row.status} · Account ${row.accountId}`} accessibilityState={{checked:row.selected,disabled}} disabled={disabled} onPress={()=>{void controller.selectRow(row.rowId,!row.selected);}} android_ripple={{color:p.ripple}} style={{minHeight:64,paddingVertical:14,borderBottomWidth:1,borderColor:p.border,gap:4,opacity:disabled?0.6:1}}><View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'baseline',gap:12}}><Text style={{fontFamily:'DMSans',fontSize:16,lineHeight:24,fontWeight:'600',color:p.text,flexShrink:1}}>{row.merchant}</Text><Text style={{fontFamily:'DMSans',fontSize:16,lineHeight:24,fontWeight:'600',fontVariant:['tabular-nums'],color:p.text,flexShrink:1,textAlign:'right'}}>{formatMoney(row.amountMinor,row.currency)}</Text></View><ToolLabel dark={dark}>{row.date} · {row.currency} · {row.category} · {row.kind} · {row.status} · Account {row.accountId}</ToolLabel><Text style={{fontFamily:'DMSans',fontSize:13,lineHeight:20,color:p.accent}}>{row.selected?'Selected':'Not selected'}</Text></Pressable>;})}{data.items.length<data.total?<Action dark={dark} label="Load more import rows" disabled={rows.phase==='loading'} onPress={()=>{void controller.loadRows(true);}}/>:null}</>;
+ return <>{data.items.map(row=>{const disabled=!draftReady||!ready(rows.phase),p=palette(dark);return <Pressable key={row.rowId} accessibilityRole="checkbox" accessibilityLabel={`Select import row ${row.rowIndex} · ${row.merchant} · ${formatMoney(row.amountMinor,row.currency)} · ${row.currency} · ${row.date} · ${row.category} · ${row.kind} · ${row.status} · Account ${row.accountId}`} accessibilityState={{checked:row.selected,disabled}} disabled={disabled} onPress={()=>{void controller.selectRow(row.rowId,!row.selected);}} android_ripple={{color:p.ripple}} style={{minHeight:64,paddingVertical:14,borderBottomWidth:1,borderColor:p.border,gap:4,opacity:disabled?0.6:1}}><View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'baseline',gap:12}}><Text style={{fontFamily:'DMSans',fontSize:16,lineHeight:24,fontWeight:'600',color:p.text,flexShrink:1}}>{row.merchant}</Text><Text style={{fontFamily:'DMSans',fontSize:16,lineHeight:24,fontWeight:'600',fontVariant:['tabular-nums'],color:p.text,flexShrink:1,textAlign:'right'}}>{formatMoney(row.amountMinor,row.currency)}</Text></View><ToolLabel dark={dark}>{row.date} · {row.currency} · {row.category} · {row.kind} · {row.status} · Account {row.accountId}</ToolLabel><Text style={{fontFamily:'DMSans',fontSize:13,lineHeight:20,color:p.accent}}>{row.selected?'Selected':'Not selected'}</Text></Pressable>;})}{data.items.length<data.total?<Action dark={dark} label="Load more import rows" disabled={rows.phase==='loading'} onPress={()=>{void controller.loadRows(true);}}/>:null}</>;
 }
 
 function DuplicateCards({dark,controller,snapshot,draftReady,operationId}:{dark:boolean;controller:ToolsController;snapshot:FileSnapshot;draftReady:boolean;operationId():string}){
@@ -297,7 +298,7 @@ function FileReadback({importing,...preview}:PreviewProps&{importing:boolean}){
 
 function CommitModal({dark,controller,snapshot,canUse,confirm,setConfirm,operationId}:{dark:boolean;controller:ToolsController;snapshot:FileSnapshot|null;canUse:boolean;confirm:boolean;setConfirm(value:boolean):void;operationId():string}){
  if(!confirm||!snapshot)return null;
- return <DetailModal dark={dark} title="Confirm selected import rows" onClose={()=>setConfirm(false)}><Copy dark={dark}>Add {snapshot.selectedRowCount} selected {snapshot.selectedRowCount===1?'row':'rows'} to your ledger? Wait for the import receipt before treating this as complete.</Copy><Action dark={dark} label="Confirm import commit" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId());}}/><Action dark={dark} label="Back to import review" onPress={()=>setConfirm(false)}/></DetailModal>;
+ return <DetailModal dark={dark} title="Confirm selected import rows" onClose={()=>setConfirm(false)}><Copy dark={dark}>Add {snapshot.selectedRowCount} selected {snapshot.selectedRowCount===1?'row':'rows'} to your ledger?</Copy><Action dark={dark} label="Confirm import commit" variant="primary" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId());}}/><Action dark={dark} label="Back to import review" onPress={()=>setConfirm(false)}/></DetailModal>;
 }
 
 export function FilesView({dark,controller,operationId}:Props){

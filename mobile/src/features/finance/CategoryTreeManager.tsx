@@ -1,5 +1,6 @@
 import React,{useCallback,useContext,useMemo,useState} from 'react';
 import {Alert,Modal,Pressable,ScrollView,Text,TextInput,View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import {categoryBranchSize,categoryDestination,categoryRows,categorySiblingMove,visibleCategoryRows,type CategoryPlacement,type CategoryRow} from '../../../../src/domain/category-tree';
 import {CategoryOrganizer,type DragHighlight} from './CategoryOrganizer';
 import {CategoryServicesContext,type Category,type CategoryServices} from './categoryServices';
@@ -41,43 +42,39 @@ function canMove(rows:CategoryRow[],name:string|null,direction:'up'|'down'){retu
 
 function NewCategoryForm({dark,parent,busy,onCancel,onCreate}:{dark:boolean;parent:string|null;busy:boolean;onCancel():void;onCreate(name:string,parent:string|null):Promise<void>}){
  const [name,setName]=useState('');
- return <View style={{gap:8}}><Copy dark={dark} heading>{parent?`Create subcategory under ${parent}`:'Create new category'}</Copy><TextInput accessibilityLabel="New category name" value={name} maxLength={80} editable={!busy} onChangeText={setName} placeholder="Category name" style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:dark?'#EEF1E8':'#18201F',borderColor:dark?'#43534B':'#D2CCC0'}}/><Action dark={dark} label={parent?'Create subcategory':'Create category'} disabled={busy||!name.trim()} onPress={()=>{void onCreate(name.trim(),parent);}}/><Action dark={dark} label="Cancel new category" disabled={busy} onPress={onCancel}/></View>;
+ return <View style={{gap:8}}><Copy dark={dark} heading>{parent?`Create subcategory under ${parent}`:'Create new category'}</Copy><TextInput accessibilityLabel="New category name" value={name} maxLength={80} editable={!busy} onChangeText={setName} placeholder="Category name" placeholderTextColor={palette(dark).muted} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:palette(dark).text,borderColor:palette(dark).inputBorder,fontFamily:'DMSans',fontSize:16}}/><Action dark={dark} label={parent?'Create subcategory':'Create category'} disabled={busy||!name.trim()} onPress={()=>{void onCreate(name.trim(),parent);}}/><Action dark={dark} label="Cancel new category" disabled={busy} onPress={onCancel}/></View>;
 }
 
 function ActionMenu({dark,name,onClose,onAdd,onMove,onMoveUp,onMoveDown,onRemove,onRename,canMoveUp,canMoveDown}:{dark:boolean;name:string;onClose():void;onAdd():void;onMove():void;onMoveUp():void;onMoveDown():void;onRemove():void;onRename():void;canMoveUp:boolean;canMoveDown:boolean}){
- return <Modal transparent visible animationType="fade" onRequestClose={onClose}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss actions for ${name}`} onPress={onClose} style={{flex:1,backgroundColor:'#00000066',justifyContent:'center',padding:18}}><View accessibilityViewIsModal style={{backgroundColor:dark?'#1D2925':'#FBF9F4',borderRadius:14,padding:16,gap:8}}><Copy dark={dark} heading>Actions for {name}</Copy><Action dark={dark} label={`Add subcategory under ${name}`} onPress={onAdd}/><Action dark={dark} label={`Move ${name}`} onPress={onMove}/><Action dark={dark} label={`Move ${name} up`} disabled={!canMoveUp} onPress={onMoveUp}/><Action dark={dark} label={`Move ${name} down`} disabled={!canMoveDown} onPress={onMoveDown}/><Action dark={dark} label={`Rename or merge ${name}`} onPress={onRename}/><Action dark={dark} label={`Remove ${name}`} variant="danger" onPress={onRemove}/><Action dark={dark} label="Close category actions" onPress={onClose}/></View></Pressable></Modal>;
+ return <Modal transparent visible animationType="fade" onRequestClose={onClose}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss actions for ${name}`} onPress={onClose} style={{flex:1,backgroundColor:palette(dark).scrim,justifyContent:'center',padding:18}}><View accessibilityViewIsModal style={{backgroundColor:palette(dark).surface,borderRadius:14,padding:16,gap:8}}><Copy dark={dark} heading>Actions for {name}</Copy><Action dark={dark} label={`Add subcategory under ${name}`} onPress={onAdd}/><Action dark={dark} label={`Move ${name}`} onPress={onMove}/><Action dark={dark} label={`Move ${name} up`} disabled={!canMoveUp} onPress={onMoveUp}/><Action dark={dark} label={`Move ${name} down`} disabled={!canMoveDown} onPress={onMoveDown}/><Action dark={dark} label={`Rename or merge ${name}`} onPress={onRename}/><Action dark={dark} label={`Remove ${name}`} variant="danger" onPress={onRemove}/><Action dark={dark} label="Close category actions" onPress={onClose}/></View></Pressable></Modal>;
 }
 
 function MoveMenu({dark,name,rows,onClose,onMove}:{dark:boolean;name:string;rows:CategoryRow[];onClose():void;onMove(target:string|null):void}){
  const destinations=rows.filter(row=>row.category.name!==name&&!row.path.includes(name));
- return <Modal transparent visible animationType="fade" onRequestClose={onClose}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss move menu for ${name}`} onPress={onClose} style={{flex:1,backgroundColor:'#00000066',justifyContent:'center',padding:18}}><View accessibilityViewIsModal style={{backgroundColor:dark?'#1D2925':'#FBF9F4',borderRadius:14,padding:16,gap:8,maxHeight:'90%'}}><Copy dark={dark} heading>Move {name} to…</Copy><ScrollView style={{flexShrink:1}} keyboardShouldPersistTaps="handled"><Action dark={dark} label={`Move ${name} to Top level`} text="Top level" onPress={()=>onMove(null)}/>{destinations.map(row=><Action key={row.category.name} dark={dark} label={`Move ${name} to ${row.path.join(' / ')}`} text={row.path.join(' / ')} onPress={()=>onMove(row.category.name)}/>)}</ScrollView><Action dark={dark} label="Cancel move" onPress={onClose}/></View></Pressable></Modal>;
+ return <Modal transparent visible animationType="fade" onRequestClose={onClose}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss move menu for ${name}`} onPress={onClose} style={{flex:1,backgroundColor:palette(dark).scrim,justifyContent:'center',padding:18}}><View accessibilityViewIsModal style={{backgroundColor:palette(dark).surface,borderRadius:14,padding:16,gap:8,maxHeight:'90%'}}><Copy dark={dark} heading>Move {name} to…</Copy><ScrollView style={{flexShrink:1}} keyboardShouldPersistTaps="handled"><Action dark={dark} label={`Move ${name} to Top level`} text="Top level" onPress={()=>onMove(null)}/>{destinations.map(row=><Action key={row.category.name} dark={dark} label={`Move ${name} to ${row.path.join(' / ')}`} text={row.path.join(' / ')} onPress={()=>onMove(row.category.name)}/>)}</ScrollView><Action dark={dark} label="Cancel move" onPress={onClose}/></View></Pressable></Modal>;
 }
 
-const rowColors=[
- {accent:'#1B6B5B',border:'#D2CCC0',selected:'#D2E9DF',surface:'#FBF9F4'},
- {accent:'#83C9B1',border:'#43534B',selected:'#1D5145',surface:'#1D2925'},
-];
 function rowAppearance({dark,chosen,highlight,row}:{dark:boolean;chosen:boolean;highlight:DragHighlight;row:CategoryRow}){
- const colors=rowColors[Number(dark)];
+ const colors=palette(dark);
  const zone=highlight?.name===row.category.name?highlight.zone:null;
  return {
   borderColor:zone?colors.accent:colors.border,
-  backgroundColor:chosen?colors.selected:colors.surface,
+  backgroundColor:chosen?colors.selected:colors.background,
   borderTopWidth:zone==='before'?3:1,
   borderBottomWidth:zone==='after'?3:1,
  };
 }
 function ExpandControl({dark,name,expanded,onToggle,appearance}:{dark:boolean;name:string;expanded:boolean;onToggle():void;appearance:ReturnType<typeof rowAppearance>}){
- return <Pressable accessibilityRole="button" accessibilityLabel={`${expanded?'Collapse':'Expand'} ${name}`} onPress={onToggle} style={{minWidth:48,minHeight:56,justifyContent:'center',alignItems:'center',borderWidth:1,borderRightWidth:0,borderTopLeftRadius:8,borderBottomLeftRadius:8,...appearance}}><Text style={{color:dark?'#83C9B1':'#1B6B5B',fontSize:13}}>{expanded?'Collapse':'Expand'}</Text></Pressable>;
+ return <Pressable accessibilityRole="button" accessibilityLabel={`${expanded?'Collapse':'Expand'} ${name}`} onPress={onToggle} style={{minWidth:48,minHeight:56,justifyContent:'center',alignItems:'center',borderWidth:1,borderRightWidth:0,borderTopLeftRadius:8,borderBottomLeftRadius:8,...appearance}}><Text style={{color:palette(dark).accent,fontSize:13}}>{expanded?'Collapse':'Expand'}</Text></Pressable>;
 }
 function DropHint({dark,name,highlight}:{dark:boolean;name:string;highlight:DragHighlight}){
  if(!highlight)return null;
  if(highlight.name!==name)return null;
  if(highlight.zone==='inside')return null;
- return <Text accessibilityLiveRegion="polite" style={{color:dark?'#83C9B1':'#1B6B5B',fontSize:12}}>{highlight.zone==='before'?'Drop before':'Drop after'}</Text>;
+ return <Text accessibilityLiveRegion="polite" style={{color:palette(dark).accent,fontSize:12}}>{highlight.zone==='before'?'Drop before':'Drop after'}</Text>;
 }
 function CategoryManageButton({dark,row,name,chosen,highlight,appearance,onSelect}:{dark:boolean;row:CategoryRow;name:string;chosen:boolean;highlight:DragHighlight;appearance:ReturnType<typeof rowAppearance>;onSelect():void}){
- return <Pressable accessibilityRole="button" accessibilityLabel={`Manage ${name}`} accessibilityState={{selected:chosen}} onPress={onSelect} android_ripple={{color:dark?'#FFFFFF33':'#1B6B5B33'}} style={{flex:1,minHeight:56,borderWidth:1,borderRadius:row.hasChildren?0:8,borderTopRightRadius:8,borderBottomRightRadius:8,paddingHorizontal:12,paddingLeft:12+Math.min(row.depth,5)*24,paddingVertical:10,justifyContent:'center',...appearance}}><Text style={{color:dark?'#EEF1E8':'#18201F',fontFamily:'DMSans',fontSize:16,lineHeight:24,flexShrink:1}}>{name}</Text><DropHint dark={dark} name={name} highlight={highlight}/></Pressable>;
+ return <Pressable accessibilityRole="button" accessibilityLabel={`Manage ${name}`} accessibilityState={{selected:chosen}} onPress={onSelect} android_ripple={{color:palette(dark).ripple}} style={{flex:1,minHeight:56,borderWidth:1,borderRadius:row.hasChildren?0:8,borderTopRightRadius:8,borderBottomRightRadius:8,paddingHorizontal:12,paddingLeft:12+Math.min(row.depth,5)*24,paddingVertical:10,justifyContent:'center',...appearance}}><Text style={{color:palette(dark).text,fontFamily:'DMSans',fontSize:16,lineHeight:24,flexShrink:1}}>{name}</Text><DropHint dark={dark} name={name} highlight={highlight}/></Pressable>;
 }
 function Row({dark,row,chosen,expanded,highlight,onSelect,onToggle,onMenu}:{dark:boolean;row:CategoryRow;chosen:boolean;expanded:boolean;highlight:DragHighlight;onSelect():void;onToggle():void;onMenu():void}){
  const name=row.category.name,appearance=rowAppearance({dark,chosen,highlight,row});
@@ -93,7 +90,7 @@ function CleanupEditor({dark,source,target,busy,preview,onTarget,onInspect,onApp
  const ready=name&&source!==name;
  return <View style={{gap:8}}>
   <Copy dark={dark}>Rename or merge into</Copy>
-  <TextInput accessibilityLabel="Rename or merge into" value={target} maxLength={80} editable={!busy} onChangeText={onTarget} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:dark?'#EEF1E8':'#18201F',borderColor:dark?'#43534B':'#D2CCC0'}}/>
+  <TextInput accessibilityLabel="Rename or merge into" value={target} maxLength={80} editable={!busy} onChangeText={onTarget} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:palette(dark).text,borderColor:palette(dark).inputBorder,fontFamily:'DMSans',fontSize:16}}/>
   <Action dark={dark} label="Preview changes" disabled={busy||!ready} onPress={onInspect}/>
   {preview?<CleanupPreview dark={dark} preview={preview} busy={busy} onApply={onApply}/>:null}
  </View>;

@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ScrollView,TextInput,View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import {useContext} from 'react';
 import {CategoryServicesContext,type CategoryServices} from './categoryServices';
 import type {Report,Transaction} from './contracts';
@@ -29,7 +30,7 @@ function CategoryActivity({dark,items,cursor,busy,load,onOpen}:{dark:boolean;ite
  return <View><Copy dark={dark}>All activity in this category and period, including items excluded from spending.</Copy>{items.map(item=><Action key={item.id} dark={dark} label={`Open activity: ${item.merchant??'Merchant unavailable'}`} text={`${item.merchant??'Merchant unavailable'} · ${item.occurredAt.replace('T',' ').replace(/Z$/,' UTC')} · ${item.kind} · ${item.status} · ${formatMoney(item.signedMinorUnits,item.currency)}`} onPress={()=>onOpen?.(item)}/>)}{cursor?<Action dark={dark} label="Load more category activity" disabled={busy} onPress={()=>{void load(cursor);}}/>:null}</View>;
 }
 function SpendingCategoryOptions({dark,search,setSearch,categories,setCategory,setOpen}:{dark:boolean;search:string;setSearch(value:string):void;categories:Category[];setCategory(value:string):void;setOpen(value:boolean):void}) {
- return <View style={{gap:8}}><TextInput accessibilityLabel="Search spending categories" placeholder="Search categories" value={search} onChangeText={setSearch} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:dark?'#EEF1E8':'#18201F',borderColor:dark?'#43534B':'#D2CCC0'}}/><ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" accessibilityLabel="Spending categories" style={{maxHeight:200}}>{categories.filter(item=>item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(item=><Action key={item.name} dark={dark} label={item.name} text={`${item.name}${item.archived?' (archived)':''}`} onPress={()=>{setCategory(item.name);setOpen(false);setSearch('');}}/>)}</ScrollView></View>;
+ return <View style={{gap:8}}><TextInput accessibilityLabel="Search spending categories" placeholderTextColor={palette(dark).muted} placeholder="Search categories" value={search} onChangeText={setSearch} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:palette(dark).text,borderColor:palette(dark).inputBorder,fontFamily:'DMSans',fontSize:16}}/><ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" accessibilityLabel="Spending categories" style={{maxHeight:200}}>{categories.filter(item=>item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(item=><Action key={item.name} dark={dark} label={item.name} text={`${item.name}${item.archived?' (archived)':''}`} onPress={()=>{setCategory(item.name);setOpen(false);setSearch('');}}/>)}</ScrollView></View>;
 }
 function useCategories(service:CategoryServices,refresh:number,refreshVersion:number|undefined,setError:(value:string)=>void) {
  const [categories,setCategories]=useState<Category[]>([]);

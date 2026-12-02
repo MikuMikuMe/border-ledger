@@ -5,7 +5,8 @@ import {AnalysisContext} from './AnalysisContext';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {Alert,Switch,View} from 'react-native';
-import {AnalysisInput as Input,AnalysisSettingsView,type AnalysisConfiguration,type AnalysisSettings,type Provider} from './AnalysisSettingsView';
+import {DateField} from '../../components/ui/DatePicker';
+import {AnalysisSettingsView,type AnalysisConfiguration,type AnalysisSettings,type Provider} from './AnalysisSettingsView';
 import {AnalysisResult,SpendingChanges} from './AnalysisReport';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
 import NativeAnalysis from '../../native/specs/NativeAnalysis';
@@ -145,8 +146,8 @@ export function AnalysisContent({dark,month,through=monthEnd(month),scrollToTop=
     {configuration&&<>
       <Copy dark={dark}>Analysis: {scopeLabels[mode]}</Copy>
       <Action dark={dark} label={'Switch to '+scopeLabels[alternateScope[mode]].toLowerCase()} onPress={()=>{setMode(alternateScope[mode]);reset();}}/>
-      <Input dark={dark} label="From (YYYY-MM-DD)" value={from} onChange={value=>{setFrom(value);reset();}}/>
-      <Input dark={dark} label="To (YYYY-MM-DD)" value={to} onChange={value=>{setTo(value);reset();}}/>
+      <DateField dark={dark} label="From (YYYY-MM-DD)" title="Choose analysis start date" value={from} onChange={value=>{setFrom(value);reset();}}/>
+      <DateField dark={dark} label="To (YYYY-MM-DD)" title="Choose analysis end date" value={to} onChange={value=>{setTo(value);reset();}}/>
       <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
         <View style={{flex:1}}><Copy dark={dark}>Include transaction details</Copy></View>
         <Switch accessibilityLabel="Include transaction details" value={detail} disabled={!settings?.detailedTransactions} onValueChange={value=>{setDetail(value);reset();}}/>

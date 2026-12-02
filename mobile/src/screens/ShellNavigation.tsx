@@ -3,6 +3,7 @@ import {BackHandler, Pressable, ScrollView, StyleSheet, Text, View} from 'react-
 import {SafeAreaView} from 'react-native-safe-area-context';
 
 import {focusAccessibility, useAccessibilityReturnFocus, type FocusTarget} from '../features/finance/accessibilityFocus';
+import {palette} from '../components/ui/palette';
 import type {AddRequest} from '../features/finance/ManualTransactions';
 
 import type {ShellDestination} from '@/features/auth/authModel';
@@ -13,6 +14,7 @@ const titles: Record<Page, string> = {
   accounts: 'Accounts', recurring: 'Recurring', settings: 'Settings', categories: 'Categories',
   capture: 'Notification capture', devices: 'Connected devices', files: 'Import and export', wealth: 'Wealth',
 };
+const pageHeading = {...titles, overview: 'Spending'};
 const primary: Page[] = ['overview', 'activity', 'review', 'more'];
 const ledgerLinks: Page[] = ['analysis', 'budget', 'accounts', 'recurring', 'wealth'];
 const organizationLinks: Page[] = ['categories'];
@@ -35,15 +37,15 @@ function NavigationRow({page, dark, onOpen}: {page: Page; dark: boolean; onOpen(
   </Pressable>;
 }
 function BottomItem({page, active, dark, onSelect}: {page: Page; active: boolean; dark: boolean; onSelect(page: Page): void}) {
-  const selectedStyle = dark ? styles.darkActive : styles.activeTab;
-  const textStyle = dark ? styles.darkText : styles.activeText;
-  return <Pressable accessibilityRole="tab" accessibilityState={{selected: active}} onPress={() => onSelect(page)} style={({pressed}) => [styles.tab, active && selectedStyle, pressed && styles.pressed]}>
-    <Text style={[styles.tabText, themeStyles[Number(dark)].muted, active && textStyle]}>{titles[page]}</Text>
+  const p = palette(dark);
+  const [focused, setFocused] = useState(false);
+  return <Pressable accessibilityRole="tab" accessibilityState={{selected: active}} onPress={() => onSelect(page)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={({pressed}) => [styles.tab, {borderColor: focused ? p.accent : 'transparent'}, active && {backgroundColor: p.selected}, pressed && styles.pressed]}>
+    <Text style={[styles.tabText, {color: p.muted}, active && [styles.activeText, {color: p.accent}]]}>{titles[page]}</Text>
   </Pressable>;
 }
 function BottomBar({selected, dark, onSelect, hidden}: {selected: Page; dark: boolean; onSelect(page: Page): void; hidden: boolean}) {
   const active = primary.includes(selected) ? selected : 'more';
-  return <View accessibilityRole="tablist" importantForAccessibility={hidden ? "no-hide-descendants" : "auto"} style={[styles.bar, themeStyles[Number(dark)].rule, dark && styles.darkBar]}>
+  return <View accessibilityRole="tablist" importantForAccessibility={hidden ? "no-hide-descendants" : "auto"} style={[styles.bar, themeStyles[Number(dark)].rule, {backgroundColor: palette(dark).surface}]}>
     {primary.map(page => <BottomItem key={page} page={page} active={active === page} dark={dark} onSelect={onSelect}/>)}
   </View>;
 }
@@ -62,8 +64,8 @@ function MorePage({dark, onOpen, onAbout, onSignOut, busy, status}: {dark: boole
     <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Your ledger</Text>
     {ledgerLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}
     <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>App and account</Text>
-    <Pressable accessibilityRole="button" onPress={onAbout} android_ripple={themeStyles[Number(dark)].ripple} style={styles.row}><Text style={[styles.rowTitle, themeStyles[Number(dark)].text]}>About Border Ledger</Text></Pressable>
-    <Pressable accessibilityRole="button" accessibilityState={{disabled: busy}} disabled={busy} onPress={onSignOut} android_ripple={themeStyles[Number(dark)].ripple} style={styles.row}><Text style={[styles.signOut, themeStyles[Number(dark)].error]}>{busy ? 'Signing out…' : 'Sign out'}</Text></Pressable>
+    <AboutLink dark={dark} onAbout={onAbout}/>
+    <Pressable accessibilityRole="button" accessibilityState={{disabled: busy}} disabled={busy} onPress={onSignOut} android_ripple={themeStyles[Number(dark)].ripple} style={[styles.row, themeStyles[Number(dark)].rule]}><Text style={[styles.signOut, themeStyles[Number(dark)].error]}>{busy ? 'Signing out…' : 'Sign out'}</Text></Pressable>
     {status ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.signOut, themeStyles[Number(dark)].error]}>{status}</Text> : null}
   </>;
 }
@@ -83,8 +85,19 @@ function useShellPath(initialDestination: ShellDestination, isFocused: boolean, 
   }, [isFocused, path, selected, menuOpen, closeMenu]);
   return {path, setPath, selected};
 }
-function SettingsLinks({dark, onOpen}: {dark: boolean; onOpen(page: Page): void}) {
-  return <><Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Ledger organization</Text>{organizationLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}<Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Capture and access</Text>{settingsLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}</>;
+function AboutLink({dark, onAbout}: {dark: boolean; onAbout(): void}) {
+  const theme = themeStyles[Number(dark)];
+  return <Pressable accessibilityRole="button" onPress={onAbout} android_ripple={theme.ripple} style={[styles.row, theme.rule]}><Text style={[styles.rowTitle, theme.text]}>About Border Ledger</Text></Pressable>;
+}
+function SettingsLinks({dark, onOpen, onAbout}: {dark: boolean; onOpen(page: Page): void; onAbout(): void}) {
+  return <>
+    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Ledger organization</Text>
+    {organizationLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}
+    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>Capture and access</Text>
+    {settingsLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}
+    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>App information</Text>
+    <AboutLink dark={dark} onAbout={onAbout}/>
+  </>;
 }
 const addChoices = [['manual', 'Enter manually'], ['scan', 'Scan receipt']] as const;
 type AddChoice = AddRequest['mode'];
@@ -94,18 +107,15 @@ function QuickAddMenu({dark, onChoose}: {dark: boolean; onChoose(mode: AddChoice
     const timer = setTimeout(() => focusAccessibility(firstOption), 0);
     return () => clearTimeout(timer);
   }, []);
-  return <>{addChoices.map(([mode, label]) => <Pressable key={mode} ref={mode === 'manual' ? firstOption : undefined} accessibilityRole="button" accessibilityLabel={label} onPress={() => onChoose(mode)} style={({pressed}) => [styles.addMenu, dark && styles.addMenuDark, pressed && styles.pressed]}>
-    <Text style={[styles.addLabel, dark && styles.addLabelDark]}>{label}</Text>
+  return <>{addChoices.map(([mode, label]) => <Pressable key={mode} ref={mode === 'manual' ? firstOption : undefined} accessibilityRole="button" accessibilityLabel={label} onPress={() => onChoose(mode)} style={({pressed}) => [styles.addMenu, {backgroundColor: palette(dark).surface, borderColor: palette(dark).border}, pressed && styles.pressed]}>
+    <Text style={[styles.addLabel, themeStyles[Number(dark)].text]}>{label}</Text>
   </Pressable>)}</>;
 }
-function QuickAdd({dark, open, onToggle, onChoose}: {dark: boolean; open: boolean; onToggle(): void; onChoose(mode: AddChoice, ref: FocusTarget): void}) {
-  const trigger = useRef<React.ComponentRef<typeof View>>(null);
-  const {remember, suppress} = useAccessibilityReturnFocus(open);
-  const choose = (mode: AddChoice) => { suppress(); onChoose(mode, trigger); };
-  return <View style={styles.quickAdd}>
-    {open ? <QuickAddMenu dark={dark} onChoose={choose}/> : null}
-    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Add transaction options" accessibilityState={{expanded: open}} onPress={()=>{if(!open)remember(trigger);onToggle();}} style={({pressed}) => [styles.addButton, dark && styles.addButtonDark, pressed && styles.pressed]}><Text style={[styles.addLabel, styles.addButtonLabel, dark && styles.addButtonLabelDark]}>+ Add</Text></Pressable>
-  </View>;
+function QuickAdd({dark, open, onToggle, trigger, remember}: {dark: boolean; open: boolean; onToggle(open: boolean): void; trigger: FocusTarget; remember(ref: FocusTarget): void}) {
+  const p = palette(dark);
+  return <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Add transaction options" accessibilityState={{expanded: open}} onPress={() => {if (!open) remember(trigger); onToggle(!open);}} style={({pressed}) => [styles.addButton, {backgroundColor: p.accent}, pressed && styles.pressed]}>
+    <Text style={[styles.addLabel, {color: p.onAccent}]}>+ Add</Text>
+  </Pressable>;
 }
 function useAddRequest(selected: Page, isFocused: boolean, closeMenu: () => void, onAccounts: () => void) {
   const [request, setRequest] = useState<AddRequest | null>(null);
@@ -125,6 +135,9 @@ function useAddRequest(selected: Page, isFocused: boolean, closeMenu: () => void
 }
 export function ShellNavigation({dark, initialDestination, isFocused = true, onAbout, onSignOut, renderPage}: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [headerBottom, setHeaderBottom] = useState(0);
+  const addTrigger = useRef<React.ComponentRef<typeof View>>(null);
+  const {remember, suppress} = useAccessibilityReturnFocus(menuOpen);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const {path, setPath, selected} = useShellPath(initialDestination, isFocused, menuOpen, closeMenu);
   const {request: addRequest, choose: chooseAdd} = useAddRequest(selected, isFocused, closeMenu, () => setPath(['more', 'accounts']));
@@ -141,53 +154,58 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
     try { await onSignOut(); } catch { setStatus('Sign-out could not finish. Please try again.'); }
     finally { setBusy(false); }
   };
+  const selectAdd = (mode: AddChoice) => {
+    suppress();
+    chooseAdd(mode, addTrigger);
+  };
   const backgroundAccessibility = menuOpen ? "no-hide-descendants" : "auto";
   return <SafeAreaView style={[styles.safe, themeStyles[Number(dark)].safe]} edges={['top', 'bottom', 'left', 'right']}>
-    <View importantForAccessibility={backgroundAccessibility} style={styles.header}>
-      {canGoBack ? <Pressable accessibilityRole="button" accessibilityLabel={`Back to ${titles[path[path.length - 2]]}`} onPress={() => setPath(backPath(path))} android_ripple={themeStyles[Number(dark)].ripple} style={styles.back}><Text style={[styles.backText, themeStyles[Number(dark)].text]}>Back</Text></Pressable> : null}
-      <Text accessibilityRole="header" style={[styles.title, themeStyles[Number(dark)].text]}>{titles[selected]}</Text>
+    <View style={styles.header} onLayout={({nativeEvent: {layout}}) => setHeaderBottom(layout.y + layout.height)}>
+      {canGoBack ? <Pressable importantForAccessibility={backgroundAccessibility} accessibilityRole="button" accessibilityLabel={`Back to ${pageHeading[path[path.length - 2]]}`} onPress={() => setPath(backPath(path))} android_ripple={themeStyles[Number(dark)].ripple} style={styles.back}><Text style={[styles.backText, themeStyles[Number(dark)].text]}>Back</Text></Pressable> : null}
+      <Text importantForAccessibility={backgroundAccessibility} accessibilityRole="header" style={[styles.title, themeStyles[Number(dark)].text]}>{pageHeading[selected]}</Text>
+      {selected === 'activity' ? <QuickAdd dark={dark} open={menuOpen} onToggle={setMenuOpen} trigger={addTrigger} remember={remember}/> : null}
     </View>
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" importantForAccessibility={backgroundAccessibility} style={styles.mainScroll} contentContainerStyle={styles.content}>
       {selected === 'more' ? <MorePage dark={dark} onOpen={open} onAbout={onAbout} onSignOut={() => {void signOut();}} busy={busy} status={status}/> : renderPage(selected, open, addRequest, scrollToTop)}
-      {selected === 'settings' ? <SettingsLinks dark={dark} onOpen={open}/> : null}
+      {selected === 'settings' ? <SettingsLinks dark={dark} onOpen={open} onAbout={onAbout}/> : null}
 
     </ScrollView>
-    {menuOpen ? <Pressable accessible={false} importantForAccessibility="no" accessibilityLabel="Dismiss add menu" onPress={closeMenu} style={styles.menuBackdrop}/> : null}
-    {selected === 'activity' ? <QuickAdd dark={dark} open={menuOpen} onToggle={() => setMenuOpen(value => !value)} onChoose={chooseAdd}/> : null}
     <BottomBar selected={selected} dark={dark} hidden={menuOpen} onSelect={page => setPath([page])}/>
+    {menuOpen ? <>
+      <Pressable accessible={false} importantForAccessibility="no" accessibilityLabel="Dismiss add menu" onPress={closeMenu} style={[styles.menuBackdrop, {top: headerBottom}]}/>
+      <View pointerEvents="box-none" style={[styles.addPopover, {top: headerBottom + 4}]}><QuickAddMenu dark={dark} onChoose={selectAdd}/></View>
+    </> : null}
   </SafeAreaView>;
 }
 const styles = StyleSheet.create({
-  safe: {flex: 1, backgroundColor: '#F3EFE6'}, darkSafe: {backgroundColor: '#101715'},
-  header: {paddingHorizontal: 22, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 16},
-  title: {flex: 1, fontFamily: 'Newsreader', fontSize: 30, lineHeight: 36, color: '#18201F'},
+  safe: {flex: 1},
+  header: {paddingHorizontal: 22, paddingVertical: 8, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 16},
+  title: {flex: 1, fontFamily: 'Newsreader', fontSize: 34, lineHeight: 39},
   back: {minWidth: 48, minHeight: 48, justifyContent: 'center'},
-  backText: {fontFamily: 'DMSans', fontSize: 16, color: '#1B6B5B'},
+  backText: {fontFamily: 'DMSans', fontSize: 16},
   content: {width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 22, paddingBottom: 32},
   mainScroll: {flex: 1},
-  menuBackdrop: {position: 'absolute', top: 0, bottom: 0, left: 0, right: 0},
-  quickAdd: {paddingHorizontal: 22, paddingTop: 8, paddingBottom: 12, alignItems: 'flex-end', gap: 8},
-  addButton: {minHeight: 48, minWidth: 92, paddingHorizontal: 18, justifyContent: 'center', alignItems: 'center', borderRadius: 12, backgroundColor: '#1B6B5B'},
-  addButtonDark: {backgroundColor: '#83C9B1'},
-  addMenu: {minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#D2CCC0', backgroundColor: '#FBF9F4'},
-  addMenuDark: {backgroundColor: '#1D2925', borderColor: '#43534B'},
-  addLabel: {fontFamily: 'DMSans', fontSize: 16, fontWeight: '600', color: '#174B37'},
-  addLabelDark: {color: '#EEF1E8'},
-  addButtonLabel: {color: '#FFFFFF'}, addButtonLabelDark: {color: '#102820'},
-  section: {fontFamily: 'DMSans', fontSize: 14, fontWeight: '600', color: '#68706D', marginTop: 28, marginBottom: 8},
-  row: {minHeight: 56, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#D2CCC0'},
-  rowTitle: {fontFamily: 'DMSans', fontSize: 18, color: '#18201F', fontWeight: '500'},
-  description: {fontFamily: 'DMSans', fontSize: 14, lineHeight: 21, color: '#68706D', marginTop: 4},
-  bar: {flexDirection: 'row', padding: 8, gap: 4, borderTopWidth: 1, borderColor: '#D2CCC0', backgroundColor: '#FBF9F4'},
-  tab: {flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 8, paddingVertical: 10},
-  tabText: {fontFamily: 'DMSans', fontSize: 13, fontWeight: '500', color: '#4F5C56'},
-  activeTab: {backgroundColor: '#DEE7DE'}, activeText: {color: '#174B37', fontWeight: '700'},
-  signOut: {fontFamily: 'DMSans', fontSize: 16, color: '#A83F3F'}, pressed: {opacity: 0.65},
-  darkText: {color: '#EEF1E8'}, darkMuted: {color: '#B1BDB5'}, darkRule: {borderColor: '#43534B'},
-  darkBar: {backgroundColor: '#17221D'},
-  darkActive: {backgroundColor: '#244C3D'}, darkError: {color: '#FFB4AB'},
+  menuBackdrop: {position: 'absolute', bottom: 0, left: 0, right: 0},
+  addPopover: {position: 'absolute', right: 22, maxWidth: '90%', gap: 8},
+  addButton: {minHeight: 48, minWidth: 64, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center', borderRadius: 12},
+  addMenu: {minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8, borderWidth: 1},
+  addLabel: {fontFamily: 'DMSans', fontSize: 16, fontWeight: '600'},
+  section: {fontFamily: 'Newsreader', fontSize: 23, marginTop: 28, marginBottom: 8},
+  row: {minHeight: 56, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth},
+  rowTitle: {fontFamily: 'DMSans', fontSize: 18, fontWeight: '500'},
+  description: {fontFamily: 'DMSans', fontSize: 14, lineHeight: 21, marginTop: 4},
+  bar: {flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 6, gap: 4, borderTopWidth: StyleSheet.hairlineWidth},
+  tab: {flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingVertical: 8, borderWidth: 2},
+  tabText: {fontFamily: 'DMSans', fontSize: 13, fontWeight: '500', textAlign: 'center'},
+  activeText: {fontWeight: '700'},
+  signOut: {fontFamily: 'DMSans', fontSize: 16},
+  pressed: {opacity: 0.65},
 });
-const themeStyles = [
-  {text: undefined, muted: undefined, rule: undefined, safe: undefined, error: undefined, ripple: {color: '#1B6B5B33'}},
-  {text: styles.darkText, muted: styles.darkMuted, rule: styles.darkRule, safe: styles.darkSafe, error: styles.darkError, ripple: {color: '#FFFFFF33'}},
-];
+const themeStyles = [palette(false), palette(true)].map(p => ({
+  text: {color: p.text},
+  muted: {color: p.muted},
+  rule: {borderColor: p.border},
+  safe: {backgroundColor: p.background},
+  error: {color: p.error},
+  ripple: {color: p.ripple},
+}));
