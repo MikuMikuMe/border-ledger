@@ -33,7 +33,6 @@ const FIFTEEN_MINUTES = 15 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
 const THIRTY_DAYS = 30 * DAY;
 const REPLAY_TTL = 60 * 1000;
-const HEX_RE = /^[A-Fa-f0-9]{64}$/;
 
 export interface OwnerLoginStart {
   codeChallenge: string;
@@ -149,7 +148,8 @@ interface ReplayRow {
 }
 
 function bounded(value: string, name: string, max: number) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new MobileAuthError('invalid_request', `The ${name} is not valid.`, 400);
+  const validLength = typeof value === 'string' && value.length > 0 && value.length <= max;
+  if (!validLength) throw new MobileAuthError('invalid_request', `The ${name} is not valid.`, 400);
   return value;
 }
 
@@ -168,14 +168,6 @@ function current(config: MobileAuthConfig) {
 function expiresOrThrow(value: string | null, at: Date, message: string) {
   const expiry = value ? parseRfc3339Instant(value) : null;
   if (!expiry || expiry.getTime() <= at.getTime()) throw new MobileAuthError('expired', message, 401);
-}
-
-function responseFromJson<T>(value: string) {
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    throw new MobileAuthError('invalid_replay', 'The replay response is not available.', 409);
-  }
 }
 
 async function readReplay<T>(db: D1Database, lookup: { context: LedgerContext; requestKind: string; digest: string; at: Date }, config: MobileAuthConfig) {
@@ -238,7 +230,24 @@ export async function startOwnerLogin(db: D1Database, input: OwnerLoginStart, co
   return { requestId, authorizationUrl: authorization.toString(), expiresAt, deviceId: input.deviceId ?? null };
 }
 
-export async function approveOwnerLogin(db: D1Database, input: OwnerApprovalInput, config: MobileAuthConfig): Promise<OwnerApproval> {
+interface OwnerRequestBinding {
+  environmentHash: string;
+  callback: ReturnType<typeof assertHttpsCallback>;
+}
+
+function assertRequestBinding(request: AuthRequestRow, binding: OwnerRequestBinding, status: number) {
+  const matchingEnvironment = request.environment_hash === binding.environmentHash;
+  const matchingCallback = request.callback_origin === binding.callback.origin && request.callback_path === binding.callback.path;
+  if (!matchingEnvironment || !matchingCallback) {
+    throw new MobileAuthError('environment_mismatch', 'The owner login request does not match this environment.', status);
+  }
+}
+
+function unusedRequest(request: AuthRequestRow) {
+  return !request.revoked_at && !request.consumed_at;
+}
+
+async function prepareOwnerApproval(db: D1Database, input: OwnerApprovalInput, config: MobileAuthConfig) {
   if (input.consent !== true) throw new MobileAuthError('consent_required', 'Explicit owner approval is required.', 403);
   const context = await resolveMobileIdentity(db, input.identity, config);
   const requestId = bounded(input.requestId, 'request id', 128);
@@ -255,13 +264,19 @@ export async function approveOwnerLogin(db: D1Database, input: OwnerApprovalInpu
     environmentHash,
     callback,
   });
+  return { context, requestId, environmentHash, callback, at, subjectHash, digest };
+}
+
+export async function approveOwnerLogin(db: D1Database, input: OwnerApprovalInput, config: MobileAuthConfig): Promise<OwnerApproval> {
+  const approval = await prepareOwnerApproval(db, input, config);
+  const { context, requestId, at, subjectHash, digest } = approval;
   const replay = await readReplay<OwnerApproval>(db, { context, requestKind: 'owner-approval', digest, at }, config);
   if (replay) return replay;
   const request = await readAuthRequest(db, requestId);
-  if (!request || request.revoked_at || request.consumed_at) throw new MobileAuthError('invalid_request', 'The owner login request is not available.', 400);
+  if (!request || !unusedRequest(request)) throw new MobileAuthError('invalid_request', 'The owner login request is not available.', 400);
   expiresOrThrow(request.expires_at, at, 'The owner login request has expired.');
-  if (request.environment_hash !== environmentHash || request.callback_origin !== callback.origin || request.callback_path !== callback.path) throw new MobileAuthError('environment_mismatch', 'The owner login request does not match this environment.', 400);
-  const code = bytesToBase64Url(randomBytes(32));
+  assertRequestBinding(request, approval, 400);
+  const code = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
   const codeHash = await hashSecret(code);
   // Keep the authorization code lifetime aligned with its encrypted retry record.
   const codeExpiresAt = isoAfter(at, REPLAY_TTL);
@@ -271,12 +286,6 @@ export async function approveOwnerLogin(db: D1Database, input: OwnerApprovalInpu
   const recovered = await readReplay<OwnerApproval>(db, { context, requestKind: 'owner-approval', digest, at }, config);
   if (recovered) return recovered;
   throw new MobileAuthError('invalid_request', 'The owner login request is no longer available.', 409);
-}
-
-function randomBytes(length: number) {
-  const value = new Uint8Array(length);
-  crypto.getRandomValues(value);
-  return value;
 }
 
 function bytesToBase64Url(bytes: Uint8Array) {
@@ -307,27 +316,45 @@ async function atomicApproval(db: D1Database, approval: { context: LedgerContext
   return (results[0]?.meta?.changes ?? 0) === 1;
 }
 
-async function ownerResponse(config: MobileAuthConfig, familyId: string, generation: number, subjectHash: string, deviceId: string | null, refreshExpiresAt: string, accessExpiresAt: string, revocationCapability: string, revision: number, context: { userId: string; ledgerId: string }): Promise<OwnerTokenResponse> {
+interface OwnerSessionIssue {
+  familyId: string;
+  generation: number;
+  revision: number;
+  subjectHash: string;
+  deviceId: string | null;
+  refreshExpiresAt: string;
+  accessExpiresAt: string;
+}
+
+async function ownerResponse(config: MobileAuthConfig, issue: OwnerSessionIssue, context: LedgerContext): Promise<OwnerTokenResponse> {
+  const { familyId, generation, subjectHash, deviceId, refreshExpiresAt, accessExpiresAt, revision } = issue;
   const environmentHash = await hashSecret(config.environment);
+  const revocationCapability = await createOpaqueCredential({ kind: 'revocation', grantType: 'owner-family', grantId: familyId, generation, expiresAt: refreshExpiresAt, environmentHash }, config);
   const accessToken = await createOpaqueCredential({ kind: 'owner-access', familyId, generation, subjectHash, deviceId, expiresAt: accessExpiresAt, environmentHash }, config);
   const refreshToken = await createOpaqueCredential({ kind: 'owner-refresh', familyId, generation, expiresAt: refreshExpiresAt, environmentHash }, config);
   return { userId: context.userId, ledgerId: context.ledgerId, refreshExpiresAt, accessToken, refreshToken, expiresAt: accessExpiresAt, scopes: [...OWNER_SCOPES], revision, revocationCapability };
 }
 
-async function revocationCapability(config: MobileAuthConfig, grantId: string, generation: number, expiresAt: string) {
-  return createOpaqueCredential({ kind: 'revocation', grantType: 'owner-family', grantId, generation, expiresAt, environmentHash: await hashSecret(config.environment) }, config);
-}
-
-async function atomicExchange(db: D1Database, request: AuthRequestRow, input: OwnerCodeExchange, digest: string, response: OwnerTokenResponse, config: MobileAuthConfig, at: Date, familyId: string, subjectHash: string, refreshHash: string, revocationHash: string, accessExpiresAt: string, refreshExpiresAt: string, staySignedInUntil: string | null) {
+async function atomicExchange(db: D1Database, exchange: {
+  request: AuthRequestRow;
+  issue: OwnerSessionIssue;
+  claim: OwnerExchangeClaim;
+  response: OwnerTokenResponse;
+}, config: MobileAuthConfig) {
+  const { request, issue, claim, response } = exchange;
+  const { familyId, subjectHash, accessExpiresAt, refreshExpiresAt } = issue;
+  const { at, codeHash, digest, staySignedIn } = claim;
+  const revocationHash = await hashSecret(response.revocationCapability);
+  const refreshHash = await hashSecret(response.refreshToken);
   const sealed = await encryptReplayResponse(response, config);
   const results = await db.batch([
     db.prepare(`UPDATE hosted_auth_requests SET consumed_at = ?
-      WHERE id = ? AND code_hash = ? AND code_expires_at > ? AND consumed_at IS NULL AND revoked_at IS NULL`).bind(at.toISOString(), request.id, await hashSecret(input.code), at.toISOString()),
+      WHERE id = ? AND code_hash = ? AND code_expires_at > ? AND consumed_at IS NULL AND revoked_at IS NULL`).bind(at.toISOString(), request.id, codeHash, at.toISOString()),
     db.prepare(`INSERT INTO owner_session_families
       (id, ledger_id, subject_hash, installation_id, access_generation, refresh_generation, access_expires_at,
        refresh_expires_at, stay_signed_in_until, scope_json, environment_hash, revocation_capability_hash, revocation_generation)
       SELECT ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, 1 WHERE changes() = 1`).bind(
-      familyId, request.ledger_id, subjectHash, request.installation_id, accessExpiresAt, refreshExpiresAt, staySignedInUntil,
+      familyId, request.ledger_id, subjectHash, request.installation_id, accessExpiresAt, refreshExpiresAt, staySignedIn ? refreshExpiresAt : null,
       JSON.stringify(OWNER_SCOPES), await hashSecret(config.environment), revocationHash,
     ),
     db.prepare(`INSERT INTO owner_refresh_generations (ledger_id, family_id, generation, token_hash, issued_at, expires_at)
@@ -341,7 +368,17 @@ async function atomicExchange(db: D1Database, request: AuthRequestRow, input: Ow
   return (results[0]?.meta?.changes ?? 0) === 1;
 }
 
-export async function exchangeOwnerCode(db: D1Database, input: OwnerCodeExchange, config: MobileAuthConfig): Promise<OwnerTokenResponse> {
+interface OwnerExchangeClaim extends OwnerRequestBinding {
+  requestId: string;
+  codeHash: string;
+  stateHash: string;
+  deviceId: string | null;
+  staySignedIn: boolean;
+  digest: string;
+  at: Date;
+}
+
+async function prepareOwnerExchange(input: OwnerCodeExchange, config: MobileAuthConfig): Promise<OwnerExchangeClaim> {
   bounded(input.code, 'authorization code', 256);
   bounded(input.verifier, 'PKCE verifier', 128);
   if (!validState(input.state)) throw new MobileAuthError('invalid_request', 'The owner login state is not valid.', 400);
@@ -350,36 +387,64 @@ export async function exchangeOwnerCode(db: D1Database, input: OwnerCodeExchange
   const at = current(config);
   const stateHash = await hashSecret(input.state);
   const verifierHash = await hashSecret(input.verifier);
-  const digest = await requestDigest({ flow: 'owner-exchange', requestId: input.requestId, codeHash: await hashSecret(input.code), verifierHash, stateHash, deviceId: input.deviceId ?? null, environmentHash, callback, idempotencyKey: input.idempotencyKey ?? null, staySignedIn: input.staySignedIn === true });
-  const request = await readAuthRequest(db, bounded(input.requestId, 'request id', 128));
+  const codeHash = await hashSecret(input.code);
+  const deviceId = input.deviceId ?? null;
+  const staySignedIn = input.staySignedIn === true;
+  const digest = await requestDigest({ flow: 'owner-exchange', requestId: input.requestId, codeHash, verifierHash, stateHash, deviceId, environmentHash, callback, idempotencyKey: input.idempotencyKey ?? null, staySignedIn });
+  return { requestId: bounded(input.requestId, 'request id', 128), at, codeHash, stateHash, deviceId, staySignedIn, digest, environmentHash, callback };
+}
+
+function assertAvailableOwnerCode(request: AuthRequestRow, claim: OwnerExchangeClaim) {
+  expiresOrThrow(request.expires_at, claim.at, 'The owner login request has expired.');
+  expiresOrThrow(request.code_expires_at, claim.at, 'The owner authorization code has expired.');
+  if (!unusedRequest(request)) throw consumedCode();
+  const matchingCode = request.code_hash && constantTimeEqual(request.code_hash, claim.codeHash);
+  if (!matchingCode) throw new MobileAuthError('invalid_code', 'The owner authorization code is not valid.', 401);
+  if (!constantTimeEqual(request.state_hash, claim.stateHash)) throw new MobileAuthError('state_mismatch', 'The owner login state is not valid.', 401);
+}
+
+async function validateOwnerExchange(request: AuthRequestRow, claim: OwnerExchangeClaim, input: OwnerCodeExchange) {
+  assertAvailableOwnerCode(request, claim);
+  if (!constantTimeEqual(request.pkce_challenge_hash, await hashSecret(await pkceChallenge(input.verifier)))) throw new MobileAuthError('pkce_mismatch', 'The PKCE verifier is not valid.', 401);
+  assertRequestBinding(request, claim, 401);
+  if (request.installation_id !== claim.deviceId || !request.approved_subject_hash) throw new MobileAuthError('device_mismatch', 'The owner login device binding is not valid.', 401);
+  return request.approved_subject_hash;
+}
+
+function consumedCode() {
+  return new MobileAuthError('consumed', 'The owner authorization code has already been consumed.', 409);
+}
+
+export async function exchangeOwnerCode(db: D1Database, input: OwnerCodeExchange, config: MobileAuthConfig): Promise<OwnerTokenResponse> {
+  const claim = await prepareOwnerExchange(input, config);
+  const request = await readAuthRequest(db, claim.requestId);
   if (!request?.ledger_id) throw new MobileAuthError('invalid_request', 'The owner login request is not valid.', 400);
   const context = await activeMobileLedger(db, request.ledger_id);
-  const replay = await readReplay<OwnerTokenResponse>(db, { context, requestKind: 'owner-exchange', digest, at }, config);
+  const lookup = { context, requestKind: 'owner-exchange', digest: claim.digest, at: claim.at };
+  const replay = await readReplay<OwnerTokenResponse>(db, lookup, config);
   if (replay) return replay;
-  expiresOrThrow(request.expires_at, at, 'The owner login request has expired.');
-  expiresOrThrow(request.code_expires_at, at, 'The owner authorization code has expired.');
-  if (request.revoked_at || request.consumed_at) throw new MobileAuthError('consumed', 'The owner authorization code has already been consumed.', 409);
-  if (!request.code_hash || !constantTimeEqual(request.code_hash, await hashSecret(input.code))) throw new MobileAuthError('invalid_code', 'The owner authorization code is not valid.', 401);
-  if (!constantTimeEqual(request.state_hash, stateHash)) throw new MobileAuthError('state_mismatch', 'The owner login state is not valid.', 401);
-  if (!constantTimeEqual(request.pkce_challenge_hash, await hashSecret(await pkceChallenge(input.verifier)))) throw new MobileAuthError('pkce_mismatch', 'The PKCE verifier is not valid.', 401);
-  if (request.environment_hash !== environmentHash || request.callback_origin !== callback.origin || request.callback_path !== callback.path) throw new MobileAuthError('environment_mismatch', 'The owner login request does not match this environment.', 401);
-  if (request.installation_id !== (input.deviceId ?? null) || !request.approved_subject_hash) throw new MobileAuthError('device_mismatch', 'The owner login device binding is not valid.', 401);
-  const refreshLifetime = input.staySignedIn === true ? THIRTY_DAYS : DAY;
-  const refreshExpiresAt = isoAfter(at, refreshLifetime);
-  const accessExpiresAt = isoAfter(at, Math.min(FIFTEEN_MINUTES, refreshLifetime));
-  const familyId = crypto.randomUUID();
-  const refreshTokenPlaceholder = await createOpaqueCredential({ kind: 'owner-refresh', familyId, generation: 1, expiresAt: refreshExpiresAt, environmentHash }, config);
-  const refreshHash = await hashSecret(refreshTokenPlaceholder);
-  const capabilityPlaceholder = await revocationCapability(config, familyId, 1, refreshExpiresAt);
-  const revocationHash = await hashSecret(capabilityPlaceholder);
-  const response = await ownerResponse(config, familyId, 1, request.approved_subject_hash, request.installation_id, refreshExpiresAt, accessExpiresAt, capabilityPlaceholder, 1, context);
-  // The refresh token hash must describe the token returned to the client.
-  const exactRefreshHash = await hashSecret(response.refreshToken);
-  const committed = await atomicExchange(db, request, input, digest, response, config, at, familyId, request.approved_subject_hash, exactRefreshHash, revocationHash, accessExpiresAt, refreshExpiresAt, input.staySignedIn === true ? refreshExpiresAt : null);
-  if (committed) return response;
-  const recovered = await readReplay<OwnerTokenResponse>(db, { context, requestKind: 'owner-exchange', digest, at }, config);
+  const subjectHash = await validateOwnerExchange(request, claim, input);
+  const issue = newOwnerIssue(request, claim, subjectHash);
+  const response = await ownerResponse(config, issue, context);
+  if (await atomicExchange(db, { request, issue, claim, response }, config)) return response;
+  const recovered = await readReplay<OwnerTokenResponse>(db, lookup, config);
   if (recovered) return recovered;
-  throw new MobileAuthError('consumed', 'The owner authorization code has already been consumed.', 409);
+  throw consumedCode();
+}
+
+function newOwnerIssue(request: AuthRequestRow, claim: OwnerExchangeClaim, subjectHash: string): OwnerSessionIssue {
+  const refreshLifetime = claim.staySignedIn ? THIRTY_DAYS : DAY;
+  const refreshExpiresAt = isoAfter(claim.at, refreshLifetime);
+  const accessExpiresAt = isoAfter(claim.at, Math.min(FIFTEEN_MINUTES, refreshLifetime));
+  return {
+    familyId: crypto.randomUUID(),
+    generation: 1,
+    revision: 1,
+    subjectHash,
+    deviceId: request.installation_id,
+    refreshExpiresAt,
+    accessExpiresAt,
+  };
 }
 
 async function readFamily(db: D1Database, familyId: string) {
@@ -435,9 +500,18 @@ async function recoverRefreshPublication(db: D1Database, binding: { context: Led
   throw new MobileAuthError('revoked', 'The refresh authority changed.', 401);
 }
 
-async function atomicRefresh(db: D1Database, family: SessionFamilyRow, input: OwnerRefreshInput, digest: string, oldGeneration: number, nextGeneration: number, nextAccessGeneration: number, accessExpiresAt: string, refreshExpiresAt: string, refreshHash: string, revocationHash: string, response: OwnerTokenResponse, config: MobileAuthConfig, at: Date, nextCapabilityExpiry: string) {
+async function atomicRefresh(db: D1Database, refresh: {
+  family: SessionFamilyRow;
+  claim: OwnerRefreshClaim;
+  issue: OwnerSessionIssue;
+  response: OwnerTokenResponse;
+}, config: MobileAuthConfig) {
+  const { family, claim, issue, response } = refresh;
+  const { accessExpiresAt, refreshExpiresAt, generation: nextGeneration, revision: nextAccessGeneration } = issue;
+  const { generation: oldGeneration, digest, at, tokenHash } = claim;
+  const refreshHash = await hashSecret(response.refreshToken);
+  const revocationHash = await hashSecret(response.revocationCapability);
   const sealed = await encryptReplayResponse(response, config);
-  const tokenHash = await hashSecret(input.refreshToken);
   const context = await activeMobileLedger(db, family.ledger_id);
   const statements = [
     financialAuthorityGuard(db, context, 'ledger:read'),
@@ -471,60 +545,132 @@ async function atomicRefresh(db: D1Database, family: SessionFamilyRow, input: Ow
   }
 }
 
-export async function refreshOwnerSession(db: D1Database, input: OwnerRefreshInput, config: MobileAuthConfig): Promise<OwnerTokenResponse> {
+interface OwnerCredentialFields {
+  familyId: string;
+  generation: number;
+  expiresAt: string;
+}
+
+function hasOwnerCredentialFields(payload: Record<string, unknown>): payload is Record<string, unknown> & OwnerCredentialFields {
+  return typeof payload.familyId === 'string' && typeof payload.generation === 'number' && typeof payload.expiresAt === 'string';
+}
+
+interface OwnerRefreshClaim extends OwnerCredentialFields {
+  environmentHash: string;
+  tokenHash: string;
+  digest: string;
+  at: Date;
+}
+
+async function readOwnerRefreshClaim(input: OwnerRefreshInput, config: MobileAuthConfig): Promise<OwnerRefreshClaim> {
   bounded(input.refreshToken, 'refresh credential', 4096);
   bounded(input.idempotencyKey, 'idempotency key', 256);
   const environmentHash = await assertEnvironment(input.environment ?? config.environment, config);
   const at = current(config);
   const tokenHash = await hashSecret(input.refreshToken);
   const digest = await requestDigest({ flow: 'owner-refresh', tokenHash, environmentHash, idempotencyKey: input.idempotencyKey });
-  const payload = await readOpaqueCredential<{ kind?: unknown; familyId?: unknown; generation?: unknown; expiresAt?: unknown; environmentHash?: unknown }>(input.refreshToken, config);
-  if (payload.kind !== 'owner-refresh' || typeof payload.familyId !== 'string' || typeof payload.generation !== 'number' || typeof payload.expiresAt !== 'string' || payload.environmentHash !== environmentHash) throw new MobileAuthError('wrong_credential_type', 'A refresh credential is required.', 401);
-  expiresOrThrow(payload.expiresAt, at, 'The refresh credential has expired.');
-  const family = await readFamily(db, payload.familyId);
-  const generation = await readRefresh(db, payload.familyId, payload.generation);
-  if (!family || !generation || family.revoked_at || family.environment_hash !== environmentHash) throw new MobileAuthError('revoked', 'The owner session is not active.', 401);
+  const payload = await readOpaqueCredential(input.refreshToken, config);
+  const validBinding = payload.kind === 'owner-refresh' && payload.environmentHash === environmentHash;
+  if (!validBinding || !hasOwnerCredentialFields(payload)) throw new MobileAuthError('wrong_credential_type', 'A refresh credential is required.', 401);
+  const { familyId, generation, expiresAt } = payload;
+  expiresOrThrow(expiresAt, at, 'The refresh credential has expired.');
+  return { familyId, generation, expiresAt, environmentHash, tokenHash, digest, at };
+}
+
+function inactiveOwnerSession() {
+  return new MobileAuthError('revoked', 'The owner session is not active.', 401);
+}
+
+async function readRefreshSession(db: D1Database, claim: OwnerRefreshClaim) {
+  const family = await readFamily(db, claim.familyId);
+  const generation = await readRefresh(db, claim.familyId, claim.generation);
+  if (!family || !generation) throw inactiveOwnerSession();
+  if (family.revoked_at || family.environment_hash !== claim.environmentHash) throw inactiveOwnerSession();
   const context = await activeMobileLedger(db, family.ledger_id);
-  expiresOrThrow(family.refresh_expires_at, at, 'The owner session has expired.');
-  if (!constantTimeEqual(generation.token_hash, tokenHash)) throw new MobileAuthError('invalid_credential', 'The refresh credential is not valid.', 401);
-  const replay = await readReplay<OwnerTokenResponse>(db, { context, requestKind: 'owner-refresh', digest, at }, config);
+  assertRefreshToken(family, generation, claim);
+  return { context, family, generation };
+}
+
+function assertRefreshToken(family: SessionFamilyRow, generation: RefreshGenerationRow, claim: OwnerRefreshClaim) {
+  expiresOrThrow(family.refresh_expires_at, claim.at, 'The owner session has expired.');
+  if (!constantTimeEqual(generation.token_hash, claim.tokenHash)) throw new MobileAuthError('invalid_credential', 'The refresh credential is not valid.', 401);
+}
+
+function refreshAlreadyUsed(generation: RefreshGenerationRow, family: SessionFamilyRow, claim: OwnerRefreshClaim) {
+  return generation.consumed_at || generation.revoked_at || family.refresh_generation !== claim.generation;
+}
+
+async function rejectRefreshReuse(db: D1Database, family: SessionFamilyRow, at: Date): Promise<never> {
+  await db.prepare(`UPDATE owner_session_families SET revoked_at = COALESCE(revoked_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(at.toISOString(), family.id).run();
+  throw new MobileAuthError('refresh_reuse', 'The refresh credential was reused.', 409);
+}
+
+export async function refreshOwnerSession(db: D1Database, input: OwnerRefreshInput, config: MobileAuthConfig): Promise<OwnerTokenResponse> {
+  const claim = await readOwnerRefreshClaim(input, config);
+  const { context, family, generation } = await readRefreshSession(db, claim);
+  const lookup = { context, requestKind: 'owner-refresh', digest: claim.digest, at: claim.at };
+  const replay = await readReplay<OwnerTokenResponse>(db, lookup, config);
   if (replay) return replay;
-  if (generation.consumed_at || generation.revoked_at || family.refresh_generation !== payload.generation) {
-    await db.prepare(`UPDATE owner_session_families SET revoked_at = COALESCE(revoked_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(at.toISOString(), family.id).run();
-    throw new MobileAuthError('refresh_reuse', 'The refresh credential was reused.', 409);
-  }
-  const nextGeneration = payload.generation + 1;
-  const nextAccessGeneration = family.access_generation + 1;
-  const accessExpiresAt = isoAfter(at, Math.min(FIFTEEN_MINUTES, Date.parse(family.refresh_expires_at) - at.getTime()));
-  const refreshExpiresAt = family.refresh_expires_at;
-  const nextCapability = await revocationCapability(config, family.id, nextGeneration, refreshExpiresAt);
-  const response = await ownerResponse(config, family.id, nextGeneration, family.subject_hash, family.installation_id, refreshExpiresAt, accessExpiresAt, nextCapability, nextAccessGeneration, context);
-  const committed = await atomicRefresh(db, family, input, digest, payload.generation, nextGeneration, nextAccessGeneration, accessExpiresAt, refreshExpiresAt, await hashSecret(response.refreshToken), await hashSecret(nextCapability), response, config, at, refreshExpiresAt);
+  if (refreshAlreadyUsed(generation, family, claim)) return rejectRefreshReuse(db, family, claim.at);
+  const issue: OwnerSessionIssue = {
+    familyId: family.id,
+    generation: claim.generation + 1,
+    revision: family.access_generation + 1,
+    subjectHash: family.subject_hash,
+    deviceId: family.installation_id,
+    refreshExpiresAt: family.refresh_expires_at,
+    accessExpiresAt: isoAfter(claim.at, Math.min(FIFTEEN_MINUTES, Date.parse(family.refresh_expires_at) - claim.at.getTime())),
+  };
+  const response = await ownerResponse(config, issue, context);
+  const committed = await atomicRefresh(db, { family, claim, issue, response }, config);
   if (committed) {
     const acknowledged = await authenticateOwner(committed.accessToken, db, config);
     if (acknowledged.ledgerId !== context.ledgerId) throw new MobileAuthError('invalid_credential', 'The refresh binding changed.', 403);
     return committed;
   }
-  const recovered = await readReplay<OwnerTokenResponse>(db, { context, requestKind: 'owner-refresh', digest, at: current(config) }, config);
+  const recovered = await readReplay<OwnerTokenResponse>(db, { ...lookup, at: current(config) }, config);
   if (recovered) return recovered;
-  await db.prepare(`UPDATE owner_session_families SET revoked_at = COALESCE(revoked_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(at.toISOString(), family.id).run();
-  throw new MobileAuthError('refresh_reuse', 'The refresh credential was reused.', 409);
+  return rejectRefreshReuse(db, family, claim.at);
 }
 
-export async function logoutOwnerSession(db: D1Database, input: { accessToken: string }, config: MobileAuthConfig) {
-  let owner: OwnerContext;
+interface OwnerLogoutInput {
+  accessToken: string;
+}
+
+function matchesLoggedOutFamily(family: SessionFamilyRow, payload: OwnerCredentialFields, environmentHash: string) {
+  return Boolean(family.revoked_at) && family.access_generation === payload.generation && constantTimeEqual(family.environment_hash, environmentHash);
+}
+
+async function readLogoutOwner(db: D1Database, input: OwnerLogoutInput, config: MobileAuthConfig) {
   try {
-    owner = await authenticateOwner(input.accessToken, db, config, 'devices:manage');
+    return await authenticateOwner(input.accessToken, db, config, 'devices:manage');
   } catch (error) {
     if (!(error instanceof MobileAuthError) || error.code !== 'revoked') throw error;
-    const payload = await readOpaqueCredential<{ kind?: unknown; familyId?: unknown; generation?: unknown; expiresAt?: unknown; environmentHash?: unknown }>(input.accessToken, config);
-    const environmentHash = await hashSecret(config.environment);
-    if (payload.kind !== 'owner-access' || typeof payload.familyId !== 'string' || typeof payload.generation !== 'number' || typeof payload.expiresAt !== 'string' || typeof payload.environmentHash !== 'string' || !constantTimeEqual(payload.environmentHash, environmentHash)) throw error;
-    expiresOrThrow(payload.expiresAt, current(config), 'The owner credential has expired.');
-    const family = await readFamily(db, payload.familyId);
-    if (!family || !family.revoked_at || family.access_generation !== payload.generation || !constantTimeEqual(family.environment_hash, environmentHash)) throw error;
-    return;
+    await assertPriorLogout(db, input, config, error);
+    return null;
   }
+}
+
+async function readLogoutCredential(input: OwnerLogoutInput, config: MobileAuthConfig, error: MobileAuthError) {
+  const payload = await readOpaqueCredential(input.accessToken, config);
+  const environmentHash = await hashSecret(config.environment);
+  const ownerAccess = payload.kind === 'owner-access' && hasOwnerCredentialFields(payload);
+  if (!ownerAccess || typeof payload.environmentHash !== 'string') throw error;
+  if (!constantTimeEqual(payload.environmentHash, environmentHash)) throw error;
+  expiresOrThrow(payload.expiresAt, current(config), 'The owner credential has expired.');
+  const { familyId, generation, expiresAt } = payload;
+  return { familyId, generation, expiresAt, environmentHash };
+}
+
+async function assertPriorLogout(db: D1Database, input: OwnerLogoutInput, config: MobileAuthConfig, error: MobileAuthError) {
+  const payload = await readLogoutCredential(input, config, error);
+  const family = await readFamily(db, payload.familyId);
+  if (!family || !matchesLoggedOutFamily(family, payload, payload.environmentHash)) throw error;
+}
+
+export async function logoutOwnerSession(db: D1Database, input: OwnerLogoutInput, config: MobileAuthConfig) {
+  const owner = await readLogoutOwner(db, input, config);
+  if (!owner) return;
   const at = current(config).toISOString();
   const statements = [db.prepare(`UPDATE owner_session_families SET revoked_at = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ? AND access_generation = ? AND environment_hash = ? AND revoked_at IS NULL`).bind(at, owner.familyId, owner.accessGeneration, owner.environmentHash)];
