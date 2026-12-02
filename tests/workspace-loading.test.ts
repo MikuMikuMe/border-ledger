@@ -50,13 +50,20 @@ describe('private workspace data states', () => {
   });
 
   it('shows an actionable error when private reads fail', async () => {
-    privateFetchSpy().mockRejectedValue(new Error('network unavailable'));
+    const fetchSpy = privateFetchSpy().mockImplementation(async () => { throw new Error('network unavailable'); });
     renderApp();
 
     await act(async () => { await Promise.resolve(); });
 
     expect(container?.textContent).toContain('Could not load your private ledger');
-    expect(Array.from(container?.querySelectorAll('button') ?? []).some((button) => button.textContent?.includes('Retry loading data'))).toBe(true);
+    const retry = Array.from(container?.querySelectorAll('button') ?? [])
+      .find((button) => button.textContent?.includes('Retry loading data'));
+    expect(retry).toBeDefined();
+
+    fetchSpy.mockImplementation(async () => jsonResponse({ accounts: [], transactions: [] }));
+    await act(async () => { retry?.click(); });
+
+    expect(container?.textContent).toContain('No confirmed activity yet');
   });
 
   it('shows a valid empty result as zero activity instead of demo data', async () => {
