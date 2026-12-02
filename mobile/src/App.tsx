@@ -12,6 +12,7 @@ import { ReducedMotionContext, statusBarStyle, watchSystemReducedMotion } from '
 import { LoginScreen } from './screens/LoginScreen';
 import { AboutScreen } from './screens/AboutScreen';
 import { AppShellScreen } from './screens/AppShellScreen';
+import { palette } from './components/ui/palette';
 
 type RootStackParamList = { Login: undefined; Shell: undefined; About: undefined };
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -61,15 +62,16 @@ const preferencesPort: PreferencesPort = {
 
 function themedNavigation(dark: boolean): Theme {
   const base = dark ? DarkTheme : DefaultTheme;
+  const colors = palette(dark);
   return {
     ...base,
     colors: {
       ...base.colors,
-      primary: dark ? '#83C9B1' : '#1B6B5B',
-      background: dark ? '#101715' : '#F3EFE6',
-      card: dark ? '#101715' : '#F3EFE6',
-      text: dark ? '#EEF1E8' : '#18201F',
-      border: dark ? '#43534B' : '#D2CCC0',
+      primary: colors.accent,
+      background: colors.background,
+      card: colors.background,
+      text: colors.text,
+      border: colors.border,
     },
   };
 }

@@ -1,40 +1,45 @@
 @import 'tailwindcss';
 @import 'uniwind';
 
-/* Initial semantic tokens from the retained native brand palette. */
+@theme {
+  --font-body: 'DMSans';
+  --font-display: 'Newsreader';
+}
 @layer theme {
   :root {
     @variant light {
-      --color-background: #f3efe6;
-      --color-foreground: #18201f;
-      --color-primary: #1b6b5b;
+      --color-background: #f7f5ef;
+      --color-foreground: #192722;
+      --color-primary: #245d4b;
       --color-primary-foreground: #ffffff;
-      --color-secondary: #f5d9cf;
-      --color-secondary-foreground: #18201f;
-      --color-muted: #e8e2d8;
-      --color-muted-foreground: #4f5c56;
-      --color-accent: #d2e9df;
-      --color-accent-foreground: #18201f;
+      --color-secondary: #e7ede6;
+      --color-secondary-foreground: #192722;
+      --color-muted: #edeae2;
+      --color-muted-foreground: #52605a;
+      --color-accent: #dce8df;
+      --color-accent-foreground: #192722;
       --color-destructive: #a83f3f;
-      --color-border: #d2ccc0;
-      --color-input: #d2ccc0;
-      --color-ring: #1b6b5b;
+      --color-destructive-foreground: #ffffff;
+      --color-border: #d9d5cb;
+      --color-input: #868f85;
+      --color-ring: #245d4b;
     }
     @variant dark {
-      --color-background: #101715;
-      --color-foreground: #eef1e8;
-      --color-primary: #83c9b1;
-      --color-primary-foreground: #07392e;
-      --color-secondary: #663126;
-      --color-secondary-foreground: #eef1e8;
-      --color-muted: #1d2925;
-      --color-muted-foreground: #a5b2aa;
-      --color-accent: #1d5145;
-      --color-accent-foreground: #eef1e8;
+      --color-background: #201f21;
+      --color-foreground: #f2ece3;
+      --color-primary: #acceb6;
+      --color-primary-foreground: #17251c;
+      --color-secondary: #363b36;
+      --color-secondary-foreground: #f2ece3;
+      --color-muted: #302d2c;
+      --color-muted-foreground: #b9b3aa;
+      --color-accent: #38483e;
+      --color-accent-foreground: #f2ece3;
       --color-destructive: #ffb4ab;
-      --color-border: #43534b;
-      --color-input: #43534b;
-      --color-ring: #83c9b1;
+      --color-destructive-foreground: #201f21;
+      --color-border: #403d40;
+      --color-input: #827a78;
+      --color-ring: #acceb6;
     }
   }
 }
