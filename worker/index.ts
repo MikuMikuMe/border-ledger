@@ -152,12 +152,6 @@ interface StoredPlaidItem {
   institution_name: string | null;
 }
 
-interface StoredPlaidAccount {
-  plaid_account_id: string;
-  item_id: string;
-  account_id: string;
-}
-
 interface PlaidAccount {
   account_id: string;
   name: string;
@@ -207,18 +201,6 @@ interface PlaidWebhookPayload {
   environment?: string;
 }
 
-type PlaidQueueMessage = {
-  type: 'plaid-sync';
-  itemId: string;
-} | {
-  type: 'plaid-recurring-sync';
-  itemId: string;
-  generation: number;
-} | {
-  type: 'lunchflow-sync';
-  accounts: Array<{ providerAccountId: string; revision: number }>;
-};
-
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
 const ANDROID_ASSET_LINKS = [{
   relation: ['delegate_permission/common.handle_all_urls'],
@@ -231,7 +213,6 @@ const ANDROID_ASSET_LINKS = [{
     ],
   },
 }];
-const PLAID_SYNC_CONNECTION_PREFIX = 'plaid:';
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 
@@ -277,13 +258,14 @@ function accessVerifier(env: Env) {
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUDIENCE) return null;
   const issuer = normalizedTeamDomain(env.ACCESS_TEAM_DOMAIN);
   if (!issuer) return null;
-  if (!cachedAccessVerifier || cachedAccessVerifier.issuer !== issuer || cachedAccessVerifier.audience !== env.ACCESS_AUDIENCE) {
-    cachedAccessVerifier = {
-      issuer,
-      audience: env.ACCESS_AUDIENCE,
-      jwks: createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`)),
-    };
+  if (cachedAccessVerifier?.issuer === issuer && cachedAccessVerifier.audience === env.ACCESS_AUDIENCE) {
+    return cachedAccessVerifier;
   }
+  cachedAccessVerifier = {
+    issuer,
+    audience: env.ACCESS_AUDIENCE,
+    jwks: createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`)),
+  };
   return cachedAccessVerifier;
 }
 
@@ -339,28 +321,34 @@ function encryptionKey(env: Env) {
   return env.PLAID_ENCRYPTION_KEY;
 }
 
-function plaidWebhookUrl(env: Pick<Env, 'PLAID_WEBHOOK_URL' | 'LEDGER_APP_ORIGIN'>) {
-  if (!env.PLAID_WEBHOOK_URL) {
-    throw new ConfigurationError('Plaid webhook URL is not configured.');
+function configuredApplicationOrigin(value: string) {
+  try {
+    return new URL(value.split(',')[0]).origin;
+  } catch {
+    throw new ConfigurationError('The configured application origin is not valid.');
   }
+}
+
+function validatePlaidWebhookPath(webhook: URL) {
+  const validPath = webhook.protocol === 'https:' && webhook.pathname === '/api/webhooks/plaid';
+  const reservedSuffix = webhook.search || webhook.hash;
+  if (!validPath || reservedSuffix) {
+    throw new ConfigurationError('Plaid webhook URL must be the HTTPS Worker webhook path.');
+  }
+}
+
+function plaidWebhookUrl(env: Pick<Env, 'PLAID_WEBHOOK_URL' | 'LEDGER_APP_ORIGIN'>) {
+  if (!env.PLAID_WEBHOOK_URL) throw new ConfigurationError('Plaid webhook URL is not configured.');
   let webhook: URL;
   try {
     webhook = new URL(env.PLAID_WEBHOOK_URL);
   } catch {
     throw new ConfigurationError('Plaid webhook URL is not valid.');
   }
-  if (webhook.protocol !== 'https:' || webhook.pathname !== '/api/webhooks/plaid' || webhook.search || webhook.hash) {
-    throw new ConfigurationError('Plaid webhook URL must be the HTTPS Worker webhook path.');
-  }
-  if (env.LEDGER_APP_ORIGIN) {
-    try {
-      if (webhook.origin !== new URL(env.LEDGER_APP_ORIGIN.split(',')[0]).origin) {
-        throw new ConfigurationError('Plaid webhook URL must use the configured application origin.');
-      }
-    } catch (error) {
-      if (error instanceof ConfigurationError) throw error;
-      throw new ConfigurationError('The configured application origin is not valid.');
-    }
+  validatePlaidWebhookPath(webhook);
+  const appOrigin = env.LEDGER_APP_ORIGIN && configuredApplicationOrigin(env.LEDGER_APP_ORIGIN);
+  if (appOrigin && webhook.origin !== appOrigin) {
+    throw new ConfigurationError('Plaid webhook URL must use the configured application origin.');
   }
   return webhook.toString();
 }
@@ -393,7 +381,7 @@ async function plaidPost<T>(env: Env, path: string, body: Record<string, unknown
   return readPlaidResponse<T>(fetchablePlaidRequest(config, path, body));
 }
 
-async function plaidPostWithAccessToken<T>(env: Env, path: string, accessToken: string, body: Record<string, unknown>, signal?: AbortSignal) {
+async function plaidPostWithAccessToken<T>(env: Env, path: string, accessToken: string, { body, signal }: { body?: Record<string, unknown>; signal?: AbortSignal } = {}) {
   const config = plaidConfig(env);
   const request = fetchablePlaidRequest(config, path, { ...body, access_token: accessToken });
   return readPlaidResponse<T>(signal ? new Request(request, { signal }) : request);
@@ -420,14 +408,6 @@ function localAccountKind(account: PlaidAccount): 'chequing' | 'savings' | 'cred
   if (account.type === 'credit' || account.subtype?.toLowerCase().includes('credit')) return 'credit';
   if (account.type === 'depository' && account.subtype?.toLowerCase().includes('saving')) return 'savings';
   return 'chequing';
-}
-
-function localPlaidAccountId(plaidAccountId: string) {
-  return `plaid-${plaidAccountId}`;
-}
-
-function localPlaidTransactionId(accountId: string, plaidTransactionId: string) {
-  return `plaid-${accountId}-${plaidTransactionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120)}`;
 }
 
 async function enqueuePlaidSync(env:Env,context:LedgerContext,itemId:string) {
@@ -484,22 +464,51 @@ async function institutionNameFor(env: Env, institutionId: string | null | undef
 
 async function revokePlaidAccessToken(env: Env, accessToken: string) {
   try {
-    await plaidPostWithAccessToken(env, '/item/remove', accessToken, {});
+    await plaidPostWithAccessToken(env, '/item/remove', accessToken);
   } catch (error) {
     console.warn('plaid_item_cleanup_failed', error instanceof PlaidApiError ? error.code : 'unknown');
   }
 }
 
-async function handlePlaidExchange(request: Request, env: Env,_url:URL,context:LedgerContext) {
+async function publishPlaidExchange(
+  env: Env,
+  context: LedgerContext,
+  exchange: PlaidExchangeResponse,
+  { itemResponse, accounts, tokenKey }: { itemResponse: PlaidItemResponse; accounts: PlaidAccount[]; tokenKey: string },
+) {
+  const item = itemResponse.item;
+  const rawItemId = exchange.item_id;
+  if (!rawItemId || item?.item_id !== rawItemId) throw new PlaidApiError(502, 'PLAID_ITEM_ID_MISSING');
+
+  const fallbackInstitution = item.institution_name ?? item.institution_id ?? 'Plaid institution';
+  const institutionName = await institutionNameFor(env, item.institution_id, fallbackInstitution);
+  const sealed = await encryptAccessToken(exchange.access_token, tokenKey);
+  const publication = await connectionPublicationStatements(env.DB, context, {
+    providerItemId: rawItemId, institution: institutionName, institutionId: item.institution_id, ...sealed,
+    accounts: accounts.map(account => ({
+      providerAccountId: account.account_id, name: account.name, currency: plaidAccountCurrency(account)!,
+      kind: localAccountKind(account), mask: account.mask ?? null, subtype: account.subtype ?? null,
+    })),
+  });
+  await env.DB.batch(publication.statements);
+  const queued = await enqueuePlaidSync(env, context, publication.itemId);
+  return json({
+    itemId: publication.itemId, institution: institutionName,
+    accounts: publication.accounts.map(account => ({ id: account.accountId, name: account.name, currency: account.currency, kind: account.kind })),
+    queued,
+  }, { status: 201 });
+}
+
+async function handlePlaidExchange(request: Request, env: Env, _url: URL, context: LedgerContext) {
   const body = await readJsonBody<unknown>(request, 32 * 1024);
   const input = validatePlaidExchangeInput(body);
   if ('error' in input) return json({ error: input.error }, { status: 400 });
   const tokenKey = encryptionKey(env);
   const exchange = await plaidPost<PlaidExchangeResponse>(env, '/item/public_token/exchange', { public_token: input.publicToken });
-  await assertFinancialAuthority(env.DB,context,'connections:manage');
-  const itemResponse = await plaidPostWithAccessToken<PlaidItemResponse>(env, '/item/get', exchange.access_token, {});
-  await assertFinancialAuthority(env.DB,context,'connections:manage');
-  const accountsResponse = await plaidPostWithAccessToken<PlaidAccountsResponse>(env, '/accounts/get', exchange.access_token, {});
+  await assertFinancialAuthority(env.DB, context, 'connections:manage');
+  const itemResponse = await plaidPostWithAccessToken<PlaidItemResponse>(env, '/item/get', exchange.access_token);
+  await assertFinancialAuthority(env.DB, context, 'connections:manage');
+  const accountsResponse = await plaidPostWithAccessToken<PlaidAccountsResponse>(env, '/accounts/get', exchange.access_token);
   const selectedAccounts = selectPlaidAccounts(accountsResponse.accounts ?? [], input.accountIds);
   if (!selectedAccounts) {
     await revokePlaidAccessToken(env, exchange.access_token);
@@ -510,21 +519,7 @@ async function handlePlaidExchange(request: Request, env: Env,_url:URL,context:L
     await revokePlaidAccessToken(env, exchange.access_token);
     return json({ error: 'Choose at least one registered currency account.' }, { status: 400 });
   }
-  const item = itemResponse.item;
-  const rawItemId = exchange.item_id;
-  if (!rawItemId || item?.item_id!==rawItemId) throw new PlaidApiError(502, 'PLAID_ITEM_ID_MISSING');
-
-  const fallbackInstitution = item?.institution_name ?? item?.institution_id ?? 'Plaid institution';
-  const institutionName = await institutionNameFor(env, item?.institution_id, fallbackInstitution);
-  const sealed = await encryptAccessToken(exchange.access_token, tokenKey);
-  const publication=await connectionPublicationStatements(env.DB,context,{
-    providerItemId:rawItemId,institution:institutionName,institutionId:item?.institution_id,...sealed,
-    accounts:supportedAccounts.map(account=>({providerAccountId:account.account_id,name:account.name,currency:plaidAccountCurrency(account)!,
-      kind:localAccountKind(account),mask:account.mask??null,subtype:account.subtype??null})),
-  });
-  await env.DB.batch(publication.statements);
-  const queued=await enqueuePlaidSync(env,context,publication.itemId);
-  return json({itemId:publication.itemId,institution:institutionName,accounts:publication.accounts.map(account=>({id:account.accountId,name:account.name,currency:account.currency,kind:account.kind})),queued},{status:201});
+  return publishPlaidExchange(env, context, exchange, { itemResponse, accounts: supportedAccounts, tokenKey });
 }
 
 async function listPlaidItemIds(env:Env,context:LedgerContext,itemId?:string) {
@@ -533,38 +528,52 @@ async function listPlaidItemIds(env:Env,context:LedgerContext,itemId?:string) {
   return result.results.map(row=>row.item_id);
 }
 
-async function handlePlaidSyncRequest(request: Request, env: Env,_url:URL,context:LedgerContext) {
-  const body = request.method === 'POST' ? await readJsonBody<{ itemId?: unknown; scope?: unknown }>(request, 16 * 1024) : {};
+type PlaidSyncScope = 'transactions' | 'recurring' | 'all';
+
+function isPlaidSyncScope(value: unknown): value is PlaidSyncScope {
+  return value === 'all' || value === 'transactions' || value === 'recurring';
+}
+
+async function queuePlaidSyncScope(env: Env, context: LedgerContext, itemIds: string[], scope: PlaidSyncScope) {
+  const queued = [];
+  const recurringQueued = [];
+  const transactions = scope !== 'recurring';
+  const recurring = scope !== 'transactions';
+  for (const id of itemIds) {
+    if (transactions && await enqueuePlaidSync(env, context, id)) queued.push(id);
+    if (recurring && await enqueuePlaidRecurringSync(env, context, id)) recurringQueued.push(id);
+  }
+  return { queued, recurringQueued };
+}
+
+async function handlePlaidSyncRequest(request: Request, env: Env, _url: URL, context: LedgerContext) {
+  const body = await readJsonBody<{ itemId?: unknown; scope?: unknown }>(request, 16 * 1024);
   const itemId = typeof body.itemId === 'string' ? body.itemId : undefined;
   if (body.itemId !== undefined && !itemId) return json({ error: 'itemId must be a string.' }, { status: 400 });
   const scope = body.scope === undefined ? 'all' : body.scope;
-  if (scope !== 'transactions' && scope !== 'recurring' && scope !== 'all') return json({ error: 'scope must be transactions, recurring, or all.' }, { status: 400 });
-  const itemIds = await listPlaidItemIds(env,context,itemId);
+  if (!isPlaidSyncScope(scope)) return json({ error: 'scope must be transactions, recurring, or all.' }, { status: 400 });
+  const itemIds = await listPlaidItemIds(env, context, itemId);
   if (itemId && itemIds.length === 0) return json({ error: 'Plaid connection not found.' }, { status: 404 });
-  const queued = [];
-  const recurringQueued = [];
-  for (const id of itemIds) {
-    if (scope === 'transactions' || scope === 'all') {
-      if (await enqueuePlaidSync(env,context,id)) queued.push(id);
-    }
-    if (scope === 'recurring' || scope === 'all') {
-      if (await enqueuePlaidRecurringSync(env,context,id)) recurringQueued.push(id);
-    }
-  }
-  return json({ accepted: true, itemIds, queued, recurringQueued, scope });
+  const jobs = await queuePlaidSyncScope(env, context, itemIds, scope);
+  return json({ accepted: true, itemIds, ...jobs, scope });
+}
+
+function plaidDisconnectItemId(value: unknown) {
+  if (typeof value !== 'string' || value.length > 160) return null;
+  return value.trim() || null;
 }
 
 async function handlePlaidDisconnect(request:Request,env:Env,_url:URL,context:LedgerContext) {
   const body=await readJsonBody<{itemId?:unknown}>(request,16*1024);
-  if(typeof body.itemId!=='string'||!body.itemId.trim()||body.itemId.length>160)return json({error:'A Plaid itemId is required.'},{status:400});
-  const itemId=body.itemId.trim();
+  const itemId = plaidDisconnectItemId(body.itemId);
+  if (!itemId) return json({ error: 'A Plaid itemId is required.' }, { status: 400 });
   const item=await readStoredPlaidItem(env.DB,context,itemId);
   if(!item)return json({error:'Plaid connection not found.'},{status:404});
   const token=await decryptAccessToken({ciphertext:item.access_token_ciphertext,iv:item.access_token_iv},encryptionKey(env));
   const fence=await beginPlaidDisconnect(env.DB,context,itemId);
   if(!fence)return json({error:'Plaid connection not found.'},{status:404});
   await assertFinancialAuthority(env.DB,context,'connections:manage');
-  await plaidPostWithAccessToken(env,'/item/remove',token,{});
+  await plaidPostWithAccessToken(env,'/item/remove',token);
   await env.DB.batch(disconnectPublicationStatements(env.DB,context,itemId,fence.revision));
   return json({disconnected:true,itemId});
 }
@@ -585,7 +594,7 @@ function retryPlaidPagination(error:unknown,attempt:number) {
 async function fetchPlaidChanges(env:Env,binding:PlaidJobBinding,accessToken:string,cursor:string) {
   const fetchPage=async(pageCursor:string)=>{
     if(!await verifiedPlaidJob(env.DB,{...binding}))throw new Error('Plaid job superseded.');
-    return plaidPostWithAccessToken<PlaidSyncPage<PlaidTransaction>>(env,'/transactions/sync',accessToken,{cursor:pageCursor,count:500});
+    return plaidPostWithAccessToken<PlaidSyncPage<PlaidTransaction>>(env,'/transactions/sync',accessToken,{body:{cursor:pageCursor,count:500}});
   };
   for(let attempt=0;attempt<2;attempt++) {
     try{return await fetchAllPlaidTransactions(fetchPage,cursor);}
@@ -635,8 +644,9 @@ async function syncPlaidRecurring(env: Env, binding: RecurringJobBinding) {
   try {
     if (!await verifiedRecurringJob(env.DB, { ...binding })) return 'superseded' as const;
     const response = await plaidPostWithAccessToken<PlaidRecurringResponse>(env, '/transactions/recurring/get', token, {
-      account_ids: [...accountMappings.keys()],
-    }, controller.signal);
+      body: { account_ids: [...accountMappings.keys()] },
+      signal: controller.signal,
+    });
     const snapshot = normalizeRecurringSnapshot(response, itemId, accountMappings);
     return await publishRecurringSnapshot(env.DB, binding, { itemId: itemId, generation: generation, scopeVersion: scopeVersion, connectionRevision:binding.connectionRevision, snapshot: snapshot, checkedAt: new Date().toISOString() });
   } catch (error) {
@@ -649,12 +659,6 @@ async function syncPlaidRecurring(env: Env, binding: RecurringJobBinding) {
   } finally {
     clearTimeout(timeout);
   }
-}
-
-function bytesToBase64Url(bytes: Uint8Array) {
-  let binary = '';
-  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 async function bodySha256(body: string) {
@@ -686,24 +690,41 @@ async function plaidVerificationKey(env: Env, keyId: string) {
   return key;
 }
 
+function freshPlaidVerification(issuedAt: unknown) {
+  if (typeof issuedAt !== 'number' || !issuedAt) return false;
+  const now = Date.now() / 1000;
+  return issuedAt <= now + 30 && now - issuedAt <= 300;
+}
+
+async function verifiedPlaidPayload(env: Env, verification: string, body: string) {
+  const header = decodeProtectedHeader(verification);
+  if (header.alg !== 'ES256' || typeof header.kid !== 'string') return null;
+  const verified = await jwtVerify(verification, await plaidVerificationKey(env, header.kid), { algorithms: ['ES256'] });
+  if (!freshPlaidVerification(verified.payload.iat)) return null;
+  const expectedHash = await bodySha256(body);
+  const claimedHash = verified.payload.request_body_sha256;
+  if (typeof claimedHash !== 'string' || !timingSafeEqual(claimedHash, expectedHash)) return null;
+  return JSON.parse(body) as PlaidWebhookPayload;
+}
+
 async function verifyPlaidWebhook(request: Request, env: Env): Promise<PlaidWebhookPayload | null> {
   const verification = request.headers.get('Plaid-Verification');
   if (!verification) return null;
   const body = await readRequestText(request, MAX_WEBHOOK_BODY_BYTES);
   try {
-    const header = decodeProtectedHeader(verification);
-    if (header.alg !== 'ES256' || typeof header.kid !== 'string') return null;
-    const verified = await jwtVerify(verification, await plaidVerificationKey(env, header.kid), { algorithms: ['ES256'] });
-    const issuedAt = typeof verified.payload.iat === 'number' ? verified.payload.iat : 0;
-    const now = Date.now() / 1000;
-    if (!issuedAt || issuedAt > now + 30 || now - issuedAt > 300) return null;
-    const expectedHash = await bodySha256(body);
-    if (typeof verified.payload.request_body_sha256 !== 'string' || !timingSafeEqual(verified.payload.request_body_sha256, expectedHash)) return null;
-    return JSON.parse(body) as PlaidWebhookPayload;
+    return await verifiedPlaidPayload(env, verification, body);
   } catch (error) {
     console.warn('plaid_webhook_rejected', error instanceof Error ? error.name : 'unknown');
     return null;
   }
+}
+
+async function queuePlaidWebhook(env: Env, binding: NonNullable<Awaited<ReturnType<typeof resolvePlaidWebhookBinding>>>, payload: PlaidWebhookPayload) {
+  let queued = false;
+  if (payload.webhook_type === 'TRANSACTIONS') queued = await enqueuePlaidSync(env, binding, binding.itemId);
+  const recurring = payload.webhook_type === 'RECURRING_TRANSACTIONS' || payload.webhook_code === 'RECURRING_TRANSACTIONS_UPDATE';
+  if (recurring) queued = await enqueuePlaidRecurringSync(env, binding, binding.itemId);
+  return queued;
 }
 
 async function handlePlaidWebhook(request: Request, env: Env) {
@@ -712,19 +733,9 @@ async function handlePlaidWebhook(request: Request, env: Env) {
   if (payload.environment && payload.environment.toLowerCase() !== getPlaidEnvironment(env.PLAID_ENV)) {
     return json({ accepted: true, queued: false }, { status: 200 });
   }
-  const binding=payload.item_id?await resolvePlaidWebhookBinding(env.DB,payload.item_id):null;
-  const isTransactionUpdate = payload.webhook_type === 'TRANSACTIONS';
-  const isRecurringUpdate = payload.webhook_type === 'RECURRING_TRANSACTIONS' || payload.webhook_code === 'RECURRING_TRANSACTIONS_UPDATE';
-  let queued = false;
-  if(binding && isTransactionUpdate)queued=await enqueuePlaidSync(env,binding,binding.itemId);
-  if(binding && isRecurringUpdate)queued=await enqueuePlaidRecurringSync(env,binding,binding.itemId);
+  const binding = payload.item_id ? await resolvePlaidWebhookBinding(env.DB, payload.item_id) : null;
+  const queued = binding ? await queuePlaidWebhook(env, binding, payload) : false;
   return json({ accepted: true, queued }, { status: 200 });
-}
-
-function counted(transaction: StoredTransaction, includeProvisional: boolean) {
-  const statusOkay = transaction.status === 'confirmed' || (includeProvisional && transaction.status === 'provisional');
-  const kindOkay = transaction.kind === 'expense' || transaction.kind === 'refund' || transaction.kind === 'fee';
-  return statusOkay && kindOkay;
 }
 
 async function registeredCurrencyCodes(env: Env) {
@@ -732,41 +743,48 @@ async function registeredCurrencyCodes(env: Env) {
   return result.results.map((row) => row.code);
 }
 
-function summarize(transactions: StoredTransaction[], includeProvisional: boolean, currencyCodes: readonly string[]) {
-  const totals = Object.fromEntries(currencyCodes.map((code) => [code, 0])) as Record<string, number>;
-  return transactions.reduce((result, transaction) => {
-    if (!counted(transaction, includeProvisional)) return result;
-    const amount = Math.abs(transaction.amount_minor) * (transaction.kind === 'refund' ? -1 : 1);
-    result[transaction.currency] = (result[transaction.currency] ?? 0) + amount;
-    return result;
-  }, totals);
-}
-
 type WebTransactionRow = StoredTransaction & { annotation_revision: number | null; source_time: string | null };
 
 function projectWebTransaction({ source_time, ...transaction }: WebTransactionRow) {
   return { ...transaction, annotation_revision: transaction.annotation_revision ?? 0, source_time: parseWebTransactionSourceTime(source_time) };
 }
+function validTransactionDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function optionalTransactionDate(params: URLSearchParams, name: 'from' | 'to') {
+  const value = params.get(name);
+  if (value && !validTransactionDate(value)) throw new RequestValidationError(`The ${name} date is not valid.`);
+  return value;
+}
+
+function transactionDateFilters(params: URLSearchParams) {
+  const from = optionalTransactionDate(params, 'from');
+  const to = optionalTransactionDate(params, 'to');
+  if (from && to) {
+    if (from > to) throw new RequestValidationError('The transaction date range is not valid.');
+  }
+  return { from, to };
+}
+
+function currencyFilter(params: URLSearchParams, currencyCodes: readonly string[]) {
+  const code = params.get('currency');
+  if (code === 'all' || !code) return null;
+  if (!currencyCodes.includes(code)) throw new RequestValidationError('The currency filter is not valid.');
+  return code;
+}
+
 async function readTransactions(env: Env, context: LedgerContext, url: URL) {
+  const { from, to } = transactionDateFilters(url.searchParams);
+  const currency = currencyFilter(url.searchParams, await registeredCurrencyCodes(env));
   const clauses: string[] = ['t.ledger_id = ?', notSupersededAlertTransactionPredicate('t')];
   const bindings: string[] = [context.ledgerId];
-  const from = url.searchParams.get('from');
-  const to = url.searchParams.get('to');
-  const currency = url.searchParams.get('currency');
-  const validDate = (value: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-    const parsed = new Date(`${value}T00:00:00.000Z`);
-    return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
-  };
-  if (from && !validDate(from)) throw new RequestValidationError('The from date is not valid.');
-  if (to && !validDate(to)) throw new RequestValidationError('The to date is not valid.');
-  if (from && to && from > to) throw new RequestValidationError('The transaction date range is not valid.');
-  const currencyCodes = await registeredCurrencyCodes(env);
-  if (currency && currency !== 'all' && !currencyCodes.includes(currency)) throw new RequestValidationError('The currency filter is not valid.');
   if (from) { clauses.push('t.date >= ?'); bindings.push(from); }
   if (to) { clauses.push('t.date <= ?'); bindings.push(to); }
-  if (currency && currency !== 'all') { clauses.push('currency = ?'); bindings.push(currency); }
-  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  if (currency) { clauses.push('currency = ?'); bindings.push(currency); }
+  const where = `WHERE ${clauses.join(' AND ')}`;
   const statement = env.DB.prepare(`SELECT t.*, ar.revision AS annotation_revision, ${webTransactionSourceTime} AS source_time
     FROM effective_transactions t LEFT JOIN annotation_revisions ar ON ar.id = (
       SELECT latest.id FROM annotation_revisions latest
@@ -775,6 +793,20 @@ async function readTransactions(env: Env, context: LedgerContext, url: URL) {
     ) ${where} ORDER BY t.date DESC, t.created_at DESC LIMIT 500`).bind(...bindings);
   const result = await statement.all<WebTransactionRow>();
   return result.results.map(projectWebTransaction);
+}
+
+function importRows(input: ValidatedImportPayload, fileSha256: string) {
+  return input.transactions.map((transaction, rowIndex) => ({
+    ...transaction,
+    accountId: input.accountId,
+    sourceIdentity: {
+      accountId: input.accountId,
+      fileSha256,
+      rowIndex: transaction.sourceIdentity?.rowIndex ?? rowIndex,
+      bankSourceId: transaction.sourceIdentity?.bankSourceId ?? null,
+      bankRowId: transaction.sourceIdentity?.bankRowId ?? null,
+    },
+  }));
 }
 
 async function handleImportCommit(request: Request, env: Env, _url: URL, context: LedgerContext) {
@@ -791,17 +823,7 @@ async function handleImportCommit(request: Request, env: Env, _url: URL, context
       accountId: input.accountId,
       filename: input.filename,
       fileSha256,
-      rows: input.transactions.map((transaction, rowIndex) => ({
-        ...transaction,
-        accountId: input.accountId,
-        sourceIdentity: {
-          accountId: input.accountId,
-          fileSha256,
-          rowIndex: transaction.sourceIdentity?.rowIndex ?? rowIndex,
-          bankSourceId: transaction.sourceIdentity?.bankSourceId ?? null,
-          bankRowId: transaction.sourceIdentity?.bankRowId ?? null,
-        },
-      })),
+      rows: importRows(input, fileSha256),
     });
   } catch (error) {
     if (error instanceof RangeError) return json({ error: error.message }, { status: 400 });
@@ -888,9 +910,14 @@ function serviceErrorResponse(error: unknown) {
   if (error instanceof PlaidOwnershipConflictError) return json({ code:error.code,error:error.message },{status:error.status});
   if (error instanceof PreferenceRevisionConflictError) return json({ error: error.message, currentRevision: error.currentRevision }, { status: 409 });
   if (error instanceof LunchFlowError) return json({ error: error.message,code:error.code,retryable:error.retryable }, { status: error.status });
+  return plaidErrorResponse(error);
+}
+
+function plaidErrorResponse(error: unknown) {
   if (error instanceof ConfigurationError) return json({ error: 'Plaid is not fully configured on the Worker yet.' }, { status: 503 });
-  if (error instanceof PlaidApiError && error.status >= 400 && error.status < 500) return json({ error: 'Plaid rejected the request. Check the connection and try again.' }, { status: 400 });
-  return null;
+  if (!(error instanceof PlaidApiError)) return null;
+  if (error.status < 400 || error.status >= 500) return null;
+  return json({ error: 'Plaid rejected the request. Check the connection and try again.' }, { status: 400 });
 }
 
 function knownErrorResponse(error: unknown) {
@@ -906,14 +933,18 @@ function errorResponse(error: unknown) {
   return json({ error: 'The ledger could not complete that request.' }, { status: 500 });
 }
 
+function preferenceRevision(value: unknown) {
+  const revision = value as number;
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new RequestValidationError('The expectedRevision is not valid.');
+  return revision;
+}
+
 function preferencesInput(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RequestValidationError('The request body is not valid.');
+  if (value === null || typeof value !== 'object') throw new RequestValidationError('The request body is not valid.');
+  if (Array.isArray(value)) throw new RequestValidationError('The request body is not valid.');
   const body = value as Record<string, unknown>;
-  if (!Number.isSafeInteger(body.expectedRevision) || (body.expectedRevision as number) < 0) {
-    throw new RequestValidationError('The expectedRevision is not valid.');
-  }
   return {
-    expectedRevision: body.expectedRevision as number,
+    expectedRevision: preferenceRevision(body.expectedRevision),
     reportingTimezone: body.reportingTimezone as string,
     weekStart: body.weekStart as number,
     preferredCurrency: body.preferredCurrency as CurrencyCode | null,
@@ -997,25 +1028,34 @@ async function handleAccountRoutes(request: Request, env: Env, url: URL, context
   return handler ? handler(request, env, url, context) : null;
 }
 
-async function reportResponse(env: Env, context: LedgerContext, url: URL) {
-  const requestedCurrency = url.searchParams.get('currency');
-  const reportingCurrency = url.searchParams.get('reportingCurrency');
-  const currencyCodes = await registeredCurrencyCodes(env);
-  if (requestedCurrency && requestedCurrency !== 'all' && !currencyCodes.includes(requestedCurrency)) throw new RequestValidationError('The currency filter is not valid.');
-  if (reportingCurrency !== null && getCurrencyMeta(reportingCurrency) === null) throw new RequestValidationError('The reporting currency is not valid.');
-  const report = await readLedgerReport(env.DB, context, {
-    from: url.searchParams.get('from'),
-    to: url.searchParams.get('to'),
-    currency: requestedCurrency && requestedCurrency !== 'all' ? requestedCurrency : null,
-    reportingCurrency,
-    category: url.searchParams.get('category'),
-    includeProvisional: url.searchParams.get('includeProvisional') === 'true',
-    timeZone: url.searchParams.get('timeZone') ?? undefined,
-  });
+function reportCurrency(params: URLSearchParams) {
+  const currency = params.get('reportingCurrency');
+  if (currency !== null && getCurrencyMeta(currency) === null) throw new RequestValidationError('The reporting currency is not valid.');
+  return currency;
+}
+
+function reportSummary(report: Awaited<ReturnType<typeof readLedgerReport>>, currencyCodes: readonly string[]) {
   const summary = Object.fromEntries(currencyCodes.map((code) => [code, 0])) as Record<string, number>;
-  for (const total of report.currencyTotals) summary[total.currency] = total.confirmedMinorUnits + (report.includeProvisional ? total.provisionalMinorUnits : 0);
+  for (const total of report.currencyTotals) {
+    summary[total.currency] = total.confirmedMinorUnits + (report.includeProvisional ? total.provisionalMinorUnits : 0);
+  }
   const transactionCount = Object.values(report.sourceCoverage).reduce((count, sourceCount) => count + sourceCount, 0);
-  return json({ ...report, summary, transactionCount });
+  return { summary, transactionCount };
+}
+
+async function reportResponse(env: Env, context: LedgerContext, url: URL) {
+  const params = url.searchParams;
+  const currencyCodes = await registeredCurrencyCodes(env);
+  const report = await readLedgerReport(env.DB, context, {
+    from: params.get('from'),
+    to: params.get('to'),
+    currency: currencyFilter(params, currencyCodes),
+    reportingCurrency: reportCurrency(params),
+    category: params.get('category'),
+    includeProvisional: params.get('includeProvisional') === 'true',
+    timeZone: params.get('timeZone') ?? undefined,
+  });
+  return json({ ...report, ...reportSummary(report, currencyCodes) });
 }
 
 async function handleReportRoutes(request: Request, env: Env, url: URL, context: LedgerContext) {
@@ -1029,11 +1069,12 @@ const recurringRouteHandlers: ReadonlyMap<string, AuthorizedRouteHandler> = new 
 ]);
 
 async function handleRecurringItemRoutes(request: Request, env: Env, url: URL, context: LedgerContext) {
-  if (url.pathname.startsWith('/api/recurring/') && url.pathname.endsWith('/classification') && request.method === 'PATCH') {
+  if (!url.pathname.startsWith('/api/recurring/')) return null;
+  if (request.method === 'PATCH' && url.pathname.endsWith('/classification')) {
     const id = recurringPathId(url.pathname.slice(0, -'/classification'.length));
     return id ? handleRecurringClassification(request, env, context, id) : json({ error: 'Recurring stream id is not valid.' }, { status: 400 });
   }
-  if (url.pathname.startsWith('/api/recurring/') && request.method === 'GET') {
+  if (request.method === 'GET') {
     const id = recurringPathId(url.pathname);
     return id ? handleRecurringDetailRequest(env, context, url, id) : json({ error: 'Recurring stream id is not valid.' }, { status: 400 });
   }
@@ -1151,70 +1192,92 @@ function isMobileApiPath(pathname: string): boolean {
   return pathname.startsWith('/api/mobile/v1/') || pathname === '/api/mobile/owner/wealth' || pathname.startsWith('/api/mobile/owner/wealth/');
 }
 
+function androidAssetLinksResponse(method: string) {
+  if (method !== 'GET' && method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: { ...staticSecurityHeaders(), allow: 'GET, HEAD' } });
+  }
+  return new Response(method === 'HEAD' ? null : JSON.stringify(ANDROID_ASSET_LINKS), {
+    headers: {
+      ...staticSecurityHeaders(),
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'public, max-age=300',
+    },
+  });
+}
+
+function canonicalAssetRedirect(url: URL, appOrigin: string) {
+  try {
+    const target = new URL(`${url.pathname}${url.search}`, appOrigin.split(',')[0]).toString();
+    return Response.redirect(target, 308);
+  } catch {
+    return new Response('Not found', { status: 404, headers: staticSecurityHeaders() });
+  }
+}
+
+async function handleAssetRequest(request: Request, env: Env, url: URL, isApplicationOrigin: boolean) {
+  if (env.LEDGER_APP_ORIGIN && !isApplicationOrigin) return canonicalAssetRedirect(url, env.LEDGER_APP_ORIGIN);
+  return securedAssetResponse(await env.ASSETS.fetch(request));
+}
+
+function healthResponse(env: Env) {
+  return json({
+    ok: true,
+    service: 'border-ledger-api',
+    deploymentRevision: env.DEPLOYMENT_REVISION ?? null,
+    mobileAuthConfigured: isMobileAuthConfigured(env),
+    mobileProtocol: Number(NATIVE_PROTOCOL),
+    time: new Date().toISOString(),
+  });
+}
+
+async function publicApiResponse(request: Request, env: Env, pathname: string) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...apiSecurityHeaders(),
+        'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+        'access-control-allow-headers': 'content-type,authorization,cf-access-jwt-assertion',
+      },
+    });
+  }
+  if (pathname === '/api/health' && request.method === 'GET') return healthResponse(env);
+  if (pathname !== '/api/webhooks/plaid' || request.method !== 'POST') return null;
+  try {
+    return await handlePlaidWebhook(request, env);
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+function permitsMutation(request: Request, env: Env) {
+  if (request.method === 'GET' || request.method === 'HEAD') return true;
+  return isSameOriginMutation(request, env.LEDGER_APP_ORIGIN);
+}
+
+async function handleApiRequest(request: Request, env: Env, url: URL) {
+  const publicResponse = await publicApiResponse(request, env, url.pathname);
+  if (publicResponse) return publicResponse;
+  if (isMobileApiPath(url.pathname)) {
+    return (await handleMobileRequest(request, env)) ?? json({ error: 'Not found' }, { status: 404 });
+  }
+  if (!permitsMutation(request, env)) return json({ error: 'A same-origin request is required.' }, { status: 403 });
+  if (url.pathname.startsWith('/api/mobile-auth/') || url.pathname.startsWith('/api/device-pairings/')) {
+    return (await handleMobileRequest(request, env, await accessIdentity(request, env))) ?? json({ error: 'Not found' }, { status: 404 });
+  }
+  const context = await authorizeWebLedger(request, env);
+  if (context instanceof Response) return context;
+  return handleSessionApi(request, env, url, context);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === '/.well-known/assetlinks.json') {
-      if (request.method !== 'GET' && request.method !== 'HEAD') {
-        return new Response(null, {
-          status: 405,
-          headers: { ...staticSecurityHeaders(), allow: 'GET, HEAD' },
-        });
-      }
-      return new Response(request.method === 'HEAD' ? null : JSON.stringify(ANDROID_ASSET_LINKS), {
-        status: 200,
-        headers: {
-          ...staticSecurityHeaders(),
-          'content-type': 'application/json; charset=utf-8',
-          'cache-control': 'public, max-age=300',
-        },
-      });
-    }
+    if (url.pathname === '/.well-known/assetlinks.json') return androidAssetLinksResponse(request.method);
     const isApplicationOrigin = isAllowedApplicationOrigin(request, env.LEDGER_APP_ORIGIN);
-    if (!url.pathname.startsWith('/api/')) {
-      if (env.LEDGER_APP_ORIGIN && !isApplicationOrigin) {
-        try {
-          const target = new URL(`${url.pathname}${url.search}`, env.LEDGER_APP_ORIGIN.split(',')[0]).toString();
-          return Response.redirect(target, 308);
-        } catch {
-          return new Response('Not found', { status: 404, headers: staticSecurityHeaders() });
-        }
-      }
-      return securedAssetResponse(await env.ASSETS.fetch(request));
-    }
+    if (!url.pathname.startsWith('/api/')) return handleAssetRequest(request, env, url, isApplicationOrigin);
     if (!isApplicationOrigin) return json({ error: 'Not found' }, { status: 404 });
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...apiSecurityHeaders(), 'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS', 'access-control-allow-headers': 'content-type,authorization,cf-access-jwt-assertion' } });
-    if (url.pathname === '/api/health' && request.method === 'GET') return json({
-      ok: true,
-      service: 'border-ledger-api',
-      deploymentRevision: env.DEPLOYMENT_REVISION ?? null,
-      mobileAuthConfigured: isMobileAuthConfigured(env),
-      mobileProtocol: Number(NATIVE_PROTOCOL),
-      time: new Date().toISOString(),
-    });
-    if (url.pathname === '/api/webhooks/plaid' && request.method === 'POST') {
-      try {
-        return await handlePlaidWebhook(request, env);
-      } catch (error) {
-        return errorResponse(error);
-      }
-    }
-    if (isMobileApiPath(url.pathname)) {
-      return (await handleMobileRequest(request, env)) ?? json({ error: 'Not found' }, { status: 404 });
-    }
-    if (url.pathname.startsWith('/api/mobile-auth/') || url.pathname.startsWith('/api/device-pairings/')) {
-      if (request.method !== 'GET' && request.method !== 'HEAD' && !isSameOriginMutation(request, env.LEDGER_APP_ORIGIN)) {
-        return json({ error: 'A same-origin request is required.' }, { status: 403 });
-      }
-      return (await handleMobileRequest(request, env, await accessIdentity(request, env))) ?? json({ error: 'Not found' }, { status: 404 });
-    }
-    if (request.method !== 'GET' && request.method !== 'HEAD' && !isSameOriginMutation(request, env.LEDGER_APP_ORIGIN)) {
-      return json({ error: 'A same-origin request is required.' }, { status: 403 });
-    }
-    const context = await authorizeWebLedger(request, env);
-    if (context instanceof Response) return context;
-
-    return handleSessionApi(request, env, url, context);
+    return handleApiRequest(request, env, url);
   },
 
   async scheduled(controller: { scheduledTime: number }, env: Env) {
