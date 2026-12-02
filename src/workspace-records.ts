@@ -66,8 +66,10 @@ function transactionClassification(value: ApiRecord) {
   const kind = choice(['expense', 'income', 'transfer', 'refund', 'fee'], value.kind);
   const status = choice(['confirmed', 'provisional', 'needs_review'], value.status);
   const source = choice(['statement', 'plaid', 'alert', 'manual', 'lunchflow'], value.source);
-  if ([kind, status, source].includes(null)) return null;
-  return { kind: kind!, status: status!, source: source! };
+  if (kind === null) return null;
+  if (status === null) return null;
+  if (source === null) return null;
+  return { kind, status, source };
 }
 
 export function mapApiTransaction(value: ApiRecord): Transaction | null {
