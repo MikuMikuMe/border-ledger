@@ -23,6 +23,14 @@ const workflowSources = readdirSync(resolve(root, '.github/workflows'))
   .map((file) => readFileSync(resolve(root, '.github/workflows', file), 'utf8'));
 
 describe('release automation contract', () => {
+  it.each([androidCiWorkflow, releaseWorkflow])('builds the instrumentation APKs before starting the emulator', (workflow) => {
+    const job = workflow.split('\n  android-instrumentation:')[1].split(/\n  [\w-]+:/)[0];
+    const build = job.indexOf(':app:assembleDebug :app:assembleDebugAndroidTest -PreactNativeArchitectures=x86_64');
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(job.indexOf('uses: reactivecircus/android-emulator-runner')).toBeGreaterThan(build);
+    expect(job).toContain('run-android-instrumentation.sh');
+  });
+
   it('allows CI to provide a deterministic Android version while preserving local defaults', () => {
     expect(gradle).toContain('gradleProperty("releaseVersionCode")');
     expect(gradle).toContain('gradleProperty("releaseVersionName")');
