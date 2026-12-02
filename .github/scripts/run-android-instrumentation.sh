@@ -5,7 +5,7 @@ repo_root="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
 runner_temp="${RUNNER_TEMP:?RUNNER_TEMP is required}"
 
 cd "$repo_root/mobile"
-node node_modules/react-native/cli.js start --host 0.0.0.0 > "$runner_temp/metro.log" 2>&1 &
+node node_modules/react-native/cli.js start --host 127.0.0.1 --max-workers 1 > "$runner_temp/metro.log" 2>&1 &
 metro_pid=$!
 trap 'kill "$metro_pid" 2>/dev/null || true' EXIT
 
