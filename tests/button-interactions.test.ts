@@ -129,7 +129,7 @@ describe('button interactions', () => {
     clickButton('Notifications');
 
     expect(container?.querySelector('[role="region"][aria-label="Notifications"]')).not.toBeNull();
-    expect(container?.textContent).toContain('2 records are waiting for review.');
+    expect(container?.textContent).toContain('1 transaction needs review');
 
     clickButton('Open review desk');
 
@@ -142,6 +142,12 @@ describe('button interactions', () => {
     openView('Import & review');
 
     expect(container?.textContent).toContain('1 transaction needs review');
+    const review = container!.querySelector('section[aria-labelledby="ledger-review-title"]');
+    const reviewText = review?.textContent ?? '';
+    expect(reviewText).toContain('滴滴出行');
+    expect(reviewText).toContain('35.60 CNY');
+    expect(reviewText).toContain('Alert needs matching against a statement row.');
+    expect(reviewText).not.toContain('盒马鲜生');
     expect(container?.textContent).not.toMatch(/rows? ready|Nothing waiting yet/);
     expect(container?.querySelector('input[type="file"]')).not.toBeNull();
   });

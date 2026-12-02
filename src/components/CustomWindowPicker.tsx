@@ -1,15 +1,73 @@
-import { useState } from 'react';
+import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { validDateRange } from '../domain/reporting';
 import type { ReportWindow } from '../domain/types';
 
-export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply }: { windows: ReportWindow[]; selectedWindow: ReportWindow; onPreset: (key: ReportWindow['key']) => void; onApply: (start: string, end: string) => void }) {
+type WindowPickerProps = {
+  windows: ReportWindow[];
+  selectedWindow: ReportWindow;
+  onPreset: (key: ReportWindow['key']) => void;
+  onApply: (start: string, end: string) => void;
+};
+
+export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply }: WindowPickerProps) {
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  function showPicker(event: MouseEvent<HTMLButtonElement>) {
+    if (!dialog.current) return;
+    const origin = event.currentTarget.getBoundingClientRect();
+    dialog.current.style.setProperty('--picker-top', `${origin.bottom + 8}px`);
+    dialog.current.style.setProperty('--picker-right', `${document.documentElement.clientWidth - origin.right}px`);
+    dialog.current.showModal();
+    setOpen(true);
+  }
+
+  function closePicker() {
+    dialog.current?.close?.();
+    setOpen(false);
+    setEditing(false);
+    trigger.current?.focus();
+  }
+
+  return <div className="window-picker" role="group" aria-label="Reporting window">
+    <button ref={trigger} type="button" className="period-trigger" aria-label={`Reporting period: ${selectedWindow.label}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={showPicker}>
+      {selectedWindow.label}<ChevronDown size={16} aria-hidden="true" />
+    </button>
+    <dialog ref={dialog} id={id} className="period-dialog" aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); closePicker(); }}>
+      <h2 id={`${id}-title`}>{editing ? 'Custom period' : 'Reporting period'}</h2>
+      {editing ? <CustomPeriodForm selectedWindow={selectedWindow} onCancel={closePicker} onApply={(start, end) => {
+        closePicker();
+        onApply(start, end);
+      }} /> : <div className="period-options">
+        {windows.map((window) => <button key={window.key} type="button" aria-pressed={selectedWindow.key === window.key} onClick={() => { closePicker(); onPreset(window.key); }}>{window.label}</button>)}
+        <button type="button" aria-pressed={selectedWindow.key === 'custom'} onClick={() => setEditing(true)}>Custom</button>
+        <button type="button" className="period-cancel" onClick={closePicker}>Cancel</button>
+      </div>}
+    </dialog>
+  </div>;
+}
+
+function CustomPeriodForm({ selectedWindow, onApply, onCancel }: Pick<WindowPickerProps, 'selectedWindow' | 'onApply'> & { onCancel(): void }) {
+  const startInput = useRef<HTMLInputElement>(null);
   const [start, setStart] = useState(selectedWindow.start);
   const [end, setEnd] = useState(selectedWindow.end);
   const valid = validDateRange(start, end);
-  return <div className="custom-window"><div className="window-picker" role="group" aria-label="Reporting window">{windows.map(window => <button key={window.key} type="button" className={selectedWindow.key === window.key ? 'is-selected' : ''} onClick={() => { setOpen(false); onPreset(window.key); }} aria-pressed={selectedWindow.key === window.key}>{window.label}</button>)}<button type="button" className={selectedWindow.key === 'custom' ? 'is-selected' : ''} aria-pressed={selectedWindow.key === 'custom'} aria-expanded={open} onClick={() => { setStart(selectedWindow.start); setEnd(selectedWindow.end); setOpen(!open); }}>Custom</button></div>
-    {open ? <form className="custom-window-form" onSubmit={event => { event.preventDefault(); if (valid) { onApply(start, end); setOpen(false); } }}><label>Start date<input type="date" value={start} onChange={event => setStart(event.target.value)} required /></label><label>End date<input type="date" value={end} onChange={event => setEnd(event.target.value)} required /></label>{!valid ? <p role="alert">Enter valid dates with the start on or before the end.</p> : null}<button className="outline-button" type="submit" disabled={!valid}>Apply range</button></form> : null}
-  </div>;
+
+  useEffect(() => { startInput.current?.focus(); }, []);
+
+  return <form className="custom-window-form" onSubmit={(event) => {
+    event.preventDefault();
+    if (valid) onApply(start, end);
+  }}>
+    <label>Start date<input ref={startInput} type="date" value={start} onChange={(event) => setStart(event.target.value)} required /></label>
+    <label>End date<input type="date" value={end} onChange={(event) => setEnd(event.target.value)} required /></label>
+    {!valid && <p role="alert">Enter valid dates with the start on or before the end.</p>}
+    <div className="period-actions"><button type="button" className="outline-button" onClick={onCancel}>Cancel</button><button type="submit" className="primary-button" disabled={!valid}>Apply range</button></div>
+  </form>;
 }
 
 

@@ -51,7 +51,7 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .brand-lockup { display: flex; align-items: center; gap: 11px; padding: 0 10px 30px; }
 .brand-mark { width: 32px; height: 32px; border: 1px solid var(--ink); border-radius: 50%; display: grid; grid-template-columns: 1fr 1fr; place-items: center; font-family: var(--font-mono); font-size: 11px; line-height: 1; transform: rotate(-12deg); background: var(--canvas); }
 .brand-name, .brand-caption { margin: 0; }
-.brand-name { font: 400 1.45rem/1.1 var(--font-title); letter-spacing: -.015em; }
+.brand-name { font: 400 1.3rem/1.1 var(--font-title); letter-spacing: -.015em; }
 .brand-caption { margin-top: 3px; color: var(--muted); font-size: .8rem; }
 .nav-section-label { padding: 0 12px 9px; color: var(--muted); font-size: .8rem; font-weight: 600; }
 .nav-item { width: 100%; display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 9px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); text-align: left; font-size: .9375rem; transition: background .2s ease, color .2s ease; }
@@ -223,7 +223,7 @@ h2 { margin-bottom: 0; font: 400 1.65rem/1.05 var(--font-title); letter-spacing:
 .workspace-state-panel > p:not(.eyebrow) { max-width: 46ch; margin: 0 0 20px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .workspace-state-panel h1 { max-width: 620px; margin: 10px 0 12px; }
 .workspace-state-mark { width: 42px; height: 42px; display: grid; place-items: center; margin-bottom: 15px; border-radius: 50%; background: var(--cad-soft); color: var(--cad); }
-.workspace-state-panel.is-error .workspace-state-mark { background: var(--cny-soft); color: var(--danger); }
+.workspace-state-panel.is-error .workspace-state-mark { background: var(--danger-soft); color: var(--danger); }
 .recurring-page-intro { align-items: flex-end; }
 .recurring-state-panel { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; padding: 17px 19px; background: var(--action-soft); }
 .recurring-state-panel > svg, .recurring-state-icon { flex: 0 0 auto; color: var(--cad); }

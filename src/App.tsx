@@ -1,6 +1,7 @@
 import {CategorySpending} from './components/CategorySpending';
 import {useDismissible} from './components/useDismissible';
 import { TransactionDetail } from './components/TransactionDetail';
+import { ActivityRecords, LedgerReview, reviewCountLabel } from './components/TransactionRecords';
 import {ChartRangePicker,chartRangeLabels,type ChartRange} from './components/ChartRangePicker';
 import {StateBadge,TransactionTable} from './components/TransactionTable';
 import type { LedgerApi } from './domain/api';
@@ -9,7 +10,6 @@ import {BudgetView} from './components/BudgetView';
 import { PrivateSession, useLedgerApi } from './components/PrivateSession';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownLeft,
   ArrowUpRight,
   BadgeCheck,
   BarChart3,
@@ -54,6 +54,7 @@ import { LunchFlowSection } from './lunchflow';
 import { ManualTransactions, parseAccountCurrencies } from './components/ManualTransactions';
 import { CategoryManager } from './components/CategoryManager';
 import { SourceConversionNote } from './components/SourceConversionNote';
+import { readTheme, setTheme, type Theme } from './theme';
 export {TransactionTable} from './components/TransactionTable';
 
 type View = 'analysis' | 'overview' | 'budget' | 'recurring' | 'wealth' | 'transactions' | 'imports' | 'accounts';
@@ -141,11 +142,6 @@ const navItems: Array<{ id: View; label: string; icon: typeof LayoutDashboard }>
   { id: 'accounts', label: 'Accounts & settings', icon: Landmark },
 ];
 
-const currencyLabels: Partial<Record<CurrencyCode, { name: string; flag: string; accent: string }>> = {
-  CAD: { name: 'Canadian dollars', flag: 'CA', accent: 'cad' },
-  CNY: { name: 'Chinese yuan', flag: 'CN', accent: 'cny' },
-};
-
 function orderedCurrencies(currencies: Iterable<string>, preferredCurrency: CurrencyCode | null = null) {
   const ordered = [...new Set(currencies)]
     .filter((currency) => getCurrencyMeta(currency) !== null)
@@ -155,10 +151,6 @@ function orderedCurrencies(currencies: Iterable<string>, preferredCurrency: Curr
     });
   if (!preferredCurrency || !ordered.includes(preferredCurrency)) return ordered;
   return [preferredCurrency, ...ordered.filter((currency) => currency !== preferredCurrency)];
-}
-
-function currencyPresentation(currency: CurrencyCode) {
-  return currencyLabels[currency] ?? { name: 'Source currency', flag: currency, accent: 'source' };
 }
 
 function sumChartEntries(entries: CurrencyTotals[]) {
@@ -539,6 +531,7 @@ function App({ initialRoute = 'workspace', authorizationRequestId = null, author
 
 function WorkspaceApp() {
   const ledgerApi = useLedgerApi();
+  const [theme, setThemePreference] = useState(readTheme);
   const [activeView, setActiveView] = useState<View>('overview');
   const [selectedWindowKey, setSelectedWindowKey] = useState<ReportWindow['key']>('month');
   const [customWindow, setCustomWindow] = useState<ReportWindow | null>(null);
@@ -839,9 +832,8 @@ function WorkspaceApp() {
     setActionNotice(message);
   };
 
-  const provisionalCount = transactions.filter((transaction) => transaction.status === 'provisional').length;
-  const reviewCount = transactions.filter((transaction) => transaction.status === 'needs_review').length;
-  const alertCount = provisionalCount + reviewCount;
+  const reviewTransactions = transactions.filter((transaction) => transaction.status === 'needs_review');
+  const reviewCount = reviewTransactions.length;
 
   const handleImport = async (imported: Transaction[], errors: string[], fileSha256: string | null, filename: string): Promise<boolean> => {
     if (errors.length > 0 || imported.length === 0) {
@@ -890,7 +882,7 @@ function WorkspaceApp() {
             <button
               key={id}
               className={`nav-item ${activeView === id ? 'is-active' : ''}`}
-              onClick={() => { setActiveView(id); setMobileNavOpen(false); }}
+              onClick={() => { setActiveView(id); if (mobileNavOpen) closeMobileNav(); }}
               aria-current={activeView === id ? 'page' : undefined}
             >
               <Icon size={17} strokeWidth={1.8} />
@@ -911,15 +903,15 @@ function WorkspaceApp() {
           <div className="breadcrumb"><span>Personal</span><span className="breadcrumb-slash">/</span><strong>{navItems.find((item) => item.id === activeView)?.label}</strong></div>
           <div className="topbar-actions">
             <span className="sync-label"><span className="live-dot" /> {syncLabel(accounts)}</span>
-            <button type="button" className="icon-button" onClick={() => setUtilityPanel((current) => current === 'notifications' ? null : 'notifications')} aria-label="Notifications" aria-expanded={utilityPanel === 'notifications'} aria-controls="notifications-panel"><Bell size={18} /><span className="notification-dot" /></button>
+            <button type="button" className="icon-button" onClick={() => setUtilityPanel((current) => current === 'notifications' ? null : 'notifications')} aria-label="Notifications" aria-expanded={utilityPanel === 'notifications'} aria-controls="notifications-panel"><Bell size={18} />{reviewCount > 0 ? <span className="notification-dot" /> : null}</button>
             <button type="button" className="avatar" onClick={() => setUtilityPanel((current) => current === 'profile' ? null : 'profile')} aria-label="Open profile menu" aria-expanded={utilityPanel === 'profile'} aria-controls="profile-panel">LM</button>
           </div>
         </header>
 
         {utilityPanel === 'notifications' ? (
           <section id="notifications-panel" className="utility-panel" role="region" aria-label="Notifications">
-            <div className="utility-panel-heading"><div><p className="eyebrow">NOTIFICATIONS</p><h2>Review queue</h2></div><button type="button" className="icon-button" onClick={dismissUtility} aria-label="Close notifications"><X size={16} /></button></div>
-            <p>{alertCount} records are waiting for review.</p>
+            <div className="utility-panel-heading"><h2>Ledger review</h2><button type="button" className="icon-button" onClick={dismissUtility} aria-label="Close notifications"><X size={16} /></button></div>
+            <p>{reviewCountLabel(reviewCount)}</p>
             <button type="button" className="text-button" onClick={() => { setActiveView('imports'); setUtilityPanel(null); }}>Open review desk <ArrowUpRight size={14} /></button>
           </section>
         ) : null}
@@ -928,6 +920,11 @@ function WorkspaceApp() {
             <div className="utility-panel-heading"><div><p className="eyebrow">PRIVATE SESSION</p><h2>Profile</h2></div><button type="button" className="icon-button" onClick={dismissUtility} aria-label="Close profile menu"><X size={16} /></button></div>
             <p>GitHub sign-in through Cloudflare Access</p>
             <span className="utility-panel-note">This personal ledger is protected before it reaches the Worker.</span>
+            <label className="theme-control">Appearance <select value={theme} onChange={(event) => {
+              const next = event.target.value as Theme;
+              setTheme(next);
+              setThemePreference(next);
+            }}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
           </section>
         ) : null}
 
@@ -935,19 +932,21 @@ function WorkspaceApp() {
         {actionNotice ? <div className="notice-banner app-notice" role="status"><CircleHelp size={17} /><span>{actionNotice}</span><button type="button" className="icon-button" onClick={() => setActionNotice(null)} aria-label="Dismiss action notice"><X size={16} /></button></div> : null}
 
         <div className="page-content">
+          {activeView === 'overview' && workspaceStatus === 'ready' && transactions.length > 0 && (
+            <header className="page-intro overview-intro">
+              <OverviewPeriodHeading window={selectedWindow} timeZone={reportingTimezone} />
+              <CustomWindowPicker windows={reportingWindows} selectedWindow={selectedWindow} onPreset={setSelectedWindowKey} onApply={(start, end) => { setCustomWindow({key: 'custom', label: 'Custom', start, end}); setSelectedWindowKey('custom'); }} />
+            </header>
+          )}
           {activeView === 'overview' ? workspaceStatus === 'loading' || workspaceStatus === 'error' || transactions.length === 0 ? (
             <WorkspaceStatePanel status={workspaceStatus === 'ready' ? 'empty' : workspaceStatus} error={workspaceError} onRetry={refreshWorkspace} />
           ) : reportStatus === 'loading' ? (
             <WorkspaceStatePanel status="loading" error={null} onRetry={refreshWorkspace} />
           ) : reportStatus === 'error' || !reports ? (
-            <><CustomWindowPicker windows={reportingWindows} selectedWindow={selectedWindow} onPreset={setSelectedWindowKey} onApply={(start, end) => { setCustomWindow({key: 'custom', label: 'Custom', start, end}); setSelectedWindowKey('custom'); }} /><WorkspaceStatePanel status="error" error={reportError} onRetry={refreshWorkspace} /></>
+            <WorkspaceStatePanel status="error" error={reportError} onRetry={refreshWorkspace} />
           ) : (
             <><Overview
               selectedWindow={selectedWindow}
-              reportingWindows={reportingWindows}
-              reportingTimezone={reportingTimezone}
-              setSelectedWindowKey={setSelectedWindowKey}
-              onCustomWindow={(start, end) => { setCustomWindow({key: 'custom', label: 'Custom', start, end}); setSelectedWindowKey('custom'); }}
               report={reports.selected}
               monthReport={reports.month}
               preferredCurrency={preferredCurrency}
@@ -965,9 +964,10 @@ function WorkspaceApp() {
           {activeView === 'imports' ? (
             <ImportsView
               accounts={accounts}
-              reviewCount={reviewCount}
+              reviewTransactions={reviewTransactions}
+              api={ledgerApi}
               notice={importNotice}
-              onViewTransactions={() => setActiveView('transactions')}
+              onChanged={() => refreshWorkspace(true)}
               onImport={handleImport}
               onClearNotice={() => setImportNotice(null)}
             />
@@ -1165,16 +1165,14 @@ function WorkspaceStatePanel({ status, error, onRetry }: { status: 'loading' | '
 }
 
 function OverviewPeriodHeading({window, timeZone}: {window: ReportWindow; timeZone: ReportingTimezone}) {
-  const dates = window.key === 'custom' ? `${formatReportingDay(window.start, timeZone)} – ${formatReportingDay(window.end, timeZone)}` : formatReportingDay(window.end, timeZone);
-  return <><h1>Spending overview</h1><p className="reporting-period">{dates}</p></>;
+  const dates = window.start === window.end
+    ? formatReportingDay(window.end, timeZone)
+    : `${formatDate(window.start, { year: window.start.slice(0, 4) !== window.end.slice(0, 4) ? 'numeric' : undefined })} – ${formatDate(window.end, { year: 'numeric' })}`;
+  return <div><h1>Spending</h1><p className="reporting-period">{dates}</p></div>;
 }
 
 function Overview({
   selectedWindow,
-  reportingWindows,
-  reportingTimezone,
-  setSelectedWindowKey,
-  onCustomWindow,
   report,
   monthReport,
   preferredCurrency,
@@ -1184,10 +1182,6 @@ function Overview({
   onNavigate,
 }: {
   selectedWindow: ReportWindow;
-  reportingWindows: ReportWindow[];
-  reportingTimezone: ReportingTimezone;
-  setSelectedWindowKey: (key: ReportWindow['key']) => void;
-  onCustomWindow: (start: string, end: string) => void;
   report: OverviewReport;
   monthReport: OverviewReport;
   preferredCurrency: CurrencyCode | null;
@@ -1197,42 +1191,33 @@ function Overview({
   onNavigate: (view: View) => void;
 }) {
   const latest = [...transactions].sort((left, right) => right.date.localeCompare(left.date)).filter((transaction) => transaction.kind === 'expense' || transaction.kind === 'refund').slice(0, 5);
-  const reviewTransactions = transactions.filter((transaction) => transaction.status === 'needs_review' || transaction.status === 'provisional').slice(0, 3);
+  const reviewTransactions = transactions.filter((transaction) => transaction.status === 'needs_review'
+    && transaction.date >= selectedWindow.start && transaction.date <= selectedWindow.end).slice(0, 3);
   const reviewCount = report.reviewCount;
-  const [chartRange, setChartRange] = useState<ChartRange>('daily');
 
   return (
     <>
-      <header className="page-intro overview-intro">
-        <div><OverviewPeriodHeading window={selectedWindow} timeZone={reportingTimezone} /></div>
-        <CustomWindowPicker windows={reportingWindows} selectedWindow={selectedWindow} onPreset={setSelectedWindowKey} onApply={onCustomWindow} />
-      </header>
-
       <OverviewSpendingTotals report={report} monthReport={monthReport} selectedWindow={selectedWindow} preferredCurrency={preferredCurrency} includeProvisional={includeProvisional} />
 
       {report.fx.chineseBankBand ? <ChineseBankBandView band={report.fx.chineseBankBand} /> : null}
 
       <div className="summary-toolbar">
-        <label className="switch-label"><input type="checkbox" checked={includeProvisional} onChange={(event) => setIncludeProvisional(event.target.checked)} /><span className="switch" aria-hidden="true" /><span>Include provisional alerts</span></label>
+        <label className="switch-label"><input type="checkbox" checked={includeProvisional} onChange={(event) => setIncludeProvisional(event.target.checked)} /><span>Include provisional alerts</span></label>
       </div>
 
       <section className="overview-grid">
-        <div className="panel chart-panel">
-          <div className="section-heading"><h2>Spending trend</h2><ChartRangePicker range={chartRange} onChange={setChartRange}/></div>
-          <div className="chart-legend">{chartCurrenciesForReport(report, preferredCurrency).map((currency) => <span key={currency}><i className={`legend-dot ${currency === 'CAD' ? 'cad-dot' : currency === 'CNY' ? 'cny-dot' : ''}`} style={currency === 'CAD' || currency === 'CNY' ? undefined : { backgroundColor: 'var(--muted)' }} /> {currency}</span>)}<span className="chart-period">{chartPeriodLabel(chartRange, selectedWindow)}</span></div>
-          <SpendingChart range={chartRange} report={report} includeProvisional={includeProvisional} selectedWindow={selectedWindow} preferredCurrency={preferredCurrency} />
-        </div>
-        <div className="panel review-panel">
-          <div className="section-heading"><h2>Review</h2><CircleAlert className="review-icon" size={18} /></div>
-          <div className="review-callout"><span className="review-number">{reviewCount}</span><div><strong>{reviewCount === 1 ? 'record needs review' : 'records need review'}</strong></div></div>
+        <div className="review-panel">
+          <div className="section-heading"><h2>Review</h2></div>
+          <div className="review-callout"><strong>{reviewCount} {reviewCount === 1 ? 'record needs review' : 'records need review'}</strong></div>
           <div className="review-list">
-            {reviewTransactions.length > 0 ? reviewTransactions.map((transaction) => <ReviewRow key={transaction.id} label={transaction.merchant} detail={`${formatMoney(Math.abs(transaction.amountMinor), transaction.currency, { signDisplay: 'never' })} · ${formatDate(transaction.date)}`} provisional={transaction.status === 'provisional'} />) : <div className="review-empty">Nothing is waiting for review.</div>}
+            {reviewTransactions.map((transaction) => <ReviewRow key={transaction.id} label={transaction.merchant} detail={`${formatMoney(Math.abs(transaction.amountMinor), transaction.currency, { signDisplay: 'never' })} · ${formatDate(transaction.date)}`} />)}
           </div>
-          <button className="outline-button full-width" onClick={() => onNavigate('imports')}>Open review desk <ArrowUpRight size={15} /></button>
+          <button className="outline-button" onClick={() => onNavigate('imports')}>Open review desk <ArrowUpRight size={15} aria-hidden="true" /></button>
         </div>
+        <OverviewTrend report={report} includeProvisional={includeProvisional} selectedWindow={selectedWindow} preferredCurrency={preferredCurrency} />
       </section>
 
-      <section className="panel table-panel">
+      <section className="table-panel overview-ledger">
         <div className="section-heading table-heading"><h2>Latest ledger entries</h2><button className="text-button" onClick={() => onNavigate('transactions')}>View all <ArrowUpRight size={14} /></button></div>
         <TransactionTable transactions={latest} compact />
       </section>
@@ -1253,45 +1238,54 @@ function OverviewSpendingTotals({ report, monthReport, selectedWindow, preferred
   includeProvisional: boolean;
 }) {
   const summary = reportTotals(report, includeProvisional);
-  const monthSummary = reportTotals(monthReport, includeProvisional);
   const reportingCurrency = report.reportingCurrency;
   const conversion = reportConversionState(report, includeProvisional);
   const convertedTotal = convertedReportTotal(report, includeProvisional);
-  const monthConvertedTotal = convertedReportTotal(monthReport, includeProvisional);
-  const reportCurrencies = orderedCurrencies(Object.keys(summary), preferredCurrency);
-  const primaryCurrency = reportingCurrency
-    ?? reportCurrencies.find((currency) => summary[currency] !== 0)
-    ?? reportCurrencies[0]
-    ?? null;
-  const secondaryCurrencies = reportCurrencies.filter((currency) => currency !== primaryCurrency);
-  const sourceAmount = (totals: CurrencyTotals) => primaryCurrency ? totals[primaryCurrency] ?? null : null;
-  const primaryAmount = reportingCurrency ? convertedTotal : sourceAmount(summary);
-  const monthAmount = reportingCurrency ? monthConvertedTotal : sourceAmount(monthSummary);
-  const monthConversion = reportConversionState(monthReport, includeProvisional);
-  const recordBasis = includeProvisional ? 'Confirmed + provisional' : 'Confirmed only';
-
+  const currencies = orderedCurrencies(Object.keys(summary), preferredCurrency);
+  const primaryCurrency = reportingCurrency ?? currencies[0];
   return (
-    <section className={`hero-grid${reportingCurrency ? ' is-converted' : ''}`} aria-label="Spending summary">
-      <div className="primary-summary panel ruled-panel">
-        <div className="panel-kicker"><span>{reportingCurrency ? `CONVERTED SPENDING${conversion === 'partial' ? ' · PARTIAL' : conversion === 'unavailable' ? ' · UNAVAILABLE' : ''}` : 'SPENDING'}</span><span className="period-note">{selectedWindow.label.toUpperCase()}</span></div>
-        <div className="primary-amount">{primaryCurrency && primaryAmount !== null ? formatMoney(primaryAmount, primaryCurrency) : reportingCurrency ? 'Unavailable' : 'No spending in this period'}{primaryCurrency && <sup>{primaryCurrency}</sup>}</div>
-        <div className="summary-meta"><span className="summary-trend positive"><ArrowDownLeft size={14} /> {recordBasis}</span><span>Transfers excluded, refunds netted</span></div>
-        {conversion ? <div className={`fx-report-status ${conversion}`} role={conversion === 'complete' ? 'status' : 'alert'}>
-          {conversion === 'complete' ? <BadgeCheck size={14} /> : <CircleAlert size={14} />}
-          <span><strong>{conversion === 'complete' ? 'Complete conversion' : conversion === 'partial' ? 'Partial conversion' : 'Converted total unavailable'}</strong>{conversion === 'complete' ? 'Frankfurter daily rates locked to purchase dates.' : <>{' '}{report.fx.unavailableSourceCurrencies.length > 0 ? `Unavailable source currencies: ${report.fx.unavailableSourceCurrencies.join(', ')}.` : 'Some source rates were unavailable.'} {conversion === 'partial' ? 'Covered amounts use Frankfurter rates locked to purchase dates.' : 'Source totals remain usable.'}</>}</span>
-        </div> : null}
-        {reportingCurrency ? <SourceConversionNote report={report} includeProvisional={includeProvisional} /> : null}
-        {selectedWindow.key !== 'month' && primaryCurrency && (reportingCurrency || monthAmount !== null) ? <p className="summary-month">
-          {monthAmount === null ? 'This month: unavailable' : `This month: ${formatMoney(monthAmount, primaryCurrency)} ${primaryCurrency}${monthConversion === 'partial' ? ' (partial conversion)' : ''}`}
-        </p> : null}
-      </div>
-      {!reportingCurrency && secondaryCurrencies.length > 0 ? <div className="currency-stack">
-        {secondaryCurrencies.map((currency) => (
-          <CurrencyLane key={currency} currency={currency} amount={summary[currency]} recordBasis={recordBasis} />
-        ))}
-      </div> : null}
+    <section className="spending-summary" aria-label="Spending summary">
+      {reportingCurrency && <p className="spending-format">Converted spending</p>}
+      {reportingCurrency
+        ? <SpendingAmounts currencies={[reportingCurrency]} totals={{ [reportingCurrency]: convertedTotal }} />
+        : <SpendingAmounts currencies={currencies} totals={summary} />}
+      {conversion && <ConversionStatus conversion={conversion} unavailable={report.fx.unavailableSourceCurrencies} />}
+      <p className="spending-basis"><strong>{includeProvisional ? 'Confirmed + provisional' : 'Confirmed only'}</strong><span>Transfers excluded, refunds netted</span></p>
+      {reportingCurrency && <div className="spending-source">
+        {currencies.length > 0 && <><h2>Source amounts</h2><SpendingAmounts currencies={currencies} totals={summary} /></>}
+        <details><summary>Rate coverage</summary><SourceConversionNote report={report} includeProvisional={includeProvisional} /></details>
+      </div>}
+      {selectedWindow.key !== 'month' && primaryCurrency && <MonthSpending report={monthReport} currency={primaryCurrency} includeProvisional={includeProvisional} />}
     </section>
   );
+}
+
+function MonthSpending({ report, currency, includeProvisional }: { report: OverviewReport; currency: CurrencyCode; includeProvisional: boolean }) {
+  const amount = report.reportingCurrency ? convertedReportTotal(report, includeProvisional) : reportTotals(report, includeProvisional)[currency];
+  if (amount === undefined) return null;
+  if (amount === null) return <p className="summary-month">This month: unavailable</p>;
+  const partial = reportConversionState(report, includeProvisional) === 'partial';
+  return <p className="summary-month">This month: {formatMoney(amount, currency, { style: 'decimal' })} {currency}{partial ? ' (partial conversion)' : ''}</p>;
+}
+
+function SpendingAmounts({ currencies, totals }: { currencies: string[]; totals: Record<string, number | null> }) {
+  if (currencies.length === 0) return <p className="spending-empty">No spending in this period</p>;
+  return <dl className="spending-amounts">{currencies.map((currency) => {
+    const amount = totals[currency];
+    return <div key={currency} className="spending-amount-row">
+      <dt>{currency}</dt><dd>{amount === null ? 'Unavailable' : formatMoney(amount, currency, { style: 'decimal' })}</dd>
+    </div>;
+  })}</dl>;
+}
+
+function ConversionStatus({ conversion, unavailable }: { conversion: 'complete' | 'partial' | 'unavailable'; unavailable: string[] }) {
+  if (conversion === 'complete') return <p className="spending-format"><strong>Complete conversion</strong> · Frankfurter daily rates locked to purchase dates.</p>;
+  return <div className="fx-report-status" role="alert">
+    <CircleAlert size={18} aria-hidden="true" />
+    <div><strong>{conversion === 'partial' ? 'Partial conversion' : 'Converted total unavailable'}</strong>
+      <p>{unavailable.length > 0 ? `Unavailable source currencies: ${unavailable.join(', ')}.` : 'Some source rates were unavailable.'} {conversion === 'partial' ? 'Covered amounts use Frankfurter rates locked to purchase dates.' : 'Source totals remain usable.'}</p>
+    </div>
+  </div>;
 }
 
 function ChineseBankBandView({ band }: { band: ChineseBankBand }) {
@@ -1303,49 +1297,62 @@ function ChineseBankBandView({ band }: { band: ChineseBankBand }) {
 }
 
 
-function CurrencyLane({ currency, amount, recordBasis }: { currency: CurrencyCode; amount: number; recordBasis: string }) {
-  const presentation = currencyPresentation(currency);
-  return <div className={`currency-lane ${currency.toLowerCase()}`}>
-    <div className="currency-lane-head"><div className="currency-code"><span className="currency-flag">{presentation.flag}</span>{currency}</div></div>
-    <strong className="currency-amount">{formatMoney(amount, currency)}</strong>
-    <div className="currency-lane-foot"><span>{presentation.name}</span><span>{recordBasis}</span></div>
+type OverviewTrendProps = { report: OverviewReport; includeProvisional: boolean; selectedWindow: ReportWindow; preferredCurrency: CurrencyCode | null };
+
+function OverviewTrend({ report, includeProvisional, selectedWindow, preferredCurrency }: OverviewTrendProps) {
+  const [range, setRange] = useState<ChartRange>('daily');
+  const [chosenCurrency, setChosenCurrency] = useState<CurrencyCode | null>(null);
+  const currencies = chartCurrenciesForReport(report, preferredCurrency);
+  const currency = chosenCurrency && currencies.includes(chosenCurrency) ? chosenCurrency : currencies[0];
+  const unavailable = reportConversionState(report, includeProvisional) === 'unavailable';
+  return <div className="chart-panel">
+    <div className="section-heading"><h2>Spending trend</h2>{currency && !unavailable && <ChartRangePicker range={range} onChange={setRange} />}</div>
+    {currency && !unavailable && <div className="chart-legend">
+      {currencies.length > 1 ? <label>Trend currency <select value={currency} onChange={(event) => setChosenCurrency(event.target.value)}>
+        {currencies.map((code) => <option key={code} value={code}>{code}</option>)}
+      </select></label> : <span>{currency}</span>}
+      <span className="chart-period">{chartPeriodLabel(range, selectedWindow)}</span>
+    </div>}
+    <SpendingChart range={range} report={report} includeProvisional={includeProvisional} selectedWindow={selectedWindow} currency={currency} />
   </div>;
 }
 
-function SpendingChart({ range, report, includeProvisional, selectedWindow, preferredCurrency }: { range: ChartRange; report: OverviewReport; includeProvisional: boolean; selectedWindow: ReportWindow; preferredCurrency: CurrencyCode | null }) {
+function SpendingChart({ range, report, includeProvisional, selectedWindow, currency }: Omit<OverviewTrendProps, 'preferredCurrency'> & { range: ChartRange; currency: CurrencyCode | undefined }) {
   if (reportConversionState(report, includeProvisional) === 'unavailable') {
-    return <p>Chart unavailable because no dated rates were available.</p>;
+    return <p className="chart-message">Chart unavailable because no dated rates were available.</p>;
   }
+  if (!currency) return <p className="chart-message">No spending to chart for this period.</p>;
   const entries = chartDataForRange(range, report, includeProvisional, selectedWindow);
-  const currencies = chartCurrenciesForReport(report, preferredCurrency);
-  const max = Math.max(...entries.map((entry) => currencies.reduce((total, currency) => total + Math.abs(entry.totals[currency] ?? 0), 0)), 1);
-  const chartLabel = `Bar chart showing ${chartRangeLabels[range].toLowerCase()} spending in ${currencies.join(', ')}`;
+  const max = Math.max(...entries.map((entry) => Math.abs(entry.totals[currency] ?? 0)), 1);
+  const chartLabel = `Bar chart showing ${chartRangeLabels[range].toLowerCase()} spending in ${currency}`;
   return <>
     <div className={`spending-chart${selectedWindow.key === 'custom' && range === 'daily' ? ' custom-daily-chart' : ''}`} role="img" aria-label={chartLabel}>
-      <div className="chart-y-labels"><span>largest</span><span>midpoint</span><span>zero</span></div>
-      <div className="chart-bars">{entries.map((entry) => <div className="chart-column" key={entry.day}><div className="bar-track">{[...currencies].reverse().map((currency) => {
+      <div className="chart-bars">{entries.map((entry) => {
         const amount = entry.totals[currency] ?? 0;
         const direction = amount < 0 ? 'refund' : 'spending';
-        return <span key={currency} className={`bar ${amount < 0 ? 'refund-bar' : ''} ${currency === 'CAD' ? 'cad-bar' : currency === 'CNY' ? 'cny-bar' : ''}`} data-direction={direction} aria-label={`${entry.day} ${currency} ${formatMoney(amount, currency)} ${direction}`} style={{ height: `${(Math.abs(amount) / max) * 100}%`, ...(currency === 'CAD' || currency === 'CNY' ? {} : { backgroundColor: 'var(--muted)', opacity: 0.72 }) }} />;
-      })}</div><span className="bar-label" title={entry.day}>{selectedWindow.key === 'custom' && range === 'daily' ? entry.day.slice(5).replace('-', '/') : entry.day}</span></div>)}</div>
+        return <div className="chart-column" key={entry.day}>
+          <div className="bar-track"><span className={`bar${amount < 0 ? ' refund-bar' : ''}`} data-direction={direction} title={`${formatMoney(amount, currency)} ${direction}`} style={{ height: `${(Math.abs(amount) / max) * 100}%` }} /></div>
+          <span className="bar-label" title={entry.day}>{selectedWindow.key === 'custom' && range === 'daily' ? entry.day.slice(5).replace('-', '/') : entry.day}</span>
+        </div>;
+      })}</div>
     </div>
     <CustomChartNote window={selectedWindow} range={range} />
     <details className="chart-data-details">
       <summary>View spending data table</summary>
-      <table className="chart-data-table">
+      <div className="chart-data-scroll"><table className="chart-data-table">
         <caption>{chartLabel}; signed refunds are shown as negative amounts.</caption>
         <thead><tr><th scope="col">Date</th><th scope="col">Currency</th><th scope="col">Amount</th><th scope="col">Type</th></tr></thead>
-        <tbody>{entries.flatMap((entry) => currencies.map((currency) => {
+        <tbody>{entries.map((entry) => {
           const amount = entry.totals[currency] ?? 0;
-          return <tr key={`${entry.day}-${currency}`}><th scope="row">{entry.day}</th><td>{currency}</td><td>{formatMoney(amount, currency)}</td><td>{amount < 0 ? 'Refund' : 'Spending'}</td></tr>;
-        }))}</tbody>
-      </table>
+          return <tr key={entry.day}><th scope="row">{entry.day}</th><td>{currency}</td><td>{formatMoney(amount, currency)}</td><td>{amount < 0 ? 'Refund' : 'Spending'}</td></tr>;
+        })}</tbody>
+      </table></div>
     </details>
   </>;
 }
 
-function ReviewRow({ label, detail, provisional = false }: { label: string; detail: string; provisional?: boolean }) {
-  return <div className="review-row"><span className={`review-symbol ${provisional ? 'is-provisional' : ''}`}>{provisional ? <Bell size={13} /> : <CircleAlert size={13} />}</span><span><strong>{label}</strong><small>{detail}</small></span><MoreHorizontal size={16} className="muted-icon" /></div>;
+function ReviewRow({ label, detail }: { label: string; detail: string }) {
+  return <div className="review-row"><strong>{label}</strong><small>{detail}</small></div>;
 }
 
 function TransactionsView({ accounts, transactions, onExport, api, onChanged }: { accounts: AppAccount[]; transactions: Transaction[]; onExport: () => void; api: LedgerApi; onChanged(): Promise<void> }) {
@@ -1386,10 +1393,7 @@ function TransactionsView({ accounts, transactions, onExport, api, onChanged }: 
           <button type="button" className="outline-button" onClick={onExport}><FileCheck2 size={16} /> Export ledger</button>
         </div>
       </details>
-      <section className="panel table-panel" aria-label="Ledger transactions">
-        <div className="table-toolbar">{filtered.length} {filtered.length === 1 ? 'record' : 'records'}</div>
-        <TransactionTable transactions={filtered} onOpen={setSelectedTransaction} />
-      </section>
+      <ActivityRecords transactions={filtered} onOpen={setSelectedTransaction} />
     </ManualTransactions>
     {selectedTransaction ? <TransactionDetail transaction={selectedTransaction} api={api} onChanged={onChanged} onClose={() => setSelectedTransaction(null)} /> : null}
   </div>;
@@ -1428,7 +1432,16 @@ function ImportPreviewPanel({ preview, saving, onClear, onCommit }: { preview: I
   </section>;
 }
 
-function ImportsView({ accounts, reviewCount, notice, onViewTransactions, onImport, onClearNotice }: { accounts: AppAccount[]; reviewCount: number; notice: string | null; onViewTransactions: () => void; onImport: (transactions: Transaction[], errors: string[], fileSha256: string | null, filename: string) => Promise<boolean>; onClearNotice: () => void }) {
+function ImportsView({ accounts, reviewTransactions, api, notice, onChanged, onImport, onClearNotice }: {
+  accounts: AppAccount[];
+  reviewTransactions: Transaction[];
+  api: LedgerApi;
+  notice: string | null;
+  onChanged(): Promise<void>;
+  onImport(transactions: Transaction[], errors: string[], fileSha256: string | null, filename: string): Promise<boolean>;
+  onClearNotice(): void;
+}) {
+  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [selectedAccount, setSelectedAccount] = useState('');
@@ -1467,8 +1480,9 @@ function ImportsView({ accounts, reviewCount, notice, onViewTransactions, onImpo
   return <>
     <h1 className="compact-page-title">Import &amp; review</h1>
     {notice ? <div className="notice-banner statement-notice" role="status"><span>{notice}</span><button type="button" className="icon-button" onClick={onClearNotice} aria-label="Dismiss import notice"><X size={16} /></button></div> : null}
-    <div className="import-layout">
-      <section className="panel import-panel">
+    <div className="review-desk">
+      <LedgerReview transactions={reviewTransactions} onOpen={setSelectedTransaction} />
+      <section className="import-panel" id="statement-import" tabIndex={-1}>
         <h2>Import a statement</h2>
         <label className="account-select">
           <span>Import into</span>
@@ -1491,13 +1505,9 @@ function ImportsView({ accounts, reviewCount, notice, onViewTransactions, onImpo
         <p id="statement-format" className="import-format">UTF-8 CSV up to 10 MiB. Include Date, Description and Amount. Currency defaults to the selected account when the column is omitted.</p>
         {phase === 'reading' ? <p role="status">Reading statement…</p> : null}
       </section>
-      <section className="panel import-side-panel">
-        <h2>Ledger review</h2>
-        <p>{reviewCount === 1 ? '1 transaction needs review' : `${reviewCount} transactions need review`}</p>
-        {reviewCount > 0 ? <button type="button" className="text-button" onClick={onViewTransactions}>View transactions <ArrowUpRight size={14} /></button> : null}
-      </section>
     </div>
     {preview ? <ImportPreviewPanel preview={preview} saving={phase === 'saving'} onClear={() => { setPreview(null); onClearNotice(); }} onCommit={() => { void commitPreview(); }} /> : null}
+    {selectedTransaction ? <TransactionDetail transaction={selectedTransaction} api={api} onChanged={onChanged} onClose={() => setSelectedTransaction(null)} /> : null}
   </>;
 }
 
