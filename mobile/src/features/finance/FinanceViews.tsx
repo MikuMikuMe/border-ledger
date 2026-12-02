@@ -100,12 +100,15 @@ export function Status({dark,state,onRetry,label}:Theme&{state:LoadState<unknown
     <Action dark={dark} label={`Refresh ${label}`} onPress={onRetry} disabled={state.phase==='loading'}/>
   </View>;
 }
+function formatReportAmount(amount:string,currency:string) {
+  return formatMoney(amount,currency,'code').replace(currency,'').trim();
+}
 function SpendingAmounts({dark,values,label,emptyMessage}:Theme&{values:{currency:string;amount:string}[];label:string;emptyMessage:string}) {
   const p=palette(dark);
   return <View style={styles.amounts}>
     <Text accessibilityRole="header" style={[styles.reportNote,{color:p.muted}]}>{label}</Text>
     {values.length?values.map(value=>{
-      const amount=formatMoney(value.amount,value.currency,'code').replace(value.currency,'').trim();
+      const amount=formatReportAmount(value.amount,value.currency);
       return <View key={value.currency} accessible accessibilityLabel={`${value.currency} ${amount}`} style={styles.amountRow}>
         <Text style={[styles.currency,{color:p.text}]}>{value.currency}</Text>
         <Text style={[styles.total,{color:p.text}]}>{amount}</Text>
@@ -119,12 +122,12 @@ function SourceNote({dark,report,sourceTotals,convertedTotal}:{dark:boolean;repo
   if(!target||!foreign.length)return null;
   const unavailable=report.fx.unavailableSourceCurrencies;
   const covered=foreign.filter(value=>!unavailable.includes(value.currency));
-  const sourceText=covered.map(value=>`${formatMoney(value.amount,value.currency)} ${value.currency}`).join(' · ');
+  const sourceText=covered.map(value=>`${formatReportAmount(value.amount,value.currency)} ${value.currency}`).join(' · ');
   const nativeTotal=sourceTotals.find(value=>value.currency===target)?.amount??'0';
   if(convertedTotal===null)return null;
   const foreignContribution=(BigInt(convertedTotal)-BigInt(nativeTotal)).toString();
   return <Text style={[styles.reportNote,{color:palette(dark).muted}]}>
-    {`Foreign spending included: ${formatMoney(foreignContribution,target)} ${target}.${sourceText?` Covered sources: ${sourceText}.`:''}`}
+    {`Foreign spending included: ${formatReportAmount(foreignContribution,target)} ${target}.${sourceText?` Covered sources: ${sourceText}.`:''}`}
   </Text>;
 }
 function shortDate(value:string|null) {
@@ -148,11 +151,11 @@ type TrendLane=ReturnType<typeof reportView>['lanes'][number];
 type TrendPoint=TrendLane['points'][number];
 function TrendBar({dark,point,currency,max,active,highest,onSelect}:Theme&{point:TrendPoint;currency:string;max:bigint;active:boolean;highest:boolean;onSelect():void}) {
   const p=palette(dark),value=BigInt(point.amount),negative=value<0n,absolute=negative?-value:value,height=Number(absolute*100n/max);
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${shortDate(point.date)}, ${currency}, ${formatMoney(point.amount,currency)}${highest?', highest spending day':''}`} accessibilityState={{selected:active}} onPress={onSelect} android_ripple={{color:p.ripple,foreground:true}} style={[styles.barColumn,{borderColor:active?p.accent:'transparent'}]}><View style={[styles.bar,{height:Math.max(2,height/2),backgroundColor:negative?p.muted:p.accent,opacity:active||highest?1:0.85,top:negative?50:50-height/2}]}/></Pressable>;
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${shortDate(point.date)}, ${currency}, ${formatReportAmount(point.amount,currency)}${highest?', highest spending day':''}`} accessibilityState={{selected:active}} onPress={onSelect} android_ripple={{color:p.ripple,foreground:true}} style={[styles.barColumn,{borderColor:active?p.accent:'transparent'}]}><View style={[styles.bar,{height:Math.max(2,height/2),backgroundColor:negative?p.muted:p.accent,opacity:active||highest?1:0.85,top:negative?50:50-height/2}]}/></Pressable>;
 }
 function DailyBreakdown({dark,lane,include}:Theme&{lane:TrendLane;include:boolean}) {
   const p=palette(dark);
-  return <FilterDisclosure dark={dark} label="Daily breakdown" summary={`${lane.points.length} days`}>{lane.points.map(point=><View key={point.date} accessible accessibilityLabel={`${point.date}, ${lane.currency}, ${formatMoney(point.amount,lane.currency)}, confirmed ${formatMoney(point.confirmed,lane.currency)}${include?`, provisional ${formatMoney(point.provisional,lane.currency)}`:''}`} style={[styles.dailyRow,{borderColor:p.border}]}><Text style={[styles.copy,{color:p.text}]}>{point.date}</Text><Text style={[styles.copy,styles.dailyAmount,{color:p.text}]}>{formatMoney(point.amount,lane.currency)}</Text>{include?<Text style={[styles.reportNote,{color:p.muted}]}>Confirmed {formatMoney(point.confirmed,lane.currency)} · Provisional {formatMoney(point.provisional,lane.currency)}</Text>:null}</View>)}</FilterDisclosure>;
+  return <FilterDisclosure dark={dark} label="Daily breakdown" summary={`${lane.points.length} days`}>{lane.points.map(point=><View key={point.date} accessible accessibilityLabel={`${point.date}, ${lane.currency}, ${formatReportAmount(point.amount,lane.currency)}, confirmed ${formatReportAmount(point.confirmed,lane.currency)}${include?`, provisional ${formatReportAmount(point.provisional,lane.currency)}`:''}`} style={[styles.dailyRow,{borderColor:p.border}]}><Text style={[styles.copy,{color:p.text}]}>{point.date}</Text><Text style={[styles.copy,styles.dailyAmount,{color:p.text}]}>{formatReportAmount(point.amount,lane.currency)}</Text>{include?<Text style={[styles.reportNote,{color:p.muted}]}>Confirmed {formatReportAmount(point.confirmed,lane.currency)} · Provisional {formatReportAmount(point.provisional,lane.currency)}</Text>:null}</View>)}</FilterDisclosure>;
 }
 function trendSelection(lane:TrendLane,selected:string|null) {
   const highest=lane.points.reduce<TrendPoint|null>((best,point)=>BigInt(point.amount)>0n&&(!best||BigInt(point.amount)>BigInt(best.amount))?point:best,null);
@@ -163,7 +166,7 @@ function trendSelection(lane:TrendLane,selected:string|null) {
 function TrendSummary({dark,current,highest,selected,currency}:Theme&{current:TrendPoint;highest:TrendPoint|null;selected:string|null;currency:string}) {
   const p=palette(dark),isHighest=current.date===highest?.date;
   const label=isHighest?'Highest day':selected?'Selected day':'First day';
-  return <View accessible accessibilityLiveRegion="polite" accessibilityLabel={`${current.date}, ${currency}, ${formatMoney(current.amount,currency)}${isHighest?', highest spending day':''}`}><Text style={[styles.trendSummary,{color:p.text}]}>{label} · {shortDate(current.date)}</Text><Text style={[styles.trendAmount,{color:p.text}]}>{formatMoney(current.amount,currency)}</Text></View>;
+  return <View accessible accessibilityLiveRegion="polite" accessibilityLabel={`${current.date}, ${currency}, ${formatReportAmount(current.amount,currency)}${isHighest?', highest spending day':''}`}><Text style={[styles.trendSummary,{color:p.text}]}>{label} · {shortDate(current.date)}</Text><Text style={[styles.trendAmount,{color:p.text}]}>{formatReportAmount(current.amount,currency)}</Text></View>;
 }
 function usePeakScroll(lane:TrendLane,highest:TrendPoint|null) {
   const scroll=useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -187,7 +190,7 @@ function TrendChart({dark,lane,include,converted}:Theme&{lane:TrendLane;include:
 function PeriodComparison({dark,current,previous,lens}:Theme&{current:Report;previous:Report;lens:Lens}) {
   const values=comparableTotals(current,previous,lens.include,lens.source),p=palette(dark);
   if(!values.length)return null;
-  return <View style={[styles.comparison,{borderColor:p.border}]}><Text accessibilityRole="header" style={[styles.laneTitle,{color:p.text}]}>Previous period</Text><Text style={[styles.reportNote,{color:p.muted}]}>{periodDate(previous.from,previous.to)}</Text>{values.map(value=>{const delta=BigInt(value.difference);return <Text key={value.currency} style={[styles.copy,{color:p.text}]}>{value.currency} · {formatMoney(value.previous,value.currency)} · {delta===0n?'No change':`${formatMoney((delta<0n?-delta:delta).toString(),value.currency)} ${delta>0n?'more':'less'}`}</Text>;})}</View>;
+  return <View style={[styles.comparison,{borderColor:p.border}]}><Text accessibilityRole="header" style={[styles.laneTitle,{color:p.text}]}>Previous period</Text><Text style={[styles.reportNote,{color:p.muted}]}>{periodDate(previous.from,previous.to)}</Text>{values.map(value=>{const delta=BigInt(value.difference);return <Text key={value.currency} style={[styles.copy,{color:p.text}]}>{value.currency} · {formatReportAmount(value.previous,value.currency)} · {delta===0n?'No change':`${formatReportAmount((delta<0n?-delta:delta).toString(),value.currency)} ${delta>0n?'more':'less'}`}</Text>;})}</View>;
 }
 const periodLabels={Today:'Today',Week:'This week',Month:'This month',Custom:'Custom range'} as const;
 type ReportRange={start:string;end:string};

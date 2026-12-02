@@ -304,11 +304,17 @@ describe('native financial view fixtures and accessibility',()=>{
     act(()=>tree.root.findByType('Modal').props.onRequestClose());
     expect(tree.root.findAll((n:any)=>n.type==='Modal')).toHaveLength(0);
   });
-  it('keeps the prior-period comparison concise and its coverage context in details',()=>{
-    const tree=render(OverviewView,{...actions,dark:false,state:ready(report),previous:ready({...report,from:'2026-09-14',to:'2026-09-30'}),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
-    expect(text(tree)).toContain('Previous period');expect(text(tree)).not.toContain('recorded spending');expect(text(tree)).not.toContain('Account coverage may differ');
-    act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report details')[0].props.onPress());
+  it('compares the dated prior period with one ISO code and a direction per amount',()=>{
+    const previous={...report,from:'2026-09-14',to:'2026-09-30',currencyTotals:report.currencyTotals.map(total=>total.currency==='CAD'?{...total,confirmedMinorUnits:'2000'}:total)};
+    const tree=render(OverviewView,{...actions,dark:false,state:ready(report),previous:ready(previous),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
+    const copy=tree.root.findAllByType('Text').map((node:any)=>node.children.join(''));
+    expect(copy).toContain('Previous period');
+    expect(copy).toContain('Sep 14, 2026 – Sep 30, 2026');
+    expect(copy).toContain('CAD · 20.00 · 10.00 less');
+    expect(text(tree)).not.toContain('Account coverage may differ');
+    press(tree,'Report details');
     expect(text(tree)).toContain('Account coverage may differ');
+    act(()=>tree.unmount());
   });
   it('removes filter panel motion when reduced motion is enabled',()=>{
     const {ReducedMotionContext}=motion;

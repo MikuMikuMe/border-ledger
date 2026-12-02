@@ -196,7 +196,7 @@ const styles = StyleSheet.create({
   description: {fontFamily: 'DMSans', fontSize: 14, lineHeight: 21, marginTop: 4},
   bar: {flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 6, gap: 4, borderTopWidth: StyleSheet.hairlineWidth},
   tab: {flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingVertical: 8, borderWidth: 2},
-  tabText: {fontFamily: 'DMSans', fontSize: 14, fontWeight: '500', textAlign: 'center'},
+  tabText: {fontFamily: 'DMSans', fontSize: 13, fontWeight: '500', textAlign: 'center'},
   activeText: {fontWeight: '700'},
   signOut: {fontFamily: 'DMSans', fontSize: 16},
   pressed: {opacity: 0.65},
