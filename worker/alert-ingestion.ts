@@ -2,20 +2,12 @@ import { assertCaptureAuthority, assertCaptureScope, captureScopePredicate, capt
 import { ledgerScopedIdentifier } from './ledger-identifiers';
 import { deriveAlertProjection, type BankAlertEventInput, type InstrumentMapping } from '../src/domain/bank-alerts';
 import { getCurrencyMeta } from '../src/domain/currencies';
-import { type CaptureScopeRecord, normalizeRfc3339Instant, parseRfc3339Instant, requestDigest, assertCaptureEventScope, type CaptureContext } from './mobile-auth';
-import { MAX_ALERT_BATCH_BYTES, MAX_ALERT_BATCH_SIZE } from './alert-store';
+import { type CaptureScopeRecord, normalizeRfc3339Instant, requestDigest, assertCaptureEventScope, type CaptureContext } from './mobile-auth';
+import { parseAlertBatch, type ValidationFailure } from './alert-ingestion-input';
 import type { D1Database, D1Result, D1Statement } from './db-types';
 import { findAlertStatementMatches, isReconciliationUniqueConflict, type AlertStatementMatch } from './reconciliation-store';
 
-const EVENT_TYPES = new Set(['purchase_notice', 'authorization_reversal', 'declined', 'refund_notice', 'hold_notice', 'adjustment_notice', 'repayment_notice', 'transfer_notice', 'fee_notice', 'unknown']);
-const DIRECTIONS = new Set(['outflow', 'inflow', 'none', 'unknown']);
-const EVENT_TIME_BASES = new Set(['notification_posted', 'bank_transaction_date', 'statement_posting_date', 'unresolved']);
-const MONEY_ROLES = new Set(['transaction', 'authorization', 'billing', 'fee']);
-const FEE_TREATMENTS = new Set(['included', 'separate', 'unknown']);
-const INSTRUMENT_HINT_KINDS = new Set(['card_suffix', 'account_hint', 'source_reference']);
-const PRECISIONS = new Set(['minute', 'second', 'date', 'unknown']);
-const YEAR_PROVENANCE = new Set(['explicit', 'inferred', 'two_digit', 'missing']);
-export const ALERT_EVENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export { ALERT_EVENT_ID, AlertBatchError, parseAlertBatch } from './alert-ingestion-input';
 
 export type IngestProjectionState = 'provisional' | 'non_spending' | 'needs_review' | 'voided' | 'superseded' | 'rejected';
 export type IngestAckStatus = 'accepted' | 'replayed' | 'rejected' | 'conflict';
@@ -32,11 +24,6 @@ export interface IngestAck {
 
 export interface IngestBatchResponse {
   acks: IngestAck[];
-}
-
-interface ValidationFailure {
-  eventId: string;
-  reasonCodes: string[];
 }
 
 interface ScopedEvent {
@@ -60,127 +47,9 @@ interface ExistingReceiptRow {
   revision: number | null;
 }
 
-interface ScopeRow {
-  source_profile_id: string;
-  account_id: string;
-  currency: string;
-  source_status: string;
-  instrument_hint_kind: string;
-  instrument_hint_value: string;
-}
-
 interface StatementResolution {
   candidates: AlertStatementMatch[];
   auto: AlertStatementMatch | null;
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
-function keysExactly(value: Record<string, unknown>, allowed: readonly string[]) {
-  const allowedSet = new Set(allowed);
-  return Object.keys(value).every((key) => allowedSet.has(key));
-}
-
-function nonEmptyString(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= max;
-}
-
-function nullableString(value: unknown, max: number): value is string | null | undefined {
-  return value === undefined || value === null || (typeof value === 'string' && value.length <= max);
-}
-
-function nullableNonEmptyString(value: unknown, max: number): value is string | null {
-  return value === null || nonEmptyString(value, max);
-}
-
-function validTimestamp(value: unknown, nullable = false): value is string | null {
-  if (nullable && value === null) return true;
-  if (typeof value !== 'string' || value.length > 64) return false;
-  return parseRfc3339Instant(value) !== null;
-}
-
-function validMoney(value: unknown): value is { currency: string; amountMinor: number } {
-  const item = record(value);
-  return !!item && keysExactly(item, ['currency', 'amountMinor']) && nonEmptyString(item.currency, 12) && getCurrencyMeta(item.currency) !== null && typeof item.amountMinor === 'number' && Number.isSafeInteger(item.amountMinor) && item.amountMinor > 0;
-}
-
-function parseEvent(value: unknown): BankAlertEventInput | ValidationFailure {
-  const item = record(value);
-  const eventId = typeof item?.eventId === 'string' ? item.eventId : '';
-  if (!item || !keysExactly(item, ['schemaVersion', 'eventId', 'observationId', 'sourceProfileId', 'parserVersion', 'notificationPostedAt', 'capturedAt', 'eventTimeBasis', 'eventType', 'direction', 'instrumentHint', 'eventMoney', 'primaryMoneyRole', 'amounts', 'feeTreatment', 'bankReference', 'bankDisplayedTime', 'merchant', 'completeness'])) return { eventId, reasonCodes: ['unknown_field'] };
-  if (!['schemaVersion', 'eventId', 'observationId', 'sourceProfileId', 'parserVersion', 'notificationPostedAt', 'capturedAt', 'eventTimeBasis', 'eventType', 'direction', 'eventMoney', 'primaryMoneyRole', 'amounts', 'feeTreatment', 'bankDisplayedTime', 'completeness'].every((key) => Object.prototype.hasOwnProperty.call(item, key))) return { eventId, reasonCodes: ['invalid_event'] };
-  if (!ALERT_EVENT_ID.test(eventId)) return { eventId, reasonCodes: ['invalid_event_id'] };
-  if (item.schemaVersion !== 1 || !nonEmptyString(item.observationId, 128) || !nonEmptyString(item.sourceProfileId, 128) || !nonEmptyString(item.parserVersion, 64)) return { eventId, reasonCodes: ['invalid_event'] };
-  if (!validTimestamp(item.notificationPostedAt, true) || !validTimestamp(item.capturedAt)) return { eventId, reasonCodes: ['invalid_time'] };
-  if (typeof item.eventTimeBasis !== 'string' || !EVENT_TIME_BASES.has(item.eventTimeBasis) || typeof item.eventType !== 'string' || !EVENT_TYPES.has(item.eventType) || typeof item.direction !== 'string' || !DIRECTIONS.has(item.direction) || (item.primaryMoneyRole !== null && typeof item.primaryMoneyRole !== 'string') || (item.primaryMoneyRole !== null && !MONEY_ROLES.has(item.primaryMoneyRole)) || typeof item.feeTreatment !== 'string' || !FEE_TREATMENTS.has(item.feeTreatment)) return { eventId, reasonCodes: ['invalid_event'] };
-  if (item.instrumentHint !== undefined && item.instrumentHint !== null) {
-    const hint = record(item.instrumentHint);
-    if (!hint || !keysExactly(hint, ['kind', 'value']) || typeof hint.kind !== 'string' || !INSTRUMENT_HINT_KINDS.has(hint.kind) || !nonEmptyString(hint.value, 128)) return { eventId, reasonCodes: ['invalid_instrument'] };
-  }
-  if (item.eventMoney !== null && item.eventMoney !== undefined && !validMoney(item.eventMoney)) {
-    const money = record(item.eventMoney);
-    if (money && typeof money.currency === 'string' && getCurrencyMeta(money.currency) === null) return { eventId, reasonCodes: ['invalid_currency'] };
-    return { eventId, reasonCodes: money && typeof money.amountMinor === 'number' && !Number.isInteger(money.amountMinor) ? ['invalid_money_scale'] : ['invalid_money'] };
-  }
-  if (!Array.isArray(item.amounts) || item.amounts.length > 16 || item.amounts.some((part) => {
-    const candidate = record(part);
-    return !candidate || !keysExactly(candidate, ['role', 'currency', 'amountMinor']) || typeof candidate.role !== 'string' || !MONEY_ROLES.has(candidate.role) || !validMoney({ currency: candidate.currency, amountMinor: candidate.amountMinor });
-  })) {
-    const invalidComponent = Array.isArray(item.amounts) ? item.amounts.map(record).find((candidate) => candidate && (typeof candidate.currency !== 'string' || getCurrencyMeta(candidate.currency) === null || typeof candidate.amountMinor !== 'number' || !Number.isInteger(candidate.amountMinor))) : null;
-    if (invalidComponent && typeof invalidComponent.currency === 'string' && getCurrencyMeta(invalidComponent.currency) === null) return { eventId, reasonCodes: ['invalid_currency'] };
-    if (invalidComponent && typeof invalidComponent.amountMinor === 'number' && !Number.isInteger(invalidComponent.amountMinor)) return { eventId, reasonCodes: ['invalid_money_scale'] };
-    return { eventId, reasonCodes: ['invalid_money'] };
-  }
-  if (!nullableString(item.bankReference, 128) || !nullableString(item.merchant, 160)) return { eventId, reasonCodes: ['invalid_event'] };
-  if (item.bankDisplayedTime !== null && item.bankDisplayedTime !== undefined) {
-    const bankTime = record(item.bankDisplayedTime);
-    const bankTimeKeys = ['localDateTime', 'zone', 'precision', 'yearProvenance'] as const;
-    if (!bankTime || !keysExactly(bankTime, bankTimeKeys) || !bankTimeKeys.every((key) => Object.prototype.hasOwnProperty.call(bankTime, key)) || !nullableNonEmptyString(bankTime.localDateTime, 40) || !nullableNonEmptyString(bankTime.zone, 64) || typeof bankTime.precision !== 'string' || !PRECISIONS.has(bankTime.precision) || typeof bankTime.yearProvenance !== 'string' || !YEAR_PROVENANCE.has(bankTime.yearProvenance)) return { eventId, reasonCodes: ['invalid_time'] };
-  }
-  const completeness = record(item.completeness);
-  if (!completeness || !keysExactly(completeness, ['individualTimestamp', 'supportedSource', 'labeledMoney']) || typeof completeness.individualTimestamp !== 'boolean' || typeof completeness.supportedSource !== 'boolean' || typeof completeness.labeledMoney !== 'boolean') return { eventId, reasonCodes: ['invalid_event'] };
-  return {
-    schemaVersion: 1,
-    eventId,
-    observationId: item.observationId as string,
-    sourceProfileId: item.sourceProfileId as string,
-    parserVersion: item.parserVersion as string,
-    notificationPostedAt: item.notificationPostedAt as string | null,
-    capturedAt: item.capturedAt as string,
-    eventTimeBasis: item.eventTimeBasis as BankAlertEventInput['eventTimeBasis'],
-    eventType: item.eventType as BankAlertEventInput['eventType'],
-    direction: item.direction as BankAlertEventInput['direction'],
-    instrumentHint: (item.instrumentHint ?? null) as BankAlertEventInput['instrumentHint'],
-    eventMoney: (item.eventMoney ?? null) as BankAlertEventInput['eventMoney'],
-    primaryMoneyRole: item.primaryMoneyRole as BankAlertEventInput['primaryMoneyRole'],
-    amounts: item.amounts as BankAlertEventInput['amounts'],
-    feeTreatment: item.feeTreatment as BankAlertEventInput['feeTreatment'],
-    bankReference: (item.bankReference ?? null) as string | null,
-    bankDisplayedTime: (item.bankDisplayedTime ?? null) as BankAlertEventInput['bankDisplayedTime'],
-    merchant: (item.merchant ?? null) as string | null,
-    completeness: completeness as unknown as BankAlertEventInput['completeness'],
-  };
-}
-
-type ParsedEvent = BankAlertEventInput | ValidationFailure;
-
-export function parseAlertBatch(value: unknown): ParsedEvent[] {
-  const body = record(value);
-  if (!body || !keysExactly(body, ['events']) || !Array.isArray(body.events) || body.events.length < 1 || body.events.length > MAX_ALERT_BATCH_SIZE) throw new AlertBatchError('invalid_request', 'The alert envelope must contain between 1 and 50 events.');
-  const encoded = JSON.stringify(value);
-  if (new TextEncoder().encode(encoded).byteLength > MAX_ALERT_BATCH_BYTES) throw new AlertBatchError('payload_too_large', 'The alert envelope is too large.');
-  return body.events.map(parseEvent);
-}
-
-export class AlertBatchError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
-    this.name = 'AlertBatchError';
-  }
 }
 
 function rejection(eventId: string, reasonCodes: string[]): IngestAck {
@@ -197,43 +66,47 @@ function conflict(eventId: string): IngestAck {
   return { eventId, status: 'conflict', receiptId: null, revision: null, projectionState: null, reasonCodes: ['idempotency_conflict'], error: { code: 'idempotency_conflict', message: 'The event ID is already bound to different content.', retryable: false } };
 }
 
-async function scopesFor(db:D1Database,context:CaptureContext,event:BankAlertEventInput):Promise<ScopeRow[]> {
-  const candidates=context.sourceScopes.filter(scope=>scope.sourceProfileId===event.sourceProfileId && (!event.eventMoney || scope.currency===event.eventMoney.currency));
-  const rows:ScopeRow[]=[];
-  for(const scope of candidates) {
-    const guard=captureScopePredicate(context,scope);
-    if(await db.prepare(`SELECT 1 WHERE ${guard.sql}`).bind(
-      ...guard.bindings,
-    ).first())rows.push({source_profile_id:scope.sourceProfileId,account_id:scope.accountId,currency:scope.currency,source_status:'approved',instrument_hint_kind:scope.instrumentHint?.kind??'none',instrument_hint_value:scope.instrumentHint?.value??''});
+async function activeEventScopes(db: D1Database, context: CaptureContext, event: BankAlertEventInput) {
+  const scopes: CaptureScopeRecord[] = [];
+  const currency = event.eventMoney?.currency;
+  for (const scope of context.sourceScopes) {
+    if (scope.sourceProfileId !== event.sourceProfileId) continue;
+    if (currency !== undefined && scope.currency !== currency) continue;
+    const guard = captureScopePredicate(context, scope);
+    if (await db.prepare(`SELECT 1 WHERE ${guard.sql}`).bind(...guard.bindings).first()) scopes.push(scope);
   }
-  return rows;
+  return scopes;
+}
+
+function scopeHintMatches(scope: CaptureScopeRecord, hint: BankAlertEventInput['instrumentHint']) {
+  const sameKind = (scope.instrumentHint?.kind ?? 'none') === (hint?.kind ?? 'none');
+  const sameValue = (scope.instrumentHint?.value ?? '') === (hint?.value ?? '');
+  return sameKind && sameValue;
+}
+
+function uniquelyMatchedScope(scopes: CaptureScopeRecord[], hint: BankAlertEventInput['instrumentHint']) {
+  const matching = scopes.filter(scope => scopeHintMatches(scope, hint));
+  const accounts = new Set(matching.map(scope => scope.accountId));
+  return accounts.size === 1 ? matching[0] : undefined;
 }
 
 async function resolveScopedEvent(db: D1Database, context: CaptureContext, event: BankAlertEventInput, digest: string): Promise<ScopedEvent | ValidationFailure> {
   if (event.eventMoney && getCurrencyMeta(event.eventMoney.currency) === null) return { eventId: event.eventId, reasonCodes: ['invalid_currency'] };
-  const rows = await scopesFor(db, context, event);
-  const hint = event.instrumentHint;
-  const matchingRows = rows.filter((row) => {
-    const rowHint = row.instrument_hint_kind === 'none' && row.instrument_hint_value === ''
-      ? null
-      : { kind: row.instrument_hint_kind, value: row.instrument_hint_value };
-    return rowHint?.kind === hint?.kind && rowHint?.value === hint?.value;
-  });
-  const accounts = [...new Set(matchingRows.map((row) => row.account_id))];
-  if (matchingRows.length === 0 || accounts.length !== 1) return { eventId: event.eventId, reasonCodes: ['out_of_scope'] };
-  const row = matchingRows[0];
-  const mappingHint = row.instrument_hint_kind === 'none' && row.instrument_hint_value === ''
-    ? null
-    : { kind: row.instrument_hint_kind as 'card_suffix' | 'account_hint' | 'source_reference', value: row.instrument_hint_value };
-  await assertCaptureEventScope(db, context, { sourceProfileId: event.sourceProfileId, accountId: row.account_id, currency: row.currency, instrumentHint: mappingHint });
+  const scopes = await activeEventScopes(db, context, event);
+  const scope = uniquelyMatchedScope(scopes, event.instrumentHint);
+  if (!scope) return { eventId: event.eventId, reasonCodes: ['out_of_scope'] };
+  const { accountId, currency } = scope;
+  const instrumentHint = event.instrumentHint ?? null;
+  await assertCaptureEventScope(db, context, { sourceProfileId: event.sourceProfileId, accountId, currency, instrumentHint });
   return {
-    context,internalId:await ledgerScopedIdentifier(context,'alert-event',event.eventId),
+    context,
+    internalId: await ledgerScopedIdentifier(context, 'alert-event', event.eventId),
     event,
     digest,
-    accountId: row.account_id,
-    scopeCurrency: row.currency,
+    accountId,
+    scopeCurrency: currency,
     deviceId: context.deviceId,
-    mapping: { accountId: row.account_id, sourceProfileId: event.sourceProfileId, approved: true, allowedCurrencies: [...new Set(rows.map((candidate) => candidate.currency))], instrumentHint: mappingHint },
+    mapping: { accountId, sourceProfileId: event.sourceProfileId, approved: true, allowedCurrencies: [...new Set(scopes.map(candidate => candidate.currency))], instrumentHint },
   };
 }
 
@@ -252,9 +125,12 @@ async function existingEventOwner(db:D1Database,context:CaptureContext,eventId:s
     eventId,
   ).first<{payload_digest:string;device_id:string|null}>();
 }
+function bankTimeBindings(time: BankAlertEventInput['bankDisplayedTime']) {
+  return [time?.localDateTime ?? null, time?.zone ?? null, time?.precision ?? null, time?.yearProvenance ?? null];
+}
+
 function eventInsert(db:D1Database,scoped:ScopedEvent) {
   const event = scoped.event;
-  const bankTime = event.bankDisplayedTime;
   return db.prepare(`INSERT INTO alert_events
     (id,ledger_id,device_id,event_id,raw_event_id,observation_id,source_profile_id,parser_version,notification_posted_at,captured_at,
     event_time_basis,event_type,direction,instrument_hint_kind,instrument_hint_value,account_id,event_money_currency,event_money_amount_minor,
@@ -282,10 +158,7 @@ function eventInsert(db:D1Database,scoped:ScopedEvent) {
       JSON.stringify(event.amounts),
       event.feeTreatment,
       event.bankReference??null,
-      bankTime?.localDateTime??null,
-      bankTime?.zone??null,
-      bankTime?.precision??null,
-      bankTime?.yearProvenance??null,
+      ...bankTimeBindings(event.bankDisplayedTime),
       event.merchant??null,
       JSON.stringify(event.completeness),
       scoped.digest,
@@ -474,10 +347,10 @@ function isAlertPublicationConflict(error: unknown) {
 }
 
 function repeatedAcknowledgment(ack: IngestAck): IngestAck {
-  if (ack.status !== 'accepted' && ack.status !== 'replayed') return { ...ack };
-  if (!ack.receiptId || ack.revision === null || ack.projectionState === null || ack.error !== null) {
-    throw new Error('The repeated event has no durable receipt.');
-  }
+  if (ack.status === 'rejected' || ack.status === 'conflict') return { ...ack };
+  const durableReceipt = ack.receiptId && ack.revision !== null;
+  const publishedProjection = ack.projectionState !== null && ack.error === null;
+  if (!durableReceipt || !publishedProjection) throw new Error('The repeated event has no durable receipt.');
   return { ...ack, status: 'replayed' };
 }
 
@@ -491,122 +364,141 @@ function resolveAcknowledgments(acks: Array<IngestAck | null>, duplicates: Map<n
   });
 }
 
-export async function ingestAlertBatch(db: D1Database, inputContext: CaptureContext, value: unknown, retryOnUnique = true): Promise<IngestBatchResponse> {
-  const context=immutableCaptureContext(inputContext);
-  await assertCaptureAuthority(db,context);
-  const touched:ScopedEvent[]=[];
-  const events = parseAlertBatch(value);
+interface PendingEvent {
+  index: number;
+  scoped: ScopedEvent;
+}
+
+async function priorAcknowledgment(db: D1Database, scoped: ScopedEvent) {
+  const { context, digest, event } = scoped;
+  const existing = await existingReceipt(db, context, event.eventId);
+  if (existing?.payload_digest === digest) return receipt(existing, 'replayed');
+  if (existing || await existingEventOwner(db, context, event.eventId)) return conflict(event.eventId);
+  return null;
+}
+
+async function classifyBatch(db: D1Database, context: CaptureContext, events: ReturnType<typeof parseAlertBatch>) {
   const acks: Array<IngestAck | null> = Array.from({ length: events.length }, () => null);
-  const firstIndex = new Map<string, number>();
+  const firstEvents = new Map<string, { digest: string; index: number }>();
   const duplicateIndexes = new Map<number, number>();
-  const eventDigests = new Map<string, string>();
-  const pending: ScopedEvent[] = [];
-  const pendingIndex = new Map<string, number>();
+  const pending: PendingEvent[] = [];
+  const touched: ScopedEvent[] = [];
   for (const [index, candidate] of events.entries()) {
     if ('reasonCodes' in candidate) {
       acks[index] = rejection(candidate.eventId, candidate.reasonCodes);
       continue;
     }
-    const event = candidate;
-    const digest = await requestDigest(event);
-    const scoped = await resolveScopedEvent(db, context, event, digest);
+    const scoped = await resolveScopedEvent(db, context, candidate, await requestDigest(candidate));
     if ('reasonCodes' in scoped) {
-      acks[index] = rejection(event.eventId, scoped.reasonCodes);
+      acks[index] = rejection(scoped.eventId, scoped.reasonCodes);
       continue;
     }
     touched.push(scoped);
-    const priorDigest = eventDigests.get(event.eventId);
-    if (priorDigest !== undefined) {
-      if (priorDigest === digest) duplicateIndexes.set(index, firstIndex.get(event.eventId)!);
-      else acks[index] = conflict(event.eventId);
+    const { event: { eventId }, digest } = scoped;
+    const prior = firstEvents.get(eventId);
+    if (prior?.digest === digest) {
+      duplicateIndexes.set(index, prior.index);
       continue;
     }
-    eventDigests.set(event.eventId, digest);
-    firstIndex.set(event.eventId, index);
-    const existing = await existingReceipt(db, context, event.eventId);
-    if (existing) {
-      acks[index] = existing.payload_digest === digest ? receipt(existing, 'replayed') : conflict(event.eventId);
+    if (prior) {
+      acks[index] = conflict(eventId);
       continue;
     }
-    if (await existingEventOwner(db, context, event.eventId)) {
-      acks[index] = conflict(event.eventId);
-      continue;
-    }
-    pending.push(scoped);
-    pendingIndex.set(event.eventId, index);
-    acks[index] = receipt({ event_id: event.eventId, device_id: context.deviceId, payload_digest: digest, projection_id: event.eventId, projection_state: null, reason_codes_json: '[]', revision: 1 }, 'accepted');
+    firstEvents.set(eventId, { digest, index });
+    const ack = await priorAcknowledgment(db, scoped);
+    if (ack) acks[index] = ack;
+    else pending.push({ index, scoped });
   }
+  return { acks, duplicateIndexes, pending, touched };
+}
 
-  if (pending.length > 0) {
-    const statements: D1Statement[] = [capturePublicationGuard(db,context)];
-    const insertIndexes = new Map<string, number>();
-    const reservedStatementMatches = new Set<string>();
-    for (const scoped of pending) {
-      statements.push(capturePublicationGuard(db,context,eventScope(scoped)));
-      insertIndexes.set(scoped.event.eventId, statements.length);
-      statements.push(eventInsert(db, scoped));
-      statements.push(digestStatement(db, scoped));
-      const projection = deriveAlertProjection({...scoped.event,eventId:scoped.internalId}, scoped.mapping, []);
-      const resolution = await resolveStatement(db, scoped, projection, reservedStatementMatches);
-      statements.push(...projectionStatements(db, scoped, projection, resolution));
-    }
-    let batchResults: D1Result[] | null = null;
-    try {
-      batchResults = await db.batch(statements);
-    } catch (error) {
-      await revalidateEvents(db,context,touched);
-      const rows = await readStoredReceipts(db, context, pending.map((item) => item.event.eventId));
-      const owners = new Map<string, { payload_digest: string; device_id: string | null }>();
-      for (const scoped of pending) {
-        const owner = await existingEventOwner(db, context, scoped.event.eventId);
-        if (owner) owners.set(scoped.event.eventId, owner);
-      }
-      const reconciled = pending.every((scoped) => {
-        const stored = rows.get(scoped.event.eventId);
-        const owner = owners.get(scoped.event.eventId);
-        const slot = pendingIndex.get(scoped.event.eventId)!;
-        if (stored?.payload_digest === scoped.digest) {
-          acks[slot] = receipt(stored, 'replayed');
-          return true;
-        }
-        if (owner) {
-          acks[slot] = conflict(scoped.event.eventId);
-          return true;
-        }
-        return false;
-      });
-      if (!reconciled && isAlertPublicationConflict(error) && retryOnUnique) {
-        const retry = await ingestAlertBatch(db, context, { events: pending.map((item) => item.event) }, false);
-        for (const [pendingSlot, scoped] of pending.entries()) {
-          const slot = pendingIndex.get(scoped.event.eventId)!;
-          const finalAck = retry.acks[pendingSlot];
-          acks[slot] = finalAck;
-        }
-      } else if (!reconciled && isAlertPublicationConflict(error)) {
-        for (const scoped of pending) acks[pendingIndex.get(scoped.event.eventId)!] = conflict(scoped.event.eventId);
-      } else if (!reconciled) {
-        throw error;
-      }
-    }
-    if (batchResults) {
-      const rows = await readStoredReceipts(db, context, pending.map((item) => item.event.eventId));
-      for (const scoped of pending) {
-        const stored = rows.get(scoped.event.eventId);
-        if (!stored) throw new Error('Alert ingestion commit did not produce a receipt.');
-        if (stored.payload_digest !== scoped.digest) {
-          acks[pendingIndex.get(scoped.event.eventId)!] = conflict(scoped.event.eventId);
-        } else {
-          const slot = pendingIndex.get(scoped.event.eventId)!;
-          const inserted = Number(batchResults[insertIndexes.get(scoped.event.eventId)!]?.meta?.changes ?? 1) > 0;
-          const finalAck = receipt(stored, inserted ? 'accepted' : 'replayed');
-          acks[slot] = finalAck;
-        }
-      }
-    }
+type ClassifiedBatch = Awaited<ReturnType<typeof classifyBatch>>;
+
+async function prepareBatchStatements(db: D1Database, context: CaptureContext, pending: PendingEvent[]) {
+  const statements = [capturePublicationGuard(db, context)];
+  const insertIndexes: number[] = [];
+  const reservedMatches = new Set<string>();
+  for (const { scoped } of pending) {
+    statements.push(capturePublicationGuard(db, context, eventScope(scoped)));
+    insertIndexes.push(statements.length);
+    statements.push(eventInsert(db, scoped), digestStatement(db, scoped));
+    const projection = deriveAlertProjection({ ...scoped.event, eventId: scoped.internalId }, scoped.mapping, []);
+    const resolution = await resolveStatement(db, scoped, projection, reservedMatches);
+    statements.push(...projectionStatements(db, scoped, projection, resolution));
   }
+  return { statements, insertIndexes };
+}
 
-  await revalidateEvents(db,context,touched);
-  return { acks: resolveAcknowledgments(acks, duplicateIndexes) };
+function pendingIds(pending: PendingEvent[]) {
+  return pending.map(({ scoped }) => scoped.event.eventId);
+}
+
+async function reconcileConcurrentReceipts(db: D1Database, context: CaptureContext, state: ClassifiedBatch) {
+  const eventIds = pendingIds(state.pending);
+  const rows = await readStoredReceipts(db, context, eventIds);
+  const ownedIds = new Set<string>();
+  for (const eventId of eventIds) {
+    if (await existingEventOwner(db, context, eventId)) ownedIds.add(eventId);
+  }
+  return state.pending.every(({ index, scoped }) => {
+    const eventId = scoped.event.eventId;
+    const stored = rows.get(eventId);
+    if (stored?.payload_digest === scoped.digest) {
+      state.acks[index] = receipt(stored, 'replayed');
+      return true;
+    }
+    if (!ownedIds.has(eventId)) return false;
+    state.acks[index] = conflict(eventId);
+    return true;
+  });
+}
+
+async function recoverBatch(db: D1Database, context: CaptureContext, state: ClassifiedBatch, { error, retryOnUnique }: { error: unknown; retryOnUnique: boolean }) {
+  await revalidateEvents(db, context, state.touched);
+  if (await reconcileConcurrentReceipts(db, context, state)) return;
+  if (!isAlertPublicationConflict(error)) throw error;
+  if (!retryOnUnique) {
+    for (const { index, scoped } of state.pending) state.acks[index] = conflict(scoped.event.eventId);
+    return;
+  }
+  const retry = await ingestAlertBatch(db, context, { events: state.pending.map(({ scoped }) => scoped.event) }, false);
+  state.pending.forEach(({ index }, slot) => { state.acks[index] = retry.acks[slot]; });
+}
+
+async function acknowledgePublishedBatch(db: D1Database, context: CaptureContext, state: ClassifiedBatch, insertResults: Array<D1Result | undefined>) {
+  const rows = await readStoredReceipts(db, context, pendingIds(state.pending));
+  for (const [slot, { index, scoped }] of state.pending.entries()) {
+    const eventId = scoped.event.eventId;
+    const stored = rows.get(eventId);
+    if (!stored) throw new Error('Alert ingestion commit did not produce a receipt.');
+    if (stored.payload_digest !== scoped.digest) {
+      state.acks[index] = conflict(eventId);
+      continue;
+    }
+    const inserted = Number(insertResults[slot]?.meta?.changes ?? 1) > 0;
+    state.acks[index] = receipt(stored, inserted ? 'accepted' : 'replayed');
+  }
+}
+
+async function publishBatch(db: D1Database, context: CaptureContext, state: ClassifiedBatch, retryOnUnique: boolean) {
+  const { statements, insertIndexes } = await prepareBatchStatements(db, context, state.pending);
+  let results: D1Result[];
+  try {
+    results = await db.batch(statements);
+  } catch (error) {
+    await recoverBatch(db, context, state, { error, retryOnUnique });
+    return;
+  }
+  await acknowledgePublishedBatch(db, context, state, insertIndexes.map(index => results[index]));
+}
+
+export async function ingestAlertBatch(db: D1Database, inputContext: CaptureContext, value: unknown, retryOnUnique = true): Promise<IngestBatchResponse> {
+  const context = immutableCaptureContext(inputContext);
+  await assertCaptureAuthority(db, context);
+  const state = await classifyBatch(db, context, parseAlertBatch(value));
+  if (state.pending.length > 0) await publishBatch(db, context, state, retryOnUnique);
+  await revalidateEvents(db, context, state.touched);
+  return { acks: resolveAcknowledgments(state.acks, state.duplicateIndexes) };
 }
 
 async function activeStatusScopes(db:D1Database,context:CaptureContext) {
