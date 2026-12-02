@@ -52,7 +52,7 @@
 .wealth-lead-metric span { color: var(--muted); }
 .wealth-lead-metric strong, .wealth-source-metric strong { display: block; margin: 7px 0 8px; font: 600 clamp(24px, 3.2vw, 38px)/1.05 var(--font-body); letter-spacing: -.05em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .wealth-source-metric strong { font-size: clamp(22px, 2.7vw, 31px); }
-.wealth-lead-metric small, .wealth-source-metric small { display: block; color: var(--muted); font: 10px/1.45 var(--font-mono); }
+.wealth-lead-metric small, .wealth-source-metric small { display: block; color: var(--muted); font: .875rem/1.45 var(--font-body); }
 .wealth-lead-metric small { color: var(--muted); }
 .wealth-view-options { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; color: var(--muted); font: 10px var(--font-mono); }
 .wealth-fx-context { display: grid; min-width: 0; gap: 3px; text-align: right; }

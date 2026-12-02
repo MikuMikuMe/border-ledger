@@ -1021,7 +1021,7 @@ function LandingPage() {
             <div className="landing-actions">
               <a className="primary-button landing-primary-action" href="/app">Enter private ledger <ArrowUpRight size={16} /></a>
             </div>
-            <div className="landing-trust-note"><ShieldCheck size={16} /><span>Bank passwords never enter the ledger. Your workspace stays behind its own access boundary.</span></div>
+            <div className="landing-trust-note"><ShieldCheck size={16} /><span>Bank passwords never enter the ledger.</span></div>
           </div>
 
           <LandingLedgerSnapshot
