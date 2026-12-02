@@ -8,11 +8,15 @@ vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:{readDeletedTran
 vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:{queryOperation:vi.fn()}}));
 const {RecentlyDeleted}=await import('../mobile/src/features/finance/RecentlyDeleted');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+function openRecovery(tree:any) {
+ act(()=>tree.root.findByProps({accessibilityLabel:'More options'}).props.onPress());
+ return act(async()=>{tree.root.findByProps({accessibilityLabel:'Recently deleted'}).props.onPress();});
+}
 describe('recently deleted',()=>{
  it('loads and restores a transaction through the operation journal',async()=>{
   const controller={mutation:{current:()=>({blocked:false,status:'completed'}),submit:async(_:string,write:()=>Promise<unknown>)=>write()},reload:vi.fn()};let tree:any;
   await act(async()=>{tree=create(React.createElement(RecentlyDeleted,{dark:false,controller,operationId:()=> 'operation_12345678'}));});
-  await act(async()=>{tree.root.findByProps({accessibilityLabel:'Recently deleted'}).props.onPress();await Promise.resolve();});
+  await openRecovery(tree);
   const text=JSON.stringify(tree.toJSON());expect(text).toContain('2026-10-25');expect(text).toContain('Bank');expect(text).toContain('2026-11-01');
   await act(async()=>{tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Restore Shop,'))[0].props.onPress();await Promise.resolve();});
   const [id,action,body]=api.write.mock.calls[0] as unknown as [string,string,string];
@@ -23,8 +27,17 @@ describe('recently deleted',()=>{
   api.read.mockResolvedValueOnce(JSON.stringify({items:[{id:'tx',merchant:'Shop',deletedAt:null,amountMinor:'not-a-number'}]}));
   const controller={mutation:{current:()=>({blocked:false,status:'ready'})}};let tree:any;
   await act(async()=>{tree=create(React.createElement(RecentlyDeleted,{dark:false,controller,operationId:()=> 'operation_12345678'}));});
-  await act(async()=>{tree.root.findByProps({accessibilityLabel:'Recently deleted'}).props.onPress();await Promise.resolve();});
+  await openRecovery(tree);
   expect(JSON.stringify(tree.toJSON())).toContain('Could not load deleted transactions.');act(()=>tree.unmount());
+ });
+ it('shows an empty recovery list after the last record is restored',async()=>{
+  api.read.mockResolvedValueOnce(await api.read()).mockResolvedValueOnce(JSON.stringify({items:[]}));
+  const controller={mutation:{current:()=>({blocked:false,status:'completed'}),submit:async(_:string,write:()=>Promise<unknown>)=>write()},reload:vi.fn()};let tree:any;
+  await act(async()=>{tree=create(React.createElement(RecentlyDeleted,{dark:false,controller,operationId:()=> 'operation_12345678'}));});
+  await openRecovery(tree);
+  await act(async()=>{tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Restore Shop,'))[0].props.onPress();});
+  expect(JSON.stringify(tree.toJSON())).toContain('No recently deleted transactions.');
+  act(()=>tree.unmount());
  });
 
 });

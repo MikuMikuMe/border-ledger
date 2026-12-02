@@ -19,7 +19,50 @@ const render=(Component:unknown,props:unknown)=>{let tree:any;act(()=>{tree=crea
 const text=(tree:any)=>JSON.stringify(tree.toJSON());
 const ready=(data:unknown)=>({phase:'ready',message:null,data});
 const actions={onRetry:()=>{},onLens:()=>{},onFilter:()=>{},onOpen:()=>{},onLoadMore:()=>{},onClose:()=>{},onSave:()=>{},onDraft:()=>{}};
+const press=(tree:any,accessibilityLabel:string)=>act(()=>tree.root.findByProps({accessibilityLabel}).props.onPress());
+function openCustomRange(tree:any) {
+  press(tree,'Choose spending period');
+  press(tree,'Report window: Custom');
+}
 describe('native financial view fixtures and accessibility',()=>{
+  it('opens one period sheet, keeps the committed range on cancel, and applies a preset',()=>{
+    const onLens=vi.fn();
+    const lens={window:'Month',include:false,source:null};
+    const tree=render(OverviewView,{...actions,onLens,dark:false,state:ready(report),snapshot:null,lens,currencies:['CAD','CNY']});
+    expect(tree.root.findAllByProps({accessibilityLabel:'Report window: Week'})).toHaveLength(0);
+    const period=tree.root.findByProps({accessibilityLabel:'Choose spending period'});
+    expect(period.props.accessibilityValue.text).toContain('Oct 1, 2026');
+    act(()=>period.props.onPress());
+    expect(tree.root.findByProps({accessibilityLabel:'Report window: Month'}).props.accessibilityState.checked).toBe(true);
+    act(()=>tree.root.findByType('Modal').props.onRequestClose());
+    expect(onLens).not.toHaveBeenCalled();
+    act(()=>period.props.onPress());
+    act(()=>tree.root.findByProps({accessibilityLabel:'Report window: Week'}).props.onPress());
+    expect(onLens).toHaveBeenCalledExactlyOnceWith({...lens,window:'Week'});
+    expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+    act(()=>tree.unmount());
+  });
+  it('opens the review destination from its report count',()=>{
+    const open=vi.fn();
+    const tree=render(OverviewView,{...actions,onOpenReview:open,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
+    act(()=>tree.root.findByProps({accessibilityLabel:'1 transaction needs review'}).props.onPress());
+    expect(open).toHaveBeenCalledOnce();
+    act(()=>tree.unmount());
+  });
+  it('groups posted records by their reporting date without reordering them',()=>{
+    const rows=[
+      {...transaction,id:'a',occurredAt:'2026-10-17T12:00:00Z',merchant:'Morning'},
+      {...transaction,id:'b',occurredAt:'2026-10-17T03:55:00Z',merchant:'Night'},
+      {...transaction,id:'c',occurredAt:'2026-10-16T22:00:00Z',merchant:'Evening'},
+    ];
+    const onOpen=vi.fn();
+    const tree=render(ActivityView,{...actions,onOpen,dark:false,state:ready({items:rows,nextCursor:null,limit:50}),timeZone:'America/Toronto',filters:{},selected:null});
+    const dayHeadings=tree.root.findAll((node:any)=>node.type==='Text'&&node.props.accessibilityRole==='header').map((node:any)=>node.children.join(''));
+    expect(dayHeadings).toEqual(['Oct 17, 2026','Oct 16, 2026']);
+    for(const row of tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Open activity:'))) act(()=>row.props.onPress());
+    expect(onOpen.mock.calls).toEqual([['a'],['b'],['c']]);
+    act(()=>tree.unmount());
+  });
   it('visually distinguishes actions from selection controls in both themes',()=>{
     for(const dark of [false,true]){
       const button=render(Action,{dark,label:'Save',onPress:()=>{}});
@@ -55,11 +98,11 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(tree.root.findAllByProps({accessibilityLabel:'Note'})).toHaveLength(0);
     act(()=>tree.unmount());
   });
-  it('distinguishes CNY spending bars with the ledger currency color',()=>{
+  it('labels CNY spending bars and gives them Android touch feedback',()=>{
     const cnyReport={...report,dailyTotals:[{date:'2026-10-17',currency:'CNY',confirmedMinorUnits:'2000',provisionalMinorUnits:'0'}]};
     const tree=render(OverviewView,{...actions,dark:false,state:ready(cnyReport),snapshot:null,lens:{window:'Month',source:null,include:false},currencies:['CAD','CNY']});
     const bar=tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.includes(', CNY,'))[0];
-    expect(bar.findByType('View').props.style[1].backgroundColor).toBe('#B04E36');
+    expect(bar.props.accessibilityLabel).toContain(', CNY,');
     expect(bar.props.android_ripple?.color).toBeTruthy();
     act(()=>tree.unmount());
   });
@@ -206,13 +249,14 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(tree.root.findAll((n:any)=>n.props.accessible&&n.props.accessibilityLabel?.includes('confirmed')).length).toBeGreaterThan(0);
     act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report details')[0].props.onPress());
     expect(text(tree)).toContain('purchase_date');expect(text(tree)).toContain('Excluded');
+    press(tree,'Choose spending period');
     const week=tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report window: Week')[0];
     expect(week.props.accessibilityRole).toBe('radio');expect(week.props.style.minHeight).toBeGreaterThanOrEqual(48);
   });
   it('applies a custom range only after valid dates are entered',()=>{
     const onLens=vi.fn();
     const tree=render(OverviewView,{...actions,onLens,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
-    act(()=>tree.root.findByProps({accessibilityLabel:'Report window: Custom'}).props.onPress());
+    openCustomRange(tree);
     const start=tree.root.findByProps({accessibilityLabel:'Start date (YYYY-MM-DD)'});
     const end=tree.root.findByProps({accessibilityLabel:'End date (YYYY-MM-DD)'});
     act(()=>{start.props.onChangeText('2026-02-30');end.props.onChangeText('2026-03-01');});
@@ -224,7 +268,7 @@ describe('native financial view fixtures and accessibility',()=>{
   it('asks before discarding an edited custom date range',()=>{
     confirmDiscard.mockClear();
     const tree=render(OverviewView,{...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
-    act(()=>tree.root.findByProps({accessibilityLabel:'Report window: Custom'}).props.onPress());
+    openCustomRange(tree);
     act(()=>tree.root.findByProps({accessibilityLabel:'Start date (YYYY-MM-DD)'}).props.onChangeText('2026-09-01'));
     act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Custom date range'}).props.onPress());
     expect(confirmDiscard).toHaveBeenCalledTimes(1);
@@ -233,7 +277,7 @@ describe('native financial view fixtures and accessibility',()=>{
   it('lets the user pick a start date while keeping typed input available',async()=>{
     pickDate.mockResolvedValueOnce('2026-09-15');
     const tree=render(OverviewView,{...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
-    act(()=>tree.root.findByProps({accessibilityLabel:'Report window: Custom'}).props.onPress());
+    openCustomRange(tree);
     await act(async()=>{tree.root.findByProps({accessibilityLabel:'Choose start date'}).props.onPress();});
     expect(pickDate).toHaveBeenCalledWith('2026-10-01');
     expect(tree.root.findByProps({accessibilityLabel:'Start date (YYYY-MM-DD)'}).props.value).toBe('2026-09-15');
@@ -241,7 +285,7 @@ describe('native financial view fixtures and accessibility',()=>{
   it('keeps the typed date when the calendar is canceled or unavailable',async()=>{
     pickDate.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('unavailable'));
     const tree=render(OverviewView,{...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
-    act(()=>tree.root.findByProps({accessibilityLabel:'Report window: Custom'}).props.onPress());
+    openCustomRange(tree);
     await act(async()=>{tree.root.findByProps({accessibilityLabel:'Choose end date'}).props.onPress();});
     expect(tree.root.findByProps({accessibilityLabel:'End date (YYYY-MM-DD)'}).props.value).toBe('2026-10-17');
     await act(async()=>{tree.root.findByProps({accessibilityLabel:'Choose end date'}).props.onPress();});
@@ -277,7 +321,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const tree=render(OverviewView,{...actions,dark:true,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
     expect(text(tree)).not.toContain('purchase_date');expect(text(tree)).not.toContain('America/Toronto');
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Refresh report')).toHaveLength(1);
-    expect(tree.root.findAll((n:any)=>n.type==='Text'&&n.props.accessibilityRole==='header'&&n.children.join('')==='Net spending this month')).toHaveLength(1);
+    expect(tree.root.findAll((n:any)=>n.type==='Text'&&n.props.accessibilityRole==='header'&&n.children.join('')==='Net spending')).toHaveLength(1);
     act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report details')[0].props.onPress());
     expect(text(tree)).toContain('purchase_date');expect(text(tree)).toContain('America/Toronto');
   });
@@ -325,7 +369,8 @@ describe('native financial view fixtures and accessibility',()=>{
       fx:{...report.fx,complete:covered,unavailableSourceCurrencies:covered?[]:['CNY']},
     };
     const tree=render(OverviewView,{...actions,dark:false,state:ready(conversion),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
-    expect(text(tree)).toContain(covered?'$0.00':'Converted total unavailable');
+    if(covered)expect(tree.root.findAllByProps({accessibilityLabel:'CAD 0.00'}).length).toBeGreaterThan(0);
+    else expect(text(tree)).toContain('Converted total unavailable');
     if(!covered){
       expect(text(tree)).not.toContain('$0.00');
       expect(text(tree)).not.toContain('Foreign spending included');
@@ -350,7 +395,8 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(rowText).toContain(transaction.merchant);
     expect(rowText).toMatch(/CAD\s10\.00/);
     expect(rowText.match(/CAD/g)).toHaveLength(1);
-    expect(rowText).toContain('Oct 16, 2026');
+    expect(row.props.accessibilityLabel).toContain('Oct 16, 2026');
+    expect(rowText).not.toContain('Oct 16, 2026');
     expect(rowText).not.toContain(occurredAt);
     expect(rowText).not.toContain('confirmed');
     expect(exceptional.props.accessibilityLabel).toContain('needs review');

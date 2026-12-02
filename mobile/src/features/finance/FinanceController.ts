@@ -70,9 +70,10 @@ export class FinanceController {
   async loadActivity(more=false,reset=false) {
     const current=this.activity.current();if(activityPaginationBlocked(current,more))return;
     const previous=more?current.data:null,query=activityQuery(this.activityFilters,previous?.nextCursor??null);
+    const loadedCount=more||reset?0:current.data?.items.length??0;
     // The cached owner snapshot is the offline fallback, never a fabricated feed.
     const snapshot=this.snapshot.current().data;if(shouldSeedActivity(current,more,reset,snapshot))this.activity.seed({items:rememberRows(this.transactions,snapshot!.transactions),nextCursor:null,limit:PAGE_SIZE});
-    await this.activity.load(()=>this.readActivityPage(query,previous),!reset);
+    await this.activity.load(()=>this.readActivityWindow(query,previous,loadedCount),!reset);
     this.clearActivityCacheWhenLocked();
   }
   async filterActivity(filters:Partial<ActivityQuery>){this.activityFilters=filters;await this.loadActivity(false,true);}
@@ -108,6 +109,17 @@ export class FinanceController {
   private async readActivityPage(query:ActivityQuery,previous:Transactions|null):Promise<Transactions>{
     const page=await this.ports.ledger.readTransactions(query),items=rememberRows(this.transactions,page.items);
     return {...page,items:previous?mergeRows(rememberRows(this.transactions,previous.items),items):items};
+  }
+  private async readActivityWindow(query:ActivityQuery,previous:Transactions|null,loadedCount:number):Promise<Transactions>{
+    let page=await this.readActivityPage(query,previous);
+    const cursors=new Set<string>();
+    while(page.nextCursor&&page.items.length<loadedCount){
+      const cursor=page.nextCursor;
+      if(cursors.has(cursor))throw new Error('Activity pagination repeated.');
+      cursors.add(cursor);
+      page=await this.readActivityPage({...query,cursor},page);
+    }
+    return page;
   }
   private clearActivityCacheWhenLocked(){if(this.activity.current().phase!=='locked')return;this.transactions.clear();this.changed();}
   private async readRecurringPage(query:ReturnType<typeof recurringQuery>,previous:RecurringData|null):Promise<RecurringData>{

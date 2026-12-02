@@ -16,8 +16,8 @@ let tree: any;
 afterEach(() => {if (tree) act(() => tree.unmount());vi.useRealTimers();device.focus.mockClear();});
 const label = (node: any): string => node.findAllByType('Text').map((text: any) => text.children.join('')).join(' ');
 const press = (name: string) => act(() => tree.root.findAllByType('Pressable').find((node: any) => label(node).startsWith(name)).props.onPress());
-function mount(initialDestination = 'overview', onSignOut = async () => {}) {
-  act(() => {tree = create(React.createElement(ShellNavigation, {dark: false, initialDestination, onAbout() {}, onSignOut, renderPage: (page: string, _open: unknown, addRequest: unknown) => React.createElement('Page', {page, addRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Add transaction options'?88:1,scrollTo:()=>{}})});});
+function mount(initialDestination = 'overview', onSignOut = async () => {}, onAbout = () => {}) {
+  act(() => {tree = create(React.createElement(ShellNavigation, {dark: false, initialDestination, onAbout, onSignOut, renderPage: (page: string, _open: unknown, addRequest: unknown) => React.createElement('Page', {page, addRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Add transaction options'?88:1,scrollTo:()=>{}})});});
 }
 const current = () => tree.root.findByType('Page').props.page;
 describe('Android shell navigation', () => {
@@ -29,6 +29,14 @@ describe('Android shell navigation', () => {
     act(() => {device.back?.();});
     press('Overview');
     expect(tree.root.findAllByProps({accessibilityLabel: 'Add transaction options'})).toHaveLength(0);
+  });
+  it('anchors the Add control alongside the Activity heading above the scrolling records', () => {
+    mount('activity');
+    const heading = tree.root.findAllByType('Text').find((node: any) => node.props.accessibilityRole === 'header' && node.children.join('') === 'Activity');
+    const toolbar = heading.parent;
+    const add = toolbar.findByProps({accessibilityLabel: 'Add transaction options'});
+    expect(add.props.style({pressed: false})[0].minHeight).toBeGreaterThanOrEqual(48);
+    expect(tree.root.findByType('ScrollView').findAllByProps({accessibilityLabel: 'Add transaction options'})).toHaveLength(0);
   });
   it('shows immediate pressed feedback on both quick-add controls', () => {
     mount('activity');
@@ -102,6 +110,16 @@ describe('Android shell navigation', () => {
     mount('capture'); expect(current()).toBe('capture');
     press('Back'); expect(tree.root.findAllByType('Page')).toHaveLength(0);
     press('Overview'); expect(current()).toBe('overview');
+  });
+  it('opens the same About route from More and Settings', () => {
+    const openAbout = vi.fn();
+    mount('overview', undefined, openAbout);
+    press('More'); press('About Border Ledger');
+    expect(openAbout).toHaveBeenCalledTimes(1);
+    press('Settings');
+    expect(tree.root.findAllByType('Pressable').map(label)).toContain('About Border Ledger');
+    press('About Border Ledger');
+    expect(openAbout).toHaveBeenCalledTimes(2);
   });
   it('keeps sign out in More and shows a retryable failure', async () => {
     mount('overview', async () => {throw new Error('offline');});

@@ -2,8 +2,8 @@ import {describe,it,expect,vi} from 'vitest';
 import {createRequire} from 'node:module';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react'),{create,act}=require('react-test-renderer');
-const mocks=vi.hoisted(()=>({alert:vi.fn(),write:vi.fn(async()=>({status:'completed'})),readDeleted:vi.fn(async()=>JSON.stringify({items:[{id:'tx',merchant:'Store',date:'2026-10-25',accountName:'Bank',amountMinor:-1234,currency:'CAD',deletedAt:'2026-11-01',revision:1}]})),controller:null as any}));
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{},Alert:{alert:mocks.alert},AppState:{addEventListener:()=>({remove(){}})},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+const mocks=vi.hoisted(()=>({alert:vi.fn(),focus:vi.fn(),write:vi.fn(async()=>({status:'completed'})),readDeleted:vi.fn(async()=>JSON.stringify({items:[{id:'tx',merchant:'Store',date:'2026-10-25',accountName:'Bank',amountMinor:-1234,currency:'CAD',deletedAt:'2026-11-01',revision:1}]})),controller:null as any}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeAccessibilityFocus:{focus:mocks.focus}},Platform:{OS:'android'},Alert:{alert:mocks.alert},AppState:{addEventListener:()=>({remove(){}})},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:{tag:number}|null)=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:{startManualWrite:mocks.write,readDeletedTransactions:mocks.readDeleted,readCategories:async()=>'{"categories":[]}'}}));
 vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:{queryOperation:vi.fn()}}));
 vi.mock('../mobile/src/native/specs/NativeRecurring',()=>({default:{}}));
@@ -36,10 +36,40 @@ describe('Android transaction flow',()=>{
   await act(async()=>{actions.find((action:any)=>action.text==='Delete').onPress();await Promise.resolve();await Promise.resolve();});
   const [,action,body]=mocks.write.mock.calls[1] as unknown as [string,string,string];
   expect(action).toBe('delete');expect(JSON.parse(body)).toMatchObject({transactionId:'tx',expectedRevision:0});expect(mocks.controller.reload).toHaveBeenCalled();
+  act(()=>tree.root.findByProps({accessibilityLabel:'More options'}).props.onPress());
   await act(async()=>{tree.root.findByProps({accessibilityLabel:'Recently deleted'}).props.onPress();await Promise.resolve();});
   await act(async()=>{tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Restore Store,'))[0].props.onPress();await Promise.resolve();await Promise.resolve();});
   const [,restore,restoreBody]=mocks.write.mock.calls[2] as unknown as [string,string,string];
   expect(restore).toBe('restore');expect(JSON.parse(restoreBody)).toMatchObject({transactionId:'tx',expectedRevision:1});
   act(()=>tree.unmount());
+ });
+ it('loads recovery only after selection and returns focus to More options on Back',async()=>{
+  mocks.controller=controller();mocks.readDeleted.mockClear();mocks.focus.mockClear();
+  mocks.controller.activityFilters={category:'Food'};
+  let tree:any;
+  vi.useFakeTimers();
+  try {
+   await act(async()=>{tree=create(React.createElement(FinanceScreen,{dark:false,destination:'activity'}),{
+    createNodeMock:(element:{props:{accessibilityLabel?:string}})=>element.props.accessibilityLabel==='More options'?{tag:61}:null,
+   });});
+   const activityRow=()=>tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Open activity: Store'))[0];
+   const rowBeforeOpening=activityRow();
+   expect(rowBeforeOpening).toBeDefined();
+   expect(tree.root.findAllByProps({accessibilityLabel:'Recently deleted'})).toHaveLength(0);
+   expect(mocks.readDeleted).not.toHaveBeenCalled();
+   act(()=>tree.root.findByProps({accessibilityLabel:'More options'}).props.onPress());
+   expect(mocks.readDeleted).not.toHaveBeenCalled();
+   await act(async()=>{tree.root.findByProps({accessibilityLabel:'Recently deleted'}).props.onPress();});
+   expect(mocks.readDeleted).toHaveBeenCalledTimes(1);
+   expect(tree.root.findByProps({accessibilityLabel:'Close Recently deleted'})).toBeTruthy();
+   expect(tree.root.findAllByProps({accessibilityLabel:'Recently deleted'})).toHaveLength(0);
+   act(()=>tree.root.findByType('Modal').props.onRequestClose());
+   act(()=>vi.runAllTimers());
+   expect(mocks.focus).toHaveBeenCalledWith(61);
+   expect(activityRow()).toBe(rowBeforeOpening);
+  } finally {
+   if(tree)act(()=>tree.unmount());
+   vi.useRealTimers();
+  }
  });
 });

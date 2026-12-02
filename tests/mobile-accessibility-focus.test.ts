@@ -72,10 +72,11 @@ describe('Android dialog focus restoration',()=>{
   act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Activity filters'}).props.onPress());
   act(()=>vi.runAllTimers());expect(nativeFocus).toHaveBeenCalledWith(55);act(()=>tree.unmount());
  });
- it('returns focus to the custom date opener after dismissal',()=>{
+ it('returns focus to the period trigger after dismissing the custom dates',()=>{
   vi.useFakeTimers();let tree:any;
   const viewProps={...actions,dark:false,state:{phase:'ready',data:report,message:null},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']};
-  act(()=>{tree=create(React.createElement(OverviewView,viewProps),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Report window: Custom'?99:17,scrollTo:()=>{}})});});
+  act(()=>{tree=create(React.createElement(OverviewView,viewProps),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Choose spending period'?99:17,scrollTo:()=>{}})});});
+  act(()=>tree.root.findByProps({accessibilityLabel:'Choose spending period'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Report window: Custom'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Custom date range'}).props.onPress());
   act(()=>vi.runAllTimers());expect(nativeFocus).toHaveBeenCalledWith(99);act(()=>tree.unmount());

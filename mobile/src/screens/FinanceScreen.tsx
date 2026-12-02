@@ -69,12 +69,12 @@ function confirmTransactionDeletion(transaction:Transaction|null,controller:Fina
   ]);
 }
 
-function OverviewPanel({dark,controller,currencies}:{dark:boolean;controller:FinanceControllerInstance;currencies:string[]}) {
+function OverviewPanel({dark,controller,currencies,onOpenReview}:{dark:boolean;controller:FinanceControllerInstance;currencies:string[];onOpenReview?():void}) {
   const [selected,setSelected]=useState<Transaction|null>(null),[draft,setDraft]=useState({category:'',note:''}),[refresh,setRefresh]=useState(0),[editing,setEditing]=useState(false);
   const open=(transaction:Transaction)=>{setSelected(transaction);setDraft({category:transaction.category??'',note:transaction.note??''});void controller.recover();};
   const save=()=>{if(!selected)return;void controller.annotate(operationId(),selected,draft).then(()=>{if(controller.mutation.current().status==='completed'){setSelected(null);setRefresh(value=>value+1);}});};
   const categoryCleanup=async(cleanup:CategoryCleanup)=>{if(!selected)return false;const transaction=await refreshCategoryCleanedTransaction(controller,selected,cleanup);if(!transaction)return false;setSelected(transaction);setDraft(current=>({...current,category:current.category===cleanup.from?cleanup.to:current.category}));setRefresh(value=>value+1);return true;};
-  return <><OverviewView dark={dark} state={controller.report.current()} previous={controller.previousReport.current()} snapshot={controller.snapshot.current().data} lens={controller.lens} currencies={currencies} onLens={lens=>{void controller.setLens(lens);}} onRetry={()=>{void controller.reload();}} onOpenCategoryActivity={open} categoryRefresh={refresh}/>{selected&&!editing?<ActivityDetail dark={dark} selected={selected} draft={draft} mutation={controller.mutation.current()} onDraft={setDraft} onSave={save} onClose={()=>setSelected(null)} onEdit={()=>setEditing(true)} onDelete={()=>confirmTransactionDeletion(selected,controller,()=>{setSelected(null);setRefresh(value=>value+1);})} onCategoryCleanup={categoryCleanup}/>:null}{selected&&editing?<TransactionEditor dark={dark} transaction={selected} controller={controller} operationId={operationId} onClose={()=>{setEditing(false);setSelected(null);setRefresh(value=>value+1);}} onCategoryCleanup={categoryCleanup}/>:null}</>;
+  return <><OverviewView dark={dark} state={controller.report.current()} previous={controller.previousReport.current()} snapshot={controller.snapshot.current().data} lens={controller.lens} currencies={currencies} onLens={lens=>{void controller.setLens(lens);}} onRetry={()=>{void controller.reload();}} onOpenCategoryActivity={open} onOpenReview={onOpenReview} categoryRefresh={refresh}/>{selected&&!editing?<ActivityDetail dark={dark} selected={selected} draft={draft} mutation={controller.mutation.current()} onDraft={setDraft} onSave={save} onClose={()=>setSelected(null)} onEdit={()=>setEditing(true)} onDelete={()=>confirmTransactionDeletion(selected,controller,()=>{setSelected(null);setRefresh(value=>value+1);})} onCategoryCleanup={categoryCleanup}/>:null}{selected&&editing?<TransactionEditor dark={dark} transaction={selected} controller={controller} operationId={operationId} onClose={()=>{setEditing(false);setSelected(null);setRefresh(value=>value+1);}} onCategoryCleanup={categoryCleanup}/>:null}</>;
 }
 
 function ActivityPanel({dark,controller,selected,draft,setSelected,setDraft,addRequest}:{dark:boolean;controller:FinanceControllerInstance;selected:Transaction|null;draft:{category:string;note:string};setSelected(value:Transaction|null):void;setDraft(value:{category:string;note:string}):void;addRequest:AddRequest|null}) {
@@ -94,7 +94,8 @@ function ActivityPanel({dark,controller,selected,draft,setSelected,setDraft,addR
   };
   const deleteTransaction=()=>confirmTransactionDeletion(selected,controller,()=>setSelected(null));
   const categoryCleanup=async(cleanup:CategoryCleanup)=>{if(!selected)return refreshCategoryActivity(controller,cleanup);const transaction=await refreshCategoryCleanedTransaction(controller,selected,cleanup);if(!transaction)return false;setSelected(transaction);if(draft.category===cleanup.from)setDraft({...draft,category:cleanup.to});return true;};
-  return <><RecentlyDeleted dark={dark} controller={controller} operationId={operationId}/><ManualTransactions dark={dark} controller={controller} operationId={operationId} addRequest={addRequest} onCategoryCleanup={categoryCleanup}/><ActivityView dark={dark} state={controller.activity.current()} facetRows={controller.activityFacetRows} timeZone={controller.report.current().data?.timeZone??controller.snapshot.current().data?.timeZone} filters={controller.activityFilters} selected={editing?null:selected} draft={draft} mutation={controller.mutation.current()}
+  return <><ManualTransactions dark={dark} controller={controller} operationId={operationId} addRequest={addRequest} onCategoryCleanup={categoryCleanup}/><ActivityView dark={dark} state={controller.activity.current()} facetRows={controller.activityFacetRows} timeZone={controller.report.current().data?.timeZone??controller.snapshot.current().data?.timeZone} filters={controller.activityFilters} selected={editing?null:selected} draft={draft} mutation={controller.mutation.current()}
+    actions={<RecentlyDeleted dark={dark} controller={controller} operationId={operationId}/>}
     onRetry={()=>{void controller.loadActivity();}} onFilter={filters=>{void controller.filterActivity(filters);}} onOpen={openTransaction}
     onLoadMore={()=>{void controller.loadActivity(true);}} onEdit={()=>setEditing(true)} onDelete={deleteTransaction} onClose={()=>setSelected(null)} onDraft={setDraft} onSave={saveTransaction} onCategoryCleanup={categoryCleanup}/>{editing&&selected?<TransactionEditor dark={dark} transaction={selected} controller={controller} operationId={operationId} onClose={()=>{setEditing(false);setSelected(null);}} onCategoryCleanup={categoryCleanup}/>:null}</>;
 }
@@ -120,12 +121,12 @@ function RecurringPanel({dark,controller,stream,setStream,onOpenRecurring}:{dark
     onLoadMore={()=>{void controller.loadRecurring(true);}} onClose={()=>setStream(null)} onClassify={classification=>classifyRecurringStream(controller,stream,classification,setStream)}/></>;
 }
 
-function FinanceDestination({dark,destination,controller,currencies,selected,stream,draft,setSelected,setStream,setDraft,onOpenRecurring,addRequest}:{dark:boolean;destination:FinanceDestination;controller:FinanceControllerInstance;currencies:string[];selected:Transaction|null;stream:Stream|null;draft:{category:string;note:string};setSelected(value:Transaction|null):void;setStream(value:Stream|null):void;setDraft(value:{category:string;note:string}):void;onOpenRecurring?(id:string):void;addRequest:AddRequest|null}) {
-  if(destination==='overview')return <OverviewPanel dark={dark} controller={controller} currencies={currencies}/>;
+function FinanceDestination({dark,destination,controller,currencies,selected,stream,draft,setSelected,setStream,setDraft,onOpenRecurring,onOpenReview,addRequest}:{dark:boolean;destination:FinanceDestination;controller:FinanceControllerInstance;currencies:string[];selected:Transaction|null;stream:Stream|null;draft:{category:string;note:string};setSelected(value:Transaction|null):void;setStream(value:Stream|null):void;setDraft(value:{category:string;note:string}):void;onOpenRecurring?(id:string):void;onOpenReview?():void;addRequest:AddRequest|null}) {
+  if(destination==='overview')return <OverviewPanel dark={dark} controller={controller} currencies={currencies} onOpenReview={onOpenReview}/>;
   if(destination==='activity')return <ActivityPanel dark={dark} controller={controller} selected={selected} draft={draft} setSelected={setSelected} setDraft={setDraft} addRequest={addRequest}/>;
   return <RecurringPanel dark={dark} controller={controller} stream={stream} setStream={setStream} onOpenRecurring={onOpenRecurring}/>;
 }
-export function FinanceScreen({dark,destination,onOpenRecurring,addRequest=null}: {dark:boolean;destination:FinanceDestination;onOpenRecurring?(id:string):void;addRequest?:AddRequest|null}) {
+export function FinanceScreen({dark,destination,onOpenRecurring,onOpenReview,addRequest=null}: {dark:boolean;destination:FinanceDestination;onOpenRecurring?(id:string):void;onOpenReview?():void;addRequest?:AddRequest|null}) {
   const [,render]=useReducer(n=>n+1,0),controller=useMemo(()=>new FinanceController(ports,render),[]);
   const [selected,setSelected]=useState<Transaction|null>(null),[stream,setStream]=useState<Stream|null>(null),[draft,setDraft]=useState({category:'',note:''});
   const currentDestination=useRef(destination);currentDestination.current=destination;
@@ -133,7 +134,7 @@ export function FinanceScreen({dark,destination,onOpenRecurring,addRequest=null}
     void controller.start();
     const resume=AppState.addEventListener('change',state=>{
       if(state!=='active')return;
-      if(controller.mutation.current().status!=='saving')void controller.recover();
+      void controller.recover();
       void controller.reload(false);
       if(currentDestination.current==='recurring')void controller.loadRecurring();
     });
@@ -146,7 +147,7 @@ export function FinanceScreen({dark,destination,onOpenRecurring,addRequest=null}
   const currencies=currencyOptions(controller);
   return <CategoryServicesContext.Provider value={NativeLedger}><View>
     {snapshot.message?<Text accessibilityLiveRegion="polite" style={{color:dark?'#FFB4AB':'#A83F3F',fontSize:15}}>{snapshot.message}</Text>:null}
-    <FinanceDestination dark={dark} destination={destination} controller={controller} currencies={currencies} selected={selected} stream={stream} draft={draft} setSelected={setSelected} setStream={setStream} setDraft={setDraft} onOpenRecurring={onOpenRecurring} addRequest={addRequest}/>
+    <FinanceDestination dark={dark} destination={destination} controller={controller} currencies={currencies} selected={selected} stream={stream} draft={draft} setSelected={setSelected} setStream={setStream} setDraft={setDraft} onOpenRecurring={onOpenRecurring} onOpenReview={onOpenReview} addRequest={addRequest}/>
     {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label="Refresh submitted operation status" onPress={()=>{void controller.recover();}}/>:null}
   </View></CategoryServicesContext.Provider>;
 }
