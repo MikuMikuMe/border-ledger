@@ -2,7 +2,10 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { LoginDemo } from './login-demo/LoginDemo';
+import { applyTheme, readTheme } from './theme';
 import './styles.css';
+
+applyTheme(readTheme());
 
 const location = new URL(window.location.href);
 const initialRoute = location.pathname === '/'
