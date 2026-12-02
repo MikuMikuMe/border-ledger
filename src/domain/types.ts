@@ -31,6 +31,13 @@ export interface Account {
   provider?: 'plaid' | 'lunchflow' | null;
 }
 
+export interface TransactionSourceTime {
+  kind: 'bank' | 'notification';
+  time: string;
+  zone: string | null;
+  precision: string | null;
+}
+
 export interface Transaction<Code extends CurrencyCode = CurrencyCode> {
   id: string;
   accountId: string;
@@ -47,6 +54,7 @@ export interface Transaction<Code extends CurrencyCode = CurrencyCode> {
   annotationRevision?: number;
   bankReference?: string | null;
   sourceIdentity?: StatementSourceIdentity;
+  sourceTime?: TransactionSourceTime;
 }
 
 export interface ReportWindow {
