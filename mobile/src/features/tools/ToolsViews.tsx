@@ -175,7 +175,7 @@ function WeekStartChoices({dark,weekStart,onChange}:{dark:boolean;weekStart:numb
 
 function CurrencyChooser({dark,draft,setDraft,search,setSearch,onClose}:{dark:boolean;draft:ReportingUpdate;setDraft(value:ReportingUpdate):void;search:string;setSearch(value:string):void;onClose():void}){
  const query=search.trim().toUpperCase(),currencies=[null,...reportingCurrencies.filter(currency=>currency.includes(query))];
- return <DetailModal dark={dark} title="Total spending currency" onClose={onClose} dismissOutside compactClose><Field dark={dark} label="Search ISO currency" value={search} onChange={setSearch}/>{currencies.map(currency=><Action dark={dark} key={currency??'source'} label={`Reporting currency: ${currency??'Source currencies'}`} radio selected={draft.preferredCurrency===currency} onPress={()=>{setDraft({...draft,preferredCurrency:currency});onClose();}}/>)}</DetailModal>;
+ return <DetailModal dark={dark} title="Total spending currency" onClose={onClose} dismissOutside compactClose><Field dark={dark} label="Search ISO currency" value={search} onChange={setSearch}/>{currencies.map(currency=><Action dark={dark} key={currency??'source'} label={`Reporting currency: ${currency??'Source currencies'}`} text={currency??'Source currencies'} radio selected={draft.preferredCurrency===currency} onPress={()=>{setDraft({...draft,preferredCurrency:currency});onClose();}}/>)}</DetailModal>;
 }
 
 type DevicePreferenceProps={dark:boolean;controller:ToolsController;display:ReturnType<ToolsController['display']['current']>};
@@ -298,7 +298,7 @@ function FileReadback({importing,...preview}:PreviewProps&{importing:boolean}){
 
 function CommitModal({dark,controller,snapshot,canUse,confirm,setConfirm,operationId}:{dark:boolean;controller:ToolsController;snapshot:FileSnapshot|null;canUse:boolean;confirm:boolean;setConfirm(value:boolean):void;operationId():string}){
  if(!confirm||!snapshot)return null;
- return <DetailModal dark={dark} title="Confirm selected import rows" onClose={()=>setConfirm(false)}><Copy dark={dark}>Add {snapshot.selectedRowCount} selected {snapshot.selectedRowCount===1?'row':'rows'} to your ledger? Wait for the import receipt before treating this as complete.</Copy><Action dark={dark} label="Confirm import commit" variant="primary" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId());}}/><Action dark={dark} label="Back to import review" onPress={()=>setConfirm(false)}/></DetailModal>;
+ return <DetailModal dark={dark} title="Confirm selected import rows" onClose={()=>setConfirm(false)}><Copy dark={dark}>Add {snapshot.selectedRowCount} selected {snapshot.selectedRowCount===1?'row':'rows'} to your ledger?</Copy><Action dark={dark} label="Confirm import commit" variant="primary" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId());}}/><Action dark={dark} label="Back to import review" onPress={()=>setConfirm(false)}/></DetailModal>;
 }
 
 export function FilesView({dark,controller,operationId}:Props){
