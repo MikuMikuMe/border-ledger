@@ -1,11 +1,11 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useMemo,useReducer,useRef,useState} from 'react';
 import {Pressable,StyleSheet,Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import NativeLedger from '../../native/specs/NativeLedger';
 import NativeSession from '../../native/specs/NativeSession';
 import {Action,Copy,DetailModal,MutationStatus} from './FinanceViews';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
-import {formatMoney} from './model';
+import {formatMoney,Resource} from './model';
 import type {FinanceController} from './FinanceController';
 
 type Deleted={id:string;merchant:string;date:string;amountMinor:number;currency:string;accountName:string;deletedAt:string;revision:number};
@@ -41,43 +41,38 @@ export function RecentlyDeleted({dark,controller,operationId}:Props) {
 }
 
 function DeletedTransactionList({dark,controller,operationId}:Props) {
- const [items,setItems]=useState<Deleted[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true);
- const load=async()=>{
-  setLoading(true);
-  setError('');
-  try {
-   setItems(await readDeletedTransactions());
-  } catch {
-   setError('Could not load deleted transactions.');
-  } finally {
-   setLoading(false);
-  }
- };
- useEffect(()=>{void load();},[]);
+ const [,render]=useReducer(count=>count+1,0);
+ const list=useMemo(()=>new Resource<Deleted[]>(render),[]);
+ useEffect(()=>{
+  void list.load(readDeletedTransactions,false);
+  return ()=>list.dispose();
+ },[list]);
+ const load=()=>list.load(readDeletedTransactions,false);
  const restore=async(item:Deleted)=>{
   const id=operationId(),body={transactionId:item.id,requestId:id,expectedRevision:item.revision};
   await controller.mutation.submit(id,()=>NativeLedger.startManualWrite(id,'restore',JSON.stringify(body)),key=>NativeSession.queryOperation({operationId:key}));
   if(controller.mutation.current().status==='completed')await Promise.all([controller.reload(),load()]);
  };
+ const {phase,data:items,message}=list.current();
  const mutation=controller.mutation.current();
- const canRestore=!mutation.blocked&&!loading&&!error;
- const isEmpty=!loading&&!error&&items.length===0;
+ const error=phase==='error'?'Could not load deleted transactions.':message;
+ const loading=phase==='loading';
  return <View style={styles.list}>
   <Copy dark={dark}>Transactions can be restored for 365 days.</Copy>
   <View accessibilityLiveRegion="polite">
    {error?<Copy dark={dark} error>{error}</Copy>:null}
    {loading?<Copy dark={dark}>Loading deleted transactions…</Copy>:null}
-   {isEmpty?<Copy dark={dark}>No recently deleted transactions.</Copy>:null}
+   {items?.length===0?<Copy dark={dark}>No recently deleted transactions.</Copy>:null}
   </View>
-  {items.map(item=>{
+  {items?.map(item=>{
    const amount=formatMoney(String(item.amountMinor),item.currency,'code');
    return <View key={item.id} style={styles.row}>
     <Copy dark={dark}>{item.merchant} · {item.date} · {item.accountName} · {amount} · Deleted {item.deletedAt.slice(0,10)}</Copy>
-    <Action dark={dark} label={`Restore ${item.merchant}, ${item.date}, ${item.accountName}, ${amount}`} text="Restore" disabled={!canRestore} onPress={()=>{void restore(item);}}/>
+    <Action dark={dark} label={`Restore ${item.merchant}, ${item.date}, ${item.accountName}, ${amount}`} text="Restore" disabled={mutation.blocked} onPress={()=>{void restore(item);}}/>
    </View>;
   })}
   <MutationStatus dark={dark} mutation={mutation}/>
-  <Action dark={dark} label="Refresh deleted transactions" disabled={loading} onPress={()=>{void load();}}/>
+  <Action dark={dark} label="Refresh deleted transactions" disabled={loading||mutation.status==='saving'} onPress={()=>{void load();}}/>
  </View>;
 }
 

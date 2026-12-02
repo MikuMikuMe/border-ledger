@@ -40,4 +40,19 @@ describe('recently deleted',()=>{
   act(()=>tree.unmount());
  });
 
+ it('clears previously displayed transaction details when owner authorization expires',async()=>{
+  const controller={mutation:{current:()=>({blocked:false,status:'ready'})}};let tree:any;
+  await act(async()=>{tree=create(React.createElement(RecentlyDeleted,{dark:false,controller,operationId:()=> 'operation_12345678'}));});
+  await openRecovery(tree);
+  const details=()=>JSON.stringify(tree.toJSON());
+  expect(details()).toContain('Shop');
+  expect(details()).toContain('Bank');
+  expect(details()).toContain('12.34');
+  api.read.mockRejectedValueOnce({code:'unauthorized'});
+  await act(async()=>{tree.root.findByProps({accessibilityLabel:'Refresh deleted transactions'}).props.onPress();});
+  expect(details()).not.toMatch(/Shop|Bank|12\.34/);
+  expect(details()).toContain('Renew your owner session to continue.');
+  act(()=>tree.unmount());
+ });
+
 });
