@@ -433,10 +433,11 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const data = state.data;
   const mutation = controller.mutation.current();
   const message = controller.message();
+  const overviewCoverage = selected === 'overview' && state.phase === 'ready' && (data?.stale || data?.missingData?.length);
   const retry = () => { void controller.load(); };
 
   return <View style={styles.root}>
-    {message && data ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.message, { color: colors.error }]}>{message}</Text> : null}
+    {message && data && !overviewCoverage ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.message, { color: colors.error }]}>{message}</Text> : null}
     {!data && state.phase === 'loading' ? <WealthLoading dark={dark}/> : null}
     {!data && state.phase !== 'loading' ? <View accessibilityLiveRegion="polite"><WealthError dark={dark} message={state.message ?? message} onRetry={retry}/></View> : null}
     {data ? <>

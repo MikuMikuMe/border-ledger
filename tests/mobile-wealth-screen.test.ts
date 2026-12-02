@@ -60,6 +60,15 @@ describe('Android Wealth views', () => {
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Retry Wealth' })).toHaveLength(1);
   });
 
+  it('announces missing valuation coverage once beside Wealth Overview totals', async () => {
+    const snapshot = { ...data, stale: false };
+    const service = { read: vi.fn(async () => JSON.stringify(snapshot)), startWrite: vi.fn(), onChanged: () => ({ remove() {} }) };
+    let tree: any;
+    await act(async () => { tree = create(React.createElement(WealthScreen, { dark: true, service })); });
+    expect(JSON.stringify(tree.toJSON()).match(/Some balances or prices are missing/g)).toHaveLength(1);
+    await act(async () => tree.unmount());
+  });
+
   it('shows stale and missing-value explanations instead of zeroes', () => {
     let tree: any;
     act(() => { tree = create(React.createElement(WealthOverview, { dark: false, data, onAction: vi.fn() })); });

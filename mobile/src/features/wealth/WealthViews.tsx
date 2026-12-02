@@ -109,9 +109,9 @@ function Status({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
     return item;
   };
   return <View style={[styles.status, { backgroundColor: colors.surface }]} accessibilityRole="summary">
-    {data.stale ? <Copy dark={dark} error>Showing the last confirmed Wealth report. Refresh to check again.</Copy> : null}
-    {data.missingData?.length ? <Copy dark={dark} error>Known subtotal. Some balances or prices are missing.</Copy> : null}
-    {data.missingData?.map(item => <Copy key={item} dark={dark} error>Unavailable: {missingLabel(item)}. Add a dated value to complete this view.</Copy>)}
+    {data.stale ? <Copy dark={dark} muted>Showing the last confirmed Wealth report. Refresh to check again.</Copy> : null}
+    {data.missingData?.length ? <Copy dark={dark}>Known subtotal. Some balances or prices are missing.</Copy> : null}
+    {data.missingData?.map(item => <Copy key={item} dark={dark} muted>Unavailable: {missingLabel(item)}. Add a dated value to complete this view.</Copy>)}
   </View>;
 }
 
@@ -191,8 +191,8 @@ function FxSummary({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) 
   return <View accessibilityRole="summary" accessibilityLabel={`${estimateLabel} · ${provenance.text}`} style={[styles.fxSummary, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <Text style={[styles.fxTitle, { color: colors.muted }]}>CAD estimate</Text>
     <Text style={[styles.totalValue, { color: colors.text }]}>{estimate.text}</Text>
-    <Text style={[styles.rowMeta, { color: provenance.available ? colors.muted : colors.error }]}>{provenance.text}</Text>
-    {!estimate.available ? <Text style={[styles.rowMeta, { color: colors.error }]}>Add dated FX coverage before treating this estimate as complete.</Text> : null}
+    <Text style={[styles.rowMeta, { color: colors.muted }]}>{provenance.text}</Text>
+    {!estimate.available ? <Text style={[styles.rowMeta, { color: colors.muted }]}>Add dated FX coverage before treating this estimate as complete.</Text> : null}
   </View>;
 }
 
