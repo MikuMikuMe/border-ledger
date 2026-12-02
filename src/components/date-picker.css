@@ -1,0 +1,118 @@
+.date-field {
+  position: relative;
+  min-width: 0;
+}
+
+.date-field > label { display: grid; gap: 6px; }
+.date-field > label > input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 46px 8px 10px;
+  border: 1px solid var(--deep-rule);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: .875rem var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+.date-field input::-webkit-calendar-picker-indicator { display: none; }
+.date-field:focus-within > label > input { border-color: var(--action); }
+.date-field > label > input:disabled { opacity: .58; }
+.date-field > .date-trigger {
+  position: absolute;
+  inset-inline-end: 1px;
+  inset-block-end: 1px;
+  display: grid;
+  width: 43px;
+  height: 42px;
+  min-height: 0;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--action);
+}
+.budget-form > .date-field { flex: 1 1 155px; }
+.wealth-date-field.date-field { min-width: min(10rem, 100%); }
+.wealth-date-field.date-field input { padding-inline-end: 46px; }
+
+.date-picker {
+  position: fixed;
+  inset: min(var(--calendar-top), 38dvh) clamp(12px, var(--calendar-right), max(12px, 100vw - 25rem - 12px)) auto auto;
+  width: min(25rem, 100% - 24px);
+  max-height: calc(100dvh - min(var(--calendar-top), 38dvh) - 12px);
+  margin: 0;
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font: 1rem var(--font-body);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.date-picker::backdrop { background: transparent; }
+.date-picker h2 { margin: 0 0 14px; }
+.calendar-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.calendar-controls {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) minmax(4.25rem, .65fr) 42px;
+  align-items: end;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.calendar-year-controls { grid-template-columns: 42px minmax(0, 1fr) 42px; }
+.date-picker .calendar-controls label { display: grid; min-width: 0; gap: 5px; color: var(--muted); font-size: .8125rem; font-weight: 600; }
+.date-picker .calendar-controls :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 6px 7px;
+  border: 1px solid var(--deep-rule);
+  border-radius: 7px;
+  background: var(--canvas);
+  color: var(--ink);
+  font: .875rem var(--font-body);
+}
+.date-picker :is(.calendar-control-button, .calendar-option) {
+  min-height: 42px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: .9375rem var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+.date-picker .calendar-control-button { display: inline-grid; place-items: center; border-color: var(--deep-rule); color: var(--action); }
+.date-picker .calendar-option[aria-current] { border-color: var(--action); }
+.date-picker .calendar-option[aria-pressed='true'] { background: var(--action); color: var(--on-action); font-weight: 650; }
+.calendar-grid { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; text-align: center; }
+.calendar-grid th { padding: 5px 0; color: var(--muted); font-size: .8125rem; font-weight: 500; }
+.calendar-grid td { padding: 0; }
+.date-picker .calendar-option { width: 100%; }
+.calendar-months { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.calendar-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.date-picker .calendar-actions button { padding-inline: 13px; }
+
+@media (hover: hover) {
+  .date-field > .date-trigger:hover:not(:disabled) { background: var(--action-soft); }
+  .date-picker :is(.calendar-control-button, .calendar-option):hover:not(:disabled) { background: var(--action-soft); color: var(--ink); filter: none; }
+  .date-picker .calendar-option[aria-pressed='true']:hover { background: var(--action); color: var(--on-action); }
+}
+
+@media (max-width: 760px) {
+  .date-picker {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    padding: 16px 16px max(16px, env(safe-area-inset-bottom));
+    border-radius: 14px 14px 0 0;
+  }
+  .date-picker::backdrop { background: var(--scrim); }
+}

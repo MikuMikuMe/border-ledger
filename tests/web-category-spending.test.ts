@@ -12,7 +12,10 @@ describe('category spending',()=>{it('loads the period total and opens paginated
  await act(async()=>{[...el.querySelectorAll('button')].find(button=>button.textContent==='View activity')!.click();});
  expect(el.textContent).toContain('Coffee');expect(api).toHaveBeenCalledWith(expect.stringContaining('category=Food'));
  await act(async()=>{[...el.querySelectorAll('button')].find(button=>button.textContent==='Coffee')!.click();});
- expect(el.textContent).toContain('Activity detail');
+ const detail=el.querySelector<HTMLDialogElement>('dialog[open]')!;
+ expect(detail.querySelector('h2')).toMatchObject({id:detail.getAttribute('aria-labelledby'),textContent:'Coffee'});
+ expect(detail.textContent).toContain('-12.00 CAD');
+ expect(detail.textContent).toContain('Date only');
  act(()=>root.unmount());el.remove();
  });
  it.each([0,1])('shows only covered spending for incomplete FX (covered records: %s)',async(covered)=>{

@@ -26,7 +26,7 @@ function displayAmount(amountMinor: number | null, currency: Currency) {
 
 function StreamRow({ stream, onOpen }: { stream: RecurringStream; onOpen: (id: string) => void }) {
   const frequency = stream.frequency === 'UNKNOWN' ? stream.sourceFrequency : stream.frequency.replace('_', ' ');
-  return <button type="button" className="recurring-stream-row" onClick={() => onOpen(stream.id)}><span className={`recurring-stream-mark ${stream.currency.toLowerCase()}`} aria-hidden="true" /><span className="recurring-stream-main"><strong>{stream.merchantName ?? 'Unnamed recurring stream'}</strong><small>{frequency} · {stream.sourceStatus.replace('_', ' ')}</small></span><span className="recurring-stream-next">{stream.predictedNextDate ? <><b>{formatDate(stream.predictedNextDate)}</b><small>next expected</small></> : <><b>—</b><small>no prediction</small></>}</span><span className="recurring-stream-amount"><b>{displayAmount(stream.lastAmountMinor ?? stream.averageAmountMinor, stream.currency)}</b><small>{stream.currency}</small></span><span className="recurring-stream-arrow" aria-hidden="true">→</span></button>;
+  return <button type="button" className="recurring-stream-row" onClick={() => onOpen(stream.id)}><span className="recurring-stream-next">{stream.predictedNextDate ? <><b>{formatDate(stream.predictedNextDate)}</b><small>Expected date</small></> : <span>No predicted date</span>}</span><span className="recurring-stream-main"><strong>{stream.merchantName ?? 'Unnamed recurring stream'}</strong><small>{frequency} · {stream.sourceStatus.replace('_', ' ')}</small></span><span className="recurring-stream-amount"><b>{displayAmount(stream.lastAmountMinor ?? stream.averageAmountMinor, stream.currency)}</b><small>{stream.currency} · {stream.lastAmountMinor===null?'Average':'Last detected'}</small></span><span className="recurring-stream-arrow" aria-hidden="true">→</span></button>;
 }
 
 function recurringSnapshot(page: RecurringPage | null) {
@@ -50,14 +50,13 @@ export function RecurringView({ today, startDate, endDate, accounts, onOpenConne
   const selectedStream = useMemo(() => feed.page?.streams.find((stream) => stream.id === selectedId), [feed.page, selectedId]);
 
   return <>
-    <h1 style={{ position: 'absolute', clipPath: 'inset(50%)' }}>Recurring payments</h1>
+    <h1 className="compact-page-title">Recurring payments</h1>
+    {availableSummary && <RecurringActivity summary={availableSummary} onOpen={setSelectedId} />}
     <RecurringPlans api={ledgerApi} accounts={accounts} today={today} />
     <RecurringFeedHeader status={status} page={page} error={error} hasSnapshot={snapshot.available} load={load} onOpenConnections={onOpenConnections} />
 
+    {page && (snapshot.available || page.streams.length > 0) && <RecurringStreams page={page} feed={feed} showFilters={snapshot.available} onOpen={setSelectedId} />}
     <RecurringSummaryPanel summary={availableSummary} page={page} currency={currency} snapshot={snapshot} />
-
-    {page && <RecurringStreams page={page} feed={feed} showFilters={snapshot.available} onOpen={setSelectedId} />}
-    {availableSummary && <RecurringActivity summary={availableSummary} onOpen={setSelectedId} />}
     {selectedStream && <RecurringDetails streamId={selectedStream.id} onClose={() => setSelectedId(null)} onSaved={load} />}
   </>;
 }

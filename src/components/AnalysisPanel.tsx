@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useId,useRef,useState} from 'react';
+import { DateField } from './DateField';
 import type {AnalysisRun} from '../../shared/analysis-report';
 import {providerSharingNotice,transactionDetailFields} from '../../shared/analysis-review';
 import type {MerchantPatterns} from '../../shared/merchant-patterns';
@@ -118,9 +119,9 @@ function useAnalysisSettings(api:LedgerApi,onError:(message:string)=>void) {
 
 function AnalysisResults({preview,answer,onNew}:{preview:Preview|null;answer:string;onNew:()=>void}) {
   return <section className="budget-section" ref={focusResult} tabIndex={-1} aria-label="Analysis results">
+    <AnalysisResult answer={answer}/>
     <SpendingChanges preview={preview}/>
     <AnalysisContext preview={preview}/>
-    <AnalysisResult answer={answer}/>
     <button type="button" onClick={onNew}>New analysis</button>
   </section>;
 }
@@ -150,16 +151,16 @@ export function AnalysisPanel({api,month,through=monthEnd(month)}:{api:LedgerApi
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const newAnalysis=()=>{setShareMerchants(false);invalidate();};
   if(answer)return <AnalysisResults preview={preview} answer={answer} onNew={newAnalysis}/>;
-  return <section className="budget-section"><p>Compare confirmed spending with the previous month and get a short AI explanation. Your provider may charge for requests.</p>
+  return <section className="budget-section analysis-setup"><h2>Prepare an analysis</h2><p>Compare confirmed spending with the previous month. Your provider may charge for requests.</p>
     <AnalysisError message={error}/>
-    <details><summary>Provider and privacy settings</summary><div className="budget-form">
+    <details><summary>Provider setup and privacy</summary><div className="budget-form">
       <label>Provider<select value={provider} onChange={e=>{const next=e.target.value as Provider;setProvider(next);setModel('');setCredential('');invalidate();}}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="deepseek">DeepSeek</option></select></label>
       <p style={{overflowWrap:'anywhere'}}>Official endpoint: {endpoint}</p><label>Model<input value={model} onChange={e=>setModel(e.target.value)}/></label><label>API key<input type="password" value={credential} onChange={e=>setCredential(e.target.value)} autoComplete="off"/></label><button type="button" disabled={busy||!credential||!model} onClick={save}>Save or replace key</button>
       {configurations.map(item=><div className="budget-balance" key={item.provider}><span>{item.provider} · {item.model}</span><button type="button" disabled={busy} onClick={()=>void action(async()=>{await send(api,`/configuration/${item.provider}`,'DELETE');invalidate();await refresh();})}>Remove key</button></div>)}
       <label className="analysis-check"><input type="checkbox" checked={detailsAllowed} disabled={sharingDisabled} aria-describedby={sharingDescription} onChange={e=>sharing(e.target.checked)}/> Allow transaction details</label>
       <p id={sharingDescription}>Choose whether to include them for each request.<br/>{transactionDetailFields}</p>
     </div></details>
-    <div className="budget-form"><label>Analysis<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">Budget</option><option value="ledger">Full ledger</option></select></label><label>From<input type="date" value={from} onChange={e=>{setFrom(e.target.value);invalidate();}}/></label><label>To<input type="date" value={to} onChange={e=>{setTo(e.target.value);invalidate();}}/></label><label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> Include transaction details</label><label className="analysis-check"><input type="checkbox" checked={shareMerchants} disabled={busy} aria-describedby={merchantDescription} onChange={e=>{setShareMerchants(e.target.checked);invalidate();}}/> Share merchant summaries with AI</label><p id={merchantDescription}>Merchant names, totals and payment counts for this request.</p><button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>Run analysis</button></div>
+    <div className="budget-form"><label>Analysis<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">Budget</option><option value="ledger">Full ledger</option></select></label><DateField label="From" value={from} onValueChange={value=>{setFrom(value);invalidate();}}/><DateField label="To" value={to} onValueChange={value=>{setTo(value);invalidate();}}/><label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> Include transaction details</label><label className="analysis-check"><input type="checkbox" checked={shareMerchants} disabled={busy} aria-describedby={merchantDescription} onChange={e=>{setShareMerchants(e.target.checked);invalidate();}}/> Share merchant summaries with AI</label><p id={merchantDescription}>Merchant names, totals and payment counts for this request.</p><button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>Run analysis</button></div>
     {operation==='analysis'&&<p role="status">Running analysis…</p>}
   </section>;
 }

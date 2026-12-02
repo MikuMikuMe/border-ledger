@@ -85,8 +85,8 @@ describe('manual transaction form',()=>{
     try {
       await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Chequing',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
       act(()=>[...container.querySelectorAll('button')].find(node=>node.textContent==='Add transaction')!.click());
-      expect(document.activeElement).toBe(container.querySelector('select[required]'));
       const amount=[...container.querySelectorAll('label')].find(node=>node.textContent?.startsWith('Amount'))!.querySelector('input')!;
+      expect(document.activeElement).toBe(amount);
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(amount,'1.001');
       act(()=>amount.dispatchEvent(new Event('input',{bubbles:true})));
       await act(async()=>container.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));

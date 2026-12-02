@@ -77,20 +77,20 @@ async function renderOverview(root: Root, settleCount: number) {
 
 function assertPartialConversionOverview(container: HTMLDivElement, reportCalls: URL[]) {
   expect(reportCalls.some((url) => url.searchParams.get('reportingCurrency') === 'CAD')).toBe(true);
-  const primaryAmount = container.querySelector('.primary-amount');
+  const primaryAmount = container.querySelector('.spending-summary > .spending-amounts dd');
   expect(primaryAmount).not.toBeNull();
-  expect(primaryAmount!.textContent).toContain('$34.56');
+  expect(primaryAmount!.textContent).toBe('34.56');
   const chartLegend = container.querySelector('.chart-legend');
   expect(chartLegend).not.toBeNull();
   expect(chartLegend!.textContent).toContain('CAD');
   const sourceNote = container.querySelector('.currency-conversion-note');
   expect(sourceNote).not.toBeNull();
-  expect(container.querySelector('.hero-grid.is-converted .primary-summary .currency-conversion-note')).toBe(sourceNote);
+  expect(container.querySelector('.spending-summary .currency-conversion-note')).toBe(sourceNote);
   expect(sourceNote!.textContent).toContain('Covered source amounts');
   expect(sourceNote!.textContent).toContain('USD');
   expect(sourceNote!.textContent).toContain('80.00');
   expect(sourceNote!.textContent).toContain('Some entries in JPY lack dated rates');
-  expect(container.querySelectorAll('.currency-lane')).toHaveLength(0);
+  expect([...container.querySelectorAll('.spending-source .spending-amount-row')].map((row) => row.textContent)).toEqual(['JPY2,000', 'USD80.00']);
   expect(container.textContent).toContain('Partial conversion');
   expect(container.textContent).toContain('Unavailable source currencies: JPY');
   const fxBand = container.querySelector('.fx-band');
@@ -171,10 +171,10 @@ describe('full-window Overview report', () => {
     expect(reportCalls[0].searchParams.get('to')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(reportCalls[0].searchParams.get('timeZone')).toBe('America/Toronto');
     expect(reportCalls[0].searchParams.get('includeProvisional')).toBe('false');
-    expect(container.querySelector('.primary-amount')!.textContent).toContain('$1,000.00');
-    expect(container.querySelector('.currency-stack')!.textContent).toContain('USD');
+    expect(container.querySelector('.spending-amount-row dd')!.textContent).toBe('1,000.00');
+    expect(container.querySelector('.spending-amounts')!.textContent).toContain('USD200.00');
     expect(container.querySelector('.chart-legend')!.textContent).toContain('USD');
-    expect(container.querySelector('.review-number')!.textContent).toBe('7');
+    expect(container.querySelector('.review-callout')!.textContent).toBe('7 records need review');
 
     const provisionalToggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(provisionalToggle).not.toBeNull();
@@ -186,7 +186,7 @@ describe('full-window Overview report', () => {
 
     expect(reportCalls).toHaveLength(2);
     expect(reportCalls[1].searchParams.get('includeProvisional')).toBe('true');
-    expect(container.querySelector('.primary-amount')!.textContent).toContain('$1,030.00');
+    expect(container.querySelector('.spending-amount-row dd')!.textContent).toBe('1,030.00');
   });
 
   it('makes a partial converted total primary while summarizing covered and unavailable source amounts', async () => {
@@ -214,12 +214,16 @@ describe('full-window Overview report', () => {
     root = createRoot(container);
     await renderOverview(root, 4);
 
-    expect(container.querySelector('.primary-amount')!.textContent).toBe('UnavailableCAD');
+    expect(container.querySelector('.spending-amount-row')!.textContent).toBe('CADUnavailable');
     expect(container.querySelector('.fx-report-status')!.textContent).toContain('JPY, USD');
     expect(container.querySelector('.chart-panel')!.textContent).toContain('Chart unavailable');
     expect(container.querySelector('.chart-data-table')).toBeNull();
 
-    await act(async () => container!.querySelector<HTMLButtonElement>('.window-picker button')!.click());
+    const dialog = container.querySelector('dialog.period-dialog')! as HTMLDialogElement;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    await act(async () => container!.querySelector<HTMLButtonElement>('.period-trigger')!.click());
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.period-options button')!.click());
     await settle();
     expect(container.querySelector('.summary-month')!.textContent).toBe('This month: unavailable');
   });
@@ -238,8 +242,8 @@ describe('full-window Overview report', () => {
     root = createRoot(container);
     await renderOverview(root, 4);
 
-    expect(container.querySelector('.primary-amount')!.textContent).toContain('$0.00');
-    expect(container.querySelector('.fx-report-status')!.textContent).toContain('Complete conversion');
+    expect(container.querySelector('.spending-amount-row dd')!.textContent).toBe('0.00');
+    expect(container.querySelector('.spending-summary')!.textContent).toContain('Complete conversion');
   });
 
   it('keeps refund direction in the chart and exposes a signed accessible data table', async () => {

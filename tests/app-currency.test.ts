@@ -64,7 +64,7 @@ describe('registered extra-currency workspace data', () => {
     });
 
     const spending = container.querySelector('[aria-label="Spending summary"]')!.textContent;
-    expect(container.querySelector('.primary-amount sup')!.textContent).toBe('CAD');
+    expect(container.querySelector('.spending-amount-row dt')!.textContent).toBe('CAD');
     expect(spending).toMatch(/CAD.*CNY.*USD/);
     expect(container.querySelector('.chart-legend')?.textContent).toContain('USD');
 
@@ -127,12 +127,12 @@ describe('registered extra-currency workspace data', () => {
     expect(sourceTotals.textContent).not.toMatch(/CAD|CNY/);
     if (spending === 'no spending') {
       expect(sourceTotals.textContent).toContain('No spending in this period');
-      expect(sourceTotals.querySelector('.currency-stack')).toBeNull();
+      expect(sourceTotals.querySelector('.spending-amounts')).toBeNull();
       return;
     }
-    expect(sourceTotals.querySelector('.primary-amount sup')!.textContent).toBe('HKD');
-    expect(sourceTotals.querySelector('.primary-amount')!.textContent).toContain('80.00');
-    expect(sourceTotals.querySelectorAll('.currency-lane')).toHaveLength(1);
-    expect(sourceTotals.querySelector('.currency-stack')!.textContent).toMatch(/USD.*120.00/);
+    const amounts = sourceTotals.querySelectorAll('.spending-amount-row');
+    expect(amounts).toHaveLength(2);
+    expect(amounts[0].textContent).toBe('HKD80.00');
+    expect(amounts[1].textContent).toBe('USD120.00');
   });
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { DateField } from '../DateField';
 import { ArrowUpRight, BarChart3, CalendarDays, CircleAlert, Coins, Download, Landmark, RefreshCw, Scale, ShieldCheck, UploadCloud, WalletCards, X } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
 import type { CanonicalInstrument } from '../../domain/wealth-types';
@@ -73,8 +74,8 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
     <header className="wealth-page-intro">
       <h1>Wealth</h1>
       <div className="wealth-page-actions">
-        <label className="wealth-date-field">From<input type="date" value={range.from} max={range.to} onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))} aria-label="Report start date" /></label>
-        <label className="wealth-date-field">To<input type="date" value={range.to} min={range.from} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} aria-label="Report end date" /></label>
+        <DateField className="wealth-date-field" label="From" value={range.from} max={range.to} onValueChange={(from) => setRange((current) => ({ ...current, from }))} aria-label="Report start date" />
+        <DateField className="wealth-date-field" label="To" value={range.to} min={range.from} onValueChange={(to) => setRange((current) => ({ ...current, to }))} aria-label="Report end date" />
         <button type="button" className="quiet-button" onClick={() => { void state.reload(); }}><RefreshCw size={15} /> Refresh</button>
       </div>
     </header>
@@ -194,11 +195,21 @@ function fxEstimateStatus(fx: WealthReportPayload['fx'], showCadEstimate: boolea
 function WealthOverviewMetrics({ snapshot, assets, debts, currencies, firstCurrency, cadEstimate, showCadEstimate }: { snapshot: WealthPayload; assets: WealthBreakdown; debts: WealthBreakdown; currencies: readonly string[]; firstCurrency: string; cadEstimate: number | null; showCadEstimate: boolean }) {
   const sourceLaneCurrencies = showCadEstimate ? currencies : currencies.slice(1);
   const leadValue = showCadEstimate ? formatWealthMoney(cadEstimate, 'CAD') : formatSourceTotal(snapshot, firstCurrency);
-  const leadNote = showCadEstimate ? (cadEstimate === null ? 'CAD estimate unavailable · conversion coverage incomplete' : 'CAD estimate · server conversion complete') : `As of ${snapshot.asOf} · ${firstCurrency} total`;
+  const leadNote = showCadEstimate ? (cadEstimate === null ? 'CAD estimate unavailable · conversion coverage incomplete' : 'CAD estimate · server conversion complete') : `${firstCurrency} total`;
   return <>
-    <section className="wealth-metric-grid" aria-label="Net worth summary"><div className="wealth-lead-metric"><span>Net worth</span><strong>{leadValue}</strong><small>{leadNote}</small></div>{sourceLaneCurrencies.map((currency) => <div className="wealth-source-metric" key={currency}><span>{currency} total</span><strong>{formatSourceTotal(snapshot, currency)}</strong><small>{snapshot.totalStatusByCurrency[currency] === 'incomplete' ? 'Incomplete valuation · no complete total shown' : 'Original currency'}</small></div>)}</section>
-    <section className="wealth-metric-grid wealth-overview-subtotals" aria-label="Assets and debts"><div className="wealth-source-metric"><span>Assets</span><strong>{breakdownMetric(assets, 'No assets recorded')}</strong><small>Assets by original currency</small></div><div className="wealth-source-metric"><span>Debts</span><strong>{breakdownMetric(debts, 'No debts recorded')}</strong><small>Liabilities by original currency</small></div></section>
+    <section className="wealth-net-worth" aria-label="Net worth summary">
+      <header><h2>Net worth</h2><span>As of <time dateTime={snapshot.asOf}>{snapshot.asOf}</time></span></header>
+      <dl className="wealth-net-worth-amounts">
+        <div><dt>{leadNote}</dt><dd>{leadValue}</dd>{!showCadEstimate && <ValuationGap snapshot={snapshot} currency={firstCurrency} />}</div>
+        {sourceLaneCurrencies.map((currency) => <div className="wealth-source-metric" key={currency}><dt>{currency} total</dt><dd>{formatSourceTotal(snapshot, currency)}</dd><ValuationGap snapshot={snapshot} currency={currency} /></div>)}
+      </dl>
+    </section>
+    <section className="wealth-metric-grid wealth-overview-subtotals" aria-label="Assets and debts"><div className="wealth-source-metric"><span>Assets</span><strong>{breakdownMetric(assets, 'No assets recorded')}</strong></div><div className="wealth-source-metric"><span>Debts</span><strong>{breakdownMetric(debts, 'No debts recorded')}</strong></div></section>
   </>;
+}
+
+function ValuationGap({ snapshot, currency }: { snapshot: WealthPayload; currency: string }) {
+  return snapshot.totalStatusByCurrency[currency] === 'incomplete' ? <dd className="wealth-valuation-gap">Incomplete valuation · no complete total shown</dd> : null;
 }
 
 function WealthOverviewFxOptions({ fx, showCadEstimate, setShowCadEstimate }: { fx: WealthReportPayload['fx']; showCadEstimate: boolean; setShowCadEstimate: (value: boolean) => void }) {
@@ -209,7 +220,7 @@ function WealthOverviewFxOptions({ fx, showCadEstimate, setShowCadEstimate }: { 
 function overviewPanels({ api, snapshot, report, showCadEstimate, setShowCadEstimate, selectedAccountId, onSelectAccount }: { api: LedgerApi; snapshot: WealthPayload; report: WealthReportPayload; showCadEstimate: boolean; setShowCadEstimate: (value: boolean) => void; selectedAccountId: string | null; onSelectAccount: (id: string | null) => void }) {
   const assets = wealthBreakdown(snapshot, false);
   const debts = wealthBreakdown(snapshot, true);
-  const currencies = [...new Set([...Object.keys(snapshot.totalByCurrency), ...Object.keys(assets.values), ...Object.keys(debts.values)])].sort((left, right) => left === 'CAD' ? -1 : right === 'CAD' ? 1 : left.localeCompare(right));
+  const currencies = [...new Set([...Object.keys(snapshot.totalStatusByCurrency), ...Object.keys(snapshot.totalByCurrency), ...Object.keys(assets.values), ...Object.keys(debts.values)])].sort((left, right) => left === 'CAD' ? -1 : right === 'CAD' ? 1 : left.localeCompare(right));
   const firstCurrency = currencies[0] ?? 'CAD';
   const cadEstimate = report.fx.complete ? report.fx.convertedCadMinor : null;
   return {
@@ -439,7 +450,7 @@ function cashFlowPanels({ api, linkedAccounts, report, snapshot }: { api: Ledger
   const withdrawals = cashFlowTotals(transferRows, (row) => row.eventKind === 'withdrawal' || row.classification === 'external_withdrawal');
   const net = netCashFlowTotals(income, expenses);
   return {
-    metrics: <section className="wealth-metric-grid wealth-cashflow-metrics"><div className="wealth-lead-metric"><span>Money in</span><strong>{flowMetric(income, 'No household income')}</strong><small>Confirmed income and refunds · original currencies</small></div><div className="wealth-source-metric"><span>Money out</span><strong>{flowMetric(expenses, 'No household expenses')}</strong><small>Confirmed expenses and fees · original currencies</small></div><div className="wealth-source-metric"><span>Net cash flow</span><strong>{flowMetric(net, 'No household movement')}</strong><small>Money in minus money out · each currency separate</small></div><div className="wealth-source-metric"><span>External investment flows</span><strong>{Object.keys(contributions).length || Object.keys(withdrawals).length ? `${flowMetric(contributions, '—')} in · ${flowMetric(withdrawals, '—')} out` : 'No external investment flows this period'}</strong><small>Explicit wealth links only</small></div></section>,
+    metrics: <section className="wealth-metric-grid wealth-cashflow-metrics"><div className="wealth-lead-metric"><span>Money in</span><strong>{flowMetric(income, 'No household income')}</strong><small>Confirmed income and refunds</small></div><div className="wealth-source-metric"><span>Money out</span><strong>{flowMetric(expenses, 'No household expenses')}</strong><small>Confirmed expenses and fees</small></div><div className="wealth-source-metric"><span>Net cash flow</span><strong>{flowMetric(net, 'No household movement')}</strong></div><div className="wealth-source-metric"><span>External investment flows</span><strong>{Object.keys(contributions).length || Object.keys(withdrawals).length ? `${flowMetric(contributions, '—')} in · ${flowMetric(withdrawals, '—')} out` : 'None this period'}</strong><small>Explicit wealth links only</small></div></section>,
     details: <section className="wealth-panel wealth-cashflow-panel"><div className="wealth-section-heading"><div><h2>Household cash flow</h2><p>Bank categories explain household movement; only explicit wealth links affect investment performance.</p></div><CalendarDays size={18} aria-hidden="true" /></div>{rows.length ? <div className="wealth-table-wrap"><table><caption>Household cash flows from {snapshot.asOf} report</caption><thead><tr><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Category</th><th scope="col">Type</th><th scope="col">Amount</th><th scope="col">Wealth link</th><th scope="col">Record</th></tr></thead><tbody>{rows.map((row) => <tr key={row.sourceId}><th scope="row">{row.date}</th><td>{cashFlowAccountLabel(row, snapshot, linkedAccounts)}</td><td><span className={`wealth-status-mark is-${row.classification}`}>{cashFlowLabel(row)}</span>{row.linkConflict ? <small>Link needs review</small> : null}</td><td>{cashFlowTypeLabel(row)}</td><td>{cashFlowAmountLabel(row)}</td><td>{row.includedInPerformance ? 'Included in performance' : 'Household only'}</td><td><WealthCashFlowDetails api={api} row={row} /></td></tr>)}</tbody></table></div> : <div className="wealth-empty-copy"><strong>No household cash flows in this period.</strong><span>Confirmed income, expenses, refunds, and fees will appear here.</span></div>}</section>,
   };
 }

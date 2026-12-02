@@ -1,5 +1,5 @@
 import {purgeExpiredTransactionOverrides} from './transaction-overrides';
-import {readMobileTransactionPage} from './mobile-transactions';
+import { parseWebTransactionSourceTime, readWebCategoryActivity, webTransactionSourceTime } from './web-transaction-source';
 import {handleCategoryApi} from './category-http';
 import { annotateMobileTransaction, MobileReviewError } from './mobile-review';
 import type {AiEgressBinding} from './ai-egress';
@@ -742,8 +742,10 @@ function summarize(transactions: StoredTransaction[], includeProvisional: boolea
   }, totals);
 }
 
-function projectAnnotation({ annotation_category, annotation_note, ...transaction }: StoredTransaction & { annotation_revision: number | null; annotation_category: string | null; annotation_note: string | null }) {
-  return { ...transaction, annotation_revision: transaction.annotation_revision ?? 0 };
+type WebTransactionRow = StoredTransaction & { annotation_revision: number | null; source_time: string | null };
+
+function projectWebTransaction({ source_time, ...transaction }: WebTransactionRow) {
+  return { ...transaction, annotation_revision: transaction.annotation_revision ?? 0, source_time: parseWebTransactionSourceTime(source_time) };
 }
 async function readTransactions(env: Env, context: LedgerContext, url: URL) {
   const clauses: string[] = ['t.ledger_id = ?', notSupersededAlertTransactionPredicate('t')];
@@ -765,15 +767,14 @@ async function readTransactions(env: Env, context: LedgerContext, url: URL) {
   if (to) { clauses.push('t.date <= ?'); bindings.push(to); }
   if (currency && currency !== 'all') { clauses.push('currency = ?'); bindings.push(currency); }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  const statement = env.DB.prepare(`SELECT t.*, ar.revision AS annotation_revision,
-      ar.category AS annotation_category, ar.note AS annotation_note
+  const statement = env.DB.prepare(`SELECT t.*, ar.revision AS annotation_revision, ${webTransactionSourceTime} AS source_time
     FROM effective_transactions t LEFT JOIN annotation_revisions ar ON ar.id = (
       SELECT latest.id FROM annotation_revisions latest
       WHERE latest.ledger_id=t.ledger_id AND latest.transaction_id=t.id
       ORDER BY latest.revision DESC LIMIT 1
     ) ${where} ORDER BY t.date DESC, t.created_at DESC LIMIT 500`).bind(...bindings);
-  const result = await statement.all<StoredTransaction & { annotation_revision: number | null; annotation_category: string | null; annotation_note: string | null }>();
-  return result.results.map(projectAnnotation);
+  const result = await statement.all<WebTransactionRow>();
+  return result.results.map(projectWebTransaction);
 }
 
 async function handleImportCommit(request: Request, env: Env, _url: URL, context: LedgerContext) {
@@ -977,7 +978,7 @@ type AuthorizedRouteHandler = (request: Request, env: Env, url: URL, context: Le
 
 const accountRouteHandlers: ReadonlyMap<string, AuthorizedRouteHandler> = new Map([
   ['GET /api/accounts', handleAccountsListRoute],
-  ['GET /api/category-activity', async (_request,env,url,context)=>json(await readMobileTransactionPage(env.DB,context,url.searchParams))],
+  ['GET /api/category-activity', async (_request,env,url,context)=>json(await readWebCategoryActivity(env.DB,context,url.searchParams))],
   ['GET /api/preferences', (request, env, _url, context) => handlePreferencesRequest(request, env, context)],
   ['PATCH /api/preferences', (request, env, _url, context) => handlePreferencesRequest(request, env, context)],
   ['GET /api/transactions', handleTransactionsRoute],

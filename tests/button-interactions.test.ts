@@ -8,6 +8,8 @@ import App from '../src/App';
 import { demoAccounts, demoTransactions } from '../src/domain/demo-data';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+HTMLDialogElement.prototype.showModal = function() { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close = function() { this.removeAttribute('open'); };
 
 describe('button interactions', () => {
   let container: HTMLDivElement | null = null;
@@ -129,7 +131,7 @@ describe('button interactions', () => {
     clickButton('Notifications');
 
     expect(container?.querySelector('[role="region"][aria-label="Notifications"]')).not.toBeNull();
-    expect(container?.textContent).toContain('2 records are waiting for review.');
+    expect(container?.textContent).toContain('1 transaction needs review');
 
     clickButton('Open review desk');
 
@@ -142,8 +144,25 @@ describe('button interactions', () => {
     openView('Import & review');
 
     expect(container?.textContent).toContain('1 transaction needs review');
+    const review = container!.querySelector('section[aria-labelledby="ledger-review-title"]');
+    const reviewText = review?.textContent ?? '';
+    expect(reviewText).toContain('滴滴出行');
+    expect(reviewText).toContain('35.60 CNY');
+    expect(reviewText).toContain('Alert needs matching against a statement row.');
+    expect(reviewText).not.toContain('盒马鲜生');
     expect(container?.textContent).not.toMatch(/rows? ready|Nothing waiting yet/);
     expect(container?.querySelector('input[type="file"]')).not.toBeNull();
+  });
+
+  it('starts statement comparison for the flagged transaction account', async () => {
+    await renderApp();
+    openView('Import & review');
+    await act(async () => container!.querySelector<HTMLButtonElement>('.ledger-review-record')!.click());
+    expect(container!.querySelector('dialog[open]')?.textContent).toContain('Mainland account');
+    clickButton('Compare with a statement');
+    expect(container!.querySelector<HTMLSelectElement>('#statement-import select')!.value).toBe('boc-cny');
+    expect(document.activeElement).toBe(container!.querySelector('input[aria-label="Statement CSV"]'));
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
   it('previews parsed rows and preserves the file after a failed commit', async () => {
