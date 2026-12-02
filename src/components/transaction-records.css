@@ -62,6 +62,8 @@
 .review-desk .dropzone { border-color: var(--deep-rule); background: var(--panel); }
 .review-desk .account-select select { width: 100%; min-height: 44px; border-color: var(--deep-rule); font: inherit; }
 .review-desk .dropzone:focus-within { outline: 2px solid var(--action); outline-offset: 3px; }
+.notice-banner.statement-notice { border-color: var(--action); background: var(--action-soft); color: var(--action); }
+.notice-banner.statement-notice .icon-button { flex: none; width: 44px; height: 44px; }
 
 .transaction-detail::backdrop { background: var(--scrim); }
 .transaction-detail-header h2 { overflow-wrap: anywhere; }
