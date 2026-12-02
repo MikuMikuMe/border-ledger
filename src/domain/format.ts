@@ -12,6 +12,10 @@ export function formatMoney(amountMinor: number, currency: CurrencyCode, options
   }).format(amountMinor / 10 ** meta.minorUnitDigits);
 }
 
+export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode) {
+  return `${formatMoney(amountMinor, currency, { style: 'decimal', signDisplay: 'exceptZero' })} ${currency}`;
+}
+
 export function formatDate(date: string, options?: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', ...options }).format(new Date(`${date}T12:00:00`));
 }

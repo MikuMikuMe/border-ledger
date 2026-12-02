@@ -2,7 +2,7 @@ import {Filter} from 'lucide-react';
 import {formatDate,formatMoney} from '../domain/format';
 import type {Transaction} from '../domain/types';
 
-function transactionSourceLabel(source:Transaction['source']){
+export function transactionSourceLabel(source:Transaction['source']){
   if(source==='plaid')return 'Plaid';
   if(source==='alert')return 'BOC alert';
   if(source==='manual')return 'Manual';

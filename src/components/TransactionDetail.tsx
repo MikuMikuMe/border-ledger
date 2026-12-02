@@ -2,8 +2,10 @@ import {CategoryPicker} from './CategoryPicker';
 import {useEffect,useRef,useState,type FormEvent,type MouseEvent} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {LedgerApiError} from '../domain/api';
-import {formatMoney} from '../domain/format';
+import {formatOriginalAmount} from '../domain/format';
 import type {Transaction} from '../domain/types';
+import {StateBadge, transactionSourceLabel} from './TransactionTable';
+import './transaction-records.css';
 
 type Props={transaction:Transaction;api:LedgerApi;onChanged():Promise<void>;onClose():void};
 function saveFailure(error:unknown,saved:boolean){
@@ -37,20 +39,33 @@ function clickedOutside(event:MouseEvent<HTMLDialogElement>){
   const bounds=event.currentTarget.getBoundingClientRect();
   return event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom;
 }export function TransactionDetail(props:Props){
-  const {transaction}=props,editor=useAnnotationEditor(props),dialog=useRef<HTMLDialogElement>(null),previous=useRef<HTMLElement|null>(null);
-  useEffect(()=>{previous.current=document.activeElement as HTMLElement|null;dialog.current?.showModal();return()=>{dialog.current?.close();previous.current?.focus();};},[]);
+  const {transaction}=props,dialog=useRef<HTMLDialogElement>(null);
+  const editor=useAnnotationEditor({...props,onClose:()=>{
+    dialog.current?.close();
+    props.onClose();
+  }});
+  useEffect(()=>{
+    const node=dialog.current;
+    node?.showModal();
+    return ()=>node?.close();
+  },[]);
   const readOnly=editor.busy||editor.locked;
   const disabled=readOnly||!editor.category.trim()||transaction.annotationRevision===undefined;
   return <dialog ref={dialog} className="transaction-detail" aria-labelledby="transaction-detail-title" onCancel={event=>{event.preventDefault();editor.close();}} onClick={event=>{if(clickedOutside(event))editor.close();}}>
-    <div className="transaction-detail-header"><h2 id="transaction-detail-title">Activity detail</h2><button type="button" className="text-button" onClick={editor.close} disabled={editor.busy}>Close</button></div>
-    <p><strong>{transaction.merchant}</strong> · {formatMoney(transaction.amountMinor,transaction.currency)} {transaction.currency}</p>
-    <p>{transaction.date} · {transaction.status} · {transaction.kind} · {transaction.source}</p>
+    <div className="transaction-detail-header"><h2 id="transaction-detail-title">{transaction.merchant}</h2><button type="button" className="text-button" onClick={editor.close} disabled={editor.busy}>Close</button></div>
+    <p className="detail-amount"><bdi>{formatOriginalAmount(transaction.amountMinor, transaction.currency)}</bdi></p>
+    <dl className="transaction-detail-facts">
+      <div><dt>Accounting date</dt><dd><time dateTime={transaction.date}>{transaction.date}</time></dd></div>
+      <div><dt>Source</dt><dd>{transactionSourceLabel(transaction.source)}</dd></div>
+      <div><dt>State</dt><dd><StateBadge status={transaction.status} /></dd></div>
+      <div><dt>Type</dt><dd className="transaction-detail-kind">{transaction.kind}</dd></div>
+    </dl>
     <form onSubmit={event=>{void editor.save(event);}} className="transaction-detail-form">
       <CategoryPicker api={props.api} value={editor.category} disabled={readOnly} onChange={editor.setCategory} onCleanup={editor.cleanup}/>
       <label>Note<textarea aria-label="Note" maxLength={1000} readOnly={readOnly} value={editor.note} onChange={event=>editor.setNote(event.target.value)}/></label>
       {editor.message?<p role="alert">{editor.message}</p>:null}
       {transaction.annotationRevision===undefined?<p role="alert">Editing is unavailable. Refresh Activity and try again.</p>:null}
-      <button type="submit" className="outline-button" disabled={disabled}>Save annotation</button>
+      <button type="submit" className="primary-button" disabled={disabled}>Save annotation</button>
     </form>
   </dialog>;
 }

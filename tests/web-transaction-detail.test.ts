@@ -49,8 +49,9 @@ describe('web transaction detail',()=>{
   expect(onChanged).toHaveBeenCalledOnce();expect((el.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(true);act(()=>root.unmount());el.remove();
  });
  it('confirms before discarding a changed draft on backdrop or Escape',async()=>{
-  const onClose=vi.fn(),confirm=vi.spyOn(window,'confirm').mockReturnValue(false),api=async <T>(path:string)=>(path==='/api/categories'?categories:{} as T) as T;
   const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+  const onClose=vi.fn(()=>el.querySelector('dialog')?.open);
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false),api=async <T>(path:string)=>(path==='/api/categories'?categories:{} as T) as T;
   await act(async()=>root.render(createElement(TransactionDetail,{transaction,api,onChanged:async()=>{},onClose})));
   const category=el.querySelector('select[aria-label="Category"]') as HTMLSelectElement;
   act(()=>{category.value='Dining';category.dispatchEvent(new Event('change',{bubbles:true}));});
@@ -61,7 +62,7 @@ describe('web transaction detail',()=>{
   act(()=>dialog.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:50,clientY:50})));
   expect(confirm).toHaveBeenCalledTimes(1);expect(onClose).not.toHaveBeenCalled();
   confirm.mockReturnValue(true);act(()=>el.querySelector('dialog')!.dispatchEvent(new Event('cancel',{bubbles:true,cancelable:true})));
-  expect(onClose).toHaveBeenCalledTimes(1);act(()=>root.unmount());
+  expect(onClose).toHaveBeenCalledTimes(1);expect(onClose).toHaveReturnedWith(false);act(()=>root.unmount());
  });
  it('prevents automatic retry when save outcome is unknown',async()=>{
   const api=vi.fn(async<T,>(path:string):Promise<T>=>{if(path==='/api/categories')return categories as T;throw new Error('offline');});const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
