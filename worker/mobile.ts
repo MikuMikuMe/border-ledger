@@ -26,6 +26,7 @@ import {
   revokeGrantByCapability,
   type AccessIdentity,
   type MobileAuthConfig,
+  type OwnerScope,
   type PairVerifierContext,
 } from './mobile-auth';
 import { readPreferences, updatePreferences, PreferenceRevisionConflictError } from './preferences-store';
@@ -147,77 +148,48 @@ function json(data: unknown, init: ResponseInit = {}) {
   return new Response(JSON.stringify(data), { ...init, headers: { ...apiSecurityHeaders(), ...JSON_HEADERS, ...init.headers } });
 }
 
-function assertMobileAuthorizationUrl(value: string, canonicalOrigin: string) {
-  let authorization: URL;
-  let canonical: URL;
+function validMobileEndpoint(endpoint: URL, canonical: URL, pathname: string) {
+  if (endpoint.protocol !== 'https:' || canonical.protocol !== 'https:') return false;
+  if (endpoint.origin !== canonical.origin || endpoint.pathname !== pathname) return false;
+  return ![endpoint.search, endpoint.hash, endpoint.username, endpoint.password].some(Boolean);
+}
+
+function parseMobileEndpoint(value: string, canonicalOrigin: string, pathname: string) {
   try {
-    authorization = new URL(value);
-    canonical = new URL(canonicalOrigin);
+    return validMobileEndpoint(new URL(value), new URL(canonicalOrigin), pathname);
   } catch {
-    throw new Error('invalid mobile authorization URL');
-  }
-  if (
-    authorization.protocol !== 'https:'
-    || canonical.protocol !== 'https:'
-    || authorization.origin !== canonical.origin
-    || authorization.pathname !== MOBILE_AUTHORIZATION_PATH
-    || authorization.search
-    || authorization.hash
-    || authorization.username
-    || authorization.password
-  ) {
-    throw new Error('invalid mobile authorization URL');
+    return false;
   }
 }
 
-function assertMobileCallbackUrl(value: string, canonicalOrigin: string) {
-  let callback: URL;
-  let canonical: URL;
-  try {
-    callback = new URL(value);
-    canonical = new URL(canonicalOrigin);
-  } catch {
-    throw new Error('invalid mobile callback URL');
-  }
-  if (
-    callback.protocol !== 'https:'
-    || canonical.protocol !== 'https:'
-    || callback.origin !== canonical.origin
-    || callback.pathname !== MOBILE_CALLBACK_PATH
-    || callback.search
-    || callback.hash
-    || callback.username
-    || callback.password
-  ) {
-    throw new Error('invalid mobile callback URL');
-  }
+function mobileConfigurationError() {
+  return new MobileAuthError('configuration', 'Mobile authorization is not configured.', 503);
+}
+
+function authorizationSettings(env: MobileRouteEnv) {
+  const canonicalOrigin = (env.LEDGER_APP_ORIGIN ?? '').split(',')[0].trim();
+  const accessAuthorizationUrl = env.MOBILE_ACCESS_AUTHORIZATION_URL ?? '';
+  const sessionEncryptionKey = env.MOBILE_SESSION_ENCRYPTION_KEY ?? '';
+  if (sessionEncryptionKey.length < 16) throw mobileConfigurationError();
+  if (!parseMobileEndpoint(accessAuthorizationUrl, canonicalOrigin, MOBILE_AUTHORIZATION_PATH)) throw mobileConfigurationError();
+  return { canonicalOrigin, accessAuthorizationUrl, sessionEncryptionKey };
 }
 
 function configFromEnv(env: MobileRouteEnv): MobileAuthConfig {
-  const canonicalOrigin = env.LEDGER_APP_ORIGIN?.split(',')[0]?.trim();
-  if (!canonicalOrigin || !env.MOBILE_ACCESS_AUTHORIZATION_URL || !env.MOBILE_SESSION_ENCRYPTION_KEY || env.MOBILE_SESSION_ENCRYPTION_KEY.length < 16) throw new MobileAuthError('configuration', 'Mobile authorization is not configured.', 503);
-  try {
-    assertMobileAuthorizationUrl(env.MOBILE_ACCESS_AUTHORIZATION_URL, canonicalOrigin);
-  } catch {
-    throw new MobileAuthError('configuration', 'Mobile authorization is not configured.', 503);
-  }
-  const callbackUrl = env.MOBILE_CALLBACK_URL ?? `${canonicalOrigin}/android/auth/callback`;
-  const approvedAccessIssuers = splitEnv(env.MOBILE_APPROVED_ACCESS_ISSUERS);
-  const approvedAccessAudiences = splitEnv(env.MOBILE_APPROVED_ACCESS_AUDIENCES);
-  const approvedAccessSubjects = splitEnv(env.MOBILE_APPROVED_ACCESS_SUBJECTS);
-  assertMobileCallbackUrl(callbackUrl, canonicalOrigin);
-  assertHttpsCallback(callbackUrl, { canonicalOrigin, callbackUrl, environment: env.MOBILE_ENVIRONMENT ?? '', accessAuthorizationUrl: env.MOBILE_ACCESS_AUTHORIZATION_URL, sessionEncryptionKey: env.MOBILE_SESSION_ENCRYPTION_KEY });
-  return {
-    canonicalOrigin,
+  const authorization = authorizationSettings(env);
+  const callbackUrl = env.MOBILE_CALLBACK_URL ?? `${authorization.canonicalOrigin}${MOBILE_CALLBACK_PATH}`;
+  const config = {
+    ...authorization,
     callbackUrl,
-    environment: env.MOBILE_ENVIRONMENT ?? 'production',
-    accessAuthorizationUrl: env.MOBILE_ACCESS_AUTHORIZATION_URL,
-    sessionEncryptionKey: env.MOBILE_SESSION_ENCRYPTION_KEY,
-    approvedAccessIssuers,
-    approvedAccessAudiences,
-    approvedAccessSubjects,
+    environment: env.MOBILE_ENVIRONMENT ?? '',
+    approvedAccessIssuers: splitEnv(env.MOBILE_APPROVED_ACCESS_ISSUERS),
+    approvedAccessAudiences: splitEnv(env.MOBILE_APPROVED_ACCESS_AUDIENCES),
+    approvedAccessSubjects: splitEnv(env.MOBILE_APPROVED_ACCESS_SUBJECTS),
     now: env.now,
   };
+  if (!parseMobileEndpoint(callbackUrl, config.canonicalOrigin, MOBILE_CALLBACK_PATH)) throw new Error('invalid mobile callback URL');
+  assertHttpsCallback(callbackUrl, config);
+  return { ...config, environment: env.MOBILE_ENVIRONMENT ?? 'production' };
 }
 
 export function isMobileAuthConfigured(env: MobileRouteEnv) {
@@ -253,24 +225,39 @@ function typedServiceErrorResponse(error: unknown, id: string) {
   return json({ code: serviceError.code, message: serviceError.message, requestId: id, retryable: serviceError.retryable }, { status: serviceError.status });
 }
 
-function errorResponse(error: unknown) {
-  const id = requestId();
+function requestErrorResponse(error: unknown, id: string) {
   if (error instanceof RangeError) return json({ code: 'invalid_request', message: error.message, requestId: id, retryable: false }, { status: 400 });
   if (error instanceof BodyTooLargeError) return json({ code: 'payload_too_large', message: 'The request body is too large.', requestId: id, retryable: false }, { status: 413 });
   if (error instanceof InvalidJsonBodyError) return json({ code: 'invalid_request', message: 'The request body must be valid JSON.', requestId: id, retryable: false }, { status: 400 });
+  return null;
+}
+
+function revisionErrorResponse(error: unknown, id: string) {
   if (error instanceof PreferenceRevisionConflictError) return json({ code: 'revision_conflict', message: error.message, currentRevision: error.currentRevision, requestId: id, retryable: false }, { status: 409 });
-  if (error instanceof MobileReviewError) return json({
-    code: error.code,
-    message: error.message,
-    ...(error.currentRevision === undefined ? {} : { currentRevision: error.currentRevision }),
-    requestId: id,
-    retryable: false,
-  }, { status: error.status });
-  if (error instanceof MobileDeviceError) return json({ code: error.code, message: error.message, ...(error.currentRevision === undefined ? {} : { currentRevision: error.currentRevision }), requestId: id, retryable: false }, { status: error.status });
+  if (error instanceof MobileReviewError || error instanceof MobileDeviceError) {
+    return json({
+      code: error.code,
+      message: error.message,
+      ...(error.currentRevision === undefined ? {} : { currentRevision: error.currentRevision }),
+      requestId: id,
+      retryable: false,
+    }, { status: error.status });
+  }
+  return null;
+}
+
+function ingestionErrorResponse(error: unknown, id: string) {
   if (error instanceof AlertBatchError) return json({ code: error.code, message: error.message, requestId: id, retryable: false }, { status: error.code === 'payload_too_large' ? 413 : 400 });
-  if (error instanceof MobileImportError || error instanceof MobileExportError || error instanceof ImportStoreError) return json({ code: error.code, message: error.message, requestId: id, retryable: error.retryable ?? false }, { status: error.status });
-  const typedServiceResponse = typedServiceErrorResponse(error, id);
-  if (typedServiceResponse) return typedServiceResponse;
+  if (error instanceof MobileImportError || error instanceof MobileExportError) return transferErrorResponse(error, id);
+  if (error instanceof ImportStoreError) return transferErrorResponse(error, id);
+  return null;
+}
+
+function transferErrorResponse(error: MobileImportError | MobileExportError | ImportStoreError, id: string) {
+  return json({ code: error.code, message: error.message, requestId: id, retryable: error.retryable ?? false }, { status: error.status });
+}
+
+function authOrRecurringErrorResponse(error: unknown, id: string) {
   if (error instanceof RecurringServiceError) return json({
     code: error.code,
     message: error.message,
@@ -279,18 +266,31 @@ function errorResponse(error: unknown) {
     ...(error.currentRevision === undefined ? {} : { currentRevision: error.currentRevision }),
   }, { status: error.status });
   if (error instanceof MobileAuthError) return json({ code: error.code, message: error.message, requestId: id, retryable: error.status >= 500 }, { status: error.status });
-  return json({ code: 'temporarily_unavailable', message: 'The mobile request could not be completed.', requestId: id, retryable: true }, { status: 500 });
+  return null;
+}
+
+function errorResponse(error: unknown) {
+  const id = requestId();
+  return requestErrorResponse(error, id)
+    ?? revisionErrorResponse(error, id)
+    ?? ingestionErrorResponse(error, id)
+    ?? typedServiceErrorResponse(error, id)
+    ?? authOrRecurringErrorResponse(error, id)
+    ?? json({ code: 'temporarily_unavailable', message: 'The mobile request could not be completed.', requestId: id, retryable: true }, { status: 500 });
 }
 
 function bodyRecord(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MobileAuthError('invalid_request', 'The request body is not valid.', 400);
+  const isObject = value !== null && typeof value === 'object';
+  if (!isObject || Array.isArray(value)) throw new MobileAuthError('invalid_request', 'The request body is not valid.', 400);
   return value as Record<string, unknown>;
 }
 
 function stringField(body: Record<string, unknown>, name: string, max: number) {
   const value = body[name];
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new MobileAuthError('invalid_request', `The ${name} is not valid.`, 400);
-  return value;
+  if (typeof value === 'string') {
+    if (value.length > 0 && value.length <= max) return value;
+  }
+  throw new MobileAuthError('invalid_request', `The ${name} is not valid.`, 400);
 }
 
 function optionalString(body: Record<string, unknown>, name: string, max: number) {
@@ -500,10 +500,6 @@ async function handleConnectionMobileRequest(
   return null;
 }
 
-function isAccessApprovalPath(pathname: string) {
-  return /^\/api\/mobile-auth\/requests\/[^/]+\/approval$/.test(pathname) || /^\/api\/device-pairings\/[^/]+\/approval$/.test(pathname);
-}
-
 async function handleMobileCategories(request:Request,env:MobileRouteEnv,config:MobileAuthConfig,url:URL) {
   const root='/api/mobile/v1/categories';
   if(url.pathname!==root&&!url.pathname.startsWith(`${root}/`))return null;
@@ -590,347 +586,499 @@ async function handleMobileFeatureRoutes(request: Request, env: MobileRouteEnv, 
   return connectionResponse;
 }
 
+type MobileRoute = {
+  request: Request;
+  env: MobileRouteEnv;
+  config: MobileAuthConfig;
+  url: URL;
+};
+
+type MobileRouteHandler = (route: MobileRoute) => Promise<Response | null>;
+
+async function ownerForRoute({ request, env, config, url }: MobileRoute, scope: OwnerScope) {
+  const owner = await authenticateOwner(bearer(request), env.DB, config, scope);
+  authorizeMobileRoute(owner, url.pathname, scope);
+  return owner;
+}
+
+function approvalPath(pathname: string) {
+  const login = /^\/api\/mobile-auth\/requests\/([^/]+)\/approval$/.exec(pathname);
+  if (login) return { kind: 'login' as const, id: login[1] };
+  const pairing = /^\/api\/device-pairings\/([^/]+)\/approval$/.exec(pathname);
+  return pairing ? { kind: 'pairing' as const, id: pairing[1] } : null;
+}
+
+function mobileNotFound() {
+  return json({ code: 'not_found', message: 'Not found.', requestId: requestId(), retryable: false }, { status: 404 });
+}
+
+async function handleLoginApproval({ env, config }: MobileRoute, identity: AccessIdentity, encodedId: string) {
+  const result = await approveOwnerLogin(env.DB, {
+    requestId: decodeURIComponent(encodedId),
+    identity,
+    consent: true,
+    environment: config.environment,
+    callbackUrl: config.callbackUrl,
+  }, config);
+  return json({ approved: true, expiresAt: result.expiresAt, code: result.code, callbackUrl: result.callbackUrl }, { status: 200 });
+}
+
+async function handlePairingApproval({ request, env, config }: MobileRoute, identity: AccessIdentity, encodedId: string) {
+  const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
+  const subjectHash = await accessSubjectHash(identity);
+  const owner = {
+    ...await resolveMobileIdentity(env.DB, identity, config),
+    subjectHash,
+    environmentHash: await hashSecret(config.environment),
+    consent: true as const,
+  };
+  await approvePairing(env.DB, {
+    pairingId: decodeURIComponent(encodedId),
+    owner,
+    environment: config.environment,
+    sourceScopes: sourceScopes(body),
+  }, config);
+  return json({ approved: true }, { status: 200 });
+}
+
+async function handleAccessApproval(route: MobileRoute, accessIdentity: AccessIdentity | null) {
+  const { request, env, config, url } = route;
+  const approval = approvalPath(url.pathname);
+  if (!approval) return null;
+  if (request.method !== 'POST') return mobileNotFound();
+  if (!isSameOriginMutation(request, env.LEDGER_APP_ORIGIN)) return json({ code: 'forbidden', message: 'A same-origin request is required.', requestId: requestId(), retryable: false }, { status: 403 });
+  if (!accessIdentity) throw new MobileAuthError('unauthorized', 'An approved Access identity is required.');
+  assertAccessIdentity(accessIdentity, config);
+  if (approval.kind === 'login') return handleLoginApproval(route, accessIdentity, approval.id);
+  return handlePairingApproval(route, accessIdentity, approval.id);
+}
+
+async function handleOwnerLoginStart({ request, env, config }: MobileRoute) {
+  const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
+  const result = await startOwnerLogin(env.DB, {
+    codeChallenge: stringField(body, 'codeChallenge', 128),
+    state: stringField(body, 'state', 128),
+    deviceId: optionalString(body, 'deviceId', 128) ?? null,
+    environment: config.environment,
+    callbackUrl: config.callbackUrl,
+  }, config);
+  return json({ requestId: result.requestId, authorizationUrl: result.authorizationUrl, expiresAt: result.expiresAt }, { status: 201 });
+}
+
+async function handleOwnerLoginExchange({ request, env, config }: MobileRoute) {
+  const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
+  const result = await exchangeOwnerCode(env.DB, {
+    requestId: stringField(body, 'requestId', 128),
+    code: stringField(body, 'code', 256),
+    verifier: stringField(body, 'verifier', 128),
+    state: stringField(body, 'state', 128),
+    deviceId: optionalString(body, 'deviceId', 128) ?? null,
+    environment: config.environment,
+    callbackUrl: config.callbackUrl,
+    idempotencyKey: request.headers.get('idempotency-key') ?? undefined,
+    staySignedIn: body.staySignedIn === true,
+  }, config);
+  return json(result, { status: 200 });
+}
+
+async function handleOwnerSessionRefresh({ request, env, config }: MobileRoute) {
+  const result = await refreshOwnerSession(env.DB, {
+    refreshToken: bearer(request),
+    environment: config.environment,
+    idempotencyKey: request.headers.get('idempotency-key') ?? (() => { throw new MobileAuthError('invalid_request', 'An idempotency key is required.', 400); })(),
+  }, config);
+  return json(result, { status: 200 });
+}
+
+async function handleOwnerLogout({ request, env, config }: MobileRoute) {
+  await logoutOwnerSession(env.DB, { accessToken: bearer(request) }, config);
+  return new Response(null, { status: 204, headers: apiSecurityHeaders() });
+}
+
+async function handleGrantRevocation({ request, env, config }: MobileRoute) {
+  await revokeGrantByCapability(bearer(request), env.DB, config);
+  return new Response(null, { status: 204, headers: apiSecurityHeaders() });
+}
+
+async function handlePairingStart({ request, env, config }: MobileRoute) {
+  const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
+  const result = await startPairing(env.DB, {
+    deviceName: stringField(body, 'deviceName', 80),
+    platform: optionalString(body, 'platform', 64) ?? 'android',
+    verifierChallenge: stringField(body, 'verifierChallenge', 128),
+    environment: config.environment,
+  }, config);
+  return json(result, { status: 201 });
+}
+
+async function handlePreferencesRead(route: MobileRoute) {
+  const { env } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  return json(await readPreferences(env.DB, owner), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handlePreferencesUpdate(route: MobileRoute) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'preferences:write');
+  const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
+  const preferredCurrency = body.preferredCurrency === null ? null : stringField(body, 'preferredCurrency', 12);
+  return json(await updatePreferences(env.DB, owner, safeIntegerField(body, 'expectedRevision'), {
+    reportingTimezone: stringField(body, 'reportingTimezone', 128),
+    weekStart: safeIntegerField(body, 'weekStart'),
+    preferredCurrency,
+  }), { status: 200 });
+}
+
+async function handleDeviceList(route: MobileRoute) {
+  const { env } = route;
+  const owner = await ownerForRoute(route, 'devices:manage');
+  return json({ devices: await readDevices(env.DB, owner) }, { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleDeviceSourceConfig(route: MobileRoute) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'devices:manage');
+  if (!owner.deviceId) throw new MobileDeviceError('device_required', 'The owner session is not bound to a device.', 403);
+  return json(await replaceDeviceSourceConfig(env.DB, owner, owner.deviceId, await readJsonBody<unknown>(request, 32 * 1024)), { status: 200 });
+}
+
+async function handleCaptureAuthorization(route: MobileRoute) {
+  const { request, env, config } = route;
+  const owner = await ownerForRoute(route, 'devices:manage');
+  return json(await issueCaptureAuthorization(env.DB, owner, await readJsonBody<unknown>(request, 32 * 1024), config), { status: 200 });
+}
+
+async function handleImportPreview(route: MobileRoute) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'imports:write');
+  const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
+  const format = body.format;
+  if (format !== 'csv' && format !== 'verified_boc') throw new MobileAuthError('invalid_request', 'The import format is not valid.', 400);
+  const result = await createImportPreviewForOwner(env.DB, owner, {
+    accountId: stringField(body, 'accountId', 128),
+    fileName: stringField(body, 'fileName', 255),
+    fileSizeBytes: safeIntegerField(body, 'fileSizeBytes'),
+    fileSha256: stringField(body, 'fileSha256', 128),
+    format,
+    rowCount: safeIntegerField(body, 'rowCount'),
+    idempotencyKey: requiredIdempotencyKey(request),
+  });
+  return json(result, { status: 201 });
+}
+
+async function handleTransactionExport(route: MobileRoute) {
+  const { env, config, url } = route;
+  const owner = await ownerForRoute(route, 'exports:read');
+  const selection = url.searchParams.get('selection');
+  if (selection !== 'all' && selection !== 'current_filter') throw new MobileAuthError('invalid_request', 'The export selection is not valid.', 400);
+  return await createLedgerExportResponse(env.DB, owner, config, {
+    selection,
+    filters: {
+      currency: url.searchParams.get('currency') ?? undefined,
+      startDate: url.searchParams.get('startDate') ?? undefined,
+      endDate: url.searchParams.get('endDate') ?? undefined,
+    },
+  });
+}
+
+async function handleLedgerSnapshot(route: MobileRoute) {
+  const { env } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  return json(await readOwnerLedgerSnapshot(env.DB, owner), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleTransactionList(route: MobileRoute) {
+  const { env, url } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  return json(await readMobileTransactionPage(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleRecurringList(route: MobileRoute) {
+  const { env, url } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  return json(await readMobileRecurringPage(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleRecurringSummary(route: MobileRoute) {
+  const { env, url } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  return json(await readMobileRecurringSummary(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleReportSummary(route: MobileRoute) {
+  const { env, url } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  const startDate = url.searchParams.get('startDate');
+  const endDate = url.searchParams.get('endDate');
+  if (!startDate || !endDate) throw new MobileAuthError('invalid_request', 'startDate and endDate are required.', 400);
+  const report = await readLedgerReport(env.DB, owner, {
+    from: startDate,
+    to: endDate,
+    includeProvisional: url.searchParams.get('includeProvisional') === 'true',
+    currency: url.searchParams.get('currency'),
+    reportingCurrency: url.searchParams.get('reportingCurrency'),
+    category: url.searchParams.get('category'), timeZone: url.searchParams.get('timeZone') ?? undefined,
+  }, { now: env.now });
+  return json({
+    startDate: report.from,
+    endDate: report.to,
+    confirmedByCurrency: Object.fromEntries(report.currencyTotals.map((row) => [row.currency, row.confirmedMinorUnits])),
+    provisionalByCurrency: Object.fromEntries(report.currencyTotals.map((row) => [row.currency, row.provisionalMinorUnits])),
+    checkedAt: report.asOf,
+    timeBasis: report.timeBasis,
+    timeZone: report.timeZone,
+    dailyTotals: report.dailyTotals,
+    reviewCount: report.reviewCount,
+    excludedCount: report.excludedCount,
+    sourceCoverage: report.sourceCoverage,
+    reportingCurrency: report.reportingCurrency,
+    convertedTotals: report.convertedTotals,
+    convertedDailyTotals: report.convertedDailyTotals,
+    fx: report.fx,
+    coverageWarnings: report.reviewCount > 0 ? ['Some records need owner review and are not included in confirmed totals.'] : [],
+    report,
+  }, { status: 200 });
+}
+
+async function handleAlertList(route: MobileRoute) {
+  const { env, url } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  return json(await readMobileAlertPage(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleCaptureStatus({ request, env, config, url }: MobileRoute) {
+  const capture = await authenticateCapture(bearer(request), env.DB, config);
+  authorizeMobileRoute(capture, url.pathname, 'alerts:write');
+  const eventId = url.searchParams.get('eventId');
+  if (eventId !== null && !ALERT_EVENT_ID.test(eventId)) throw new MobileAuthError('invalid_request', 'The event ID is not valid.', 400);
+  return json(await readCaptureStatus(env.DB, capture, eventId), { status: 200 });
+}
+
+async function handleCaptureBatch({ request, env, config, url }: MobileRoute) {
+  const capture = await authenticateCapture(bearer(request), env.DB, config);
+  authorizeMobileRoute(capture, url.pathname, 'alerts:write');
+  const body = await readJsonBody<unknown>(request, MAX_ALERT_BATCH_BYTES);
+  return json(await ingestAlertBatch(env.DB, capture, body), { status: 200 });
+}
+
+async function handleDeviceRead(route: MobileRoute, match: RegExpMatchArray) {
+  const { env } = route;
+  const owner = await ownerForRoute(route, 'devices:manage');
+  return json(await readDevice(env.DB, owner, pathId(match[1], 'deviceId')), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleDeviceRevoke(route: MobileRoute, match: RegExpMatchArray) {
+  const { env, config } = route;
+  const owner = await ownerForRoute(route, 'devices:manage');
+  await revokeDevice(env.DB, owner, pathId(match[1], 'deviceId'), config);
+  return new Response(null, { status: 204, headers: apiSecurityHeaders() });
+}
+
+async function handlePairingClaim(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env, config, url } = route;
+  const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
+  const pairingId = decodeURIComponent(match[1]);
+  const pairVerifier = await authenticatePairVerifier(bearer(request), env.DB, pairingId, config);
+  authorizeMobileRoute(pairVerifier, url.pathname);
+  const result = await claimPairing(env.DB, {
+    pairingId,
+    verifier: bearer(request),
+    credentialHash: stringField(body, 'credentialHash', 64),
+    environment: config.environment,
+  }, config);
+  return json(result, { status: result.state === 'pending' ? 202 : 200 });
+}
+
+async function handleImportChunk(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'imports:write');
+  const body = bodyRecord(await readJsonBody<unknown>(request, MAX_IMPORT_CHUNK_BYTES));
+  const chunkIndex = Number(match[2]);
+  if (!Number.isSafeInteger(chunkIndex)) throw new MobileAuthError('invalid_request', 'The chunk index is not valid.', 400);
+  if (chunkIndex < 0 || chunkIndex > 159) throw new MobileAuthError('invalid_request', 'The chunk index is not valid.', 400);
+  const rows = routeRows(body);
+  return json(await stageImportChunkForOwner(env.DB, owner, {
+    previewId: pathId(match[1], 'previewId'),
+    chunkIndex,
+    operationId: requiredIdempotencyKey(request),
+    rowStart: safeIntegerField(body, 'rowStart'),
+    rows,
+  }), { status: 200 });
+}
+
+async function handleImportDuplicateDecision(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'imports:write');
+  const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
+  const decision = body.decision;
+  if (decision !== 'resolve' && decision !== 'keep_separate') throw new MobileAuthError('invalid_request', 'The duplicate decision is not supported.', 400);
+  requiredIdempotencyKey(request);
+  return json(await decideImportDuplicateForOwner(env.DB, owner, {
+    previewId: pathId(match[1], 'previewId'),
+    candidateId: pathId(match[2], 'candidateId'),
+    expectedRevision: safeIntegerField(body, 'expectedRevision'),
+    decision,
+  }), { status: 200 });
+}
+
+function isImportRowId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  return value.length > 0 && value.length <= 160;
+}
+
+function selectedImportRows(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    const isAllowedCount = value.length > 0 && value.length <= 500;
+    if (isAllowedCount && value.every(isImportRowId)) return value;
+  }
+  throw new MobileAuthError('invalid_request', 'The selected import rows are not valid.', 400);
+}
+
+async function handleImportCommit(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'imports:write');
+  const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
+  const rowIds = selectedImportRows(body.rowIds);
+  return json(await commitImportForOwner(env.DB, owner, {
+    previewId: pathId(match[1], 'previewId'),
+    expectedRevision: safeIntegerField(body, 'expectedRevision'),
+    rowIds,
+    operationId: requiredIdempotencyKey(request),
+  }), { status: 200 });
+}
+
+async function handleImportCancel(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'imports:write');
+  const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
+  return json(await cancelImportForOwner(env.DB, owner, {
+    previewId: pathId(match[1], 'previewId'),
+    expectedRevision: safeIntegerField(body, 'expectedRevision'),
+  }), { status: 200 });
+}
+
+async function handleRecurringClassification(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'recurring:classify');
+  const body = await readJsonBody<unknown>(request, 16 * 1024);
+  return json(await classifyMobileRecurring(env.DB, owner, pathId(match[1], 'recurringId'), body), { status: 200 });
+}
+
+async function handleRecurringDetail(route: MobileRoute, match: RegExpMatchArray) {
+  const { env, url } = route;
+  const owner = await ownerForRoute(route, 'ledger:read');
+  return json(await readMobileRecurringDetail(env.DB, owner, pathId(match[1], 'recurringId'), url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
+}
+
+async function handleAlertReview(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'ledger:review');
+  const body = await readJsonBody<unknown>(request, 16 * 1024);
+  return json(await applyMobileAlertReview(env.DB, owner, pathId(match[1], 'eventId'), body), { status: 200 });
+}
+
+async function handleTransactionAnnotation(route: MobileRoute, match: RegExpMatchArray) {
+  const { request, env } = route;
+  const owner = await ownerForRoute(route, 'ledger:review');
+  const body = await readJsonBody<unknown>(request, 16 * 1024);
+  return json(await annotateMobileTransaction(env.DB, owner, pathId(match[1], 'transactionId'), body), { status: 200 });
+}
+
+const initialMobileRoutes: ReadonlyMap<string, MobileRouteHandler> = new Map([
+  ['POST /api/mobile/v1/auth/requests', handleOwnerLoginStart],
+  ['POST /api/mobile/v1/auth/exchanges', handleOwnerLoginExchange],
+  ['POST /api/mobile/v1/auth/refresh', handleOwnerSessionRefresh],
+  ['POST /api/mobile/v1/auth/logout', handleOwnerLogout],
+  ['POST /api/mobile/v1/auth/revocations', handleGrantRevocation],
+  ['POST /api/mobile/v1/pairings', handlePairingStart],
+  ['GET /api/mobile/v1/preferences', handlePreferencesRead],
+  ['PATCH /api/mobile/v1/preferences', handlePreferencesUpdate],
+  ['GET /api/mobile/v1/devices', handleDeviceList],
+  ['PUT /api/mobile/v1/devices/self/source-config', handleDeviceSourceConfig],
+  ['POST /api/mobile/v1/devices/self/capture-authorization', handleCaptureAuthorization],
+  ['POST /api/mobile/v1/imports/previews', handleImportPreview],
+  ['GET /api/mobile/v1/exports/transactions', handleTransactionExport],
+  ['GET /api/mobile/v1/ledger/snapshot', handleLedgerSnapshot],
+]);
+
+const ledgerAndCaptureRoutes: ReadonlyMap<string, MobileRouteHandler> = new Map([
+  ['GET /api/mobile/v1/transactions', handleTransactionList],
+  ['GET /api/mobile/v1/recurring', handleRecurringList],
+  ['GET /api/mobile/v1/recurring/summary', handleRecurringSummary],
+  ['GET /api/mobile/v1/reports/summary', handleReportSummary],
+  ['GET /api/mobile/v1/alerts', handleAlertList],
+  ['GET /api/mobile/v1/status', handleCaptureStatus],
+  ['POST /api/mobile/v1/alerts', handleCaptureBatch],
+]);
+
+function exactMobileRoute(routes: ReadonlyMap<string, MobileRouteHandler>, route: MobileRoute) {
+  return routes.get(`${route.request.method} ${route.url.pathname}`)?.(route) ?? null;
+}
+
+function handleDeviceAndPairingRoutes(route: MobileRoute) {
+  const { method } = route.request;
+  const { pathname } = route.url;
+  const device = /^\/api\/mobile\/v1\/devices\/([^/]+)$/.exec(pathname);
+  if (device && method === 'GET') return handleDeviceRead(route, device);
+  if (device && method === 'DELETE') return handleDeviceRevoke(route, device);
+  const claim = /^\/api\/mobile\/v1\/pairings\/([^/]+)\/claim$/.exec(pathname);
+  if (claim && method === 'POST') return handlePairingClaim(route, claim);
+  return null;
+}
+
+type MobilePathHandler = (route: MobileRoute, match: RegExpMatchArray) => Promise<Response>;
+
+function matchMobilePath(route: MobileRoute, pattern: RegExp, handle: MobilePathHandler) {
+  const match = pattern.exec(route.url.pathname);
+  return match ? handle(route, match) : null;
+}
+
+function handleImportItemRoutes(route: MobileRoute) {
+  const chunk = /^\/api\/mobile\/v1\/imports\/([^/]+)\/chunks\/(\d+)$/;
+  switch (route.request.method) {
+    case 'PUT':
+      return matchMobilePath(route, chunk, handleImportChunk);
+    case 'POST':
+      return matchMobilePath(route, chunk, handleImportChunk)
+        ?? matchMobilePath(route, /^\/api\/mobile\/v1\/imports\/([^/]+)\/commit$/, handleImportCommit);
+    case 'PATCH':
+      return matchMobilePath(route, /^\/api\/mobile\/v1\/imports\/([^/]+)\/duplicates\/([^/]+)$/, handleImportDuplicateDecision);
+    case 'DELETE':
+      return matchMobilePath(route, /^\/api\/mobile\/v1\/imports\/([^/]+)$/, handleImportCancel);
+    default:
+      return null;
+  }
+}
+
+function handleLedgerItemRead(route: MobileRoute) {
+  if (route.request.method !== 'GET') return null;
+  return matchMobilePath(route, /^\/api\/mobile\/v1\/recurring\/([^/]+)$/, handleRecurringDetail);
+}
+
+function handleLedgerItemUpdate(route: MobileRoute) {
+  if (route.request.method !== 'PATCH') return null;
+  return matchMobilePath(route, /^\/api\/mobile\/v1\/recurring\/([^/]+)\/classification$/, handleRecurringClassification)
+    ?? matchMobilePath(route, /^\/api\/mobile\/v1\/alerts\/([^/]+)\/review$/, handleAlertReview)
+    ?? matchMobilePath(route, /^\/api\/mobile\/v1\/transactions\/([^/]+)\/annotation$/, handleTransactionAnnotation);
+}
+
 export async function handleMobileRequest(request: Request, env: MobileRouteEnv, accessIdentity: AccessIdentity | null = null): Promise<Response | null> {
   const url = new URL(request.url);
   if (!isMobileAuthPath(url.pathname)) return null;
   const compatibility = nativeCompatibilityResponse(request);
   if (compatibility) return compatibility;
   const config = configFromEnv(env);
+  const route = { request, env, config, url };
   try {
-    if (isAccessApprovalPath(url.pathname)) {
-      if (request.method !== 'POST') return json({ code: 'not_found', message: 'Not found.', requestId: requestId(), retryable: false }, { status: 404 });
-      if (!isSameOriginMutation(request, env.LEDGER_APP_ORIGIN)) return json({ code: 'forbidden', message: 'A same-origin request is required.', requestId: requestId(), retryable: false }, { status: 403 });
-      if (!accessIdentity) throw new MobileAuthError('unauthorized', 'An approved Access identity is required.');
-      assertAccessIdentity(accessIdentity, config);
-      const match = url.pathname.match(/^\/api\/mobile-auth\/requests\/([^/]+)\/approval$/);
-      if (match) {
-        const result = await approveOwnerLogin(env.DB, {
-          requestId: decodeURIComponent(match[1]),
-          identity: accessIdentity,
-          consent: true,
-          environment: config.environment,
-          callbackUrl: config.callbackUrl,
-        }, config);
-        return json({ approved: true, expiresAt: result.expiresAt, code: result.code, callbackUrl: result.callbackUrl }, { status: 200 });
-      }
-      const pairingMatch = url.pathname.match(/^\/api\/device-pairings\/([^/]+)\/approval$/);
-      if (!pairingMatch) return json({ code: 'not_found', message: 'Not found.', requestId: requestId(), retryable: false }, { status: 404 });
-      const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
-      const subjectHash = await accessSubjectHash(accessIdentity);
-      const owner = {
-        ...await resolveMobileIdentity(env.DB, accessIdentity, config),
-        subjectHash,
-        environmentHash: await hashSecret(config.environment),
-        consent: true as const,
-      };
-      await approvePairing(env.DB, {
-        pairingId: decodeURIComponent(pairingMatch[1]),
-        owner,
-        environment: config.environment,
-        sourceScopes: sourceScopes(body),
-      }, config);
-      return json({ approved: true }, { status: 200 });
-    }
-
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/auth/requests') {
-      const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
-      const result = await startOwnerLogin(env.DB, {
-        codeChallenge: stringField(body, 'codeChallenge', 128),
-        state: stringField(body, 'state', 128),
-        deviceId: optionalString(body, 'deviceId', 128) ?? null,
-        environment: config.environment,
-        callbackUrl: config.callbackUrl,
-      }, config);
-      return json({ requestId: result.requestId, authorizationUrl: result.authorizationUrl, expiresAt: result.expiresAt }, { status: 201 });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/auth/exchanges') {
-      const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
-      const result = await exchangeOwnerCode(env.DB, {
-        requestId: stringField(body, 'requestId', 128),
-        code: stringField(body, 'code', 256),
-        verifier: stringField(body, 'verifier', 128),
-        state: stringField(body, 'state', 128),
-        deviceId: optionalString(body, 'deviceId', 128) ?? null,
-        environment: config.environment,
-        callbackUrl: config.callbackUrl,
-        idempotencyKey: request.headers.get('idempotency-key') ?? undefined,
-        staySignedIn: body.staySignedIn === true,
-      }, config);
-      return json(result, { status: 200 });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/auth/refresh') {
-      const result = await refreshOwnerSession(env.DB, {
-        refreshToken: bearer(request),
-        environment: config.environment,
-        idempotencyKey: request.headers.get('idempotency-key') ?? (() => { throw new MobileAuthError('invalid_request', 'An idempotency key is required.', 400); })(),
-      }, config);
-      return json(result, { status: 200 });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/auth/logout') {
-      await logoutOwnerSession(env.DB, { accessToken: bearer(request) }, config);
-      return new Response(null, { status: 204, headers: apiSecurityHeaders() });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/auth/revocations') {
-      await revokeGrantByCapability(bearer(request), env.DB, config);
-      return new Response(null, { status: 204, headers: apiSecurityHeaders() });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/pairings') {
-      const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
-      const result = await startPairing(env.DB, {
-        deviceName: stringField(body, 'deviceName', 80),
-        platform: optionalString(body, 'platform', 64) ?? 'android',
-        verifierChallenge: stringField(body, 'verifierChallenge', 128),
-        environment: config.environment,
-      }, config);
-      return json(result, { status: 201 });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/preferences') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      return json(await readPreferences(env.DB, owner), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    if (request.method === 'PATCH' && url.pathname === '/api/mobile/v1/preferences') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'preferences:write');
-      authorizeMobileRoute(owner, url.pathname, 'preferences:write');
-      const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
-      const preferredCurrency = body.preferredCurrency === null ? null : stringField(body, 'preferredCurrency', 12);
-      return json(await updatePreferences(env.DB, owner, safeIntegerField(body, 'expectedRevision'), {
-        reportingTimezone: stringField(body, 'reportingTimezone', 128),
-        weekStart: safeIntegerField(body, 'weekStart'),
-        preferredCurrency,
-      }), { status: 200 });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/devices') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'devices:manage');
-      authorizeMobileRoute(owner, url.pathname, 'devices:manage');
-      return json({ devices: await readDevices(env.DB, owner) }, { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    const deviceMatch = url.pathname.match(/^\/api\/mobile\/v1\/devices\/([^/]+)$/);
-    if (request.method === 'GET' && deviceMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'devices:manage');
-      authorizeMobileRoute(owner, url.pathname, 'devices:manage');
-      return json(await readDevice(env.DB, owner, pathId(deviceMatch[1], 'deviceId')), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    if (request.method === 'DELETE' && deviceMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'devices:manage');
-      authorizeMobileRoute(owner, url.pathname, 'devices:manage');
-      await revokeDevice(env.DB, owner, pathId(deviceMatch[1], 'deviceId'), config);
-      return new Response(null, { status: 204, headers: apiSecurityHeaders() });
-    }
-    if (request.method === 'PUT' && url.pathname === '/api/mobile/v1/devices/self/source-config') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'devices:manage');
-      authorizeMobileRoute(owner, url.pathname, 'devices:manage');
-      if (!owner.deviceId) throw new MobileDeviceError('device_required', 'The owner session is not bound to a device.', 403);
-      return json(await replaceDeviceSourceConfig(env.DB, owner, owner.deviceId, await readJsonBody<unknown>(request, 32 * 1024)), { status: 200 });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/devices/self/capture-authorization') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'devices:manage');
-      authorizeMobileRoute(owner, url.pathname, 'devices:manage');
-      return json(await issueCaptureAuthorization(env.DB, owner, await readJsonBody<unknown>(request, 32 * 1024), config), { status: 200 });
-    }
-    const claimMatch = url.pathname.match(/^\/api\/mobile\/v1\/pairings\/([^/]+)\/claim$/);
-    if (request.method === 'POST' && claimMatch) {
-      const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
-      const pairingId = decodeURIComponent(claimMatch[1]);
-      const pairVerifier = await authenticatePairVerifier(bearer(request), env.DB, pairingId, config);
-      authorizeMobileRoute(pairVerifier, url.pathname);
-      const result = await claimPairing(env.DB, {
-        pairingId,
-        verifier: bearer(request),
-        credentialHash: stringField(body, 'credentialHash', 64),
-        environment: config.environment,
-      }, config);
-      return json(result, { status: result.state === 'pending' ? 202 : 200 });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/imports/previews') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'imports:write');
-      authorizeMobileRoute(owner, url.pathname, 'imports:write');
-      const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
-      const format = body.format;
-      if (format !== 'csv' && format !== 'verified_boc') throw new MobileAuthError('invalid_request', 'The import format is not valid.', 400);
-      const result = await createImportPreviewForOwner(env.DB, owner, {
-        accountId: stringField(body, 'accountId', 128),
-        fileName: stringField(body, 'fileName', 255),
-        fileSizeBytes: safeIntegerField(body, 'fileSizeBytes'),
-        fileSha256: stringField(body, 'fileSha256', 128),
-        format,
-        rowCount: safeIntegerField(body, 'rowCount'),
-        idempotencyKey: requiredIdempotencyKey(request),
-      });
-      return json(result, { status: 201 });
-    }
-    const chunkMatch = url.pathname.match(/^\/api\/mobile\/v1\/imports\/([^/]+)\/chunks\/(\d+)$/);
-    if ((request.method === 'PUT' || request.method === 'POST') && chunkMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'imports:write');
-      authorizeMobileRoute(owner, url.pathname, 'imports:write');
-      const body = bodyRecord(await readJsonBody<unknown>(request, MAX_IMPORT_CHUNK_BYTES));
-      const chunkIndex = Number(chunkMatch[2]);
-      if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 159) throw new MobileAuthError('invalid_request', 'The chunk index is not valid.', 400);
-      const rows = routeRows(body);
-      return json(await stageImportChunkForOwner(env.DB, owner, {
-        previewId: pathId(chunkMatch[1], 'previewId'),
-        chunkIndex,
-        operationId: requiredIdempotencyKey(request),
-        rowStart: safeIntegerField(body, 'rowStart'),
-        rows,
-      }), { status: 200 });
-    }
-    const duplicateDecisionMatch = url.pathname.match(/^\/api\/mobile\/v1\/imports\/([^/]+)\/duplicates\/([^/]+)$/);
-    if (request.method === 'PATCH' && duplicateDecisionMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'imports:write');
-      authorizeMobileRoute(owner, url.pathname, 'imports:write');
-      const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
-      const decision = body.decision;
-      if (decision !== 'resolve' && decision !== 'keep_separate') throw new MobileAuthError('invalid_request', 'The duplicate decision is not supported.', 400);
-      requiredIdempotencyKey(request);
-      return json(await decideImportDuplicateForOwner(env.DB, owner, {
-        previewId: pathId(duplicateDecisionMatch[1], 'previewId'),
-        candidateId: pathId(duplicateDecisionMatch[2], 'candidateId'),
-        expectedRevision: safeIntegerField(body, 'expectedRevision'),
-        decision,
-      }), { status: 200 });
-    }
-    const commitMatch = url.pathname.match(/^\/api\/mobile\/v1\/imports\/([^/]+)\/commit$/);
-    if (request.method === 'POST' && commitMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'imports:write');
-      authorizeMobileRoute(owner, url.pathname, 'imports:write');
-      const body = bodyRecord(await readJsonBody<unknown>(request, 32 * 1024));
-      if (!Array.isArray(body.rowIds) || body.rowIds.length < 1 || body.rowIds.length > 500 || !body.rowIds.every((value) => typeof value === 'string' && value.length > 0 && value.length <= 160)) {
-        throw new MobileAuthError('invalid_request', 'The selected import rows are not valid.', 400);
-      }
-      return json(await commitImportForOwner(env.DB, owner, {
-        previewId: pathId(commitMatch[1], 'previewId'),
-        expectedRevision: safeIntegerField(body, 'expectedRevision'),
-        rowIds: body.rowIds,
-        operationId: requiredIdempotencyKey(request),
-      }), { status: 200 });
-    }
-    const cancelMatch = url.pathname.match(/^\/api\/mobile\/v1\/imports\/([^/]+)$/);
-    if (request.method === 'DELETE' && cancelMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'imports:write');
-      authorizeMobileRoute(owner, url.pathname, 'imports:write');
-      const body = bodyRecord(await readJsonBody<unknown>(request, 16 * 1024));
-      return json(await cancelImportForOwner(env.DB, owner, {
-        previewId: pathId(cancelMatch[1], 'previewId'),
-        expectedRevision: safeIntegerField(body, 'expectedRevision'),
-      }), { status: 200 });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/exports/transactions') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'exports:read');
-      authorizeMobileRoute(owner, url.pathname, 'exports:read');
-      const selection = url.searchParams.get('selection');
-      if (selection !== 'all' && selection !== 'current_filter') throw new MobileAuthError('invalid_request', 'The export selection is not valid.', 400);
-      return await createLedgerExportResponse(env.DB, owner, config, {
-        selection,
-        filters: {
-          currency: url.searchParams.get('currency') ?? undefined,
-          startDate: url.searchParams.get('startDate') ?? undefined,
-          endDate: url.searchParams.get('endDate') ?? undefined,
-        },
-      });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/ledger/snapshot') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      return json(await readOwnerLedgerSnapshot(env.DB, owner), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    const featureResponse = await handleMobileFeatureRoutes(request, env, config, url);
-    if (featureResponse) return featureResponse;
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/transactions') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      return json(await readMobileTransactionPage(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/recurring') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      return json(await readMobileRecurringPage(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/recurring/summary') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      return json(await readMobileRecurringSummary(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    const recurringClassificationMatch = url.pathname.match(/^\/api\/mobile\/v1\/recurring\/([^/]+)\/classification$/);
-    if (request.method === 'PATCH' && recurringClassificationMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'recurring:classify');
-      authorizeMobileRoute(owner, url.pathname, 'recurring:classify');
-      const body = await readJsonBody<unknown>(request, 16 * 1024);
-      return json(await classifyMobileRecurring(env.DB, owner, pathId(recurringClassificationMatch[1], 'recurringId'), body), { status: 200 });
-    }
-    const recurringDetailMatch = url.pathname.match(/^\/api\/mobile\/v1\/recurring\/([^/]+)$/);
-    if (request.method === 'GET' && recurringDetailMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      return json(await readMobileRecurringDetail(env.DB, owner, pathId(recurringDetailMatch[1], 'recurringId'), url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/reports/summary') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      const startDate = url.searchParams.get('startDate');
-      const endDate = url.searchParams.get('endDate');
-      if (!startDate || !endDate) throw new MobileAuthError('invalid_request', 'startDate and endDate are required.', 400);
-      const report = await readLedgerReport(env.DB, owner, {
-        from: startDate,
-        to: endDate,
-        includeProvisional: url.searchParams.get('includeProvisional') === 'true',
-        currency: url.searchParams.get('currency'),
-        reportingCurrency: url.searchParams.get('reportingCurrency'),
-        category: url.searchParams.get('category'), timeZone: url.searchParams.get('timeZone') ?? undefined,
-      }, { now: env.now });
-      return json({
-        startDate: report.from,
-        endDate: report.to,
-        confirmedByCurrency: Object.fromEntries(report.currencyTotals.map((row) => [row.currency, row.confirmedMinorUnits])),
-        provisionalByCurrency: Object.fromEntries(report.currencyTotals.map((row) => [row.currency, row.provisionalMinorUnits])),
-        checkedAt: report.asOf,
-        timeBasis: report.timeBasis,
-        timeZone: report.timeZone,
-        dailyTotals: report.dailyTotals,
-        reviewCount: report.reviewCount,
-        excludedCount: report.excludedCount,
-        sourceCoverage: report.sourceCoverage,
-        reportingCurrency: report.reportingCurrency,
-        convertedTotals: report.convertedTotals,
-        convertedDailyTotals: report.convertedDailyTotals,
-        fx: report.fx,
-        coverageWarnings: report.reviewCount > 0 ? ['Some records need owner review and are not included in confirmed totals.'] : [],
-        report,
-      }, { status: 200 });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/alerts') {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:read');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:read');
-      return json(await readMobileAlertPage(env.DB, owner, url.searchParams), { status: 200, headers: { 'cache-control': 'no-store' } });
-    }
-    const mobileAlertReviewMatch = url.pathname.match(/^\/api\/mobile\/v1\/alerts\/([^/]+)\/review$/);
-    if (request.method === 'PATCH' && mobileAlertReviewMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:review');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:review');
-      const body = await readJsonBody<unknown>(request, 16 * 1024);
-      return json(await applyMobileAlertReview(env.DB, owner, pathId(mobileAlertReviewMatch[1], 'eventId'), body), { status: 200 });
-    }
-    const mobileAnnotationMatch = url.pathname.match(/^\/api\/mobile\/v1\/transactions\/([^/]+)\/annotation$/);
-    if (request.method === 'PATCH' && mobileAnnotationMatch) {
-      const owner = await authenticateOwner(bearer(request), env.DB, config, 'ledger:review');
-      authorizeMobileRoute(owner, url.pathname, 'ledger:review');
-      const body = await readJsonBody<unknown>(request, 16 * 1024);
-      return json(await annotateMobileTransaction(env.DB, owner, pathId(mobileAnnotationMatch[1], 'transactionId'), body), { status: 200 });
-    }
-    if (request.method === 'GET' && url.pathname === '/api/mobile/v1/status') {
-      const capture = await authenticateCapture(bearer(request), env.DB, config);
-      authorizeMobileRoute(capture, url.pathname, 'alerts:write');
-      const eventId = url.searchParams.get('eventId');
-      if (eventId !== null && !ALERT_EVENT_ID.test(eventId)) throw new MobileAuthError('invalid_request', 'The event ID is not valid.', 400);
-      return json(await readCaptureStatus(env.DB, capture, eventId), { status: 200 });
-    }
-    if (request.method === 'POST' && url.pathname === '/api/mobile/v1/alerts') {
-      const capture = await authenticateCapture(bearer(request), env.DB, config);
-      authorizeMobileRoute(capture, url.pathname, 'alerts:write');
-      const body = await readJsonBody<unknown>(request, MAX_ALERT_BATCH_BYTES);
-      return json(await ingestAlertBatch(env.DB, capture, body), { status: 200 });
-    }
-    return json({ code: 'not_found', message: 'Not found.', requestId: requestId(), retryable: false }, { status: 404 });
+    return await handleAccessApproval(route, accessIdentity)
+      ?? await exactMobileRoute(initialMobileRoutes, route)
+      ?? await handleDeviceAndPairingRoutes(route)
+      ?? await handleImportItemRoutes(route)
+      ?? await handleMobileFeatureRoutes(request, env, config, url)
+      ?? await exactMobileRoute(ledgerAndCaptureRoutes, route)
+      ?? await handleLedgerItemRead(route)
+      ?? await handleLedgerItemUpdate(route)
+      ?? mobileNotFound();
   } catch (error) {
     return errorResponse(error);
   }
