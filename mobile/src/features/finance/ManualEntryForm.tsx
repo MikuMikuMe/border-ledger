@@ -1,6 +1,7 @@
 import React,{useRef,useState} from 'react';
 import {Alert,TextInput,View} from 'react-native';
 import {parseMoneyMinor} from '../../../../src/domain/currencies';
+import {palette} from '../../components/ui/palette';
 import {Action,Copy,DetailModal,MutationStatus} from './FinanceViews';
 import {CurrencyPicker} from './CurrencyPicker';
 import {CategoryPicker,type CategoryCleanup} from './CategoryPicker';
@@ -19,7 +20,8 @@ function validateDraft(draft:ManualDraft) {
 }
 function fieldError(error:string,prefix:string) { return error.startsWith(prefix)?error:undefined; }
 function Field({dark,label,value,onChange,disabled,error,keyboard='default'}:{dark:boolean;label:string;value:string;onChange(value:string):void;disabled:boolean;error?:string;keyboard?:'default'|'decimal-pad'}){
-  return <View style={{gap:4}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} accessibilityHint={error} value={value} editable={!disabled} onChangeText={onChange} keyboardType={keyboard} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:dark?'#EEF1E8':'#18201F',borderColor:dark?'#43534B':'#D2CCC0'}}/>{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy></View>:null}</View>;
+  const colors=palette(dark);
+  return <View style={{gap:4}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} accessibilityHint={error} value={value} editable={!disabled} onChangeText={onChange} keyboardType={keyboard} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,fontFamily:'DMSans',fontSize:16,color:colors.text,borderColor:error?colors.error:colors.inputBorder}}/>{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy></View>:null}</View>;
 }
 function closeManualDraft(draft:ManualDraft,initial:ManualDraft,mutation:MutationState,onClose:()=>void){
   if(mutation.status==='saving')return;
@@ -52,12 +54,12 @@ export function ManualEntryForm({dark,accounts,draft,onDraft,mutation,onSave,onC
   const update=(key:keyof ManualDraft,value:string)=>{setError('');onDraft({...draft,[key]:value});};
   const submit=()=>submitManualDraft(draft,setError,onSave);
   return <DetailModal dark={dark} title={preparing?'Scan receipt':formTitle(mode)} onClose={close} dismissOutside>
-    {!preparing?<><Copy dark={dark}>Account</Copy>{accounts.map(account=><Action key={account.id} dark={dark} label={`${account.institution??''} ${account.displayName}`} disabled={mutation.blocked} radio selected={draft.accountId===account.id} onPress={()=>{if(draft.accountId!==account.id)onDraft({...draft,accountId:account.id,currency:account.currencies[0]??''});}}/>)}
-    <Field dark={dark} disabled={mutation.blocked} label="Date (YYYY-MM-DD)" error={fieldError(error,'Enter a valid date')} value={draft.date} onChange={value=>update('date',value)}/>
-    <Field dark={dark} disabled={mutation.blocked} label="Description" value={draft.merchant} onChange={value=>update('merchant',value)}/>
-    <Field dark={dark} disabled={mutation.blocked} label="Amount" error={fieldError(error,'Enter a positive amount')} value={draft.amount} keyboard="decimal-pad" onChange={value=>update('amount',value)}/>
+    {!preparing?<><Field dark={dark} disabled={mutation.blocked} label="Amount" error={fieldError(error,'Enter a positive amount')} value={draft.amount} keyboard="decimal-pad" onChange={value=>update('amount',value)}/>
     <CurrencyPicker dark={dark} accountCurrency={selected?.currencies[0]} value={draft.currency} disabled={mutation.blocked} onChange={code=>update('currency',code)}/>
     {!currencyConfirmed?<Action dark={dark} label="Confirm receipt currency" onPress={()=>onConfirmCurrency?.()}/>:null}
+    <Field dark={dark} disabled={mutation.blocked} label="Description" value={draft.merchant} onChange={value=>update('merchant',value)}/>
+    <Field dark={dark} disabled={mutation.blocked} label="Date (YYYY-MM-DD)" error={fieldError(error,'Enter a valid date')} value={draft.date} onChange={value=>update('date',value)}/>
+    <Copy dark={dark}>Account</Copy>{accounts.map(account=><Action key={account.id} dark={dark} label={`${account.institution??''} ${account.displayName}`} disabled={mutation.blocked} radio selected={draft.accountId===account.id} onPress={()=>{if(draft.accountId!==account.id)onDraft({...draft,accountId:account.id,currency:account.currencies[0]??''});}}/>)}
     </>:null}
     {receipt}
     {!preparing?<><KindFields dark={dark} draft={draft} disabled={mutation.blocked} update={update}/>

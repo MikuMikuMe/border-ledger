@@ -1,5 +1,6 @@
 import React from 'react';
 import {Switch,TextInput,View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import {transactionDetailFields} from '../../../../shared/analysis-review';
 import {Action,Copy} from '../finance/FinanceViews';
 const sharingHint='Choose whether to include them for each request.';
@@ -7,13 +8,13 @@ export type Provider='openai'|'anthropic'|'deepseek';
 export type AnalysisConfiguration={provider:Provider;model:string;revision:string;sharingConfirmed:boolean};
 export type AnalysisSettings={configurations:AnalysisConfiguration[];detailedTransactions:boolean};
 export function AnalysisInput({dark,label,value,onChange,secure=false}:{dark:boolean;label:string;value:string;onChange(value:string):void;secure?:boolean}) {
-  return <View style={{gap:4}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} value={value} onChangeText={onChange} secureTextEntry={secure} autoCapitalize="none" autoCorrect={false} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:10,borderColor:dark?'#43534B':'#9AADA2',color:dark?'#EEF1E8':'#18201F'}}/></View>;
+  return <View style={{gap:4}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} value={value} onChangeText={onChange} secureTextEntry={secure} autoCapitalize="none" autoCorrect={false} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:10,borderColor:palette(dark).inputBorder,color:palette(dark).text,fontFamily:'DMSans',fontSize:16}}/></View>;
 }
 interface Props {expanded:boolean;dark:boolean;settings:AnalysisSettings|null;provider:Provider;endpoint:string;model:string;credential:string;busy:boolean;onProvider(value:Provider):void;onModel(value:string):void;onCredential(value:string):void;onSave():void;onRemove(provider:Provider):void;onSharing(enabled:boolean):void}
 export function AnalysisSettingsView(props:Props) {
   const {expanded,dark,settings,provider,endpoint,model,credential,busy,onProvider,onModel,onCredential,onSave,onRemove,onSharing}=props;
   if(!expanded)return null;
-  return <View style={{gap:10}}><Copy dark={dark}>Provider: {provider}</Copy><Action dark={dark} label="Use OpenAI" onPress={()=>onProvider('openai')}/><Action dark={dark} label="Use Anthropic" onPress={()=>onProvider('anthropic')}/><Action dark={dark} label="Use DeepSeek" onPress={()=>onProvider('deepseek')}/><Copy dark={dark}>Official endpoint: {endpoint}</Copy><AnalysisInput dark={dark} label="Model" value={model} onChange={onModel}/><AnalysisInput dark={dark} label="API key" value={credential} onChange={onCredential} secure/><Action dark={dark} label="Save or replace key" disabled={busy||!credential||!model} onPress={onSave}/>
+  return <View style={{gap:10}}><Copy dark={dark}>Provider: {provider}</Copy><Action dark={dark} label="Use OpenAI" onPress={()=>onProvider('openai')}/><Action dark={dark} label="Use Anthropic" onPress={()=>onProvider('anthropic')}/><Action dark={dark} label="Use DeepSeek" onPress={()=>onProvider('deepseek')}/><Copy dark={dark}>Official endpoint: {endpoint}</Copy><AnalysisInput dark={dark} label="Model" value={model} onChange={onModel}/><AnalysisInput dark={dark} label="API key" value={credential} onChange={onCredential} secure/><Action dark={dark} label="Save or replace key" variant="primary" disabled={busy||!credential||!model} onPress={onSave}/>
     {settings?.configurations.map(item=><View key={item.provider}><Copy dark={dark}>{item.provider} · {item.model}</Copy><Action dark={dark} label={`Remove ${item.provider} key`} disabled={busy} onPress={()=>onRemove(item.provider)}/></View>)}
     <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
       <View style={{flex:1,gap:4}}>

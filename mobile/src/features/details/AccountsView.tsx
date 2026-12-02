@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {Pressable,StyleSheet,View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import {Action,Copy,DetailModal,LedgerRow,MutationStatus,Status} from '../finance/FinanceViews';
 import {useAccessibilityReturnFocus,type FocusTarget} from '../finance/accessibilityFocus';
 import type {LoadState} from '../finance/model';
@@ -11,7 +12,7 @@ import {ConnectionCard} from './ConnectionCard';
 
 type Base={dark:boolean;mutation:MutationState;onRetry():void;onLoadMore():void};
 type FocusRecorder=(ref:FocusTarget)=>void;
-const styles=StyleSheet.create({section:{marginTop:16,gap:12},choice:{minHeight:48,padding:12,borderWidth:1,borderColor:'#68706D',borderRadius:12}});
+const styles=StyleSheet.create({section:{marginTop:16,gap:12},choice:{minHeight:48,padding:12,borderWidth:1,borderRadius:12}});
 
 const outcomeMessages:Record<string,string>={
   canceled:'Connection canceled. No account was added.',
@@ -40,7 +41,7 @@ function AccountCards({dark,data,onSelect,onActivate}:{dark:boolean;data:Account
 }
 
 function PendingAccountChooser({dark,link,disabled,selected,setSelected,onSelect,onCancel}:{dark:boolean;link:LinkSnapshot;disabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onSelect(ids:string[]):void;onCancel():void}){
-  return <><Copy dark={dark} heading>Choose accounts</Copy>{link.accounts.map(account=>{const checked=selected.includes(account.providerAccountId);return <Pressable key={account.providerAccountId} accessibilityRole="checkbox" accessibilityLabel={`Select account ${account.name}, ${account.currency}, ending ${account.mask??'unavailable'}`} accessibilityState={{checked,disabled}} disabled={disabled} onPress={()=>setSelected(ids=>checked?ids.filter(id=>id!==account.providerAccountId):[...ids,account.providerAccountId])} style={styles.choice}><Copy dark={dark}>{account.name} · {account.kind} · {account.currency} · {account.mask?`••${account.mask}`:'mask unavailable'} · {checked?'Selected':'Select'}</Copy></Pressable>;})}<Action dark={dark} label="Confirm selected accounts" disabled={disabled||!selected.length} onPress={()=>onSelect(selected)}/><Action dark={dark} label="Cancel pending connection" disabled={disabled} onPress={onCancel}/></>;
+  return <><Copy dark={dark} heading>Choose accounts</Copy>{link.accounts.map(account=>{const checked=selected.includes(account.providerAccountId);return <Pressable key={account.providerAccountId} accessibilityRole="checkbox" accessibilityLabel={`Select account ${account.name}, ${account.currency}, ending ${account.mask??'unavailable'}`} accessibilityState={{checked,disabled}} disabled={disabled} onPress={()=>setSelected(ids=>checked?ids.filter(id=>id!==account.providerAccountId):[...ids,account.providerAccountId])} style={[styles.choice,{borderColor:palette(dark).inputBorder,backgroundColor:checked?palette(dark).selected:undefined}]}><Copy dark={dark}>{account.name} · {account.kind} · {account.currency} · {account.mask?`••${account.mask}`:'mask unavailable'} · {checked?'Selected':'Select'}</Copy></Pressable>;})}<Action dark={dark} label="Confirm selected accounts" disabled={disabled||!selected.length} onPress={()=>onSelect(selected)}/><Action dark={dark} label="Cancel pending connection" disabled={disabled} onPress={onCancel}/></>;
 }
 
 function AccountModals({dark,state,account,disconnect,disabled,onCloseAccount,onConfirmDisconnect,onCloseDisconnect}:{dark:boolean;state:LoadState<AccountsData>;account:Account|null;disconnect:Connection|null;disabled:boolean;onCloseAccount():void;onConfirmDisconnect():void;onCloseDisconnect():void}){

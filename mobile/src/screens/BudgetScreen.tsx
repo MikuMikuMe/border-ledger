@@ -1,6 +1,7 @@
 import {useAccessibilityReturnFocus} from '../features/finance/accessibilityFocus';
 import React,{useEffect,useState} from 'react';
 import {BackHandler,TextInput,View} from 'react-native';
+import {palette} from '../components/ui/palette';
 import {Action,Copy,DetailModal,MutationStatus} from '../features/finance/FinanceViews';
 import {getCurrencyMeta} from '../../../src/domain/currencies';
 import {BudgetContent} from '../features/budget/BudgetContent';
@@ -19,7 +20,8 @@ function BudgetStatus({dark,state}:{dark:boolean;state:State}) {
   return <>{state.error?<View accessibilityRole="alert"><Copy dark={dark} error>{state.error}</Copy></View>:null}{state.loading?<Copy dark={dark}>Loading budget…</Copy>:null}<MutationStatus dark={dark} mutation={state.mutation}/>{state.mutation.blocked&&state.mutation.status!=='saving'?<Action dark={dark} label="Refresh submitted operation status" onPress={()=>void state.recover()}/>:null}</>;
 }
 function BudgetSetup({dark,state}:{dark:boolean;state:State}) {
-  return <View style={{gap:8}}><Copy dark={dark} heading>Choose your budget currency</Copy><Copy dark={dark}>Transactions retain their original currency and use dated exchange rates.</Copy><TextInput accessibilityLabel="Budget currency" value={state.currency} autoCapitalize="characters" onChangeText={value=>state.setCurrency(value.toUpperCase())} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:10,borderColor:dark?'#43534B':'#9AADA2',color:dark?'#EEF1E8':'#18201F'}}/><Action dark={dark} label="Create budget" disabled={state.mutation.blocked||!getCurrencyMeta(state.currency)} onPress={()=>state.write('settings',()=>({currency:state.currency,startMonth:state.month}))}/></View>;
+  const colors=palette(dark);
+  return <View style={{gap:8}}><Copy dark={dark} heading>Choose your budget currency</Copy><Copy dark={dark}>Transactions retain their original currency and use dated exchange rates.</Copy><TextInput accessibilityLabel="Budget currency" value={state.currency} autoCapitalize="characters" onChangeText={value=>state.setCurrency(value.toUpperCase())} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:10,borderColor:colors.inputBorder,color:colors.text,fontFamily:'DMSans',fontSize:16}}/><Action dark={dark} label="Create budget" disabled={state.mutation.blocked||!getCurrencyMeta(state.currency)} onPress={()=>state.write('settings',()=>({currency:state.currency,startMonth:state.month}))}/></View>;
 }
 function BudgetBody({dark,state}:{dark:boolean;state:State}) {
   if(state.configured===false) return <BudgetSetup dark={dark} state={state}/>;

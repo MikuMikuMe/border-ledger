@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ScrollView,Text,View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import type {CategoryRow,CategoryPlacement} from '../../../../src/domain/category-tree';
 
 type PanEvent={x:number;y:number;canceled?:boolean};
@@ -185,16 +186,14 @@ function useCategoryDrag(props:Props) {
 type RowLayout=(event:{nativeEvent:{layout:{y:number;height:number}}})=>void;
 
 function TopLevelDrop({dark,highlighted,onLayout}:{dark:boolean;highlighted:boolean;onLayout:RowLayout}) {
- const color=dark?'#EEF1E8':'#18201F';
- const accent=dark?'#83C9B1':'#1B6B5B';
- const border=dark?'#43534B':'#D2CCC0';
+ const colors=palette(dark);
  return <View onLayout={onLayout} accessibilityLabel="Top level drop target" style={{
   minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,justifyContent:'center',
-  borderColor:highlighted?accent:border,backgroundColor:dark?'#1D2925':'#FBF9F4',
+  borderColor:highlighted?colors.accent:colors.inputBorder,backgroundColor:colors.surface,
  }}>
   <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}>
-   <Text style={{color}}>Top level</Text>
-   {highlighted?<Text accessibilityLiveRegion="polite" style={{color:accent}}>Release to move here</Text>:null}
+   <Text style={{color:colors.text}}>Top level</Text>
+   {highlighted?<Text accessibilityLiveRegion="polite" style={{color:colors.accent}}>Release to move here</Text>:null}
   </View>
  </View>;
 }

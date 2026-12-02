@@ -69,6 +69,14 @@ describe('Android Wealth views', () => {
     expect(output).toContain('VTI price');
   });
 
+  it('displays a zero-decimal original currency at its actual scale', () => {
+    let tree: any;
+    const snapshot = { ...data, totalByCurrency: { JPY: 12500 } };
+    act(() => { tree = create(React.createElement(WealthOverview, { dark: false, data: snapshot, onAction: vi.fn() })); });
+    expect(JSON.stringify(tree.toJSON())).toContain('JPY 12,500');
+    act(() => tree.unmount());
+  });
+
   it('renders one labeled net-worth chart per original currency', () => {
     let tree: any;
     const multiCurrency = { ...data, history: [{ date: '2026-11-01', totals: { CAD: 5000, USD: 3100 }, complete: true }, { date: '2026-11-02', totals: { CAD: 5100, USD: null }, complete: false }] };

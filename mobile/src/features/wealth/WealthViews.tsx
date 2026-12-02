@@ -6,12 +6,12 @@ import type { WealthBankAccount, WealthBankTransaction, WealthCashFlowRow, Wealt
 import { parseMoneyMinor } from '../../../../src/domain/currencies';
 import type { CanonicalInstrument } from '../../../../src/domain/wealth-types';
 import { createSecureIdentifier } from './identity';
+import { palette } from '../../components/ui/palette';
+import { formatMoney } from '../finance/model';
 
-const light = { canvas: '#F3EFE6', ink: '#18201F', muted: '#68706D', rule: '#D2CCC0', signal: '#1B6B5B', danger: '#A83F3F', panel: '#F8F5EE', ripple: '#1B6B5B33' };
-const darkTheme = { canvas: '#101715', ink: '#EEF1E8', muted: '#B1BDB5', rule: '#43534B', signal: '#83C9B1', danger: '#FFB4AB', panel: '#17221D', ripple: '#FFFFFF33' };
-const theme = (dark: boolean) => dark ? darkTheme : light;
+const money = (value: number | null | undefined, currency: string) =>
+  value == null || !Number.isSafeInteger(value) ? 'Unavailable' : formatMoney(String(value), currency, 'code').replaceAll('\u00a0', ' ');
 
-const money = (value: number | null | undefined, currency: string) => value === null || value === undefined || !Number.isFinite(value) ? 'Unavailable' : `${currency} ${(value / 100).toFixed(2)}`;
 const parseMinor = (value: string, currency: string): number | null => {
   const input = value.trim();
   if (!input) return null;
@@ -64,14 +64,10 @@ function bankTransactionLabel(transaction: WealthBankTransaction): string {
 }
 
 export function Copy({ dark, children, heading, muted, error, accessibilityLiveRegion }: { dark: boolean; children: React.ReactNode; heading?: boolean; muted?: boolean; error?: boolean; accessibilityLiveRegion?: 'none' | 'polite' | 'assertive' }) {
-  const colors = theme(dark);
-  return <Text accessibilityRole={heading ? 'header' : undefined} accessibilityLiveRegion={accessibilityLiveRegion} style={[heading ? styles.heading : styles.copy, { color: error ? colors.danger : muted ? colors.muted : colors.ink }]}>{children}</Text>;
+  const colors = palette(dark);
+  return <Text accessibilityRole={heading ? 'header' : undefined} accessibilityLiveRegion={accessibilityLiveRegion} style={[heading ? styles.heading : styles.copy, { color: error ? colors.error : muted ? colors.muted : colors.text }]}>{children}</Text>;
 }
 
-function choiceBackground(dark:boolean,selected:boolean) {
-  if(!selected)return theme(dark).panel;
-  return dark?'#1D5145':'#D2E9DF';
-}
 function ChoiceIndicator({color,selected}:{color:string;selected:boolean}) {
   return <View accessibilityElementsHidden importantForAccessibility="no" style={{width:20,height:20,borderRadius:10,borderWidth:2,borderColor:color,alignItems:'center',justifyContent:'center'}}>{selected?<View style={{width:10,height:10,borderRadius:5,backgroundColor:color}}/>:null}</View>;
 }
@@ -79,32 +75,32 @@ function choiceAccessibility(selected:boolean|undefined,disabled:boolean|undefin
   return selected===undefined?{accessibilityRole:'button' as const,accessibilityState:{disabled}}:{accessibilityRole:'radio' as const,accessibilityState:{disabled,checked:selected}};
 }
 export function Action({ dark, label, text, onPress, onActivate, disabled, selected }: { dark: boolean; label: string; text?: string; onPress: () => void; onActivate?: (ref:FocusTarget)=>void; disabled?: boolean; selected?: boolean }) {
-  const colors = theme(dark),ref=useRef<React.ComponentRef<typeof View>>(null),choice=selected!==undefined;
-  const backgroundColor=choice?choiceBackground(dark,selected):dark?'#28463B':'#E0EEE7';
-  return <Pressable ref={ref} {...choiceAccessibility(selected,disabled)} accessibilityLabel={label} accessibilityValue={text?{text}:undefined} disabled={disabled} onPress={()=>{onActivate?.(ref);onPress();}} style={({ pressed }) => [styles.action, { flexDirection:'row',alignItems:'center',gap:10,borderColor:choice?colors.rule:colors.signal,backgroundColor,opacity:disabled?0.5:pressed?0.68:1 }]}>{choice?<ChoiceIndicator color={colors.signal} selected={selected}/>:null}<Text style={[styles.actionText,{color:colors.signal,flexShrink:1}]}>{text??label}</Text></Pressable>;
+  const colors = palette(dark),ref=useRef<React.ComponentRef<typeof View>>(null),choice=selected!==undefined;
+  const backgroundColor=choice ? (selected ? colors.selected : colors.surface) : colors.secondary;
+  return <Pressable ref={ref} {...choiceAccessibility(selected,disabled)} accessibilityLabel={label} accessibilityValue={text?{text}:undefined} disabled={disabled} onPress={()=>{onActivate?.(ref);onPress();}} style={({ pressed }) => [styles.action, { flexDirection:'row',alignItems:'center',gap:10,borderColor:choice?colors.inputBorder:colors.accent,backgroundColor,opacity:disabled?0.5:pressed?0.68:1 }]}>{choice?<ChoiceIndicator color={colors.accent} selected={selected}/>:null}<Text style={[styles.actionText,{color:colors.accent,flexShrink:1}]}>{text??label}</Text></Pressable>;
 }
 
 function Field({ dark, label, value, onChange, onBlur, placeholder, multiline = false, secure = false, numeric = false }: { dark: boolean; label: string; value: string; onChange: (value: string) => void; onBlur?:()=>void; placeholder?: string; multiline?: boolean; secure?: boolean; numeric?: boolean }) {
-  const colors = theme(dark);
-  return <View style={styles.field}><Text style={[styles.fieldLabel, { color: colors.muted }]}>{label}</Text><TextInput accessibilityLabel={label} value={value} placeholder={placeholder} placeholderTextColor={colors.muted} onChangeText={onChange} onBlur={onBlur} secureTextEntry={secure} multiline={multiline} keyboardType={numeric?'numeric':'default'} textAlignVertical={multiline ? 'top' : 'center'} style={[styles.input, { color: colors.ink, borderColor: colors.rule, backgroundColor: colors.panel }, multiline && styles.multiline]} /></View>;
+  const colors = palette(dark);
+  return <View style={styles.field}><Text style={[styles.fieldLabel, { color: colors.muted }]}>{label}</Text><TextInput accessibilityLabel={label} value={value} placeholder={placeholder} placeholderTextColor={colors.muted} onChangeText={onChange} onBlur={onBlur} secureTextEntry={secure} multiline={multiline} keyboardType={numeric?'numeric':'default'} textAlignVertical={multiline ? 'top' : 'center'} style={[styles.input, { color: colors.text, borderColor: colors.inputBorder, backgroundColor: colors.surface }, multiline && styles.multiline]} /></View>;
 }
 function DateField({dark,label,value,onChange}:{dark:boolean;label:string;value:string;onChange:(value:string)=>void}) {
-  const [open,setOpen]=useState(false),[month,setMonth]=useState(''),[blurred,setBlurred]=useState(false),colors=theme(dark),reducedMotion=useContext(ReducedMotionContext);
+  const [open,setOpen]=useState(false),[month,setMonth]=useState(''),[blurred,setBlurred]=useState(false),colors=palette(dark),reducedMotion=useContext(ReducedMotionContext);
   const {remember}=useAccessibilityReturnFocus(open);
   const name=label.replace(' (YYYY-MM-DD)','');
   const openPicker=()=>{setMonth((isIsoDate(value)?value:todayIsoDate()).slice(0,7));setOpen(true);};
   return <View style={styles.field}><Field dark={dark} label={label} value={value} onChange={onChange} onBlur={()=>setBlurred(true)}/>{value&&(blurred||value.length>=10)&&!isIsoDate(value)?<View accessibilityRole="alert"><Copy dark={dark} error>Enter a valid date as YYYY-MM-DD.</Copy></View>:null}<Action dark={dark} label={`Choose ${name}`} onActivate={remember} onPress={openPicker}/>{open?<DateChooser dark={dark} name={name} month={month} value={value} onMonth={setMonth} onChoose={date=>{onChange(date);setOpen(false);}} onClose={()=>setOpen(false)} colors={colors} reducedMotion={reducedMotion}/>:null}</View>;
 }
-function DateChooser({dark,name,month,value,onMonth,onChoose,onClose,colors,reducedMotion}:{dark:boolean;name:string;month:string;value:string;onMonth:(value:string)=>void;onChoose:(value:string)=>void;onClose:()=>void;colors:typeof light;reducedMotion:boolean}) {
+function DateChooser({dark,name,month,value,onMonth,onChoose,onClose,colors,reducedMotion}:{dark:boolean;name:string;month:string;value:string;onMonth:(value:string)=>void;onChoose:(value:string)=>void;onClose:()=>void;colors:ReturnType<typeof palette>;reducedMotion:boolean}) {
   const [year,number]=month.split('-').map(Number),first=new Date(0);first.setUTCHours(0,0,0,0);first.setUTCFullYear(year,number-1,1);
   const next=new Date(first);next.setUTCMonth(next.getUTCMonth()+1);next.setUTCDate(0);
   const title=new Intl.DateTimeFormat('en',{month:'long',year:'numeric',timeZone:'UTC'}).format(first);
   const shift=(delta:number)=>{const index=year*12+number-1+delta,y=Math.floor(index/12);if(y<1||y>9999)return;onMonth(`${String(y).padStart(4,'0')}-${String(index%12+1).padStart(2,'0')}`);};
-  return <Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={onClose}><View style={styles.mappingModalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${name} picker`} onPress={onClose} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.panel,borderColor:colors.rule}]}><Copy dark={dark} heading>{`Choose ${name}`}</Copy><ScrollView><View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8}}><Action dark={dark} label="Previous year" text="− year" onPress={()=>shift(-12)}/><Action dark={dark} label="Previous month" text="Previous" onPress={()=>shift(-1)}/><Copy dark={dark} heading>{title}</Copy><Action dark={dark} label="Next month" text="Next" onPress={()=>shift(1)}/><Action dark={dark} label="Next year" text="+ year" onPress={()=>shift(12)}/></View><View style={{flexDirection:'row',flexWrap:'wrap'}}>{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=><View key={day} style={{width:'14.285%',alignItems:'center'}}><Text accessible accessibilityLabel={day} style={{fontSize:14,color:colors.muted}}>{day[0]}</Text></View>)}{Array.from({length:first.getUTCDay()},(_,i)=><View key={`blank-${i}`} style={{width:'14.285%'}}/>)}{Array.from({length:next.getUTCDate()},(_,i)=>{const day=i+1,date=`${month}-${String(day).padStart(2,'0')}`;return <Pressable key={date} accessibilityRole="radio" accessibilityLabel={`${title.split(' ')[0]} ${day}, ${year}`} accessibilityState={{checked:date===value}} onPress={()=>onChoose(date)} android_ripple={{color:colors.ripple}} style={{width:'14.285%',minHeight:48,alignItems:'center',justifyContent:'center',backgroundColor:date===value?(dark?'#244C3D':'#DEE7DE'):'transparent'}}><Text style={[styles.copy,{color:colors.ink}]}>{day}</Text></Pressable>;})}</View></ScrollView><Action dark={dark} label="Close date picker" onPress={onClose}/></View></View></Modal>;
+  return <Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={onClose}><View style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${name} picker`} onPress={onClose} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.surface,borderColor:colors.border}]}><Copy dark={dark} heading>{`Choose ${name}`}</Copy><ScrollView><View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8}}><Action dark={dark} label="Previous year" text="− year" onPress={()=>shift(-12)}/><Action dark={dark} label="Previous month" text="Previous" onPress={()=>shift(-1)}/><Copy dark={dark} heading>{title}</Copy><Action dark={dark} label="Next month" text="Next" onPress={()=>shift(1)}/><Action dark={dark} label="Next year" text="+ year" onPress={()=>shift(12)}/></View><View style={{flexDirection:'row',flexWrap:'wrap'}}>{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=><View key={day} style={{width:'14.285%',alignItems:'center'}}><Text accessible accessibilityLabel={day} style={{fontSize:14,color:colors.muted}}>{day[0]}</Text></View>)}{Array.from({length:first.getUTCDay()},(_,i)=><View key={`blank-${i}`} style={{width:'14.285%'}}/>)}{Array.from({length:next.getUTCDate()},(_,i)=>{const day=i+1,date=`${month}-${String(day).padStart(2,'0')}`;return <Pressable key={date} accessibilityRole="radio" accessibilityLabel={`${title.split(' ')[0]} ${day}, ${year}`} accessibilityState={{checked:date===value}} onPress={()=>onChoose(date)} android_ripple={{color:colors.ripple}} style={{width:'14.285%',minHeight:48,alignItems:'center',justifyContent:'center',backgroundColor:date===value?colors.selected:'transparent'}}><Text style={[styles.copy,{color:colors.text}]}>{day}</Text></Pressable>;})}</View></ScrollView><Action dark={dark} label="Close date picker" onPress={onClose}/></View></View></Modal>;
 }
 
 function Status({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const missingLabel = (item: string) => {
     const parts = item.split(':');
     if (parts[0] === 'account') return `Account ${data.accounts.find(account => account.id === parts[1])?.name ?? 'unavailable'}`;
@@ -112,22 +108,21 @@ function Status({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
     if (parts[0] === 'valuation') return 'Dated valuation';
     return item;
   };
-  return <View style={[styles.status, { borderColor: colors.rule, backgroundColor: colors.panel }]} accessibilityRole="summary">
-    <Copy dark={dark} muted>{data.asOf ? `As of ${data.asOf}` : 'As of unavailable'}</Copy>
+  return <View style={[styles.status, { backgroundColor: colors.surface }]} accessibilityRole="summary">
     {data.stale ? <Copy dark={dark} error>Showing the last confirmed Wealth report. Refresh to check again.</Copy> : null}
-    {data.missingData?.length ? <Copy dark={dark} error>Some balances or prices are missing. Add dated values to complete this view.</Copy> : null}
+    {data.missingData?.length ? <Copy dark={dark} error>Known subtotal. Some balances or prices are missing.</Copy> : null}
     {data.missingData?.map(item => <Copy key={item} dark={dark} error>Unavailable: {missingLabel(item)}. Add a dated value to complete this view.</Copy>)}
   </View>;
 }
 
 function HistoryTable({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   if (data.history.length === 0) return <Copy dark={dark} muted>No dated net worth observations yet. Add a dated balance or price to begin the history.</Copy>;
-  return <View accessibilityRole="list" accessibilityLabel="Net worth history list" style={[styles.table, { borderColor: colors.rule }]}>{data.history.map(row => {
+  return <View accessibilityRole="list" accessibilityLabel="Net worth history list" style={[styles.table, { borderColor: colors.border }]}>{data.history.map(row => {
     const values = Object.entries(row.totals).map(([currency, amount]) => money(amount, currency)).join(' · ');
     const coverage = row.complete ? 'Complete observation' : 'Known subtotal';
     const accessibleValues = values || 'Unavailable';
-    return <View accessible accessibilityLabel={`${row.date} · ${coverage} · ${accessibleValues}`} key={row.date} style={[styles.tableRow, { borderBottomColor: colors.rule }]}><Text style={[styles.tableKey, { color: colors.ink }]}>{row.date}</Text><Text style={[styles.tableValue, { color: colors.ink }]}>{accessibleValues}</Text><Text style={[styles.tableValue, { color: row.complete ? colors.muted : colors.danger, fontSize: 13, lineHeight: 18 }]}>{coverage}</Text></View>;
+    return <View accessible accessibilityLabel={`${row.date} · ${coverage} · ${accessibleValues}`} key={row.date} style={[styles.tableRow, { borderBottomColor: colors.border }]}><Text style={[styles.tableKey, { color: colors.text }]}>{row.date}</Text><Text style={[styles.tableValue, { color: colors.text }]}>{accessibleValues}</Text><Text style={[styles.tableValue, { color: row.complete ? colors.muted : colors.error, fontSize: 13, lineHeight: 18 }]}>{coverage}</Text></View>;
   })}</View>;
 }
 
@@ -139,7 +134,7 @@ function historyCoverageSummary(rows: ReadonlyArray<{ complete: boolean }>): str
 }
 
 function HistoryChart({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const currencies = [...new Set(data.history.flatMap(row => Object.keys(row.totals)))].sort();
   if (!currencies.length) return null;
   return <View style={styles.chartGroup}>{currencies.map(currency => {
@@ -147,11 +142,11 @@ function HistoryChart({ dark, data }: { dark: boolean; data: WealthWireSnapshot 
     const coverage = historyCoverageSummary(rows);
     const chartLabel = `${currency} net worth history chart · ${coverage}`;
     const values = rows.flatMap(row => row.value === null ? [] : [row.value]);
-    if (!values.length) return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={[styles.chart, { borderColor: colors.rule }]}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} net worth trend unavailable · {rows.length} dated points · {coverage}</Text></View>;
+    if (!values.length) return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} net worth trend unavailable · {rows.length} dated points · {coverage}</Text></View>;
     const min = Math.min(...values);
     const max = Math.max(...values);
     const range = max - min;
-    return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={[styles.chart, { borderColor: colors.rule }]}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} net worth trend · {rows.length} dated points · {coverage}</Text>{rows.map(row => <View key={row.date} style={styles.chartRow}><View style={{ width: 118, gap: 2 }}><Text style={[styles.chartDate, { color: colors.muted }]}>{row.date}</Text><Text style={[styles.chartDate, { color: row.complete ? colors.muted : colors.danger, fontFamily: 'DMSans', fontSize: 10, lineHeight: 14, width: undefined }]}>{row.complete ? 'Complete' : 'Known subtotal'}</Text></View><View style={[styles.chartTrack, { backgroundColor: colors.rule }]}>{row.value === null ? <Text style={[styles.chartUnavailable, { color: colors.muted }]}>Unavailable</Text> : <View style={[styles.chartBar, { backgroundColor: colors.signal, width: `${range === 0 ? 100 : Math.max(8, ((row.value - min) / range) * 100)}%` }]}/>}</View></View>)}</View>;
+    return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} net worth trend · {rows.length} dated points · {coverage}</Text>{rows.map(row => <View key={row.date} style={styles.chartRow}><View style={{ width: 118, gap: 2 }}><Text style={[styles.chartDate, { color: colors.muted }]}>{row.date}</Text><Text style={[styles.chartDate, { color: row.complete ? colors.muted : colors.error, fontFamily: 'DMSans', fontSize: 10, lineHeight: 14, width: undefined }]}>{row.complete ? 'Complete' : 'Known subtotal'}</Text></View><View style={[styles.chartTrack, { backgroundColor: row.value === null ? colors.surface : colors.chartTrack }]}>{row.value === null ? <Text style={[styles.chartUnavailable, { color: colors.muted }]}>Unavailable</Text> : <View style={[styles.chartBar, { backgroundColor: colors.accent, width: `${range === 0 ? 100 : Math.max(8, ((row.value - min) / range) * 100)}%` }]}/>}</View></View>)}</View>;
   })}</View>;
 }
 
@@ -189,23 +184,27 @@ function fxEstimate(fx: WealthWireSnapshot['fx']): { text: string; available: bo
 }
 
 function FxSummary({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const estimate = fxEstimate(data.fx);
   const provenance = fxProvenance(data);
   const estimateLabel = estimate.available ? `CAD estimate ${estimate.text}` : 'CAD estimate unavailable';
-  return <View accessibilityRole="summary" accessibilityLabel={`${estimateLabel} · ${provenance.text}`} style={[styles.fxSummary, { borderColor: colors.rule, backgroundColor: colors.panel }]}>
+  return <View accessibilityRole="summary" accessibilityLabel={`${estimateLabel} · ${provenance.text}`} style={[styles.fxSummary, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <Text style={[styles.fxTitle, { color: colors.muted }]}>CAD estimate</Text>
-    <Text style={[styles.totalValue, { color: colors.ink }]}>{estimate.text}</Text>
-    <Text style={[styles.rowMeta, { color: provenance.available ? colors.muted : colors.danger }]}>{provenance.text}</Text>
-    {!estimate.available ? <Text style={[styles.rowMeta, { color: colors.danger }]}>Add dated FX coverage before treating this estimate as complete.</Text> : null}
+    <Text style={[styles.totalValue, { color: colors.text }]}>{estimate.text}</Text>
+    <Text style={[styles.rowMeta, { color: provenance.available ? colors.muted : colors.error }]}>{provenance.text}</Text>
+    {!estimate.available ? <Text style={[styles.rowMeta, { color: colors.error }]}>Add dated FX coverage before treating this estimate as complete.</Text> : null}
   </View>;
 }
 
 export function WealthOverview({ dark, data, onAction }: { dark: boolean; data: WealthWireSnapshot; onAction: (action: string, body?: string) => void }) {
   const totals = Object.entries(data.totalByCurrency);
   return <View style={styles.sectionGroup}>
-    <Copy dark={dark} heading>Net worth</Copy><Status dark={dark} data={data}/>
-    <View accessibilityRole="summary" style={[styles.totalStrip, { borderColor: '#1D302B', backgroundColor: '#1D302B' }]}>{totals.length ? totals.map(([currency, amount]) => <View key={currency} style={styles.total}><Text style={[styles.totalValue, { color: '#F8F5EE' }]}>{money(amount, currency)}</Text><Text style={[styles.totalLabel, { color: '#B1BDB5' }]}>{currency} total</Text></View>) : <Copy dark muted>No valued balances yet.</Copy>}</View>
+    <Copy dark={dark} heading>Net worth</Copy>
+    <Copy dark={dark} muted>{data.asOf ? `As of ${data.asOf}` : 'As of unavailable'}</Copy>
+    <View accessibilityRole="summary" style={styles.totalStrip}>
+      {totals.length ? totals.map(([currency, amount]) => <Text key={currency} style={[styles.totalValue,{color:palette(dark).text}]}>{money(amount, currency)}</Text>) : <Copy dark={dark} muted>No valued balances yet.</Copy>}
+    </View>
+    {data.stale || data.missingData?.length ? <Status dark={dark} data={data}/> : null}
     <FxSummary dark={dark} data={data}/>
     <Copy dark={dark} heading>Net worth history</Copy><HistoryChart dark={dark} data={data}/><HistoryTable dark={dark} data={data}/>
     <View style={styles.actionRow}><Action dark={dark} label="Add a dated balance or price" onPress={() => onAction('valuation')}/><Action dark={dark} label="Refresh Wealth report" onPress={() => onAction('refresh')}/></View>
@@ -213,14 +212,14 @@ export function WealthOverview({ dark, data, onAction }: { dark: boolean; data: 
 }
 
 function PortfolioRow({ dark, position, onOpen }: { dark: boolean; position: WealthWireSnapshot['positions'][number]; onOpen: () => void }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const instrument = `${position.instrument.exchange}:${position.instrument.ticker}`;
-  return <View style={[styles.portfolioRow, { borderBottomColor: colors.rule }]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: colors.ink }]}>{instrument} · {position.instrument.type} · {position.instrument.currency}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{position.quantity} units · basis {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency) : 'Unknown'}</Text><Text style={[styles.rowMeta, { color: colors.ink }]}>{money(position.marketValueMinor, position.instrument.currency)} market value · {position.valuation ? `price ${money(position.valuation.priceMinor, position.instrument.currency)} on ${position.valuation.asOf}` : 'No dated prices'}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>Unrealized gain: {money(position.unrealizedGainMinor, position.instrument.currency)} · realized gain: {money(position.realizedGainMinor, position.instrument.currency)}</Text></View><Action dark={dark} label={`Open ${instrument} ${position.instrument.currency} details`} onPress={onOpen}/></View>;
+  return <View style={[styles.portfolioRow, { borderBottomColor: colors.border }]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: colors.text }]}>{instrument} · {position.instrument.type} · {position.instrument.currency}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{position.quantity} units · basis {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency) : 'Unknown'}</Text><Text style={[styles.rowMeta, { color: colors.text }]}>{money(position.marketValueMinor, position.instrument.currency)} market value · {position.valuation ? `price ${money(position.valuation.priceMinor, position.instrument.currency)} on ${position.valuation.asOf}` : 'No dated prices'}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>Unrealized gain: {money(position.unrealizedGainMinor, position.instrument.currency)} · realized gain: {money(position.realizedGainMinor, position.instrument.currency)}</Text></View><Action dark={dark} label={`Open ${instrument} ${position.instrument.currency} details`} onPress={onOpen}/></View>;
 }
 
 function InvestmentAccounts({ dark, accounts, onOpen }: { dark: boolean; accounts: WealthWireSnapshot['accounts']; onOpen: (id: string) => void }) {
   if (!accounts.length) return <Copy dark={dark} muted>No investment accounts yet.</Copy>;
-  return <>{accounts.map(account => <View key={account.id} style={styles.accountRow}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: theme(dark).ink }]}>{account.name}</Text><Text style={[styles.rowMeta, { color: theme(dark).muted }]}>{account.kind} · {account.mode}{account.currency ? ` · ${account.currency}` : ''}</Text></View><Action dark={dark} label={`Open ${account.name}`} onPress={() => onOpen(account.id)}/></View>)}</>;
+  return <>{accounts.map(account => <View key={account.id} style={[styles.accountRow,{borderBottomColor:palette(dark).border}]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: palette(dark).text }]}>{account.name}</Text><Text style={[styles.rowMeta, { color: palette(dark).muted }]}>{account.kind} · {account.mode}{account.currency ? ` · ${account.currency}` : ''}</Text></View><Action dark={dark} label={`Open ${account.name}`} onPress={() => onOpen(account.id)}/></View>)}</>;
 }
 
 function InvestmentHoldings({ dark, positions, onOpen }: { dark: boolean; positions: WealthWireSnapshot['positions']; onOpen: (position: WealthWireSnapshot['positions'][number]) => void }) {
@@ -234,15 +233,15 @@ function InvestmentCash({ dark, cash }: { dark: boolean; cash: WealthWireSnapsho
 }
 
 function InvestmentAllocation({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const rows = data.allocations ?? [];
   if (!rows.length) return <Copy dark={dark} muted>No allocation is available yet.</Copy>;
-  return <View accessibilityRole="list" accessibilityLabel="Wealth allocation by original currency" style={[styles.table, { borderColor: colors.rule }]}>{rows.map((row, index) => {
+  return <View accessibilityRole="list" accessibilityLabel="Wealth allocation by original currency" style={[styles.table, { borderColor: colors.border }]}>{rows.map((row, index) => {
     const account = data.accounts.find(item => item.id === row.accountId)?.name ?? 'Account unavailable';
     const name = row.kind === 'cash' ? 'Cash' : row.kind === 'aggregate' ? 'Aggregate balance' : row.instrument ? `${row.instrument.exchange}:${row.instrument.ticker}` : 'Holding';
     const share = row.available && row.share !== null ? `${(row.share * 100).toFixed(2)}%` : 'Allocation unavailable';
     const value = `${money(row.valueMinor, row.currency)} · ${share}`;
-    return <View accessible accessibilityLabel={`${row.currency} · ${account} · ${name} · ${value}`} key={`${row.currency}:${row.accountId}:${row.kind}:${name}:${index}`} style={[styles.tableRow, { borderBottomColor: colors.rule }]}><Text style={[styles.tableKey, { color: colors.ink }]}>{row.currency} · {account} · {name}</Text><Text style={[styles.tableValue, { color: colors.ink }]}>{value}</Text></View>;
+    return <View accessible accessibilityLabel={`${row.currency} · ${account} · ${name} · ${value}`} key={`${row.currency}:${row.accountId}:${row.kind}:${name}:${index}`} style={[styles.tableRow, { borderBottomColor: colors.border }]}><Text style={[styles.tableKey, { color: colors.text }]}>{row.currency} · {account} · {name}</Text><Text style={[styles.tableValue, { color: colors.text }]}>{value}</Text></View>;
   })}</View>;
 }
 
@@ -257,7 +256,7 @@ function AccountDetail({ dark, account, cash, events, valuations }: { dark: bool
 function InvestmentDetail({ dark, account, position, cash, events, valuations, loading, error, onRetry, onClose }: { dark: boolean; account: WealthWireSnapshot['accounts'][number] | null; position: WealthWireSnapshot['positions'][number] | null; cash: WealthWireSnapshot['cash']; events: WealthEventRow[]; valuations: NonNullable<WealthWireSnapshot['valuations']>; loading: boolean; error?: string; onRetry?: () => void; onClose: () => void }) {
   if (!account && !position) return null;
   const title = position ? `${position.instrument.exchange}:${position.instrument.ticker}` : account?.name;
-  return <View accessibilityRole="summary" accessibilityLiveRegion="polite" style={[styles.detail, { borderColor: theme(dark).rule, backgroundColor: theme(dark).panel }]}><Copy dark={dark} heading accessibilityLiveRegion="polite">Selected Wealth detail: {title}</Copy>{loading ? <Copy dark={dark} muted>Loading dated account history…</Copy> : null}{error ? <><Copy dark={dark} error>{error}</Copy>{onRetry ? <Action dark={dark} label="Retry Wealth history" onPress={onRetry}/> : null}</> : null}{position ? <PositionDetail dark={dark} account={account} position={position}/> : null}{account ? <AccountDetail dark={dark} account={account} cash={cash} events={events} valuations={valuations}/> : null}<Action dark={dark} label="Close Wealth detail" onPress={onClose}/></View>;
+  return <View accessibilityRole="summary" accessibilityLiveRegion="polite" style={[styles.detail, { borderColor: palette(dark).border, backgroundColor: palette(dark).surface }]}><Copy dark={dark} heading accessibilityLiveRegion="polite">Selected Wealth detail: {title}</Copy>{loading ? <Copy dark={dark} muted>Loading dated account history…</Copy> : null}{error ? <><Copy dark={dark} error>{error}</Copy>{onRetry ? <Action dark={dark} label="Retry Wealth history" onPress={onRetry}/> : null}</> : null}{position ? <PositionDetail dark={dark} account={account} position={position}/> : null}{account ? <AccountDetail dark={dark} account={account} cash={cash} events={events} valuations={valuations}/> : null}<Action dark={dark} label="Close Wealth detail" onPress={onClose}/></View>;
 }
 
 function InvestmentList({ dark, data, onOpenAccount, onOpenPosition }: { dark: boolean; data: WealthWireSnapshot; onOpenAccount: (id: string) => void; onOpenPosition: (position: WealthWireSnapshot['positions'][number]) => void }) {
@@ -329,10 +328,10 @@ export function WealthInvestments({ dark, data, revision = data.revision, events
 }
 
 function SearchPicker({dark,title,trigger,searchLabel,options,selected,onSelect}:{dark:boolean;title:string;trigger:string;searchLabel:string;options:{id:string;label:string}[];selected:string|null;onSelect:(id:string)=>void}) {
-  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),colors=theme(dark),reducedMotion=useContext(ReducedMotionContext);
+  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),colors=palette(dark),reducedMotion=useContext(ReducedMotionContext);
   const {remember}=useAccessibilityReturnFocus(open);
   const matching=options.filter(option=>option.label.toLowerCase().includes(search.trim().toLowerCase()));
-  return <><Action dark={dark} label={trigger} text={options.find(option=>option.id===selected)?.label??trigger} onActivate={remember} onPress={()=>setOpen(true)}/>{open?<Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={()=>setOpen(false)}><KeyboardAvoidingView behavior="padding" style={styles.mappingModalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${title}`} onPress={()=>setOpen(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.panel,borderColor:colors.rule}]}><Copy dark={dark} heading>{title}</Copy><Field dark={dark} label={searchLabel} value={search} onChange={setSearch}/><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.actionRow}>{matching.slice(0,100).map(option=><Action key={option.id} dark={dark} label={option.label} selected={selected===option.id} onPress={()=>{onSelect(option.id);setOpen(false);}}/>)}{!matching.length?<Copy dark={dark} muted>No matching records.</Copy>:null}{matching.length>100?<Copy dark={dark} muted>Showing the first 100 matches. Search to narrow the list.</Copy>:null}</ScrollView><Action dark={dark} label={`Close ${title.toLowerCase()}`} onPress={()=>setOpen(false)}/></View></KeyboardAvoidingView></Modal>:null}</>;
+  return <><Action dark={dark} label={trigger} text={options.find(option=>option.id===selected)?.label??trigger} onActivate={remember} onPress={()=>setOpen(true)}/>{open?<Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={()=>setOpen(false)}><KeyboardAvoidingView behavior="padding" style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${title}`} onPress={()=>setOpen(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.surface,borderColor:colors.border}]}><Copy dark={dark} heading>{title}</Copy><Field dark={dark} label={searchLabel} value={search} onChange={setSearch}/><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.actionRow}>{matching.slice(0,100).map(option=><Action key={option.id} dark={dark} label={option.label} selected={selected===option.id} onPress={()=>{onSelect(option.id);setOpen(false);}}/>)}{!matching.length?<Copy dark={dark} muted>No matching records.</Copy>:null}{matching.length>100?<Copy dark={dark} muted>Showing the first 100 matches. Search to narrow the list.</Copy>:null}</ScrollView><Action dark={dark} label={`Close ${title.toLowerCase()}`} onPress={()=>setOpen(false)}/></View></KeyboardAvoidingView></Modal>:null}</>;
 }
 function EventPicker({ dark, events, selected, onSelect }: { dark: boolean; events: WealthEventRow[]; selected: WealthEventRow | null; onSelect: (event: WealthEventRow) => void }) {
   if (!events.length) return <Copy dark={dark} muted>No existing events are available to select. Refresh after recording an event before correcting or reversing it.</Copy>;
@@ -764,11 +763,11 @@ function CsvHeaderPicker({ dark, canonical, current, sourceHeaders, onChoose, on
   const normalizedQuery = query.trim().toLowerCase();
   const matchingHeaders = sourceHeaders.filter(header => header.toLowerCase().includes(normalizedQuery));
   const headers = current && !matchingHeaders.includes(current) ? [current, ...matchingHeaders] : matchingHeaders;
-  const colors = theme(dark);
+  const colors = palette(dark);
   return <>
         <Copy dark={dark} heading>Choose source column</Copy>
         <Copy dark={dark} muted>{canonical}</Copy>
-        <TextInput accessibilityLabel="Search source columns" value={query} onChangeText={setQuery} placeholder="Search source columns" placeholderTextColor={colors.muted} style={[styles.input, styles.mappingSearch, { color: colors.ink, borderColor: colors.rule, backgroundColor: colors.canvas }]}/>
+        <TextInput accessibilityLabel="Search source columns" value={query} onChangeText={setQuery} placeholder="Search source columns" placeholderTextColor={colors.muted} style={[styles.input, styles.mappingSearch, { color: colors.text, borderColor: colors.inputBorder, backgroundColor: colors.background }]}/>
         <ScrollView accessibilityRole="list" accessibilityLabel={`Source columns for ${canonical}`} style={styles.mappingOptions} contentContainerStyle={styles.mappingOptionsContent} keyboardShouldPersistTaps="handled">
           <Action dark={dark} label={`Not mapped for ${canonical}`} selected={!current} onPress={() => onChoose(null)}/>
           {headers.map(source => <Action key={source} dark={dark} label={`${source} for ${canonical}`} selected={current === source} onPress={() => onChoose(source)}/>) }
@@ -779,20 +778,20 @@ function CsvHeaderPicker({ dark, canonical, current, sourceHeaders, onChoose, on
 }
 
 function CsvMappingDisclosure({ dark, expanded, matchedCount, total, onToggle,onActivate }: { dark: boolean; expanded: boolean; matchedCount: number; total: number; onToggle: () => void; onActivate:(ref:FocusTarget)=>void }) {
-  const colors = theme(dark),ref=useRef<React.ComponentRef<typeof View>>(null);
+  const colors = palette(dark),ref=useRef<React.ComponentRef<typeof View>>(null);
   return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel="Show CSV column mapping" accessibilityState={{ expanded }} onPress={()=>{if(!expanded)onActivate(ref);onToggle();}} android_ripple={{color:colors.ripple}} style={styles.mappingDisclosure}>
     <View style={styles.mappingDisclosureText}><Copy dark={dark} heading>Column mapping</Copy><Text style={[styles.mappingSummary, { color: colors.muted }]}>{matchedCount} of {total} fields matched · optional</Text></View>
-    <Text style={[styles.mappingDisclosureAction, { color: colors.signal }]}>{expanded ? 'Hide' : 'Show'}</Text>
+    <Text style={[styles.mappingDisclosureAction, { color: colors.accent }]}>{expanded ? 'Hide' : 'Show'}</Text>
   </Pressable>;
 }
 
 function CsvMappingRows({ dark, canonicalHeaders, mapping, onSelect }: { dark: boolean; canonicalHeaders: string[]; mapping: WealthCsvMapping; onSelect: (canonical: string) => void }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   return <>{canonicalHeaders.map(canonical => {
     const current = mapping[canonical] ?? null;
-    return <Pressable key={canonical} accessibilityRole="button" accessibilityLabel={`Choose source column for ${canonical}`} onPress={() => onSelect(canonical)} android_ripple={{color:colors.ripple}} style={[styles.mappingSelector, { borderColor: colors.rule, backgroundColor: colors.canvas }]}>
+    return <Pressable key={canonical} accessibilityRole="button" accessibilityLabel={`Choose source column for ${canonical}`} onPress={() => onSelect(canonical)} android_ripple={{color:colors.ripple}} style={[styles.mappingSelector, { borderColor: colors.inputBorder, backgroundColor: colors.background }]}>
       <Text style={[styles.mappingField, { color: colors.muted }]}>{canonical}</Text>
-      <Text style={[styles.mappingCurrent, { color: colors.ink }]}>{current ?? 'Not mapped'}</Text>
+      <Text style={[styles.mappingCurrent, { color: colors.text }]}>{current ?? 'Not mapped'}</Text>
     </Pressable>;
   })}</>;
 }
@@ -816,9 +815,9 @@ function csvEditorMapping(csv: WealthWireSnapshot['csv'], mapping: WealthCsvMapp
 }
 
 function CsvMappingPanel({dark, activeCanonical, mapping, sourceHeaders, canonicalHeaders, canRemap, choose, closePicker, close, onSelect, onRemap}: {dark:boolean; activeCanonical:string|null; mapping:WealthCsvMapping; sourceHeaders:string[]; canonicalHeaders:string[]; canRemap:boolean; choose:(source:string|null)=>void; closePicker:()=>void; close:()=>void; onSelect:(value:string)=>void; onRemap?:(mapping:WealthCsvMapping)=>void}) {
-  const reducedMotion=useContext(ReducedMotionContext),colors=theme(dark);
+  const reducedMotion=useContext(ReducedMotionContext),colors=palette(dark);
   return <Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={activeCanonical?closePicker:close}>
-    <KeyboardAvoidingView behavior="padding" style={styles.mappingModalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss column mapping" onPress={activeCanonical?closePicker:close} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.panel,borderColor:colors.rule}]}>
+    <KeyboardAvoidingView behavior="padding" style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss column mapping" onPress={activeCanonical?closePicker:close} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.surface,borderColor:colors.border}]}>
       {activeCanonical?<CsvHeaderPicker dark={dark} canonical={activeCanonical} current={mapping[activeCanonical]} sourceHeaders={sourceHeaders} onChoose={choose} onClose={closePicker}/>:<><Copy dark={dark} heading>Column mapping</Copy><ScrollView keyboardShouldPersistTaps="handled"><CsvMappingDetails dark={dark} canonicalHeaders={canonicalHeaders} mapping={mapping} onSelect={onSelect} canRemap={canRemap} onRemap={value=>{onRemap?.(value);close();}}/></ScrollView><Action dark={dark} label="Close column mapping" onPress={close}/></>}
     </View></KeyboardAvoidingView>
   </Modal>;
@@ -837,7 +836,7 @@ function CsvMappingEditor({ dark, csv, mapping, onChange, onRemap, canRemap }: {
     onChange({ ...mapping, [activeCanonical]: source });
     setActiveCanonical(null);
   };
-  return <View style={[styles.mapping, { borderColor: theme(dark).rule, backgroundColor: theme(dark).panel }]}>
+  return <View style={[styles.mapping, { borderColor: palette(dark).border, backgroundColor: palette(dark).surface }]}>
     <CsvMappingDisclosure onActivate={remember} dark={dark} expanded={expanded} matchedCount={matchedCount} total={canonicalHeaders.length} onToggle={() => setExpanded(value => !value)}/>
     {expanded ? <CsvMappingPanel dark={dark} activeCanonical={activeCanonical} mapping={mapping} sourceHeaders={sourceHeaders} canonicalHeaders={canonicalHeaders} canRemap={canRemap} choose={choose} closePicker={()=>setActiveCanonical(null)} close={()=>setExpanded(false)} onSelect={setActiveCanonical} onRemap={onRemap}/> : null}
   </View>;
@@ -852,8 +851,8 @@ function CsvPreviewSummary({ dark, csv, onCommit, commitDisabled }: { dark: bool
   const duplicates = csvPreviewDuplicateCount(csv);
   const validRows = csv.validRowIds?.length ?? 0;
   const hasPreview = Boolean(csv.previewId && csv.revision !== null && csv.revision !== undefined);
-  const colors = theme(dark);
-  return <View accessibilityRole="summary" style={[styles.csvSummary, { borderColor: colors.rule, backgroundColor: colors.panel }]}>
+  const colors = palette(dark);
+  return <View accessibilityRole="summary" style={[styles.csvSummary, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <Copy dark={dark} heading>Preview status</Copy>
     <Copy dark={dark} muted>{hasPreview ? `${validRows} rows ready to commit · ${csv.rowCount} staged` : 'Choose a Wealth CSV file or preview pasted rows to continue.'}</Copy>
     {errors ? <Copy dark={dark} error>{csvCountLabel(errors, 'row error')} found. Fix the source or mapping before committing.</Copy> : null}
@@ -865,13 +864,13 @@ function CsvPreviewSummary({ dark, csv, onCommit, commitDisabled }: { dark: bool
 function CsvEditor({ dark, accounts, csv, csvSourceOperationId, values, setters, onCsvImport, onCsvRemap, onCsvTemplate, action, onSubmit, submitDisabled }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'csv' | 'csvSourceOperationId' | 'values' | 'setters' | 'onCsvImport' | 'onCsvRemap' | 'onCsvTemplate' | 'onSubmit' | 'submitDisabled'> & { action: string }) {
   const [pasteExpanded, setPasteExpanded] = useState(false);
   const mapping = csvEditorMapping(csv, Object.keys(values.csvMapping).length ? values.csvMapping : csv.mapping ?? {});
-  const colors = theme(dark);
+  const colors = palette(dark);
   return <>
     <Copy dark={dark} heading>Import from file</Copy>
     <View style={styles.actionRow}><Action dark={dark} label="Choose Wealth CSV file" disabled={!onCsvImport} onPress={() => onCsvImport?.()}/><Action dark={dark} label="Save Wealth CSV template" disabled={!onCsvTemplate} onPress={() => onCsvTemplate?.()}/></View>
     <CsvPreviewSummary dark={dark} csv={csv} onCommit={action === 'csv-commit' ? onSubmit : undefined} commitDisabled={submitDisabled}/>
     <Pressable accessibilityRole="button" accessibilityLabel="Show paste CSV option" accessibilityState={{ expanded: pasteExpanded }} onPress={() => setPasteExpanded(value => !value)} android_ripple={{color:colors.ripple}} style={styles.csvPasteDisclosure}>
-      <Text style={[styles.mappingDisclosureAction, { color: colors.signal }]}>{pasteExpanded ? 'Hide' : 'Show'} paste CSV</Text>
+      <Text style={[styles.mappingDisclosureAction, { color: colors.accent }]}>{pasteExpanded ? 'Hide' : 'Show'} paste CSV</Text>
     </Pressable>
     {pasteExpanded ? <Field dark={dark} label="Paste CSV rows" value={values.csvText} onChange={setters.setCsvText} multiline placeholder="record_type,id,source_id,date,kind,account_id,currency,amount_minor"/> : null}
     <CsvMappingEditor dark={dark} csv={csv} mapping={mapping} onChange={setters.setCsvMapping} onRemap={onCsvRemap} canRemap={Boolean(csvSourceOperationId && onCsvRemap)}/>
@@ -1014,7 +1013,7 @@ function useInvestmentOperationState(initialAction: string, accounts: WealthWire
 }
 
 export function InvestmentOperations({ dark, accounts, revision, instruments, events, bankAccounts = [], bankTransactions = [], initialAction = 'account', csvSourceOperationId, onCsvImport, onCsvRemap, onCsvTemplate, onAction, quote, csv }: InvestmentOperationProps) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const [choosing, setChoosing] = useState(false);
   const {remember:rememberAction}=useAccessibilityReturnFocus(choosing);
   const reducedMotion = useContext(ReducedMotionContext);
@@ -1023,10 +1022,10 @@ export function InvestmentOperations({ dark, accounts, revision, instruments, ev
   const body = buildOperationBody(action, values, csv, instrument, revision);
   const canSubmit = canSubmitOperation(action, values, csv, instrument, accounts);
   const submit = () => onAction(action, body, draftId);
-  return <View style={[styles.editor, { borderTopColor: colors.rule }]}>
+  return <View style={[styles.editor, { borderTopColor: colors.border }]}>
     <Copy dark={dark} heading>Manage Wealth</Copy>
     <Action dark={dark} label="Choose Wealth action" text={`Change action · ${titleForAction[action]}`} onActivate={rememberAction} onPress={() => setChoosing(true)}/>
-    {choosing ? <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => setChoosing(false)}><View style={styles.mappingModalBackdrop}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss action chooser" onPress={()=>setChoosing(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal, { backgroundColor: colors.panel, borderColor: colors.rule }]}><Copy dark={dark} heading>Choose an action</Copy><ScrollView contentContainerStyle={styles.actionRow}>{operationGroups.map(group => <View key={group.label} style={styles.actionRow}><Copy dark={dark} heading>{group.label}</Copy>{group.actions.map(value => <Action key={value} dark={dark} label={titleForAction[value]} selected={value === action} onPress={() => { chooseAction(value); setChoosing(false); }}/>)}</View>)}</ScrollView><Action dark={dark} label="Close action chooser" onPress={() => setChoosing(false)}/></View></View></Modal> : null}
+    {choosing ? <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => setChoosing(false)}><View style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss action chooser" onPress={()=>setChoosing(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal, { backgroundColor: colors.surface, borderColor: colors.border }]}><Copy dark={dark} heading>Choose an action</Copy><ScrollView contentContainerStyle={styles.actionRow}>{operationGroups.map(group => <View key={group.label} style={styles.actionRow}><Copy dark={dark} heading>{group.label}</Copy>{group.actions.map(value => <Action key={value} dark={dark} label={titleForAction[value]} selected={value === action} onPress={() => { chooseAction(value); setChoosing(false); }}/>)}</View>)}</ScrollView><Action dark={dark} label="Close action chooser" onPress={() => setChoosing(false)}/></View></View></Modal> : null}
     <OperationEditor dark={dark} accounts={accounts} bankAccounts={bankAccounts} revision={revision} instruments={instruments} events={events} bankTransactions={bankTransactions} quote={quote} csv={csv} values={values} setters={setters} onCsvImport={onCsvImport} onCsvRemap={onCsvRemap} onCsvTemplate={onCsvTemplate} csvSourceOperationId={csvSourceOperationId} onExistingAccount={selectAccount} onSubmit={submit} submitDisabled={!canSubmit} action={action}/>
     {action.startsWith('quote-') ? <><Copy dark={dark} muted>{quote.configured ? `Quote key configured${quote.lastRefreshedAt ? ` · refreshed ${quote.lastRefreshedAt}` : ''}` : 'No quote key configured. Manual dated prices remain available.'}</Copy>{quote.error ? <Copy dark={dark} error>Quote provider: {quote.error}</Copy> : null}</> : null}
     {!canSubmit?<Copy dark={dark} muted>{operationHint(action,values,instrument,accounts,csv)}</Copy>:null}
@@ -1037,10 +1036,10 @@ export function InvestmentOperations({ dark, accounts, revision, instruments, ev
 type WealthCsvStateForEditor = WealthWireSnapshot['csv'];
 
 function PerformanceSummary({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const byCurrency = Object.entries(data.modifiedDietzByCurrency ?? {});
-  const renderResult = (currency: string, result: WealthWireSnapshot['modifiedDietz'], singular: boolean) => <View key={currency} style={styles.actionRow}><Text style={[styles.performanceValue, { color: colors.ink }]}>{result.available && result.value !== null ? `${(result.value * 100).toFixed(2)}%` : 'Performance unavailable'}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{singular ? (result.available ? 'Modified Dietz for the selected dated period' : 'Add complete start/end valuations and dated external flows.') : `${currency} · Modified Dietz for the selected dated period`}</Text></View>;
-  return <View accessibilityRole="summary" style={[styles.performance, { borderColor: colors.rule, backgroundColor: colors.panel }]}>{byCurrency.length ? <><Copy dark={dark} heading>Performance by currency</Copy>{byCurrency.map(([currency, result]) => renderResult(currency, result, false))}</> : renderResult('', data.modifiedDietz, true)}</View>;
+  const renderResult = (currency: string, result: WealthWireSnapshot['modifiedDietz'], singular: boolean) => <View key={currency} style={styles.actionRow}><Text style={[styles.performanceValue, { color: colors.text }]}>{result.available && result.value !== null ? `${(result.value * 100).toFixed(2)}%` : 'Performance unavailable'}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{singular ? (result.available ? 'Modified Dietz for the selected dated period' : 'Add complete start/end valuations and dated external flows.') : `${currency} · Modified Dietz for the selected dated period`}</Text></View>;
+  return <View accessibilityRole="summary" style={[styles.performance, { borderColor: colors.border, backgroundColor: colors.surface }]}>{byCurrency.length ? <><Copy dark={dark} heading>Performance by currency</Copy>{byCurrency.map(([currency, result]) => renderResult(currency, result, false))}</> : renderResult('', data.modifiedDietz, true)}</View>;
 }
 
 function cashFlowLabel(flow: WealthCashFlowRow): string {
@@ -1053,32 +1052,32 @@ function cashFlowDetails(flow: WealthCashFlowRow): string {
 }
 
 function CashFlowLane({ dark, title, flows }: { dark: boolean; title: string; flows: WealthCashFlowRow[] }) {
-  const colors = theme(dark);
-  return <View style={styles.cashFlowLane} accessibilityRole="list" accessibilityLabel={`${title} list`}>
+  const colors = palette(dark);
+  return <View style={[styles.cashFlowLane,{borderColor:colors.border}]} accessibilityRole="list" accessibilityLabel={`${title} list`}>
     <Copy dark={dark} heading>{title}</Copy>
     {flows.map(flow => {
       const details = cashFlowDetails(flow);
       const value = `${money(flow.money.amountMinor, flow.money.currency)} · ${flow.includedInPerformance ? 'included' : 'excluded'} · ${flow.reason}${details ? ` · ${details}` : ''}`;
-      return <View accessible accessibilityLabel={`${flow.date} · ${cashFlowLabel(flow)} · ${value}`} key={flow.sourceId} style={[styles.tableRow, { borderBottomColor: colors.rule }]}>
-        <Text style={[styles.tableKey, { color: colors.ink }]}>{flow.date} · {cashFlowLabel(flow)}</Text>
-        <Text style={[styles.tableValue, { color: colors.ink }]}>{value}</Text>
+      return <View accessible accessibilityLabel={`${flow.date} · ${cashFlowLabel(flow)} · ${value}`} key={flow.sourceId} style={[styles.tableRow, { borderBottomColor: colors.border }]}>
+        <Text style={[styles.tableKey, { color: colors.text }]}>{flow.date} · {cashFlowLabel(flow)}</Text>
+        <Text style={[styles.tableValue, { color: colors.text }]}>{value}</Text>
       </View>;
     })}
   </View>;
 }
 
 function InvestmentCashFlowTotals({ dark, totals }: { dark: boolean; totals: NonNullable<WealthWireSnapshot['investmentCashFlowTotals']> }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const entries = Object.entries(totals);
   if (!entries.length) return null;
-  return <View accessibilityRole="summary" style={[styles.investmentTotals, { borderColor: colors.rule, backgroundColor: colors.panel }]}>
+  return <View accessibilityRole="summary" style={[styles.investmentTotals, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <Copy dark={dark} heading>Investment totals</Copy>
-    {entries.map(([currency, value]) => <Text key={currency} style={[styles.rowMeta, { color: colors.ink }]}>{currency} · income {money(value.incomeMinor, currency)} · expenses {money(value.expenseMinor, currency)} · fees {money(value.feeMinor, currency)} · net {money(value.netMinor, currency)}</Text>)}
+    {entries.map(([currency, value]) => <Text key={currency} style={[styles.rowMeta, { color: colors.text }]}>{currency} · income {money(value.incomeMinor, currency)} · expenses {money(value.expenseMinor, currency)} · fees {money(value.feeMinor, currency)} · net {money(value.netMinor, currency)}</Text>)}
   </View>;
 }
 
 export function WealthCashFlow({ dark, data, periodStart = '', periodEnd = '', periodError = '', onPeriod, onAction }: { dark: boolean; data: WealthWireSnapshot; periodStart?: string; periodEnd?: string; periodError?: string; onPeriod?: (start: string, end: string) => void; onAction: (action: string, body?: string) => void }) {
-  const colors = theme(dark);
+  const colors = palette(dark);
   const [draftStart, setDraftStart] = useState(periodStart);
   const [draftEnd, setDraftEnd] = useState(periodEnd);
   const householdFlows = data.householdCashFlows ?? data.cashFlows;
@@ -1100,18 +1099,18 @@ export function WealthCashFlow({ dark, data, periodStart = '', periodEnd = '', p
 }
 
 export function WealthTabs({ dark, selected, onSelect }: { dark: boolean; selected: WealthView; onSelect: (view: WealthView) => void }) {
-  const colors = theme(dark);
-  return <View accessibilityRole="tablist" style={styles.tabs}>{wealthTabs.map(([view, label]) => <Pressable key={view} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: selected === view }} onPress={() => onSelect(view)} android_ripple={{color:colors.ripple}} style={[styles.tab, view === 'investments' && styles.investmentsTab, { borderColor: colors.rule, backgroundColor: selected === view ? (dark ? '#244C3D' : '#DEE7DE') : 'transparent' }]}><Text style={[styles.tabText, { color: selected === view ? colors.signal : colors.muted }]}>{label}</Text></Pressable>)}</View>;
+  const colors = palette(dark);
+  return <View accessibilityRole="tablist" style={styles.tabs}>{wealthTabs.map(([view, label]) => <Pressable key={view} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: selected === view }} onPress={() => onSelect(view)} android_ripple={{color:colors.ripple}} style={[styles.tab, view === 'investments' && styles.investmentsTab, { borderColor: colors.border, backgroundColor: selected === view ? (dark ? '#244C3D' : '#DEE7DE') : 'transparent' }]}><Text style={[styles.tabText, { color: selected === view ? colors.accent : colors.muted }]}>{label}</Text></Pressable>)}</View>;
 }
 
 const wealthTabs = [['overview', 'Overview'], ['investments', 'Investments'], ['cash-flow', 'Cash flow']] as const;
 
-export function WealthLoading({ dark }: { dark: boolean }) { return <View style={styles.loading}><ActivityIndicator accessibilityLabel="Loading Wealth" color={theme(dark).signal}/><Copy dark={dark} muted>Loading your server-calculated Wealth report…</Copy></View>; }
+export function WealthLoading({ dark }: { dark: boolean }) { return <View style={styles.loading}><ActivityIndicator accessibilityLabel="Loading Wealth" color={palette(dark).accent}/><Copy dark={dark} muted>Loading your server-calculated Wealth report…</Copy></View>; }
 export function WealthError({ dark, message, onRetry }: { dark: boolean; message: string; onRetry: () => void }) { return <View style={styles.error}><Copy dark={dark} error>{message || 'The Wealth service could not load this view.'}</Copy><Action dark={dark} label="Retry Wealth" onPress={onRetry}/></View>; }
 
 const styles = StyleSheet.create({
   fxSummary: { gap: 5, borderWidth: 1, borderRadius: 14, padding: 16 }, fxTitle: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 },
-  sectionGroup: { gap: 12, paddingBottom: 28 }, heading: { fontFamily: 'Newsreader', fontSize: 23, lineHeight: 29, fontWeight: '600', marginTop: 10 }, copy: { fontFamily: 'DMSans', fontSize: 16, lineHeight: 24 }, status: { gap: 6, borderWidth: 1, borderRadius: 8, padding: 12 }, totalStrip: { borderWidth: 1, borderRadius: 14, padding: 16, gap: 14 }, total: { gap: 3 }, totalValue: { fontFamily: 'IBMPlexMono', fontSize: 24, fontWeight: '600' }, totalLabel: { fontFamily: 'DMSans', fontSize: 14 }, table: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' }, tableRow: { padding: 12, gap: 4, borderBottomWidth: 1 }, cashFlowLane: { gap: 8, borderWidth: 1, borderRadius: 8, overflow: 'hidden' }, investmentTotals: { gap: 6, borderWidth: 1, borderRadius: 14, padding: 16 }, tableKey: { fontFamily: 'IBMPlexMono', fontSize: 14 }, tableValue: { fontFamily: 'DMSans', fontSize: 15, lineHeight: 22 }, chartGroup: { gap: 10 }, chart: { gap: 8, borderWidth: 1, borderRadius: 8, padding: 12 }, chartCaption: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, chartRow: { flexDirection: 'row', alignItems: 'center', gap: 8 }, chartDate: { width: 88, fontFamily: 'IBMPlexMono', fontSize: 11 }, chartTrack: { flex: 1, height: 14, borderRadius: 4, overflow: 'hidden', justifyContent: 'center' }, chartBar: { height: 14, borderRadius: 4 }, chartUnavailable: { paddingHorizontal: 4, fontFamily: 'DMSans', fontSize: 11 }, detail: { gap: 8, borderWidth: 1, borderRadius: 14, padding: 16 }, periodFields: { gap: 8 }, mapping: { gap: 10, borderWidth: 1, borderRadius: 10, padding: 12 }, mappingDisclosure: { minHeight: 48, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, mappingDisclosureText: { flex: 1, gap: 2 }, mappingDisclosureAction: { fontFamily: 'DMSans', fontSize: 15, fontWeight: '700' }, mappingSummary: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, mappingExpanded: { gap: 8 }, mappingSelector: { minHeight: 52, paddingVertical: 9, paddingHorizontal: 10, borderWidth: 1, borderRadius: 8, gap: 3 }, mappingField: { fontFamily: 'IBMPlexMono', fontSize: 13 }, mappingCurrent: { fontFamily: 'DMSans', fontSize: 16, lineHeight: 22 }, csvSummary: { gap: 8, borderWidth: 1, borderRadius: 10, padding: 12 }, csvPasteDisclosure: { minHeight: 48, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, mappingModalBackdrop: { flex: 1, justifyContent: 'center', padding: 18, backgroundColor: '#00000080' }, mappingModal: { maxHeight: '88%', gap: 10, borderWidth: 1, borderRadius: 14, padding: 16 }, mappingSearch: { marginTop: 4 }, mappingOptions: { maxHeight: 360 }, mappingOptionsContent: { gap: 8, paddingVertical: 4 }, mappingRow: { gap: 5 }, actionRow: { gap: 8 }, action: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 12, justifyContent: 'center' }, actionText: { fontFamily: 'DMSans', fontSize: 15, fontWeight: '600' }, accountRow: { gap: 8, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#D2CCC0' }, portfolioRow: { gap: 10, paddingVertical: 14, borderBottomWidth: 1 }, rowCopy: { gap: 4 }, rowTitle: { fontFamily: 'DMSans', fontSize: 17, fontWeight: '600' }, rowMeta: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, performance: { gap: 5, padding: 16, borderWidth: 1, borderRadius: 14 }, performanceValue: { fontFamily: 'IBMPlexMono', fontSize: 24, fontWeight: '600' }, editor: { gap: 10, paddingTop: 18, marginTop: 12, borderTopWidth: 1 }, field: { gap: 5 }, fieldLabel: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, input: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontFamily: 'DMSans', fontSize: 16 }, multiline: { minHeight: 112 }, loading: { minHeight: 120, gap: 12, alignItems: 'center', justifyContent: 'center' }, error: { gap: 12, paddingVertical: 16 },
+  sectionGroup: { gap: 12, paddingBottom: 28 }, heading: { fontFamily: 'Newsreader', fontSize: 24, lineHeight: 30, marginTop: 10 }, copy: { fontFamily: 'DMSans', fontSize: 16, lineHeight: 24 }, status: { gap: 6, borderRadius: 8, padding: 12 }, totalStrip: { gap: 6 }, totalValue: { fontFamily: 'DMSans', fontSize: 36, fontVariant: ['tabular-nums'] }, table: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' }, tableRow: { padding: 12, gap: 4, borderBottomWidth: 1 }, cashFlowLane: { gap: 8, borderWidth: 1, borderRadius: 8, overflow: 'hidden' }, investmentTotals: { gap: 6, borderWidth: 1, borderRadius: 14, padding: 16 }, tableKey: { fontFamily: 'DMSans', fontSize: 14 }, tableValue: { fontFamily: 'DMSans', fontSize: 15, lineHeight: 22 }, chartGroup: { gap: 10 }, chart: { gap: 8, paddingVertical: 8 }, chartCaption: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, chartRow: { flexDirection: 'row', alignItems: 'center', gap: 8 }, chartDate: { width: 88, fontFamily: 'DMSans', fontSize: 11 }, chartTrack: { flex: 1, height: 14, borderRadius: 4, overflow: 'hidden', justifyContent: 'center' }, chartBar: { height: 14, borderRadius: 4 }, chartUnavailable: { paddingHorizontal: 4, fontFamily: 'DMSans', fontSize: 11 }, detail: { gap: 8, borderWidth: 1, borderRadius: 14, padding: 16 }, periodFields: { gap: 8 }, mapping: { gap: 10, borderWidth: 1, borderRadius: 10, padding: 12 }, mappingDisclosure: { minHeight: 48, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, mappingDisclosureText: { flex: 1, gap: 2 }, mappingDisclosureAction: { fontFamily: 'DMSans', fontSize: 15, fontWeight: '700' }, mappingSummary: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, mappingExpanded: { gap: 8 }, mappingSelector: { minHeight: 52, paddingVertical: 9, paddingHorizontal: 10, borderWidth: 1, borderRadius: 8, gap: 3 }, mappingField: { fontFamily: 'DMSans', fontSize: 13 }, mappingCurrent: { fontFamily: 'DMSans', fontSize: 16, lineHeight: 22 }, csvSummary: { gap: 8, borderWidth: 1, borderRadius: 10, padding: 12 }, csvPasteDisclosure: { minHeight: 48, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, mappingModalBackdrop: { flex: 1, justifyContent: 'center', padding: 18 }, mappingModal: { maxHeight: '88%', gap: 10, borderWidth: 1, borderRadius: 14, padding: 16 }, mappingSearch: { marginTop: 4 }, mappingOptions: { maxHeight: 360 }, mappingOptionsContent: { gap: 8, paddingVertical: 4 }, mappingRow: { gap: 5 }, actionRow: { gap: 8 }, action: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 12, justifyContent: 'center' }, actionText: { fontFamily: 'DMSans', fontSize: 15, fontWeight: '600' }, accountRow: { gap: 8, paddingVertical: 12, borderBottomWidth: 1 }, portfolioRow: { gap: 10, paddingVertical: 14, borderBottomWidth: 1 }, rowCopy: { gap: 4 }, rowTitle: { fontFamily: 'DMSans', fontSize: 17, fontWeight: '600' }, rowMeta: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, performance: { gap: 5, padding: 16, borderWidth: 1, borderRadius: 14 }, performanceValue: { fontFamily: 'DMSans', fontSize: 24, fontWeight: '600' }, editor: { gap: 10, paddingTop: 18, marginTop: 12, borderTopWidth: 1 }, field: { gap: 5 }, fieldLabel: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, input: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontFamily: 'DMSans', fontSize: 16 }, multiline: { minHeight: 112 }, loading: { minHeight: 120, gap: 12, alignItems: 'center', justifyContent: 'center' }, error: { gap: 12, paddingVertical: 16 },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 12 },
   tab: { minHeight: 48, minWidth: 48, flexBasis: 0, flexGrow: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 2, justifyContent: 'center' },
   investmentsTab: { flexGrow: 1.5 },

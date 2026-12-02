@@ -1,40 +1,37 @@
 import React from 'react';
 import {StyleSheet,Text,View} from 'react-native';
+import {palette} from '../../components/ui/palette';
 import {analysisPeriodLabel,spendingComparisonText} from '../../../../shared/spending-comparison';
 import type {AnalysisReportData} from '../../../../shared/analysis-report';
 import {analysisBlocks,observationParts,type AnalysisBlock} from '../../../../shared/analysis-format';
 
-const themes={
-  dark:{ink:'#EEF1E8',muted:'#B1BDB5',rule:'#43534B',surface:'#1D2925',up:'#F6BE93',down:'#9DDBC3'},
-  light:{ink:'#18201F',muted:'#4F5C56',rule:'#D2CCC0',surface:'#FBF9F4',up:'#854422',down:'#1B6B5B'},
-};
-type Theme = typeof themes.light;
+type Theme = ReturnType<typeof palette>;
 type Spending = ReturnType<typeof spendingComparisonText>[number];
 type AnalysisPeriod=AnalysisReportData & {from:string;to:string};
 
 function PeriodAmount({label,amount,theme}:{label:string;amount:string;theme:Theme}) {
   return <View style={styles.periodAmount}>
     <Text style={[styles.caption,{color:theme.muted}]}>{label}</Text>
-    <Text style={[styles.amount,{color:theme.ink}]}>{amount}</Text>
+    <Text style={[styles.amount,{color:theme.text}]}>{amount}</Text>
   </View>;
 }
 
 function CategoryChange({row,theme}:{row:Spending['changes'][number];theme:Theme}) {
-  return <View style={[styles.comparisonRow,{borderTopColor:theme.rule}]}>
+  return <View style={[styles.comparisonRow,{borderTopColor:theme.border}]}>
     <View style={styles.rowText}>
-      <Text style={[styles.label,{color:theme.ink}]}>{row.category}</Text>
+      <Text style={[styles.label,{color:theme.text}]}>{row.category}</Text>
       <Text style={[styles.caption,styles.numeric,{color:theme.muted}]}>{row.amounts}</Text>
     </View>
     <View style={styles.change}>
-      <Text style={[styles.label,styles.numeric,{color:row.rising?theme.up:theme.down}]}>{row.change}</Text>
+      <Text style={[styles.label,styles.numeric,{color:theme.text}]}>{row.change}</Text>
       <Text style={[styles.caption,styles.numeric,{color:theme.muted}]}>{row.difference}</Text>
     </View>
   </View>;
 }
 
 function CurrencySpending({line,theme}:{line:Spending;theme:Theme}) {
-  return <View style={[styles.currency,{borderColor:theme.rule,backgroundColor:theme.surface}]}>
-    <Text accessibilityRole="header" style={[styles.label,{color:theme.ink}]}>{line.currency} spending</Text>
+  return <View style={styles.currency}>
+    <Text accessibilityRole="header" style={[styles.label,{color:theme.text}]}>{line.currency} spending</Text>
     <View style={styles.periodTotals}>
       <PeriodAmount label="This period" amount={line.current} theme={theme}/>
       {line.previous===null
@@ -48,11 +45,11 @@ function CurrencySpending({line,theme}:{line:Spending;theme:Theme}) {
 export function SpendingChanges({dark,preview}:{dark:boolean;preview:AnalysisPeriod|null}) {
   if(!preview?.comparison) return null;
   const {comparison,from,to}=preview;
-  const theme=dark?themes.dark:themes.light;
+  const theme=palette(dark);
   const summaries=spendingComparisonText(comparison);
   return <View style={styles.report}>
     <View style={styles.reportHeading}>
-      <Text accessibilityRole="header" style={[styles.title,{color:theme.ink}]}>Spending changes</Text>
+      <Text accessibilityRole="header" style={[styles.title,{color:theme.text}]}>Spending changes</Text>
       <Text style={[styles.caption,{color:theme.muted}]}>{analysisPeriodLabel(from,to)} vs {analysisPeriodLabel(comparison.from,comparison.to)}</Text>
     </View>
     {summaries.length===0 && <Text style={[styles.caption,{color:theme.muted}]}>No confirmed spending in these periods.</Text>}
@@ -70,11 +67,11 @@ function Observation({block,color}:{block:AnalysisBlock;color:string}) {
 }
 
 export function AnalysisResult({dark,answer}:{dark:boolean;answer:string}) {
-  const theme=dark?themes.dark:themes.light;
-  return <View accessibilityLiveRegion="polite" style={[styles.section,{borderTopColor:theme.rule}]}>
-    <Text accessibilityRole="header" style={[styles.title,{color:theme.ink}]}>AI observations</Text>
+  const theme=palette(dark);
+  return <View accessibilityLiveRegion="polite" style={[styles.section,{borderTopColor:theme.border}]}>
+    <Text accessibilityRole="header" style={[styles.title,{color:theme.text}]}>AI observations</Text>
     <View style={styles.observations}>
-      {analysisBlocks(answer).map((block,index)=><Observation key={index} block={block} color={theme.ink}/>)}
+      {analysisBlocks(answer).map((block,index)=><Observation key={index} block={block} color={theme.text}/>)}
     </View>
     <Text style={[styles.caption,{color:theme.muted}]}>These observations are advisory.</Text>
   </View>;
@@ -83,12 +80,12 @@ export function AnalysisResult({dark,answer}:{dark:boolean;answer:string}) {
 const styles=StyleSheet.create({
   report:{gap:10},
   reportHeading:{gap:3,marginBottom:2},
-  title:{fontFamily:'DMSans',fontSize:20,lineHeight:26,fontWeight:'700'},
+  title:{fontFamily:'Newsreader',fontSize:24,lineHeight:30},
   caption:{fontFamily:'DMSans',fontSize:13,lineHeight:19},
   label:{fontFamily:'DMSans',fontSize:15,lineHeight:21,fontWeight:'700',flexShrink:1},
   amount:{fontFamily:'DMSans',fontSize:20,lineHeight:27,fontWeight:'600',fontVariant:['tabular-nums']},
   numeric:{fontVariant:['tabular-nums']},
-  currency:{paddingHorizontal:14,paddingVertical:12,borderRadius:12,borderWidth:1,gap:8},
+  currency:{paddingVertical:8,gap:8},
   periodTotals:{flexDirection:'row',flexWrap:'wrap',gap:8},
   periodAmount:{minWidth:'45%',gap:1,flexShrink:1},
   noBaseline:{alignSelf:'flex-end',flexShrink:1,paddingBottom:3},

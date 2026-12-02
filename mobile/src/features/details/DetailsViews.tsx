@@ -1,6 +1,7 @@
 import React from 'react';
-import {StyleSheet,TextInput,View} from 'react-native';
+import {StyleSheet,Text,TextInput,View} from 'react-native';
 import {Action,confirmDiscardChanges,Copy,DetailModal,LedgerRow,MutationStatus,Status} from '../finance/FinanceViews';
+import {palette} from '../../components/ui/palette';
 import type {LoadState} from '../finance/model';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import type {MutationState} from '../finance/contracts';
@@ -36,11 +37,15 @@ function reviewContext(alert:Alert) {
 }
 
 function RecurringSummary({dark,stream}:{dark:boolean;stream:Detail['stream']}){
+  const meta=[styles.meta,{color:palette(dark).muted}];
   return <>
-    <Copy dark={dark} heading>{stream.merchantName??'Merchant unavailable'}</Copy><Copy dark={dark}>{stream.currency} · {stream.frequency} · Source {stream.sourceStatus} · Revision {stream.revision}</Copy>
-    <Copy dark={dark}>Account: {stream.accountId} · {stream.isOutflow?'Outflow':'Inflow'}</Copy><Copy dark={dark}>Source frequency: {stream.sourceFrequency??'unavailable'} · Source updated {stream.sourceUpdatedAt??'unavailable'}</Copy>
-    <Copy dark={dark}>First {stream.firstDate??'unavailable'} · Latest {stream.lastDate??'unavailable'}</Copy><Copy dark={dark}>Average: {stream.averageAmountMinor===null?'unavailable':money({currency:stream.currency,amountMinor:stream.averageAmountMinor})}</Copy>
-    <Copy dark={dark}>Last: {stream.lastAmountMinor===null?'unavailable':money({currency:stream.currency,amountMinor:stream.lastAmountMinor})}</Copy><Copy dark={dark}>Next expected: {stream.predictedNextDate??'unavailable'} · {stream.predictedAmountMinor===null?'unavailable':money({currency:stream.currency,amountMinor:stream.predictedAmountMinor})}</Copy>
+    <Text style={meta}>Next expected: {stream.predictedNextDate??'unavailable'}</Text>
+    <Copy dark={dark} heading>{stream.merchantName??'Merchant unavailable'}</Copy>
+    <Copy dark={dark}>{stream.predictedAmountMinor===null?'Expected amount unavailable':money({currency:stream.currency,amountMinor:stream.predictedAmountMinor})} · {stream.frequency}</Copy>
+    <Text style={meta}>Latest observed: {stream.lastDate??'unavailable'} · {stream.lastAmountMinor===null?'unavailable':money({currency:stream.currency,amountMinor:stream.lastAmountMinor})}</Text>
+    <Text style={meta}>Average: {stream.averageAmountMinor===null?'unavailable':money({currency:stream.currency,amountMinor:stream.averageAmountMinor})} · First {stream.firstDate??'unavailable'}</Text>
+    <Text style={meta}>Account: {stream.accountId} · {stream.isOutflow?'Outflow':'Inflow'}</Text>
+    <Text style={meta}>Source {stream.sourceStatus} · {stream.sourceFrequency??'Frequency unavailable'} · Updated {stream.sourceUpdatedAt??'unavailable'} · Revision {stream.revision}</Text>
   </>;
 }
 
@@ -49,7 +54,7 @@ function ClassificationActions({dark,stream,disabled,onClassify}:{dark:boolean;s
 }
 
 function PaymentHistory({dark,detail,loading,onLoadMore}:{dark:boolean;detail:Detail;loading:boolean;onLoadMore():void}){
-  return <><Copy dark={dark}>Expected commitments and posted history remain separate.</Copy><Copy dark={dark} heading>Payment history</Copy>{!detail.history.length?<Copy dark={dark}>No posted or pending members are available.</Copy>:null}{detail.history.map(history=><View key={history.providerTransactionId} style={styles.ruled}><Copy dark={dark}>{money(history)}</Copy><Copy dark={dark}>{history.date} · {history.status} · {history.kind}</Copy><Copy dark={dark}>Provider transaction: {history.providerTransactionId}{history.pendingProviderTransactionId?` · Pending: ${history.pendingProviderTransactionId}`:''}</Copy></View>)}{detail.nextCursor?<Action dark={dark} label="Load more history" disabled={loading} onPress={onLoadMore}/>:null}</>;
+  return <><Copy dark={dark}>Expected commitments and posted history remain separate.</Copy><Copy dark={dark} heading>Payment history</Copy>{!detail.history.length?<Copy dark={dark}>No posted or pending members are available.</Copy>:null}{detail.history.map(history=><View key={history.providerTransactionId} style={[styles.ruled,{borderColor:palette(dark).border}]}><Copy dark={dark}>{money(history)}</Copy><Copy dark={dark}>{history.date} · {history.status} · {history.kind}</Copy><Copy dark={dark}>Provider transaction: {history.providerTransactionId}{history.pendingProviderTransactionId?` · Pending: ${history.pendingProviderTransactionId}`:''}</Copy></View>)}{detail.nextCursor?<Action dark={dark} label="Load more history" disabled={loading} onPress={onLoadMore}/>:null}</>;
 }
 
 export function RecurringDetailView({dark,state,mutation,onRetry,onLoadMore,onClose,onClassify}:Base&{state:LoadState<Detail>;onClose():void;onClassify(value:Classification):void}) {
@@ -98,13 +103,17 @@ function closeReviewEvidence(selected:Alert,draft:Draft,mutation:MutationState,o
   onClose();
 }
 function ReviewEvidence({dark,selected,draft,mutation,disabled,onClose,onResolve,onSave,onDraft}:{dark:boolean;selected:Alert;draft:Draft;mutation:MutationState;disabled:boolean;onClose():void;onResolve(alert:Alert,decision:ReviewDecision):void;onSave(alert:Alert):void;onDraft(value:Draft):void}){
-  const input={...styles.input,color:dark?'#EEF1E8':'#18201F',borderColor:dark?'#43534B':'#D2CCC0'};
+  const colors=palette(dark);
+  const input={...styles.input,color:colors.text,borderColor:colors.inputBorder};
   const context=reviewContext(selected);
   const sourceAmount=selected.sourceEvidence?.eventMoney;
   return <DetailModal dark={dark} title="Review evidence" onClose={()=>closeReviewEvidence(selected,draft,mutation,onClose)} dismissOutside compactClose closeLabel="Close Review evidence">
-    <Copy dark={dark} heading>{context.amount}</Copy>
-    <Copy dark={dark}>{context.source} · {context.date}</Copy>
-    <Copy dark={dark}>{context.reason}</Copy>
+    <Copy dark={dark} heading>{context.source}</Copy>
+    <Text style={[styles.amount,{color:colors.text}]}>{context.amount}</Text>
+    <Text style={[styles.meta,{color:colors.muted}]}>{context.date}</Text>
+    <View style={[styles.reason,{backgroundColor:colors.secondary}]}>
+      <Text style={[styles.reasonText,{color:colors.review}]}>{context.reason}</Text>
+    </View>
     {sourceAmount&&money(sourceAmount)!==context.amount?<Copy dark={dark}>Source amount: {money(sourceAmount)}</Copy>:null}
     <CandidateEvidence dark={dark} selected={selected}/>
     <DecisionActions dark={dark} selected={selected} disabled={disabled} onResolve={onResolve}/>
@@ -125,4 +134,4 @@ export function ReviewView({dark,state,mutation,selected,draft={category:'',note
   </View>;
 }
 
-const styles=StyleSheet.create({section:{marginTop:16,gap:12},wrap:{flexDirection:'row',flexWrap:'wrap',gap:8},ruled:{borderTopWidth:1,borderColor:'#68706D',paddingTop:12,gap:4},input:{minHeight:48,borderWidth:1,borderRadius:12,padding:12,fontFamily:'DMSans',fontSize:16}});
+const styles=StyleSheet.create({section:{marginTop:16,gap:12},wrap:{flexDirection:'row',flexWrap:'wrap',gap:8},ruled:{borderTopWidth:StyleSheet.hairlineWidth,paddingTop:12,gap:4},amount:{fontFamily:'DMSans',fontSize:36,fontVariant:['tabular-nums']},reason:{padding:12,borderRadius:8},reasonText:{fontFamily:'DMSans',fontSize:16,fontWeight:'600'},meta:{fontFamily:'DMSans',fontSize:14,lineHeight:20},input:{minHeight:48,borderWidth:1,borderRadius:12,padding:12,fontFamily:'DMSans',fontSize:16}});
