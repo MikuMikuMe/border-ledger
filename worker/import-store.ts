@@ -176,16 +176,23 @@ async function markReadyIfComplete(db: D1Database, context: LedgerContext, input
   return complete;
 }
 
-export async function stageImportChunk(db: D1Database, context: LedgerContext, input: ImportChunkInput) {
-  validateChunk(input);
-  const modernSchema = await hasOwnerBinding(db);
-  const current = await writablePreview(db, context, input, modernSchema);
-  if (modernSchema && await isChunkReplay(db, context, input)) return { replayed: true };
+async function insertChunk(db: D1Database, context: LedgerContext, input: ImportChunkInput) {
   await db.prepare(`INSERT INTO import_chunks
     (preview_id, ledger_id, chunk_index, operation_id, chunk_digest, row_start, row_count, rows_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(input.previewId, context.ledgerId, input.chunkIndex, text(input.operationId, 'import operation id'), text(input.chunkDigest, 'import chunk digest', 256), input.rowStart, input.rowCount, input.rowsJson)
     .run();
+}
+
+export async function stageImportChunk(db: D1Database, context: LedgerContext, input: ImportChunkInput) {
+  validateChunk(input);
+  const modernSchema = await hasOwnerBinding(db);
+  const current = await writablePreview(db, context, input, modernSchema);
+  if (modernSchema && await isChunkReplay(db, context, input)) {
+    if (current.status === 'staged') await markReadyIfComplete(db, context, input, current.row_count);
+    return { replayed: true };
+  }
+  await insertChunk(db, context, input);
   const ready = modernSchema && await markReadyIfComplete(db, context, input, current.row_count);
   return { replayed: false, ready };
 }

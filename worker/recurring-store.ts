@@ -1,4 +1,5 @@
 import { assertFinancialAuthority, financialAuthorityPredicate, type FinancialContext } from './financial-authority';
+import { isRecord, nonEmptyString } from './input-bounds';
 import { readRecurringJobBinding } from './recurring-jobs';
 import { publishRecurringClassification } from './recurring-classification';
 import { ledgerScopedIdentifier } from './ledger-identifiers';
@@ -81,12 +82,17 @@ interface CursorValue {
   id: string;
 }
 
-const RECURRING_CLASSIFICATIONS: readonly RecurringClassification[] = ['unclassified', 'subscription', 'bill', 'other', 'excluded'];
+const RECURRING_CLASSIFICATIONS: ReadonlySet<unknown> = new Set<RecurringClassification>(['unclassified', 'subscription', 'bill', 'other', 'excluded']);
 const DEFAULT_PAGE_LIMIT = 50;
 const MAX_PAGE_LIMIT = 100;
+const INACTIVE_RECURRING_ITEM = 'Recurring Item is not active.';
+
+function isRecurringClassification(value: unknown): value is RecurringClassification {
+  return RECURRING_CLASSIFICATIONS.has(value);
+}
 
 function classificationOrDefault(value: string | null | undefined): RecurringClassification {
-  return value === 'subscription' || value === 'bill' || value === 'other' || value === 'excluded' ? value : 'unclassified';
+  return isRecurringClassification(value) ? value : 'unclassified';
 }
 
 async function syncState(db: D1Database, context: LedgerContext, itemId: string) {
@@ -108,15 +114,19 @@ function encodeCursor(value: CursorValue) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+function validCursor(value: unknown): value is CursorValue {
+  if (!isRecord(value)) return false;
+  if (typeof value.date !== 'string' || value.date.length > 32) return false;
+  return nonEmptyString(value.id, 256);
+}
+
 function decodeCursor(value: string | undefined): CursorValue | null {
   if (!value) return null;
   try {
     const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4));
     const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<CursorValue>;
-    if (typeof parsed.date !== 'string' || typeof parsed.id !== 'string' || parsed.date.length > 32 || parsed.id.length === 0 || parsed.id.length > 256) {
-      throw new Error('invalid cursor');
-    }
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!validCursor(parsed)) throw new Error('invalid cursor');
     return { date: parsed.date, id: parsed.id };
   } catch {
     throw new Error('Recurring cursor is not valid.');
@@ -196,7 +206,6 @@ async function syncMetadata(db: D1Database, context: LedgerContext) {
   const coverageWarnings = [...new Set(rows.flatMap((row) => parseWarnings(row.coverage_warnings)))].slice(0, 20);
   const activeRows = rows.filter((row) => row.lifecycle === 'active');
   return {
-    rows,
     checkedAt,
     sourceUpdatedAt,
     lastError,
@@ -208,12 +217,14 @@ async function syncMetadata(db: D1Database, context: LedgerContext) {
 
 function feedState(streamCount: number, metadata: Awaited<ReturnType<typeof syncMetadata>>): RecurringPage['state'] {
   if (metadata.lastError) return 'error';
-  if (!metadata.hasActiveFeed) return streamCount === 0 ? 'unavailable' : 'ready';
-  if (!metadata.checkedAt) return streamCount === 0 ? 'waiting' : 'incomplete';
+  const empty = streamCount === 0;
+  if (!metadata.hasActiveFeed) return empty ? 'unavailable' : 'ready';
+  const incomplete = empty ? 'waiting' : 'incomplete';
+  if (!metadata.checkedAt) return incomplete;
   const checkedMillis = Date.parse(metadata.checkedAt);
-  if (!Number.isNaN(checkedMillis) && Date.now() - checkedMillis > 24 * 60 * 60 * 1000) return 'stale';
-  if (metadata.historyIncomplete) return streamCount === 0 ? 'waiting' : 'incomplete';
-  return streamCount === 0 ? 'empty' : 'ready';
+  if (Date.now() - checkedMillis > 24 * 60 * 60 * 1000) return 'stale';
+  if (metadata.historyIncomplete) return incomplete;
+  return empty ? 'empty' : 'ready';
 }
 
 function streamFilter(clauses: string[], bindings: unknown[], query: RecurringQuery | RecurringSummaryQuery) {
@@ -255,21 +266,16 @@ async function readStreamRows(db: D1Database, context: LedgerContext, query: Rec
   return attachClassificationRevisions(db, context, result.results);
 }
 
-async function readMembershipRows(db: D1Database, context: LedgerContext, streamIds?: readonly string[]) {
-  const clauses = ['rt.ledger_id = ?', 'rt.present_in_latest_snapshot = 1', '(rt.transaction_id IS NULL OR t.id IS NOT NULL)'];
-  const bindings: unknown[] = [context.ledgerId];
-  if (streamIds && streamIds.length > 0) {
-    clauses.push(`rt.recurring_stream_id IN (${streamIds.map(() => '?').join(', ')})`);
-    bindings.push(...streamIds);
-  }
-  if (streamIds && streamIds.length === 0) return new Map<string, RecurringMembership[]>();
+async function readMembershipRows(db: D1Database, context: LedgerContext, streamIds: readonly string[]) {
+  if (streamIds.length === 0) return new Map<string, RecurringMembership[]>();
   const result = await db.prepare(`SELECT rt.recurring_stream_id, rt.provider_transaction_id, rt.provider_pending_transaction_id,
       COALESCE(t.date, rt.date) AS date, COALESCE(t.amount_minor, rt.amount_minor) AS amount_minor, COALESCE(t.currency, rt.currency) AS currency, COALESCE(t.kind, rt.kind) AS kind,
       t.status AS transaction_status, rt.transaction_id
     FROM recurring_stream_transactions rt
     LEFT JOIN effective_transactions t ON t.id = rt.transaction_id AND t.ledger_id = rt.ledger_id
-    WHERE ${clauses.join(' AND ')}
-    ORDER BY COALESCE(t.date, rt.date) DESC, rt.provider_transaction_id DESC`).bind(...bindings).all<RecurringMembershipRow>();
+    WHERE rt.ledger_id = ? AND rt.present_in_latest_snapshot = 1 AND (rt.transaction_id IS NULL OR t.id IS NOT NULL)
+      AND rt.recurring_stream_id IN (${streamIds.map(() => '?').join(', ')})
+    ORDER BY COALESCE(t.date, rt.date) DESC, rt.provider_transaction_id DESC`).bind(context.ledgerId, ...streamIds).all<RecurringMembershipRow>();
   const grouped = new Map<string, RecurringMembership[]>();
   for (const row of result.results) {
     const list = grouped.get(row.recurring_stream_id) ?? [];
@@ -284,14 +290,14 @@ export async function readRecurringPage(db: D1Database, context: LedgerContext, 
   const cursor = decodeCursor(query.cursor);
   const rows = await readStreamRows(db, context, query, { limit: limit, cursor: cursor });
   const hasMore = rows.length > limit;
-  const visibleRows = hasMore ? rows.slice(0, limit) : rows;
+  const visibleRows = rows.slice(0, limit);
   const metadata = await syncMetadata(db, context);
   const streams = visibleRows.map((row) => mapStream(row));
   const last = visibleRows.at(-1);
   return {
     streams,
     nextCursor: hasMore && last ? encodeCursor({ date: last.sort_date ?? '9999-12-31', id: last.id }) : null,
-    state: feedState(streams.length > 0 ? streams.length : rows.length, metadata),
+    state: feedState(streams.length, metadata),
     checkedAt: metadata.checkedAt,
     sourceUpdatedAt: metadata.sourceUpdatedAt,
     lastError: metadata.lastError,
@@ -327,11 +333,12 @@ export async function readRecurringDetail(db: D1Database, context: LedgerContext
     WHERE ${clauses.join(' AND ')}
       ORDER BY COALESCE(t.date, rt.date) DESC, rt.provider_transaction_id DESC LIMIT ${limit + 1}`).bind(...bindings).all<RecurringMembershipRow>();
   const hasMore = historyResult.results.length > limit;
-  const historyRows = hasMore ? historyResult.results.slice(0, limit) : historyResult.results;
+  const historyRows = historyResult.results.slice(0, limit);
+  const history = historyRows.map(mapMembership);
   const last = historyRows.at(-1);
   return {
-    stream: mapStream(rowWithRevision, historyRows.map(mapMembership)),
-    history: historyRows.map(mapMembership),
+    stream: mapStream(rowWithRevision, history),
+    history,
     nextCursor: hasMore && last ? encodeCursor({ date: last.date, id: last.provider_transaction_id }) : null,
     classification: classificationOrDefault(rowWithRevision.classification),
   };
@@ -388,19 +395,23 @@ export async function readRecurringSummary(db: D1Database, context: LedgerContex
   };
 }
 
+async function requireOwnedRecurringBinding(db: D1Database, context: FinancialContext, itemId: string) {
+  const binding = await readRecurringJobBinding(db, itemId);
+  if (!binding) throw new Error(INACTIVE_RECURRING_ITEM);
+  if (binding.ledgerId !== context.ledgerId || binding.userId !== context.userId) throw new Error(INACTIVE_RECURRING_ITEM);
+  return binding;
+}
+
 export async function requestRecurringSync(db:D1Database,context:FinancialContext,queue:RecurringQueue,itemId:string) {
   await assertFinancialAuthority(db,context,'connections:manage');
-  const binding=await readRecurringJobBinding(db,itemId);
-  if(!binding)throw new Error('Recurring Item is not active.');
-  if(binding.ledgerId!==context.ledgerId)throw new Error('Recurring Item is not active.');
-  if(binding.userId!==context.userId)throw new Error('Recurring Item is not active.');
+  const binding = await requireOwnedRecurringBinding(db, context, itemId);
   const authority=financialAuthorityPredicate(context,'connections:manage');
   const demand=await db.prepare(`UPDATE recurring_sync_state SET requested_generation=requested_generation+1,updated_at=CURRENT_TIMESTAMP
     WHERE item_id=? AND ledger_id=? AND lifecycle='active' AND ${authority.sql}
     AND EXISTS(SELECT 1 FROM sync_state c WHERE c.connection_id=? AND c.ledger_id=? AND c.lifecycle='active' AND c.connection_revision=?)
     RETURNING requested_generation AS generation,scope_version AS scopeVersion`)
     .bind(itemId,context.ledgerId,...authority.bindings,`plaid:${itemId}`,context.ledgerId,binding.connectionRevision).first<{generation:number;scopeVersion:number}>();
-  if(!demand)throw new Error('Recurring Item is not active.');
+  if (!demand) throw new Error(INACTIVE_RECURRING_ITEM);
   await assertFinancialAuthority(db,context,'connections:manage');
   await queue.send({type:'plaid-recurring-sync',userId:context.userId,ledgerId:context.ledgerId,itemId,...demand,connectionRevision:binding.connectionRevision});
   return demand.generation;
@@ -503,22 +514,46 @@ function membershipStatements(db: D1Database, context: LedgerContext, itemId: st
   });
 }
 
+function isSupersededSnapshot(state: RecurringSyncState, { generation, scopeVersion, sourceUpdatedAt }: {
+  generation: number;
+  scopeVersion: number;
+  sourceUpdatedAt: string;
+}) {
+  if (state.scope_version !== scopeVersion) return true;
+  if (generation !== state.requested_generation || generation < state.completed_generation) return true;
+  return state.source_updated_at !== null && state.source_updated_at > sourceUpdatedAt;
+}
+
+interface RecurringSnapshotPublication {
+  itemId: string;
+  generation: number;
+  scopeVersion: number;
+  connectionRevision: number;
+  snapshot: NormalizedRecurringSnapshot;
+  checkedAt: string;
+}
+
+function recurringSnapshotVersion({ itemId, generation, scopeVersion, connectionRevision, snapshot }: RecurringSnapshotPublication) {
+  if (snapshot.itemId !== itemId) throw new Error('Recurring snapshot Item does not match the requested Item.');
+  if (!snapshot.sourceUpdatedAt) throw new Error('Recurring source timestamp is required before publication.');
+  return { itemId, generation, scopeVersion, connectionRevision, sourceUpdatedAt: snapshot.sourceUpdatedAt };
+}
+
 export async function publishRecurringSnapshot(
   db: D1Database,
   context: LedgerContext,
-  publication: {itemId:string;generation:number;scopeVersion:number;connectionRevision:number;snapshot:NormalizedRecurringSnapshot;checkedAt:string},
+  publication: RecurringSnapshotPublication,
 ): Promise<RecurringPublicationResult> {
-  const {itemId,generation,scopeVersion,connectionRevision,snapshot,checkedAt} = publication;
-  if (snapshot.itemId !== itemId) throw new Error('Recurring snapshot Item does not match the requested Item.');
-  if (!snapshot.sourceUpdatedAt) throw new Error('Recurring source timestamp is required before publication.');
+  const { snapshot, checkedAt } = publication;
+  const version = recurringSnapshotVersion(publication);
+  const { itemId, generation, scopeVersion, sourceUpdatedAt } = version;
   await assertActiveLedgerContext(db, context);
   const state = await syncState(db, context, itemId);
   if (!state || state.lifecycle !== 'active') return 'disconnected';
-  if (state.scope_version !== scopeVersion || generation !== state.requested_generation || generation < state.completed_generation) return 'superseded';
-  if (state.source_updated_at && state.source_updated_at > snapshot.sourceUpdatedAt) return 'superseded';
+  if (isSupersededSnapshot(state, version)) return 'superseded';
 
   const statements: D1Statement[] = [
-    recurringPublicationGuard(db, context, { itemId: itemId, generation: generation, scopeVersion: scopeVersion, connectionRevision, sourceUpdatedAt: snapshot.sourceUpdatedAt }),
+    recurringPublicationGuard(db, context, version),
     db.prepare(`UPDATE recurring_streams SET present_in_latest_snapshot = 0, updated_at = CURRENT_TIMESTAMP WHERE item_id = ? AND ledger_id = ?`).bind(itemId, context.ledgerId),
     db.prepare('DELETE FROM recurring_stream_transactions WHERE item_id = ? AND ledger_id = ?').bind(itemId, context.ledgerId),
   ];
@@ -529,7 +564,7 @@ export async function publishRecurringSnapshot(
   statements.push(db.prepare(`UPDATE recurring_sync_state SET
     history_complete = ?, completed_generation = ?, source_updated_at = ?, last_success_at = ?, last_attempt_at = ?, last_error = NULL, coverage_warnings = ?, updated_at = CURRENT_TIMESTAMP
     WHERE item_id = ? AND ledger_id = ? AND lifecycle = 'active' AND scope_version = ? AND requested_generation <= ?`)
-    .bind(snapshot.historyComplete === true ? 1 : 0, generation, snapshot.sourceUpdatedAt, checkedAt, checkedAt, JSON.stringify(snapshot.coverageWarnings.slice(0, 20)), itemId, context.ledgerId, scopeVersion, generation));
+    .bind(snapshot.historyComplete === true ? 1 : 0, generation, sourceUpdatedAt, checkedAt, checkedAt, JSON.stringify(snapshot.coverageWarnings.slice(0, 20)), itemId, context.ledgerId, scopeVersion, generation));
   await db.batch(statements);
   return 'published';
 }
@@ -548,22 +583,19 @@ async function recurringClassificationRevision(db: D1Database, context: LedgerCo
   return row.revision;
 }
 
-export async function updateRecurringClassification(
+interface RecurringClassificationUpdate {
+  classification: RecurringClassification;
+  expectedRevision: number;
+}
+
+async function writeRecurringClassification(
   db: D1Database,
   context: LedgerContext,
-  id: string,
-  input: {classification:RecurringClassification;expectedRevision:number},
+  { id, classification, expectedRevision }: RecurringClassificationUpdate & { id: string },
 ): Promise<RecurringClassificationUpdateResult> {
-  const {classification,expectedRevision} = input;
-  await assertActiveLedgerContext(db, context);
-  if (!RECURRING_CLASSIFICATIONS.includes(classification)) return { kind: 'not_found', id, revision: 0, updatedAt: null };
-  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('Recurring classification revision is not valid.');
-  const existing = await db.prepare('SELECT id FROM recurring_streams WHERE id = ? AND ledger_id = ? AND present_in_latest_snapshot = 1').bind(id, context.ledgerId).first<{ id: string }>();
-  if (!existing) return { kind: 'not_found', id, revision: 0, updatedAt: null };
-  const normalized = classificationOrDefault(classification);
   const currentRevision = await recurringClassificationRevision(db, context, id);
   if (expectedRevision !== currentRevision) return { kind: 'conflict', id, revision: currentRevision, updatedAt: null };
-  const changed=await publishRecurringClassification(db,context,{id,classification:normalized,expectedRevision});
+  const changed = await publishRecurringClassification(db, context, { id, classification, expectedRevision });
   if (!changed) {
     const revision = await recurringClassificationRevision(db, context, id);
     return { kind: 'conflict', id, revision, updatedAt: null };
@@ -573,8 +605,23 @@ export async function updateRecurringClassification(
   return { kind: 'updated', id, revision: currentRevision + 1, updatedAt: updated.updated_at };
 }
 
+export async function updateRecurringClassification(
+  db: D1Database,
+  context: LedgerContext,
+  id: string,
+  input: RecurringClassificationUpdate,
+): Promise<RecurringClassificationUpdateResult> {
+  const { classification, expectedRevision } = input;
+  await assertActiveLedgerContext(db, context);
+  if (!isRecurringClassification(classification)) return { kind: 'not_found', id, revision: 0, updatedAt: null };
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('Recurring classification revision is not valid.');
+  const existing = await db.prepare('SELECT id FROM recurring_streams WHERE id = ? AND ledger_id = ? AND present_in_latest_snapshot = 1').bind(id, context.ledgerId).first<{ id: string }>();
+  if (!existing) return { kind: 'not_found', id, revision: 0, updatedAt: null };
+  return writeRecurringClassification(db, context, { id, classification, expectedRevision });
+}
+
 export async function setRecurringClassification(db: D1Database, context: LedgerContext, id: string, classification: RecurringClassification) {
-  if (!RECURRING_CLASSIFICATIONS.includes(classification)) return false;
+  if (!isRecurringClassification(classification)) return false;
   const currentRevision = await recurringClassificationRevision(db, context, id);
   const result = await updateRecurringClassification(db, context, id, { classification: classification, expectedRevision: currentRevision });
   return result.kind === 'updated';

@@ -289,25 +289,22 @@ class CaptureOnboardingCoordinator(
     }
 
     private suspend fun completeAuthorization(binding: SessionBinding, current: CaptureOnboardingState) {
-        try {
+        val next = try {
             val expiresAt = issueBoundCredential(binding, current) ?: return
             val apiHealth = runCatching { captureApi.health() }.getOrDefault(CaptureApiHealth.Unavailable)
-            if (ownerSession.binding() != binding) return
-            _state.value = current.copy(
+            current.copy(
                 health = CaptureHealth.Ready,
                 apiHealth = apiHealth,
                 credentialExpiresAt = expiresAt,
             ).recalculate()
         } catch (_: TransportFailure.Offline) {
-            if (ownerSession.binding() != binding) return
-            _state.value = current.copy(health = CaptureHealth.ApiUnavailable, apiHealth = CaptureApiHealth.Offline, consentRecorded = false)
+            current.copy(health = CaptureHealth.ApiUnavailable, apiHealth = CaptureApiHealth.Offline, consentRecorded = false)
         } catch (_: TransportFailure) {
-            if (ownerSession.binding() != binding) return
-            _state.value = current.copy(health = CaptureHealth.ApiUnavailable, apiHealth = CaptureApiHealth.Unavailable, consentRecorded = false)
+            current.copy(health = CaptureHealth.ApiUnavailable, apiHealth = CaptureApiHealth.Unavailable, consentRecorded = false)
         } catch (_: Exception) {
-            if (ownerSession.binding() != binding) return
-            _state.value = current.copy(health = CaptureHealth.Error, consentRecorded = false)
+            current.copy(health = CaptureHealth.Error, consentRecorded = false)
         }
+        if (ownerSession.binding() == binding) _state.value = next
     }
 
     private suspend fun issueBoundCredential(binding: SessionBinding, current: CaptureOnboardingState): String? {

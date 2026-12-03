@@ -13,7 +13,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -70,6 +69,10 @@ class HttpWorkerCaptureApi(
         )
         val response = execute(request)
             ?: throw TransportFailure.Unavailable
+        return credentialGrant(response, credential)
+    }
+
+    private fun credentialGrant(response: JSONObject, credential: String): CaptureCredentialGrant {
         val deviceId = response.firstString("deviceId", "id") ?: throw TransportFailure.Retryable
         val expiresAt = response.firstString("credentialExpiresAt") ?: throw TransportFailure.Retryable
         val revocationCapability = response.firstString("revocationCapability") ?: throw TransportFailure.Unavailable
@@ -112,39 +115,33 @@ class HttpWorkerCaptureApi(
         }
     }
 
-    private suspend fun execute(request: MobileRequest): JSONObject? = withContext(Dispatchers.IO) {
-        val connection = try {
-            (URL(request.url).openConnection() as HttpURLConnection).apply {
-                requestMethod = request.method
-                connectTimeout = NETWORK_TIMEOUT_MILLIS
-                readTimeout = NETWORK_TIMEOUT_MILLIS
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-store")
-                request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
-                if (request.body != null) doOutput = true
+    private suspend fun execute(request: MobileRequest): JSONObject? {
+        return withContext(Dispatchers.IO) {
+            val connection = request.openJsonConnection(NETWORK_TIMEOUT_MILLIS)
+            try {
+                request.body?.let { body -> connection.outputStream.use { it.write(body) } }
+                readResponse(connection)
+            } catch (error: TransportFailure) {
+                throw error
+            } catch (_: IOException) {
+                throw TransportFailure.Offline
+            } finally {
+                connection.disconnect()
             }
-        } catch (_: IOException) {
-            throw TransportFailure.Offline
         }
-        try {
-            request.body?.let { body -> connection.outputStream.use { it.write(body) } }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw when (code) {
-                HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> TransportFailure.Unauthorized
-                HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_NOT_IMPLEMENTED -> TransportFailure.Unavailable
-                409 -> TransportFailure.StaleRevocation
-                else -> TransportFailure.Retryable
-            }
-            if (responseText.isBlank()) null else JSONObject(responseText)
-        } catch (error: TransportFailure) {
-            throw error
-        } catch (_: IOException) {
-            throw TransportFailure.Offline
-        } finally {
-            connection.disconnect()
+    }
+
+    private fun readResponse(connection: HttpURLConnection): JSONObject? {
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val responseText = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw when (code) {
+            HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> TransportFailure.Unauthorized
+            HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_NOT_IMPLEMENTED -> TransportFailure.Unavailable
+            409 -> TransportFailure.StaleRevocation
+            else -> TransportFailure.Retryable
         }
+        return if (responseText.isBlank()) null else JSONObject(responseText)
     }
 
     private fun JSONObject.firstString(vararg names: String): String? = names
@@ -167,14 +164,15 @@ class HttpWorkerCaptureApi(
     }
 }
 
-internal fun CaptureScopeConsent.toWorkerMappingJson(): JSONObject = JSONObject()
-    .put("sourceProfileId", sourceProfileId)
-    .put("accountId", accountId)
-    .put("allowedCurrencies", JSONArray().put(currency))
-    .also { mapping ->
-        instrumentHint?.let { hint ->
-            mapping.put("instrumentHint", JSONObject()
-                .put("kind", hint.kind)
-                .put("value", hint.value))
-        }
+internal fun CaptureScopeConsent.toWorkerMappingJson(): JSONObject {
+    val mapping = JSONObject()
+        .put("sourceProfileId", sourceProfileId)
+        .put("accountId", accountId)
+        .put("allowedCurrencies", JSONArray().put(currency))
+    instrumentHint?.let { hint ->
+        mapping.put("instrumentHint", JSONObject()
+            .put("kind", hint.kind)
+            .put("value", hint.value))
     }
+    return mapping
+}

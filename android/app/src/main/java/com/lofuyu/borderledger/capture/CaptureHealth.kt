@@ -56,6 +56,13 @@ data class CaptureHealthState(
     }
 }
 
+data class CaptureUploadRetry(
+    val attempt: Int,
+    val maxAttempts: Int,
+    val nextRetryAtMillis: Long,
+    val code: String = "retryable_upload_failure",
+)
+
 class CaptureHealthStore(
     private val pendingLimit: Int = CaptureIntakeLimits.MAX_STORED_INTAKE_ITEMS,
     private val owner: (() -> SessionBinding?)? = null,
@@ -119,13 +126,7 @@ class CaptureHealthStore(
 
     fun refresh(context: Context, serviceClass: Class<*>) {
         val listenerGranted = isListenerEnabled(context, serviceClass)
-        val appPermission = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        ) {
-            CaptureHealthState.AppPostingNotificationPermission.GRANTED
-        } else {
-            CaptureHealthState.AppPostingNotificationPermission.REVOKED
-        }
+        val appPermission = postingPermission(context)
         val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
         updateDevice { it.copy(
             listenerPermission = if (listenerGranted) CaptureHealthState.ListenerPermission.GRANTED else CaptureHealthState.ListenerPermission.REVOKED,
@@ -133,6 +134,15 @@ class CaptureHealthStore(
             firstUnlock = if (unlocked) CaptureHealthState.FirstUnlock.UNLOCKED else CaptureHealthState.FirstUnlock.LOCKED,
         ) }
     }
+
+    private fun postingPermission(context: Context): CaptureHealthState.AppPostingNotificationPermission =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            CaptureHealthState.AppPostingNotificationPermission.GRANTED
+        } else {
+            CaptureHealthState.AppPostingNotificationPermission.REVOKED
+        }
 
     fun listenerConnected() {
         updateDevice { it.copy(
@@ -172,74 +182,42 @@ class CaptureHealthStore(
         updateOwned { it.copy(storedIntakeCount = value.coerceAtLeast(0)).withIntakeState() }
     }
 
-    fun eligibleSource() {
-        updateOwned { it.copy(source = CaptureHealthState.Source.ELIGIBLE) }
+    private fun setSource(source: CaptureHealthState.Source) {
+        updateOwned { it.copy(source = source) }
     }
 
-    fun reviewSource() {
-        updateOwned { it.copy(source = CaptureHealthState.Source.REVIEW) }
-    }
+    fun eligibleSource() = setSource(CaptureHealthState.Source.ELIGIBLE)
+    fun reviewSource() = setSource(CaptureHealthState.Source.REVIEW)
+    fun ignoredSource() = setSource(CaptureHealthState.Source.IGNORED)
+    fun genericOrMutedSource() = setSource(CaptureHealthState.Source.GENERIC_OR_MUTED)
 
-    fun ignoredSource() {
-        updateOwned { it.copy(source = CaptureHealthState.Source.IGNORED) }
-    }
-
-    fun genericOrMutedSource() {
-        updateOwned { it.copy(source = CaptureHealthState.Source.GENERIC_OR_MUTED) }
-    }
-
-    fun uploadReady() {
+    private fun setUploadState(upload: CaptureHealthState.Upload, successAt: Long? = null) {
         updateOwned { it.copy(
-            upload = CaptureHealthState.Upload.READY,
+            upload = upload,
             uploadRetryAttempt = 0,
             uploadRetryMaxAttempts = 0,
             uploadRetryAtMillis = null,
             uploadFailureCode = null,
-            pairingRenewalRequired = false,
+            lastSuccessfulUploadAtMillis = successAt ?: it.lastSuccessfulUploadAtMillis,
+            pairingRenewalRequired = upload == CaptureHealthState.Upload.PAUSED_CAPTURE_CREDENTIAL,
         ) }
     }
 
-    fun uploadSucceeded(atMillis: Long) {
-        updateOwned { it.copy(
-            upload = CaptureHealthState.Upload.READY,
-            uploadRetryAttempt = 0,
-            uploadRetryMaxAttempts = 0,
-            uploadRetryAtMillis = null,
-            uploadFailureCode = null,
-            lastSuccessfulUploadAtMillis = atMillis,
-            pairingRenewalRequired = false,
-        ) }
-    }
+    fun uploadReady() = setUploadState(CaptureHealthState.Upload.READY)
 
-    fun uploadPausedForCredential() {
-        updateOwned { it.copy(
-            upload = CaptureHealthState.Upload.PAUSED_CAPTURE_CREDENTIAL,
-            uploadRetryAttempt = 0,
-            uploadRetryMaxAttempts = 0,
-            uploadRetryAtMillis = null,
-            uploadFailureCode = null,
-            pairingRenewalRequired = true,
-        ) }
-    }
+    fun uploadSucceeded(atMillis: Long) = setUploadState(CaptureHealthState.Upload.READY, atMillis)
 
-    fun uploadScheduled() {
-        updateOwned { it.copy(
-            upload = CaptureHealthState.Upload.SCHEDULED,
-            uploadRetryAttempt = 0,
-            uploadRetryMaxAttempts = 0,
-            uploadRetryAtMillis = null,
-            uploadFailureCode = null,
-            pairingRenewalRequired = false,
-        ) }
-    }
+    fun uploadPausedForCredential() = setUploadState(CaptureHealthState.Upload.PAUSED_CAPTURE_CREDENTIAL)
 
-    fun uploadRetryPending(attempt: Int, maxAttempts: Int, nextRetryAtMillis: Long, code: String = "retryable_upload_failure") {
+    fun uploadScheduled() = setUploadState(CaptureHealthState.Upload.SCHEDULED)
+
+    fun uploadRetryPending(retry: CaptureUploadRetry) {
         updateOwned { it.copy(
             upload = CaptureHealthState.Upload.RETRY_PENDING,
-            uploadRetryAttempt = attempt.coerceAtLeast(1),
-            uploadRetryMaxAttempts = maxAttempts.coerceAtLeast(attempt),
-            uploadRetryAtMillis = nextRetryAtMillis,
-            uploadFailureCode = code,
+            uploadRetryAttempt = retry.attempt.coerceAtLeast(1),
+            uploadRetryMaxAttempts = retry.maxAttempts.coerceAtLeast(retry.attempt),
+            uploadRetryAtMillis = retry.nextRetryAtMillis,
+            uploadFailureCode = retry.code,
         ) }
     }
 

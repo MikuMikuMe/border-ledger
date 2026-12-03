@@ -172,7 +172,10 @@ class BankNotificationIntake(
             activationAtMillis = activated
             ObservationTracker(activated, nowMillis = clock).also { tracker = it }
         }
-        val diff = activeTracker.diff(messages)
+        processObservations(activeTracker.diff(messages), profile)
+    }
+
+    private suspend fun processObservations(diff: ObservationDiff, profile: SourceProfile): NotificationProcessResult {
         val processable = diff.newObservations + diff.reviewObservations
         val itemResults = processable.map { message -> processMessage(message, profile) }.toMutableList()
         if (diff.replayedObservations.isNotEmpty()) {
@@ -190,7 +193,7 @@ class BankNotificationIntake(
             health.pendingCount(store.pendingCount())
             health.storedIntakeCount(store.storedIntakeCount())
         }.onFailure { health.storageFailed() }
-        NotificationProcessResult(itemResults)
+        return NotificationProcessResult(itemResults)
     }
 
     private suspend fun resetTrackerForSession() {

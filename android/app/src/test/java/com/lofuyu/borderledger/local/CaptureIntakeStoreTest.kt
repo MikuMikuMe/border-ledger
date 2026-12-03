@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.util.Base64
 import java.util.UUID
 
 class CaptureIntakeStoreTest {
@@ -270,6 +271,54 @@ class CaptureIntakeStoreTest {
         assertEquals("idempotency_conflict", candidate.acknowledgementCode)
         assertEquals("idempotency_conflict", candidate.acknowledgementErrorCode)
         assertTrue(store.nextBatch(50).isEmpty())
+    }
+
+    @Test
+    fun persistedDuplicateObservationIdsKeepSingleAndBatchReplayOrder() = runTest {
+        val message = SyntheticNotificationFixtures.observed()
+        val first = CaptureObservationRecord(
+            observationId = message.observationId,
+            logicalMessageKey = null,
+            contentFingerprint = "legacy-fingerprint",
+            eventId = "first",
+            notificationPostedAtMillis = null,
+            firstSeenAtMillis = 1L,
+            origin = message.origin,
+        )
+        val records = InMemoryRecordStore()
+        val state = PersistedCaptureState(observations = listOf(first, first.copy(eventId = "last")))
+        records.write(LedgerRecord.CAPTURE_INTAKE, CaptureIntakeStateCodec.encode(state))
+        val store = EncryptedCaptureIntakeStore(records)
+        val request = CaptureCommitRequest(message, null, CaptureCandidateDisposition.REVIEW, ownerLedgerId = "personal")
+
+        assertEquals(CaptureCommitResult.AlreadyProcessed("first"), store.commit(request))
+        val last = CaptureCommitResult.AlreadyProcessed("last")
+        assertEquals(listOf(last, last), store.commitBatch(listOf(request, request)))
+    }
+
+    @Test
+    fun legacyCandidateAndOutboxSurviveUpgrade() = runTest {
+        // Fixed v1 and v2 bytes encode one candidate and one unsent outbox item.
+        val fixtures = mapOf(
+            "AAAAAQAAAAAAAAAAAQABZQABbwAGUVVFVUVEAAAAAAAAACoAAQAKZGlhZ25vc3RpYwEAAAAAAAAARgAAAAJhYgAAAAEAAW8ABmxlZGdlcgABZQAAAAAAAAAqAAAAAAACYWI=" to null,
+            "AAAAAgAAAAAAAAAAAQABZQABbwAGUVVFVUVEAAAAAAAAACoAAQAIb2xkLWNvZGUBAApkaWFnbm9zdGljAQAAAAAAAABGAAAAAmFiAAAAAQABbwAGbGVkZ2VyAAFlAAAAAAAAACoAAAAAAAJhYg==" to "old-code",
+        )
+        for ((encoded, expectedCode) in fixtures) {
+            val records = InMemoryRecordStore()
+            records.write(LedgerRecord.CAPTURE_INTAKE, Base64.getDecoder().decode(encoded))
+            val store = EncryptedCaptureIntakeStore(records)
+            store.ensureActivation(100)
+            val snapshot = EncryptedCaptureIntakeStore(records).snapshot()
+            val candidate = snapshot.candidates.single()
+            assertEquals(expectedCode, candidate.acknowledgementCode)
+            assertEquals("diagnostic", candidate.rawDiagnostic)
+            assertEquals(70L, candidate.rawDiagnosticExpiresAtMillis)
+            assertEquals(null, candidate.acknowledgementReceiptId)
+            val queued = snapshot.outbox.single()
+            assertEquals("ledger", queued.ownerLedgerId)
+            assertEquals("e", queued.eventId)
+            assertTrue(queued.payload.contentEquals("ab".toByteArray()))
+        }
     }
 
     private fun eventFor(message: com.lofuyu.borderledger.capture.ObservedBankMessage) = when (

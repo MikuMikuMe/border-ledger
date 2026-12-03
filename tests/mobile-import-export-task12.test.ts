@@ -210,6 +210,37 @@ describe('Task 12 mobile import/export primitives', () => {
       .rejects.toMatchObject({ code: 'idempotency_conflict', status: 409 });
   });
 
+  it('recovers readiness when the final chunk was stored before the ready update failed', async () => {
+    const fixture = await createImportFixture();
+    fixtures.push(fixture);
+    const accountId = 'task12-readiness-account';
+    await fixture.db.prepare(`INSERT INTO accounts (id, name, institution, currency, currency_mode, kind, status)
+      VALUES (?, 'Readiness test', 'Synthetic bank', 'CAD', 'single', 'chequing', 'import_only')`).bind(accountId).run();
+    const preview = await createImportPreviewForOwner(fixture.db, owner, {
+      accountId, fileName: 'readiness.csv', fileSizeBytes: 4096, fileSha256: '6'.repeat(64),
+      format: 'csv', rowCount: 2, idempotencyKey: 'readiness',
+    });
+    const first = { previewId: preview.id, operationId: 'chunk-0', chunkIndex: 0, rowStart: 0, rows: [importRow(accountId)] };
+    const last = { previewId: preview.id, operationId: 'chunk-1', chunkIndex: 1, rowStart: 1,
+      rows: [{ ...importRow(accountId), rowId: 'row-2', rowIndex: 1, fingerprint: 'row-2-fingerprint' }] };
+    await stageImportChunkForOwner(fixture.db, owner, first);
+    await expect(stageImportChunkForOwner(fixture.db, owner, first)).resolves.toMatchObject({ state: 'staged', revision: preview.revision });
+    await fixture.db.prepare(`CREATE TRIGGER fail_ready BEFORE UPDATE OF status ON import_previews
+      WHEN NEW.status = 'ready' BEGIN SELECT RAISE(ABORT, 'readiness interrupted'); END`).run();
+    await expect(stageImportChunkForOwner(fixture.db, owner, last)).rejects.toThrow(/readiness interrupted/);
+    await expect(fixture.db.prepare('SELECT count(*) AS count FROM import_chunks WHERE preview_id = ?').bind(preview.id).first()).resolves.toEqual({ count: 2 });
+    await fixture.db.prepare('DROP TRIGGER fail_ready').run();
+
+    const recovered = await stageImportChunkForOwner(fixture.db, owner, last);
+    expect(recovered).toMatchObject({ state: 'ready', revision: preview.revision + 1 });
+    await expect(stageImportChunkForOwner(fixture.db, owner, last)).resolves.toEqual(recovered);
+    await expect(stageImportChunkForOwner(fixture.db, owner, { ...last, operationId: 'different-operation' }))
+      .rejects.toMatchObject({ code: 'chunk_conflict' });
+    const commit = { previewId: preview.id, expectedRevision: recovered.revision, rowIds: ['row-1'], operationId: 'commit-recovered' };
+    await expect(commitImportForOwner(fixture.db, owner, commit)).resolves.toMatchObject({ publishedRows: 1 });
+    await expect(commitImportForOwner(fixture.db, owner, commit)).resolves.toMatchObject({ publishedRows: 1 });
+  });
+
   it('allows a publication retry after the preview revision advanced to publishing', async () => {
     const fixture = await createImportFixture();
     fixtures.push(fixture);

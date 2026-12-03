@@ -7,6 +7,29 @@ import org.junit.Test
 
 class LedgerRemoteDecoderTest {
     @Test
+    fun versionOneSnapshotKeepsRecurringAndReviewFieldsDistinct() {
+        val json = """
+            {
+              "schemaVersion":1,"snapshotAt":"2026-10-14T12:00:00Z","timeZone":"UTC",
+              "recurring":[{"label":"Bus","monthlyMinorUnits":900,"id":"r1","currency":"CAD"}],
+              "reviews":[{"status":"open","id":"v1","currency":null,"affectedMinorUnits":null,"reason":"Check amount"}],
+              "futureField":{"nested":[1]}
+            }
+        """.trimIndent()
+        val ready = LedgerSnapshotDecoder.decode(json.toByteArray()) as LedgerSnapshotDecodeResult.Ready
+        assertEquals(RecurringSummary("r1", "Bus", "CAD", 900L, null, null), ready.snapshot.recurring.single())
+        assertEquals(ReviewItem("v1", "Check amount", null, null, null, "open"), ready.snapshot.reviews.single())
+        val invalidSnapshots = listOf(
+            json.replace("\"schemaVersion\":1", "\"schemaVersion\":2"),
+            json.replace("\"currency\":\"CAD\"", "\"currency\":null"),
+            json.replace("\"status\":\"open\",", ""),
+        )
+        for (invalid in invalidSnapshots) {
+            assertTrue(LedgerSnapshotDecoder.decode(invalid.toByteArray()) is LedgerSnapshotDecodeResult.Unsupported)
+        }
+    }
+
+    @Test
     fun decodesReportSummaryWithoutCollapsingCurrencies() {
         val payload = """
             {

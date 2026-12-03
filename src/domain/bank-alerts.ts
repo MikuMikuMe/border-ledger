@@ -67,77 +67,119 @@ export interface AlertProjectionResult {
   readonly transaction: Transaction<CurrencyCode> | null;
 }
 
-function result(state: AlertProjectionState, reasonCodes: AlertReasonCode[] = [], countedMoney: Money | null = null, transaction: Transaction<CurrencyCode> | null = null): AlertProjectionResult {
-  return { state, reasonCodes, countedMoney, transaction };
+function result(state: AlertProjectionState, reason: AlertReasonCode): AlertProjectionResult {
+  return { state, reasonCodes: [reason], countedMoney: null, transaction: null };
+}
+
+function positiveSafeInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 function validMoney(money: Money): boolean {
-  return getCurrencyMeta(money.currency) !== null && Number.isSafeInteger(money.amountMinor) && money.amountMinor > 0;
+  return getCurrencyMeta(money.currency) !== null && positiveSafeInteger(money.amountMinor);
 }
 
-function validComponents(event: BankAlertEventInput): boolean {
-  if (!event.eventMoney || !event.primaryMoneyRole || !validMoney(event.eventMoney)) return false;
-  if (!event.amounts.every((part) => validMoney(part) && ['transaction', 'authorization', 'billing', 'fee'].includes(part.role))) return false;
-  return event.amounts.some((part) => part.role === event.primaryMoneyRole && part.currency === event.eventMoney?.currency && part.amountMinor === event.eventMoney.amountMinor);
+const moneyRoles = new Set<MoneyRole>(['transaction', 'authorization', 'billing', 'fee']);
+
+function validComponents({ primaryMoneyRole, amounts }: BankAlertEventInput, eventMoney: Money): boolean {
+  if (!validMoney(eventMoney)) return false;
+  const componentsValid = amounts.every((part) => moneyRoles.has(part.role) && validMoney(part));
+  const hasPrimary = amounts.some((part) =>
+    part.role === primaryMoneyRole && part.currency === eventMoney.currency && part.amountMinor === eventMoney.amountMinor);
+  return componentsValid && hasPrimary;
 }
+
+const acceptedEvidence = new Set<AlertLink['evidenceBasis']>(['bank_reference', 'user_review']);
 
 function validLinkMetadata(link: AlertLink, mapping: InstrumentMapping): boolean {
   return link.accountId === mapping.accountId && link.ledgerId === mapping.ledgerId &&
-    (link.evidenceBasis === 'bank_reference' || link.evidenceBasis === 'user_review') && Number.isSafeInteger(link.revision) && link.revision > 0 &&
-    !!link.fromEventId && link.fromEventId !== link.toEventId;
+    acceptedEvidence.has(link.evidenceBasis) && positiveSafeInteger(link.revision) &&
+    link.fromEventId !== link.toEventId;
 }
 
-function validLink(link: AlertLink, event: BankAlertEventInput, mapping: InstrumentMapping): boolean {
-  return validLinkMetadata(link, mapping) && (link.toEventId === event.eventId || link.fromEventId === event.eventId);
-}
+const postingKinds = {
+  refund: { direction: 'inflow', sign: 1, category: 'Refunds' },
+  fee: { direction: 'outflow', sign: -1, category: 'Fees' },
+  expense: { direction: 'outflow', sign: -1, category: 'Uncategorized' },
+} as const;
 
-function expectedTransactionKind(event: BankAlertEventInput): TransactionKind {
-  return event.eventType === 'refund_notice' ? 'refund' : event.eventType === 'fee_notice' ? 'fee' : 'expense';
+type PostingKind = keyof typeof postingKinds;
+
+const eventKinds = new Map<BankAlertEventType, PostingKind>([['refund_notice', 'refund'], ['fee_notice', 'fee']]);
+
+function expectedTransactionKind(event: BankAlertEventInput): PostingKind {
+  return eventKinds.get(event.eventType) ?? 'expense';
 }
 
 function compatibleCanonicalTransaction(target: CanonicalAlertTransaction | undefined, event: BankAlertEventInput, mapping: InstrumentMapping): boolean {
-  if (!target || !event.eventMoney || target.accountId !== mapping.accountId || target.status !== 'confirmed' || target.source === 'alert') return false;
-  const expectedSign = event.direction === 'inflow' ? 1 : -1;
-  return target.kind === expectedTransactionKind(event) && target.currency === event.eventMoney.currency && Number.isSafeInteger(target.amountMinor) && Math.sign(target.amountMinor) === expectedSign && Math.abs(target.amountMinor) === event.eventMoney.amountMinor;
+  if (!target || !event.eventMoney) return false;
+  const kind = expectedTransactionKind(event);
+  const expectedAmount = event.eventMoney.amountMinor * postingKinds[kind].sign;
+  return confirmedCanonicalSource(target, mapping) && target.kind === kind &&
+    target.currency === event.eventMoney.currency && target.amountMinor === expectedAmount;
+}
+
+function confirmedCanonicalSource(target: CanonicalAlertTransaction, mapping: InstrumentMapping): boolean {
+  return target.accountId === mapping.accountId && target.status === 'confirmed' && target.source !== 'alert';
 }
 
 function validConfirmationLink(link: AlertLink, event: BankAlertEventInput, mapping: InstrumentMapping, canonicalTransactions: readonly CanonicalAlertTransaction[]): boolean {
-  if (!validLink(link, event, mapping) || link.fromEventId !== event.eventId || !link.toTransactionId || link.toEventId !== undefined || (link.allocatedMoney !== undefined && link.allocatedMoney !== null)) return false;
+  const targetsOnlyTransaction = Boolean(link.toTransactionId) && link.toEventId === undefined;
+  const unallocated = link.allocatedMoney == null;
+  if (!targetsOnlyTransaction || !unallocated) return false;
+  if (link.fromEventId !== event.eventId || !validLinkMetadata(link, mapping)) return false;
   const matches = canonicalTransactions.filter((transaction) => transaction.id === link.toTransactionId);
   return matches.length === 1 && compatibleCanonicalTransaction(matches[0], event, mapping);
 }
 
-function isUnresolvedSource(event: BankAlertEventInput, mapping: InstrumentMapping | null): boolean {
-  if (!event.completeness.supportedSource || !mapping || !mapping.approved || mapping.sourceProfileId !== event.sourceProfileId || !mapping.accountId) return true;
-  if (mapping.ledgerId !== undefined && !mapping.ledgerId.trim()) return true;
-  if (mapping.instrumentHint && (mapping.instrumentHint.kind !== event.instrumentHint?.kind || mapping.instrumentHint.value !== event.instrumentHint.value)) return true;
-  return false;
+function validEventIdentity(event: BankAlertEventInput): boolean {
+  return event.schemaVersion === 1 && [event.eventId, event.observationId, event.parserVersion].every(Boolean);
 }
 
-function sameInstrument(left: BankAlertEventInput, right: BankAlertEventInput): boolean {
+function supportedMapping(event: BankAlertEventInput, mapping: InstrumentMapping): boolean {
+  const approvedSource = mapping.approved && mapping.sourceProfileId === event.sourceProfileId;
+  const hasLedger = mapping.ledgerId === undefined || Boolean(mapping.ledgerId.trim());
+  return event.completeness.supportedSource && approvedSource && Boolean(mapping.accountId) && hasLedger;
+}
+
+function supportedSource(event: BankAlertEventInput, mapping: InstrumentMapping): boolean {
+  if (!supportedMapping(event, mapping)) return false;
+  return !mapping.instrumentHint || sameInstrument(event, mapping);
+}
+
+type InstrumentIdentity = Pick<BankAlertEventInput, 'sourceProfileId' | 'instrumentHint'>;
+
+function sameInstrument(left: InstrumentIdentity, right: InstrumentIdentity): boolean {
   return left.sourceProfileId === right.sourceProfileId &&
     left.instrumentHint?.kind === right.instrumentHint?.kind &&
     left.instrumentHint?.value === right.instrumentHint?.value;
 }
 
-function validLiveNotificationTimestamp(notificationPostedAt: string | null): boolean {
-  if (!notificationPostedAt) return false;
+function liveNotificationTime(event: BankAlertEventInput) {
+  const live = event.completeness.individualTimestamp && event.eventTimeBasis === 'notification_posted';
+  if (!live || !event.notificationPostedAt) return null;
   try {
-    const time = resolveEventTime({ mode: 'live', notificationPostedAt, individualTimestamp: true });
-    return time.basis === 'notification_posted' && time.occurredAt !== null && time.reportingDate !== null;
+    return resolveEventTime({ mode: 'live', notificationPostedAt: event.notificationPostedAt, individualTimestamp: true });
   } catch {
-    return false;
+    return null;
   }
 }
 
-function validLifecycleEndpoint(event: BankAlertEventInput, mapping: InstrumentMapping, expectedType: BankAlertEventType, expectedDirection: MoneyDirection): boolean {
-  return event.schemaVersion === 1 && !!event.eventId && !!event.observationId && !!event.parserVersion &&
-    event.eventType === expectedType && event.direction === expectedDirection &&
-    event.completeness.supportedSource && event.completeness.individualTimestamp && event.completeness.labeledMoney &&
-    event.eventTimeBasis === 'notification_posted' && !!event.notificationPostedAt &&
-    validLiveNotificationTimestamp(event.notificationPostedAt) &&
-    !isUnresolvedSource(event, mapping) && validComponents(event) && !!event.eventMoney &&
-    mapping.allowedCurrencies.includes(event.eventMoney.currency);
+type FundedAlert = BankAlertEventInput & { eventMoney: Money };
+
+function validLifecycleEndpoint(event: BankAlertEventInput, mapping: InstrumentMapping, expectedType: BankAlertEventType, expectedDirection: MoneyDirection): event is FundedAlert {
+  if (event.eventType !== expectedType || event.direction !== expectedDirection) return false;
+  if (!validEventIdentity(event) || !supportedSource(event, mapping)) return false;
+
+  return liveNotificationTime(event) !== null && hasLabeledMoney(event) && validLifecycleMoney(event, mapping);
+}
+
+function hasLabeledMoney(event: BankAlertEventInput): event is FundedAlert {
+  return event.completeness.labeledMoney && Boolean(event.eventMoney);
+}
+
+function validLifecycleMoney(event: FundedAlert, mapping: InstrumentMapping): boolean {
+  return validComponents(event, event.eventMoney) && mapping.allowedCurrencies.includes(event.eventMoney.currency);
 }
 
 interface EventIndex {
@@ -160,119 +202,181 @@ function indexLifecycleEvents(current: BankAlertEventInput, lifecycleEvents: Ale
   return { byId, conflictingIds };
 }
 
-function cancellationRelation(relation: AlertLinkRelation): boolean {
-  return relation === 'cancels' || relation === 'partially_reverses';
+const cancellationRelations = new Set<AlertLinkRelation>(['cancels', 'partially_reverses']);
+
+function touchesEvent(link: AlertLink, event: BankAlertEventInput): boolean {
+  return link.fromEventId === event.eventId || link.toEventId === event.eventId;
 }
 
 function cancellationLinksTouching(event: BankAlertEventInput, links: readonly AlertLink[]): readonly AlertLink[] {
-  return links.filter((link) => cancellationRelation(link.relation) && (link.fromEventId === event.eventId || link.toEventId === event.eventId));
+  return links.filter((link) => cancellationRelations.has(link.relation) && touchesEvent(link, event));
 }
 
-function validatedCancellationLinks(event: BankAlertEventInput, mapping: InstrumentMapping, links: readonly AlertLink[], lifecycleEvents: AlertLifecycleEvents): Set<AlertLink> {
-  const valid = new Set<AlertLink>();
+type AllocatedLink = AlertLink & { allocatedMoney: Money };
+
+function validCancellationAllocation(link: AlertLink, sourceMoney: Money, targetMoney: Money): link is AllocatedLink {
+  const allocation = link.allocatedMoney;
+  if (!allocation || !validMoney(allocation)) return false;
+  const allocationMatchesRelation = link.relation === 'partially_reverses' || allocation.amountMinor === targetMoney.amountMinor;
+  return allocationMatchesRelation && fitsEndpoint(allocation, sourceMoney) && fitsEndpoint(allocation, targetMoney);
+}
+
+function fitsEndpoint(allocation: Money, endpoint: Money): boolean {
+  return allocation.currency === endpoint.currency && allocation.amountMinor <= endpoint.amountMinor;
+}
+
+function validCancellation(link: AlertLink, mapping: InstrumentMapping, index: EventIndex): link is AllocatedLink {
+  if (link.toTransactionId || !validLinkMetadata(link, mapping)) return false;
+
+  const source = cancellationEndpoint(index, link.fromEventId);
+  const target = cancellationEndpoint(index, link.toEventId);
+  if (!source || !target) return false;
+  if (!validLifecycleEndpoint(source, mapping, 'authorization_reversal', 'none')) return false;
+  if (!validPurchaseEndpoint(target, mapping)) return false;
+  return sameInstrument(source, target) && validCancellationAllocation(link, source.eventMoney, target.eventMoney);
+}
+
+function validPurchaseEndpoint(event: BankAlertEventInput, mapping: InstrumentMapping): event is FundedAlert {
+  return event.primaryMoneyRole === 'transaction' && validLifecycleEndpoint(event, mapping, 'purchase_notice', 'outflow');
+}
+
+function cancellationEndpoint(index: EventIndex, id = ''): BankAlertEventInput | undefined {
+  return index.conflictingIds.has(id) ? undefined : index.byId.get(id);
+}
+
+function validatedCancellationLinks(event: BankAlertEventInput, mapping: InstrumentMapping, links: readonly AlertLink[], lifecycleEvents: AlertLifecycleEvents): ReadonlySet<AlertLink> {
   const index = indexLifecycleEvents(event, lifecycleEvents);
-  const groupedBySource = new Map<string, Array<{ link: AlertLink; valid: boolean }>>();
-
-  for (const link of links.filter((candidate) => cancellationRelation(candidate.relation))) {
-    const source = index.byId.get(link.fromEventId);
-    const target = link.toEventId ? index.byId.get(link.toEventId) : undefined;
-    const allocation = link.allocatedMoney;
-    const validEndpoints = !!source && !!target && !index.conflictingIds.has(link.fromEventId) && !index.conflictingIds.has(link.toEventId ?? '') &&
-      validLifecycleEndpoint(source, mapping, 'authorization_reversal', 'none') &&
-      validLifecycleEndpoint(target, mapping, 'purchase_notice', 'outflow') &&
-      target.primaryMoneyRole === 'transaction' &&
-      sameInstrument(source, target);
-    const validAllocation = !!allocation && validMoney(allocation) && !!source?.eventMoney && !!target?.eventMoney &&
-      allocation.currency === source.eventMoney.currency && allocation.currency === target.eventMoney.currency &&
-      allocation.amountMinor <= source.eventMoney.amountMinor && allocation.amountMinor <= target.eventMoney.amountMinor;
-    const validShape = validLinkMetadata(link, mapping) && !!link.toEventId && !link.toTransactionId &&
-      (link.relation === 'partially_reverses' || (!!target?.eventMoney && !!allocation && allocation.amountMinor === target.eventMoney.amountMinor));
-    const group = groupedBySource.get(link.fromEventId) ?? [];
-    group.push({ link, valid: validEndpoints && validAllocation && validShape });
-    groupedBySource.set(link.fromEventId, group);
+  const uniqueBySource = new Map<string, AlertLink | null>();
+  for (const link of links.filter((candidate) => cancellationRelations.has(candidate.relation))) {
+    const candidate = uniqueBySource.has(link.fromEventId) ? null : link;
+    uniqueBySource.set(link.fromEventId, candidate);
   }
 
-  for (const group of groupedBySource.values()) {
-    const targets = new Set(group.map(({ link }) => link.toEventId));
-    if (group.length !== 1 || targets.size !== 1 || !group[0].valid) continue;
-    valid.add(group[0].link);
-  }
-  return valid;
+  const unique = [...uniqueBySource.values()].filter((link) => link !== null);
+  return new Set(unique.filter((link) => validCancellation(link, mapping, index)));
 }
 
-export function deriveAlertProjection(event: BankAlertEventInput, mapping: InstrumentMapping | null, links: readonly AlertLink[], lifecycleEvents: AlertLifecycleEvents = [], canonicalTransactions: readonly CanonicalAlertTransaction[] = []): AlertProjectionResult {
-  if (!mapping) return result('needs_review', ['unresolved_instrument']);
-  if (event.schemaVersion !== 1 || !event.eventId || !event.observationId || !event.parserVersion || isUnresolvedSource(event, mapping)) return result('needs_review', ['unsupported_source']);
+const nonSpendingEvents = new Set<BankAlertEventType>(['declined', 'hold_notice', 'repayment_notice', 'transfer_notice']);
+const unknownEvents = new Set<BankAlertEventType>(['unknown', 'adjustment_notice']);
+
+function reversalResult(event: BankAlertEventInput, touching: readonly AlertLink[]): AlertProjectionResult {
+  if (touching.length === 0) return result('needs_review', 'orphan_reversal');
+  if (touching.length !== 1 || touching[0].fromEventId !== event.eventId) return result('needs_review', 'invalid_cancellation');
+  return result('non_spending', 'non_spending_event');
+}
+
+function purchaseBalance(eventMoney: Money, cancellations: readonly AllocatedLink[]): number | null {
+  const allocated = cancellations.reduce((total, link) => total + link.allocatedMoney.amountMinor, 0);
+  const remaining = eventMoney.amountMinor - allocated;
+  return remaining < 0 ? null : remaining;
+}
+
+function confirmationResult(event: BankAlertEventInput, mapping: InstrumentMapping, links: readonly AlertLink[], canonicalTransactions: readonly CanonicalAlertTransaction[]): AlertProjectionResult | null {
+  const confirmations = links.filter((link) => link.relation === 'confirms' && touchesEvent(link, event));
+  if (confirmations.length === 0) return null;
+  if (confirmations.length !== 1 || !validConfirmationLink(confirmations[0], event, mapping, canonicalTransactions)) {
+    return result('needs_review', 'awaiting_bank_credit');
+  }
+  return result('superseded', 'confirmed_elsewhere');
+}
+
+function moneyRoleError(event: BankAlertEventInput, kind: TransactionKind): AlertReasonCode | null {
+  if (kind === 'fee') {
+    const separateFee = event.primaryMoneyRole === 'fee' && event.feeTreatment === 'separate';
+    return separateFee ? null : 'fee_treatment_unknown';
+  }
+  return event.primaryMoneyRole === 'transaction' ? null : 'invalid_money';
+}
+
+function preliminaryResult(event: BankAlertEventInput, touching: readonly AlertLink[]): AlertProjectionResult | null {
+  if (nonSpendingEvents.has(event.eventType)) return result('non_spending', 'non_spending_event');
+  if (event.eventType === 'authorization_reversal') return reversalResult(event, touching);
+  if (unknownEvents.has(event.eventType)) return result('needs_review', 'unknown_event_type');
+  return null;
+}
+
+function relevantCancellations(event: BankAlertEventInput, mapping: InstrumentMapping, links: readonly AlertLink[], lifecycleEvents: AlertLifecycleEvents): readonly AllocatedLink[] | null {
+  const touching = cancellationLinksTouching(event, links);
+  if (!touching.length) return [];
   const validCancellations = validatedCancellationLinks(event, mapping, links, lifecycleEvents);
-  if (cancellationLinksTouching(event, links).some((link) => !validCancellations.has(link))) return result('needs_review', ['invalid_cancellation']);
+  const verified = touching.filter((link): link is AllocatedLink => validCancellations.has(link));
+  return verified.length === touching.length ? verified : null;
+}
 
-  if (event.eventType === 'declined' || event.eventType === 'hold_notice' || event.eventType === 'repayment_notice' || event.eventType === 'transfer_notice') {
-    return result('non_spending', ['non_spending_event']);
-  }
-  if (event.eventType === 'authorization_reversal') {
-    const outgoing = links.filter((link) => link.fromEventId === event.eventId && cancellationRelation(link.relation));
-    if (outgoing.length === 0) {
-      const incoming = links.some((link) => link.toEventId === event.eventId && cancellationRelation(link.relation));
-      return incoming ? result('needs_review', ['invalid_cancellation']) : result('needs_review', ['orphan_reversal']);
-    }
-    return outgoing.length === 1 && cancellationLinksTouching(event, links).length === 1 && validCancellations.has(outgoing[0]) ? result('non_spending', ['non_spending_event']) : result('needs_review', ['invalid_cancellation']);
-  }
-  if (event.eventType === 'unknown' || event.eventType === 'adjustment_notice') return result('needs_review', ['unknown_event_type']);
-
-  if (!event.completeness.individualTimestamp || event.eventTimeBasis !== 'notification_posted' || !event.notificationPostedAt) return result('needs_review', ['unresolved_time']);
-  let reportingDate: string;
-  try {
-    const time = resolveEventTime({ mode: 'live', notificationPostedAt: event.notificationPostedAt, individualTimestamp: true });
-    if (!time.reportingDate) return result('needs_review', ['unresolved_time']);
-    reportingDate = time.reportingDate;
-  } catch {
-    return result('needs_review', ['unresolved_time']);
-  }
-
-  if (!event.completeness.labeledMoney || !event.eventMoney || !event.primaryMoneyRole) return result('needs_review', ['unresolved_money']);
-  if (!validComponents(event) || !mapping.allowedCurrencies.includes(event.eventMoney.currency)) return result('needs_review', ['invalid_money']);
+function projectedMoney(event: BankAlertEventInput, mapping: InstrumentMapping): { money: Money; kind: PostingKind } | { reason: AlertReasonCode } {
+  if (!hasLabeledMoney(event) || !event.primaryMoneyRole) return { reason: 'unresolved_money' };
+  const { eventMoney } = event;
+  if (!validLifecycleMoney(event, mapping)) return { reason: 'invalid_money' };
 
   const kind = expectedTransactionKind(event);
-  if ((kind === 'refund' && event.direction !== 'inflow') || (kind !== 'refund' && event.direction !== 'outflow')) return result('needs_review', ['invalid_direction']);
-  if (kind === 'fee' && (event.primaryMoneyRole !== 'fee' || event.feeTreatment !== 'separate')) return result('needs_review', ['fee_treatment_unknown']);
-  if (kind === 'expense' && event.primaryMoneyRole !== 'transaction') return result('needs_review', ['invalid_money']);
-  if (kind === 'refund' && event.primaryMoneyRole !== 'transaction') return result('needs_review', ['invalid_money']);
+  if (event.direction !== postingKinds[kind].direction) return { reason: 'invalid_direction' };
+  const reason = moneyRoleError(event, kind);
+  return reason ? { reason } : { money: eventMoney, kind };
+}
 
-  const confirmationLinks = links.filter((link) => link.relation === 'confirms' && (link.fromEventId === event.eventId || link.toEventId === event.eventId));
-  if (confirmationLinks.length > 0) {
-    const validConfirmationLinks = confirmationLinks.filter((link) => validConfirmationLink(link, event, mapping, canonicalTransactions));
-    const canonicalTargetIds = new Set(validConfirmationLinks.map((link) => link.toTransactionId));
-    if (validConfirmationLinks.length !== confirmationLinks.length || validConfirmationLinks.length !== 1 || canonicalTargetIds.size !== 1) return result('needs_review', ['awaiting_bank_credit']);
-    return result('superseded', ['confirmed_elsewhere']);
-  }
+interface MappedAlert {
+  event: BankAlertEventInput;
+  mapping: InstrumentMapping;
+  links: readonly AlertLink[];
+  lifecycleEvents: AlertLifecycleEvents;
+  canonicalTransactions: readonly CanonicalAlertTransaction[];
+}
 
-  let amountMinor = event.eventMoney.amountMinor;
-  if (kind === 'expense') {
-    const cancellations = links.filter((link) => link.toEventId === event.eventId && (link.relation === 'cancels' || link.relation === 'partially_reverses'));
-    const sources = new Set<string>();
-    for (const cancellation of cancellations) {
-      const money = cancellation.allocatedMoney;
-      if (!validCancellations.has(cancellation) || !money || !validLink(cancellation, event, mapping) || money.currency !== event.eventMoney.currency || sources.has(cancellation.fromEventId)) return result('needs_review', ['invalid_cancellation']);
-      sources.add(cancellation.fromEventId);
-      amountMinor -= money.amountMinor;
-      if (!Number.isSafeInteger(amountMinor) || amountMinor < 0) return result('needs_review', ['invalid_cancellation']);
-    }
-    if (amountMinor === 0) return result('voided', ['cancelled']);
-  }
+export function deriveAlertProjection(
+  event: BankAlertEventInput,
+  mapping: InstrumentMapping | null,
+  links: readonly AlertLink[],
+  ...evidence: [lifecycleEvents?: AlertLifecycleEvents, canonicalTransactions?: readonly CanonicalAlertTransaction[]]
+): AlertProjectionResult {
+  if (!mapping) return result('needs_review', 'unresolved_instrument');
+  if (!validEventIdentity(event) || !supportedSource(event, mapping)) return result('needs_review', 'unsupported_source');
+  const [lifecycleEvents = [], canonicalTransactions = []] = evidence;
+  return deriveMappedProjection({ event, mapping, links, lifecycleEvents, canonicalTransactions });
+}
 
-  const countedMoney = { currency: event.eventMoney.currency, amountMinor };
+function deriveMappedProjection({ event, mapping, links, lifecycleEvents, canonicalTransactions }: MappedAlert): AlertProjectionResult {
+  const cancellations = relevantCancellations(event, mapping, links, lifecycleEvents);
+  if (!cancellations) return result('needs_review', 'invalid_cancellation');
+  const preliminary = preliminaryResult(event, cancellations);
+  if (preliminary) return preliminary;
+
+  const reportingDate = liveNotificationTime(event)?.reportingDate;
+  if (!reportingDate) return result('needs_review', 'unresolved_time');
+  const projection = projectedMoney(event, mapping);
+  if ('reason' in projection) return result('needs_review', projection.reason);
+
+  return confirmationResult(event, mapping, links, canonicalTransactions) ??
+    postProvisionalAlert({ event, mapping, reportingDate, projection, cancellations });
+}
+
+interface ProvisionalAlert {
+  event: BankAlertEventInput;
+  mapping: InstrumentMapping;
+  reportingDate: string;
+  projection: { money: Money; kind: PostingKind };
+  cancellations: readonly AllocatedLink[];
+}
+
+function postProvisionalAlert({ event, mapping, reportingDate, projection, cancellations }: ProvisionalAlert): AlertProjectionResult {
+  const { kind, money } = projection;
+  const { sign, category } = postingKinds[kind];
+  const amountMinor = kind === 'expense' ? purchaseBalance(money, cancellations) : money.amountMinor;
+  if (amountMinor === null) return result('needs_review', 'invalid_cancellation');
+  if (amountMinor === 0) return result('voided', 'cancelled');
+
+  const countedMoney = { currency: money.currency, amountMinor };
   const transaction: Transaction<CurrencyCode> = {
     id: event.eventId,
     accountId: mapping.accountId,
     date: reportingDate,
     merchant: event.merchant || 'Merchant unavailable',
-    amountMinor: kind === 'refund' ? amountMinor : -amountMinor,
+    amountMinor: amountMinor * sign,
     currency: countedMoney.currency,
-    category: kind === 'refund' ? 'Refunds' : kind === 'fee' ? 'Fees' : 'Uncategorized',
+    category,
     kind,
     status: 'provisional',
     source: 'alert',
     fingerprint: `alert:${event.eventId}`,
   };
-  return result('provisional', [], countedMoney, transaction);
+  return { state: 'provisional', reasonCodes: [], countedMoney, transaction };
 }

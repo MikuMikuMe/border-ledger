@@ -26,7 +26,7 @@ data class RecurringViewState(
 
 class RecurringViewModel(
     private val repository: RecurringRepository,
-    private val summaryQuery: RecurringSummaryQuery,
+    private val summaryQuery: RecurringDateRange,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val _state = MutableStateFlow(RecurringViewState())
@@ -78,7 +78,7 @@ class RecurringViewModel(
     fun saveClassification(id: String, expectedRevision: Int, classification: String) {
         _state.value = _state.value.copy(savingId = id, saveError = null)
         scope.launch {
-            runCatching { repository.classify(id, expectedRevision, classification) }
+            runCatching { repository.classify(RecurringClassificationChange(id, expectedRevision, classification)) }
                 .onSuccess { load(_state.value.filters) }
                 .onFailure { error -> _state.value = _state.value.copy(savingId = null, saveError = error.message ?: "Classification could not be saved.") }
         }
@@ -95,7 +95,7 @@ class RecurringDetailViewModel(
     fun load(id: String, cursor: String? = null) {
         _state.value = if (cursor == null) RecurringDetailState.Loading else _state.value
         scope.launch {
-            runCatching { repository.readDetail(id, cursor) }
+            runCatching { repository.readDetail(RecurringDetailQuery(id, cursor)) }
                 .onSuccess { detail -> _state.value = RecurringDetailState.Ready(detail) }
                 .onFailure { error -> _state.value = RecurringDetailState.Error(error.message ?: "Recurring details are unavailable.") }
         }
@@ -113,7 +113,7 @@ class RecurringDetailViewModel(
         }
         _state.value = current.copy(saving = true, saveError = null)
         scope.launch {
-            runCatching { repository.classify(id, expectedRevision, classification) }
+            runCatching { repository.classify(RecurringClassificationChange(id, expectedRevision, classification)) }
                 .onSuccess { load(id) }
                 .onFailure { error ->
                     val ready = _state.value as? RecurringDetailState.Ready

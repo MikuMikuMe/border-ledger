@@ -150,20 +150,12 @@ class AndroidNotificationSnapshotCopier(
                 ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
             NotificationExtractor.MAX_TEXT_CHARS,
         )
-        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            ?.asSequence()
-            ?.take(NotificationExtractor.MAX_TEXT_LINES)
-            ?.mapNotNull { bounded(it?.toString(), NotificationExtractor.MAX_LINE_CHARS) }
-            ?.toList()
-            .orEmpty()
+        val lines = copyTextLines(extras)
         val userProfile = sbn.user?.toString() ?: "unknown"
         val groupKey = notification.group?.let { bounded(it, NotificationExtractor.MAX_GROUP_CHARS) }
         val isSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
         val hasIndividualTimestamp = !isSummary && sbn.postTime > 0L
-        val capability = when {
-            children.isNotEmpty() || text != null || lines.isNotEmpty() -> NotificationContentCapability.BOUNDED_TEXT
-            else -> NotificationContentCapability.GENERIC_OS_NOTIFICATION
-        }
+        val capability = contentCapability(children, text, lines)
         return AndroidNotificationSnapshot(
             sourceProfileId = profile.sourceProfileId,
             androidUserProfile = bounded(userProfile, NotificationExtractor.MAX_PROFILE_CHARS).orEmpty(),
@@ -190,6 +182,21 @@ class AndroidNotificationSnapshotCopier(
             individualTimestampVerified = hasIndividualTimestamp,
         )
     }
+
+    private fun contentCapability(children: List<NotificationMessageSnapshot>, text: String?, lines: List<String>) =
+        when {
+            children.isNotEmpty() -> NotificationContentCapability.BOUNDED_TEXT
+            text != null || lines.isNotEmpty() -> NotificationContentCapability.BOUNDED_TEXT
+            else -> NotificationContentCapability.GENERIC_OS_NOTIFICATION
+        }
+
+    private fun copyTextLines(extras: android.os.Bundle): List<String> =
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.asSequence()
+            ?.take(NotificationExtractor.MAX_TEXT_LINES)
+            ?.mapNotNull { bounded(it?.toString(), NotificationExtractor.MAX_LINE_CHARS) }
+            ?.toList()
+            .orEmpty()
 
     private fun copyMessagingChildren(extras: android.os.Bundle): List<NotificationMessageSnapshot> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()

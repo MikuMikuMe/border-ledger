@@ -8,6 +8,7 @@ import { requireRecentOwnerApproval } from './mobile-auth';
 import { buildPlaidRequest, decryptAccessToken, encryptAccessToken, getPlaidEnvironment } from './plaid';
 import { getCurrencyMeta, type CurrencyCode } from '../src/domain/currencies';
 import { selectPlaidAccounts } from './validation';
+import { nonEmptyString } from './input-bounds';
 
 export const CONNECTION_PENDING_TTL_MS = 15 * 60 * 1000;
 const SYNC_CONNECTION_PREFIX = 'plaid:';
@@ -92,7 +93,7 @@ function isoAfter(at: Date, milliseconds: number) {
 }
 
 function bounded(value: unknown, name: string, max: number) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new ConnectionServiceError('invalid_request', `The ${name} is not valid.`);
+  if (!nonEmptyString(value, max)) throw new ConnectionServiceError('invalid_request', `The ${name} is not valid.`);
   return value;
 }
 
@@ -106,14 +107,19 @@ function plaidConfig(env: ConnectionServiceEnv) {
   return { environment: getPlaidEnvironment(env.PLAID_ENV), clientId: env.PLAID_CLIENT_ID, secret: env.PLAID_SECRET };
 }
 
+function isPlaidWebhookUrl(url: URL, ledgerOrigins: string | undefined) {
+  if (url.protocol !== 'https:' || url.pathname !== '/api/webhooks/plaid') return false;
+  if (url.search || url.hash) return false;
+  return !ledgerOrigins || url.origin === new URL(ledgerOrigins.split(',')[0]).origin;
+}
+
 function webhook(env: Pick<ConnectionServiceEnv, 'PLAID_WEBHOOK_URL' | 'LEDGER_APP_ORIGIN'>) {
   if (!env.PLAID_WEBHOOK_URL) {
     throw new ConnectionServiceError('configuration', 'The Plaid webhook URL is not configured.', 503, true);
   }
   try {
     const url = new URL(env.PLAID_WEBHOOK_URL);
-    if (url.protocol !== 'https:' || url.pathname !== '/api/webhooks/plaid' || url.search || url.hash) throw new Error('invalid');
-    if (env.LEDGER_APP_ORIGIN && url.origin !== new URL(env.LEDGER_APP_ORIGIN.split(',')[0]).origin) throw new Error('origin');
+    if (!isPlaidWebhookUrl(url, env.LEDGER_APP_ORIGIN)) throw new Error('invalid');
     return url.toString();
   } catch {
     throw new ConnectionServiceError('configuration', 'The Plaid webhook URL is not valid.', 503, true);
@@ -252,10 +258,10 @@ interface MobileConnectionRow {
   updated_at: string;
 }
 
-function assertExchangedItem(exchange:{access_token:string;item_id:string},itemId:string|undefined) {
+function assertExchangedItem<T extends { item_id: string }>(exchange: { access_token: string; item_id: string }, item: T | undefined): asserts item is T {
   if(!exchange.access_token)throw new ConnectionServiceError('provider_invalid_response','The provider credential is missing.',502,true);
   if(!exchange.item_id)throw new ConnectionServiceError('provider_invalid_response','The provider identity is missing.',502,true);
-  if(itemId!==exchange.item_id)throw new ConnectionServiceError('provider_invalid_response','The provider identity did not match.',502,true);
+  if(item?.item_id!==exchange.item_id)throw new ConnectionServiceError('provider_invalid_response','The provider identity did not match.',502,true);
 }
 function validateSelectionIds(accountIds:string[]) {
   if(!Array.isArray(accountIds))throw new ConnectionServiceError('invalid_request','Provider accounts are required.');
@@ -329,6 +335,24 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
     };
   }
 
+  async function exchangeProviderToken(owner: OwnerContext, publicToken: string) {
+    try {
+      const exchange = await provider.exchangePublicToken(publicToken);
+      await assertFinancialAuthority(env.DB,owner,'connections:manage');
+      const item = await provider.getItem(exchange.access_token);
+      await assertFinancialAuthority(env.DB,owner,'connections:manage');
+      const accounts = await provider.getAccounts(exchange.access_token);
+      return { exchange, item, accounts };
+    } catch (error) { return providerFailure(error); }
+  }
+
+  async function requireSupportedAccounts(providerAccounts: NativePlaidAccount[], accessToken: string) {
+    const normalized = normalizeAccounts(providerAccounts);
+    if (normalized.length > 0) return normalized;
+    try { await provider.removeItem(accessToken); } catch { /* cleanup remains provider-owned */ }
+    throw new ConnectionServiceError('unsupported_accounts', 'Choose at least one registered currency account.', 400);
+  }
+
   async function exchangePublicToken(owner: OwnerContext, input: { publicToken: string; idempotencyKey: string; mode?: 'create' | 'update'; connectionId?: string }) {
     owner=immutableFinancialContext(owner);
     await assertFinancialAuthority(env.DB,owner,'connections:manage');
@@ -339,24 +363,12 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
     const mode = input.mode ?? 'create';
     if (mode === 'update' && !input.connectionId) throw new ConnectionServiceError('invalid_request', 'An existing connection is required for update mode.');
     const previous=input.connectionId?await ownedConnection(env,owner,input.connectionId):null;
-    let exchange: { access_token: string; item_id: string };
-    let item: { item?: { item_id: string; institution_id?: string | null; institution_name?: string | null } };
-    let accounts: { accounts: NativePlaidAccount[] };
-    try {
-      exchange = await provider.exchangePublicToken(publicToken);
-      await assertFinancialAuthority(env.DB,owner,'connections:manage');
-      item = await provider.getItem(exchange.access_token);
-      await assertFinancialAuthority(env.DB,owner,'connections:manage');
-      accounts = await provider.getAccounts(exchange.access_token);
-    } catch (error) { return providerFailure(error); }
-    assertExchangedItem(exchange,item.item?.item_id);
+    const { exchange, item, accounts } = await exchangeProviderToken(owner, publicToken);
+    const { item: providerItem } = item;
+    assertExchangedItem(exchange, providerItem);
     assertUpdatedItem(mode,previous,exchange.item_id);
     const providerAccounts = accounts.accounts ?? [];
-    const normalized = normalizeAccounts(providerAccounts);
-    if (normalized.length === 0) {
-      try { await provider.removeItem(exchange.access_token); } catch { /* cleanup remains provider-owned */ }
-      throw new ConnectionServiceError('unsupported_accounts', 'Choose at least one registered currency account.', 400);
-    }
+    const normalized = await requireSupportedAccounts(providerAccounts, exchange.access_token);
     const id = crypto.randomUUID();
     const expiresAt = isoAfter(now(env), CONNECTION_PENDING_TTL_MS);
     const sealed = await encryptAccessToken(exchange.access_token, tokenKey(env));
@@ -364,7 +376,7 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
       operationId: id,
       state: 'pending',
       pendingConnectionId: id,
-      institution: item.item?.institution_name ?? item.item?.institution_id ?? 'Plaid institution',
+      institution: providerItem.institution_name ?? providerItem.institution_id ?? 'Plaid institution',
       expiresAt,
       accounts: normalized,
     };
@@ -457,6 +469,34 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
     return rememberOperation(env,owner,response,{kind:'sync',key:idempotencyKey,digest});
   }
 
+  async function assertRecentDisconnectApproval(owner: OwnerContext) {
+    const family = await env.DB.prepare('SELECT created_at FROM owner_session_families WHERE id = ? AND ledger_id = ? AND subject_hash = ?')
+      .bind(owner.familyId, owner.ledgerId, owner.subjectHash).first<{ created_at: string }>();
+    if (!family) throw new ConnectionServiceError('recent_approval_required', 'A recent owner approval is required.', 403);
+    requireRecentOwnerApproval(family.created_at, { now: () => now(env) });
+  }
+
+  async function removeProviderItem(owner: OwnerContext, credential: { ciphertext: string; iv: string }) {
+    try {
+      const token = await decryptAccessToken(credential, tokenKey(env));
+      await assertFinancialAuthority(env.DB,owner,'connections:manage');
+      await provider.removeItem(token);
+    } catch (error) {
+      throw new ConnectionServiceError('provider_revoke_failed', error instanceof Error ? error.message.slice(0, 200) : 'Provider revocation failed.', 502, true);
+    }
+  }
+
+  async function revokeProviderConnection(owner: OwnerContext, connection: MobileConnectionRow) {
+    const itemId = connection.item_id;
+    if (!itemId) throw new ConnectionServiceError('invalid_state', 'The connection has no provider Item.', 409);
+    const item = await readStoredPlaidItem(env.DB, owner, itemId);
+    if (!item) throw new ConnectionServiceError('not_found', 'The provider credential was not found.', 404);
+    const fence = await beginPlaidDisconnect(env.DB, owner, itemId);
+    if (!fence) throw new ConnectionServiceError('not_found', 'The provider connection was not found.', 404);
+    await removeProviderItem(owner, { ciphertext: item.access_token_ciphertext, iv: item.access_token_iv });
+    return disconnectPublicationStatements(env.DB, owner, itemId, fence.revision);
+  }
+
   async function disconnect(owner: OwnerContext, connectionId: string, idempotencyKey: string, confirmed: boolean) {
     owner=immutableFinancialContext(owner);
     await assertFinancialAuthority(env.DB,owner,'connections:manage');
@@ -464,26 +504,10 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
     const replay = await operationReplay(env,owner,{kind:'disconnect',key:idempotencyKey,digest});
     if (replay) return replay;
     if (!confirmed) throw new ConnectionServiceError('confirmation_required', 'Explicit native disconnect confirmation is required.', 400);
-    const family = await env.DB.prepare('SELECT created_at FROM owner_session_families WHERE id = ? AND ledger_id = ? AND subject_hash = ?')
-      .bind(owner.familyId, owner.ledgerId, owner.subjectHash).first<{ created_at: string }>();
-    if (!family) throw new ConnectionServiceError('recent_approval_required', 'A recent owner approval is required.', 403);
-    requireRecentOwnerApproval(family.created_at, { now: () => now(env) });
+    await assertRecentDisconnectApproval(owner);
     const connection = await ownedConnection(env, owner, connectionId);
     if (connection.state === 'canceled') return { operationId: crypto.randomUUID(), state: 'canceled', connectionId } satisfies ConnectionOperation;
-    if (!connection.item_id) throw new ConnectionServiceError('invalid_state', 'The connection has no provider Item.', 409);
-    const item=await readStoredPlaidItem(env.DB,owner,connection.item_id);
-    if(!item)throw new ConnectionServiceError('not_found','The provider credential was not found.',404);
-    const fence=await beginPlaidDisconnect(env.DB,owner,connection.item_id);
-    if(!fence)throw new ConnectionServiceError('not_found','The provider connection was not found.',404);
-    let token: string;
-    try {
-      token = await decryptAccessToken({ ciphertext: item.access_token_ciphertext, iv: item.access_token_iv }, tokenKey(env));
-      await assertFinancialAuthority(env.DB,owner,'connections:manage');
-      await provider.removeItem(token);
-    } catch (error) {
-      throw new ConnectionServiceError('provider_revoke_failed', error instanceof Error ? error.message.slice(0, 200) : 'Provider revocation failed.', 502, true);
-    }
-    const statements=disconnectPublicationStatements(env.DB,owner,connection.item_id,fence.revision);
+    const statements = await revokeProviderConnection(owner, connection);
     const response:ConnectionOperation={operationId:crypto.randomUUID(),state:'canceled',connectionId};
     return rememberOperation(env,owner,response,{kind:'disconnect',key:idempotencyKey,digest,statements});
   }

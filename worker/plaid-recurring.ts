@@ -3,8 +3,8 @@ import type {
   RecurringMembership,
   RecurringStream,
 } from '../src/domain/recurring';
-import type { Currency } from '../src/domain/types';
-import { getCurrencyMeta } from '../src/domain/currencies';
+import { isIsoDate, isRecord } from './input-bounds';
+import { secondaryAmounts, signedMinor, type AmountContext } from './plaid-recurring-amounts';
 
 export interface PlaidRecurringAmount {
   amount: number;
@@ -58,133 +58,130 @@ export interface NormalizedRecurringSnapshot {
 
 const supportedFrequencies = new Set<RecurringFrequency>(['WEEKLY', 'BIWEEKLY', 'SEMI_MONTHLY', 'MONTHLY', 'ANNUALLY', 'UNKNOWN']);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function requireString(value: unknown, field: string) {
   if (typeof value !== 'string' || value.trim().length === 0) throw new Error(`Recurring ${field} is required.`);
   return value;
 }
 
 function optionalString(value: unknown, field: string) {
-  if (value === undefined || value === null) return null;
+  if (value == null) return null;
   if (typeof value !== 'string') throw new Error(`Recurring ${field} must be a string or null.`);
   return value;
 }
 
 function validDate(value: unknown, field: string) {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`Recurring ${field} is not a valid provider date.`);
-  const date = new Date(`${value}T00:00:00.000Z`);
-  if (Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== value) throw new Error(`Recurring ${field} is not a valid provider date.`);
+  if (value == null) return null;
+  if (!isIsoDate(value)) throw new Error(`Recurring ${field} is not a valid provider date.`);
   return value;
 }
 
 function validTimestamp(value: unknown) {
-  if (value === undefined || value === null) return null;
+  if (value == null) return null;
   if (typeof value !== 'string' || Number.isNaN(new Date(value).valueOf())) throw new Error('Recurring updated_at is not a valid timestamp.');
   return value;
 }
 
-function amountCurrency(value: PlaidRecurringAmount, field: string): Currency | null {
-  if (!isRecord(value)) throw new Error(`Recurring ${field} must be an amount object.`);
-  const currency = String(value.iso_currency_code ?? value.unofficial_currency_code ?? '').toUpperCase();
-  return getCurrencyMeta(currency)?.code ?? null;
-}
-
-function signedMinor(value: PlaidRecurringAmount, field: string, isOutflow: boolean, expectedCurrency?: Currency) {
-  if (!isRecord(value) || typeof value.amount !== 'number' || !Number.isFinite(value.amount)) throw new Error(`Recurring ${field}.amount must be finite.`);
-  const currency = amountCurrency(value, field);
-  if (!currency) return { currency: null, amountMinor: null };
-  if (expectedCurrency && currency !== expectedCurrency) throw new Error(`Recurring ${field} currency does not match the stream currency.`);
-  const metadata = getCurrencyMeta(currency);
-  if (!metadata) return { currency: null, amountMinor: null };
-  const scaled = -value.amount * (10 ** metadata.minorUnitDigits);
-  if (!Number.isSafeInteger(Math.round(scaled))) throw new Error(`Recurring ${field}.amount is outside the safe integer range.`);
-  if (isOutflow && value.amount < 0) throw new Error(`Recurring ${field}.amount has an incompatible outflow sign.`);
-  if (!isOutflow && value.amount > 0) throw new Error(`Recurring ${field}.amount has an incompatible inflow sign.`);
-  return { currency, amountMinor: Math.round(scaled) };
-}
-
 function normalizeFrequency(value: string) {
-  const frequency = value.toUpperCase() as RecurringFrequency;
+  const frequency = value as RecurringFrequency;
   return supportedFrequencies.has(frequency) ? frequency : 'UNKNOWN';
 }
 
-function normalizeMemberships(value: unknown, field: string, isOutflow: boolean, currency: Currency): RecurringMembership[] {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) throw new Error(`Recurring ${field} must be an array.`);
-  return value.map((entry, index) => {
-    if (!isRecord(entry)) throw new Error(`Recurring ${field}[${index}] must be an object.`);
-    const transactionId = requireString(entry.transaction_id, `${field}[${index}].transaction_id`);
-    const date = validDate(entry.date, `${field}[${index}].date`);
-    if (!date) throw new Error(`Recurring ${field}[${index}].date is required.`);
-    const amount = signedMinor(entry as unknown as PlaidRecurringAmount, `${field}[${index}]`, isOutflow, currency);
-    if (amount.amountMinor === null) throw new Error(`Recurring ${field}[${index}] uses an unsupported currency.`);
-    return {
-      providerTransactionId: transactionId,
-      pendingProviderTransactionId: optionalString(entry.pending_transaction_id, `${field}[${index}].pending_transaction_id`),
-      date,
-      amountMinor: amount.amountMinor,
-      currency,
-    };
-  });
+function normalizeMembership(entry: unknown, context: Required<AmountContext>): RecurringMembership {
+  const { field, expectedCurrency } = context;
+  if (!isRecord(entry)) throw new Error(`Recurring ${field} must be an object.`);
+  const transactionId = requireString(entry.transaction_id, `${field}.transaction_id`);
+  const date = validDate(entry.date, `${field}.date`);
+  if (!date) throw new Error(`Recurring ${field}.date is required.`);
+  const amount = signedMinor(entry, context);
+  if (amount.amountMinor === null) throw new Error(`Recurring ${field} uses an unsupported currency.`);
+  return {
+    providerTransactionId: transactionId,
+    pendingProviderTransactionId: optionalString(entry.pending_transaction_id, `${field}.pending_transaction_id`),
+    date,
+    amountMinor: amount.amountMinor,
+    currency: expectedCurrency,
+  };
 }
 
-function normalizeStream(raw: unknown, itemId: string, accountMappings: ReadonlyMap<string, string>, isOutflow: boolean, warnings: Set<string>, index: number): RecurringStream | null {
-  if (!isRecord(raw)) throw new Error(`Recurring stream[${index}] must be an object.`);
-  const accountId = requireString(raw.account_id, `stream[${index}].account_id`);
+function normalizeMemberships(value: unknown, context: Required<AmountContext>): RecurringMembership[] {
+  const field = `${context.field}.transactions`;
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error(`Recurring ${field} must be an array.`);
+  return value.map((entry, index) => normalizeMembership(entry, { ...context, field: `${field}[${index}]` }));
+}
+
+interface SnapshotContext {
+  itemId: string;
+  accountMappings: ReadonlyMap<string, string>;
+  warnings: Set<string>;
+}
+
+function readFlowDirection(value: unknown, { field, defaultOutflow }: { field: string; defaultOutflow: boolean }) {
+  if (value === undefined) return defaultOutflow;
+  if (typeof value !== 'boolean') throw new Error(`Recurring ${field}.is_outflow must be boolean.`);
+  return value;
+}
+
+function optionalMerchantName(value: unknown, field: string) {
+  return value == null ? null : requireString(value, field).trim();
+}
+
+function normalizeStream(raw: unknown, { itemId, accountMappings, warnings }: SnapshotContext, location: { field: string; defaultOutflow: boolean }): RecurringStream | null {
+  const { field } = location;
+  if (!isRecord(raw)) throw new Error(`Recurring ${field} must be an object.`);
+  const accountId = requireString(raw.account_id, `${field}.account_id`);
   if (!accountMappings.has(accountId)) {
     warnings.add('unapproved_account');
     return null;
   }
-  const streamId = requireString(raw.stream_id, `stream[${index}].stream_id`);
-  const frequencySource = requireString(raw.frequency, `stream[${index}].frequency`).toUpperCase();
-  const sourceStatus = requireString(raw.status, `stream[${index}].status`).toUpperCase();
-  if (raw.is_outflow !== undefined && typeof raw.is_outflow !== 'boolean') throw new Error(`Recurring stream[${index}].is_outflow must be boolean.`);
-  const streamIsOutflow = raw.is_outflow ?? isOutflow;
-  const average = signedMinor(raw.average_amount as PlaidRecurringAmount, `stream[${index}].average_amount`, streamIsOutflow);
-  if (average.currency === null || average.amountMinor === null) {
+  const streamId = requireString(raw.stream_id, `${field}.stream_id`);
+  const frequencySource = requireString(raw.frequency, `${field}.frequency`).toUpperCase();
+  const sourceStatus = requireString(raw.status, `${field}.status`).toUpperCase();
+  const isOutflow = readFlowDirection(raw.is_outflow, location);
+  const average = signedMinor(raw.average_amount, { field: `${field}.average_amount`, isOutflow });
+  if (average.currency === null) {
     warnings.add('unsupported_currency');
     return null;
   }
-  const last = raw.last_amount === null || raw.last_amount === undefined ? null : signedMinor(raw.last_amount as PlaidRecurringAmount, `stream[${index}].last_amount`, streamIsOutflow, average.currency);
-  const predicted = raw.predicted_amount === null || raw.predicted_amount === undefined ? null : signedMinor(raw.predicted_amount as PlaidRecurringAmount, `stream[${index}].predicted_amount`, streamIsOutflow, average.currency);
-  if (last?.amountMinor === null || predicted?.amountMinor === null) throw new Error(`Recurring stream[${index}] has an unsupported secondary amount currency.`);
-  const memberships = normalizeMemberships(raw.transactions, `stream[${index}].transactions`, streamIsOutflow, average.currency);
+  const amountContext = { field, isOutflow, expectedCurrency: average.currency };
+  const amounts = secondaryAmounts(raw, amountContext);
+  const memberships = normalizeMemberships(raw.transactions, amountContext);
   return {
     id: `${itemId}:${streamId}`,
     itemId,
     streamId,
     accountId: accountMappings.get(accountId)!,
-    merchantName: raw.merchant_name === undefined || raw.merchant_name === null ? null : requireString(raw.merchant_name, `stream[${index}].merchant_name`).trim(),
-    merchantEntityId: optionalString(raw.merchant_entity_id, `stream[${index}].merchant_entity_id`),
+    merchantName: optionalMerchantName(raw.merchant_name, `${field}.merchant_name`),
+    merchantEntityId: optionalString(raw.merchant_entity_id, `${field}.merchant_entity_id`),
     currency: average.currency,
     sourceStatus,
     sourceFrequency: frequencySource,
     frequency: normalizeFrequency(frequencySource),
-    isOutflow: streamIsOutflow,
-    firstDate: validDate(raw.first_date, `stream[${index}].first_date`),
-    lastDate: validDate(raw.last_date, `stream[${index}].last_date`),
-    predictedNextDate: validDate(raw.predicted_next_date, `stream[${index}].predicted_next_date`),
+    isOutflow,
+    firstDate: validDate(raw.first_date, `${field}.first_date`),
+    lastDate: validDate(raw.last_date, `${field}.last_date`),
+    predictedNextDate: validDate(raw.predicted_next_date, `${field}.predicted_next_date`),
     averageAmountMinor: average.amountMinor,
-    lastAmountMinor: last?.amountMinor ?? null,
-    predictedAmountMinor: predicted?.amountMinor ?? null,
+    ...amounts,
     memberships,
     sourceUpdatedAt: null,
   };
 }
 
-export function normalizeRecurringSnapshot(response: PlaidRecurringResponse, itemId: string, accountMappings: ReadonlyMap<string, string>): NormalizedRecurringSnapshot {
+function assertValidResponse(response: PlaidRecurringResponse) {
   if (!isRecord(response)) throw new Error('Recurring response must be an object.');
   if (!Array.isArray(response.inflow_streams)) throw new Error('Recurring inflow_streams must be an array.');
   if (!Array.isArray(response.outflow_streams)) throw new Error('Recurring outflow_streams must be an array.');
+}
+
+export function normalizeRecurringSnapshot(response: PlaidRecurringResponse, itemId: string, accountMappings: ReadonlyMap<string, string>): NormalizedRecurringSnapshot {
+  assertValidResponse(response);
   const sourceUpdatedAt = validTimestamp(response.updated_at);
   const warnings = new Set<string>();
+  const context = { itemId, accountMappings, warnings };
   const streams = [
-    ...response.outflow_streams.map((stream, index) => normalizeStream(stream, itemId, accountMappings, true, warnings, index)),
-    ...response.inflow_streams.map((stream, index) => normalizeStream(stream, itemId, accountMappings, false, warnings, index)),
+    ...response.outflow_streams.map((stream, index) => normalizeStream(stream, context, { field: `stream[${index}]`, defaultOutflow: true })),
+    ...response.inflow_streams.map((stream, index) => normalizeStream(stream, context, { field: `stream[${index}]`, defaultOutflow: false })),
   ].filter((stream): stream is RecurringStream => stream !== null).map((stream) => ({ ...stream, sourceUpdatedAt }));
   return {
     itemId,

@@ -73,7 +73,6 @@ data class SourceProfile(
             packageName: String,
             channelId: String?,
             senderDisplayNames: Set<String>,
-            instrumentHint: InstrumentHint? = null,
         ): SourceProfile = SourceProfile(
             sourceProfileId = sourceProfileId,
             packageName = packageName,
@@ -83,7 +82,6 @@ data class SourceProfile(
             approved = true,
             allowedNotificationCategories = setOf("msg", "status"),
             allowedCurrencies = CurrencyRegistry.DEFAULT_ENTRIES.keys.toSet(),
-            instrumentHint = instrumentHint,
             displayName = "Synthetic BOC credit-card alert",
             parserVersion = "boc-credit-card-v1",
         )

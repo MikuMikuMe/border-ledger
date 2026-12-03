@@ -78,6 +78,25 @@ class StatementDocumentReaderTest {
     }
 
     @Test
+    fun quotedLineBreaksAndEscapedQuotesStayInTheSameRecord() {
+        val csv = "Date,Description,Amount,Currency\r\n" +
+            "2026-10-13,\"Cafe \"\"North\"\"\r\nAnnex\"  ,-1.00,CAD\r\n" +
+            "2026-10-14,Second,2.00,CAD"
+
+        val result = reader(bytes = csv.toByteArray()).read(uri()) as DocumentReadResult.Success
+        assertEquals(listOf("Cafe \"North\"\r\nAnnex", "Second"), result.rows.map { it.merchant })
+        assertEquals(listOf("row-1", "row-2"), result.rows.map { it.rowId })
+        assertTrue(result.errors.isEmpty())
+    }
+
+    @Test
+    fun nonWhitespaceAfterClosingQuoteIsCorrupt() {
+        val csv = "Date,Description,Amount,Currency\n2026-10-13,\"Cafe\"x,-1.00,CAD"
+
+        assertEquals(DocumentReadResult.Corrupt("invalid_csv"), reader(bytes = csv.toByteArray()).read(uri()))
+    }
+
+    @Test
     fun unknownLengthStillStopsWhenTheStreamExceedsTenMiB() {
         val bytes = ByteArray((StatementDocumentReader.MAX_FILE_BYTES + 1L).toInt())
         val result = reader(bytes = bytes, length = -1L).read(uri())

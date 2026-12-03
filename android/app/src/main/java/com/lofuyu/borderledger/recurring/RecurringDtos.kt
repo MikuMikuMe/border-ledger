@@ -95,6 +95,13 @@ object RecurringCurrencyPolicy {
 object RecurringJson {
     private val states = setOf("ready", "waiting", "empty", "stale", "error", "unavailable", "incomplete")
 
+    private enum class RecurringRows(val key: String, val itemName: String) {
+        Streams("items", "stream item"),
+        Upcoming("upcoming", "upcoming item"),
+        PaymentChanges("latestPaymentChanges", "payment change"),
+        History("history", "history item"),
+    }
+
     fun decodePage(payload: ByteArray): RecurringPageDto = decodePage(JSONObject(String(payload, StandardCharsets.UTF_8)))
 
     fun decodeSummary(payload: ByteArray): RecurringSummaryDto = decodeSummary(JSONObject(String(payload, StandardCharsets.UTF_8)))
@@ -103,7 +110,7 @@ object RecurringJson {
 
     fun decodeClassificationAck(payload: ByteArray): RecurringClassificationAck {
         val value = JSONObject(String(payload, StandardCharsets.UTF_8))
-        return RecurringClassificationAck(value.requiredString("id"), value.requiredInt("revision"), value.requiredString("updatedAt"))
+        return RecurringClassificationAck(value.requiredString("id"), value.requiredNumber("revision").toInt(), value.requiredString("updatedAt"))
     }
 
     fun classificationBody(expectedRevision: Int, classification: String): String {
@@ -113,16 +120,16 @@ object RecurringJson {
     }
 
     private fun decodePage(value: JSONObject): RecurringPageDto {
-        val page = value.requiredObject("page")
+        val page = value.getJSONObject("page")
         val state = value.requiredString("state").also { require(it in states) }
         return RecurringPageDto(
-            items = value.requiredArray("items").bounded(100).map { parseStream(it asObject "stream item") },
+            items = value.readRows(RecurringRows.Streams, ::parseStream),
             page = parsePageInfo(page),
             state = state,
             checkedAt = value.nullableString("checkedAt"),
             sourceUpdatedAt = value.nullableString("sourceUpdatedAt"),
             lastError = value.nullableString("lastError"),
-            coverageWarnings = value.requiredArray("coverageWarnings").bounded(100).map { it asString "coverage warning" },
+            coverageWarnings = value.coverageWarnings(),
         )
     }
 
@@ -133,13 +140,12 @@ object RecurringJson {
             yearlyByCurrency = value.moneyMap("yearlyByCurrency"),
             subscriptionByCurrency = value.moneyMap("subscriptionByCurrency"),
             actualCostByCurrency = value.moneyMap("actualCostByCurrency"),
-            upcoming = value.requiredArray("upcoming").bounded(100).map { item ->
-                val objectValue = item asObject "upcoming item"
-                RecurringUpcomingDto(parseStream(objectValue), objectValue.nullableLong("nextExpectedAmountMinor"))
+            upcoming = value.readRows(RecurringRows.Upcoming) { item ->
+                RecurringUpcomingDto(parseStream(item), item.nullableLong("nextExpectedAmountMinor"))
             },
-            latestPaymentChanges = value.requiredArray("latestPaymentChanges").bounded(100).map { parseStream(it asObject "payment change") },
-            streamCount = value.requiredInt("streamCount").also { require(it >= 0) },
-            coverageWarnings = value.requiredArray("coverageWarnings").bounded(100).map { it asString "coverage warning" },
+            latestPaymentChanges = value.readRows(RecurringRows.PaymentChanges, ::parseStream),
+            streamCount = value.requiredNumber("streamCount").toInt().also { require(it >= 0) },
+            coverageWarnings = value.coverageWarnings(),
             checkedAt = value.nullableString("checkedAt"),
             sourceUpdatedAt = value.nullableString("sourceUpdatedAt"),
             lastError = value.nullableString("lastError"),
@@ -148,17 +154,17 @@ object RecurringJson {
     }
 
     private fun decodeDetail(value: JSONObject): RecurringDetailDto {
-        val page = value.requiredObject("page")
+        val page = value.getJSONObject("page")
         return RecurringDetailDto(
-            stream = parseStream(value.requiredObject("stream")),
-            history = value.requiredArray("history").bounded(100).map { parseMembership(it asObject "history item") },
+            stream = parseStream(value.getJSONObject("stream")),
+            history = value.readRows(RecurringRows.History, ::parseMembership),
             page = parsePageInfo(page),
             classification = value.requiredString("classification"),
         )
     }
 
     private fun parsePageInfo(value: JSONObject): RecurringPageInfo {
-        val limit = value.requiredInt("limit").also { require(it in 1..100) }
+        val limit = value.requiredNumber("limit").toInt().also { require(it in 1..100) }
         return RecurringPageInfo(value.nullableString("nextCursor"), limit)
     }
 
@@ -182,7 +188,7 @@ object RecurringJson {
             predictedAmountMinor = value.nullableLong("predictedAmountMinor"),
             predictedNextDate = value.nullableString("predictedNextDate"),
             sourceUpdatedAt = value.nullableString("sourceUpdatedAt"),
-            revision = value.requiredInt("revision").also { require(it >= 0) },
+            revision = value.requiredNumber("revision").toInt().also { require(it >= 0) },
         )
     }
 
@@ -192,7 +198,7 @@ object RecurringJson {
             providerTransactionId = value.requiredString("providerTransactionId"),
             pendingProviderTransactionId = value.nullableString("pendingProviderTransactionId"),
             date = value.requiredString("date"),
-            amountMinor = value.requiredLong("amountMinor"),
+            amountMinor = value.requiredNumber("amountMinor").toLong(),
             currency = currency,
             status = value.optString("status", "posted"),
             kind = value.optString("kind", "expense"),
@@ -201,25 +207,27 @@ object RecurringJson {
 
     private fun JSONObject.moneyMap(name: String): Map<String, Long> {
         val result = linkedMapOf<String, Long>()
-        val value = requiredObject(name)
+        val value = getJSONObject(name)
         for (key in value.keys()) {
             require(RecurringCurrencyPolicy.isSupported(key))
-            result[key] = value.requiredLong(key)
+            result[key] = value.requiredNumber(key).toLong()
         }
         return result
     }
 
     private fun JSONObject.requiredString(name: String): String = optString(name, "").takeIf { it.isNotBlank() } ?: error("Missing Worker field: $name")
-    private fun JSONObject.nullableString(name: String): String? = if (!has(name) || isNull(name)) null else requiredString(name)
-    private fun JSONObject.requiredInt(name: String): Int = get(name).let { it as? Number ?: error("Worker field is not an integer: $name") }.toInt()
-    private fun JSONObject.requiredLong(name: String): Long = get(name).let { it as? Number ?: error("Worker field is not an integer: $name") }.toLong()
-    private fun JSONObject.nullableLong(name: String): Long? = if (!has(name) || isNull(name)) null else requiredLong(name)
-    private fun JSONObject.requiredObject(name: String): JSONObject = getJSONObject(name)
-    private fun JSONObject.requiredArray(name: String): JSONArray = getJSONArray(name)
-    private fun JSONArray.bounded(max: Int): List<Any?> {
-        require(length() <= max)
+    private fun JSONObject.nullableString(name: String): String? = if (isNull(name)) null else requiredString(name)
+    private fun JSONObject.requiredNumber(name: String): Number = get(name) as? Number ?: error("Worker field is not an integer: $name")
+    private fun JSONObject.nullableLong(name: String): Long? = if (isNull(name)) null else requiredNumber(name).toLong()
+    private fun JSONObject.coverageWarnings(): List<String> = getJSONArray("coverageWarnings").pageValues().map {
+        (it as? String)?.takeIf(String::isNotBlank) ?: error("Invalid Worker coverage warning")
+    }
+    private fun <T> JSONObject.readRows(rows: RecurringRows, decode: (JSONObject) -> T): List<T> =
+        getJSONArray(rows.key).pageValues().map { item ->
+            decode(item as? JSONObject ?: error("Invalid Worker ${rows.itemName}"))
+        }
+    private fun JSONArray.pageValues(): List<Any?> {
+        require(length() <= 100)
         return (0 until length()).map { get(it) }
     }
-    private infix fun Any?.asString(name: String): String = (this as? String)?.takeIf { it.isNotBlank() } ?: error("Invalid Worker $name")
-    private infix fun Any?.asObject(name: String): JSONObject = this as? JSONObject ?: error("Invalid Worker $name")
 }

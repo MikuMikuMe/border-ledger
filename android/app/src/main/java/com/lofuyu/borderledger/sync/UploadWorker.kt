@@ -1,5 +1,6 @@
 package com.lofuyu.borderledger.sync
 
+import com.lofuyu.borderledger.capture.CaptureUploadRetry
 import android.content.Context
 import com.lofuyu.borderledger.auth.CaptureWorkBoundary
 import com.lofuyu.borderledger.auth.CaptureWork
@@ -67,12 +68,12 @@ class CaptureUploadCoordinator(
             is CaptureUploadResult.Retryable -> {
                 val attempt = (health.state.value.uploadRetryAttempt + 1).coerceAtLeast(1)
                 val delayMillis = UploadRetryPolicy.delayMillis(attempt, outcome.retryAfterSeconds)
-                health.uploadRetryPending(
+                health.uploadRetryPending(CaptureUploadRetry(
                     attempt = attempt,
                     maxAttempts = UploadRetryPolicy.MAX_ATTEMPTS,
                     nextRetryAtMillis = clock() + delayMillis,
                     code = outcome.code,
-                )
+                ))
                 UploadSyncResult.Retry(outcome.code, outcome.retryAfterSeconds)
             }
             is CaptureUploadResult.PairingRequired -> {
@@ -90,22 +91,7 @@ class CaptureUploadCoordinator(
         val batchIds = batch.map(QueuedAlert::eventId).toSet()
         val unique = acknowledgements.distinctBy(CaptureEventAcknowledgement::eventId)
             .filter { it.eventId in batchIds }
-        val localAcks = unique.map { acknowledgement ->
-            AlertAcknowledgement(
-                eventId = acknowledgement.eventId,
-                code = acknowledgement.reasonCodes.firstOrNull()?.takeIf(String::isNotBlank)
-                    ?: acknowledgement.errorCode
-                    ?: acknowledgement.projectionState
-                    ?: acknowledgement.status,
-                disposition = if (acknowledgement.status == "rejected" ||
-                    acknowledgement.status == "conflict" ||
-                    acknowledgement.projectionState == "needs_review"
-                ) CaptureAcknowledgementDisposition.REVIEW else CaptureAcknowledgementDisposition.ACKNOWLEDGED,
-                receiptId = acknowledgement.receiptId,
-                revision = acknowledgement.revision,
-                errorCode = acknowledgement.errorCode,
-            )
-        }
+        val localAcks = unique.map { it.toLocalAcknowledgement() }
         // The encrypted state write completes before this separate purge. A lost
         // response therefore leaves the exact batch replayable until the next run.
         if (localAcks.isNotEmpty()) {
@@ -119,14 +105,26 @@ class CaptureUploadCoordinator(
             UploadSyncResult.Completed(unique.size)
         } else {
             val attempt = (health.state.value.uploadRetryAttempt + 1).coerceAtLeast(1)
-            health.uploadRetryPending(
+            health.uploadRetryPending(CaptureUploadRetry(
                 attempt = attempt,
                 maxAttempts = UploadRetryPolicy.MAX_ATTEMPTS,
                 nextRetryAtMillis = clock() + UploadRetryPolicy.delayMillis(attempt, null),
                 code = "partial_ack",
-            )
+            ))
             UploadSyncResult.Partial(unique.size)
         }
+    }
+
+    private fun CaptureEventAcknowledgement.toLocalAcknowledgement(): AlertAcknowledgement {
+        val needsReview = status in setOf("rejected", "conflict") || projectionState == "needs_review"
+        return AlertAcknowledgement(
+            eventId = eventId,
+            code = reasonCodes.firstOrNull()?.takeIf(String::isNotBlank) ?: errorCode ?: projectionState ?: status,
+            disposition = if (needsReview) CaptureAcknowledgementDisposition.REVIEW else CaptureAcknowledgementDisposition.ACKNOWLEDGED,
+            receiptId = receiptId,
+            revision = revision,
+            errorCode = errorCode,
+        )
     }
 
     private suspend fun quarantine(items: List<QueuedAlert>, code: String): UploadSyncResult {

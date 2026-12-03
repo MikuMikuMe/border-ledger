@@ -25,10 +25,13 @@ class EncryptedLocalDataPolicy(
 
     override suspend fun queueRevocation(value: RevocationIntent) {
         val current = revocationQueue.readPendingRevocations()
-        if (current.none { it.grantType == value.grantType && it.generation == value.generation && it.capability == value.capability }) {
+        if (current.none { it.matchesGrant(value) }) {
             revocationQueue.writePendingRevocations(current + value)
         }
     }
+
+    private fun RevocationIntent.matchesGrant(other: RevocationIntent): Boolean =
+        grantType == other.grantType && generation == other.generation && capability == other.capability
 
     override suspend fun pendingRevocationCount(): Int = revocationQueue.readPendingRevocations().size
 }

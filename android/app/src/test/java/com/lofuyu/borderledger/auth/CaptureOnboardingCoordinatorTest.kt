@@ -114,17 +114,7 @@ class CaptureOnboardingCoordinatorTest {
     @Test
     fun ownerMappingRevisionIsForwardedToTheRealCaptureCoordinator() = runTest {
         val client = FakeCaptureApi()
-        val owner = TestOwnerStateProvider(OwnerSessionState.SignedIn("2099-01-01T00:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
-        val repository = object : CaptureProfileRepository {
-            override suspend fun load() = CaptureProfileLoadResult.Available(listOf(profile), revision = 7)
-        }
-        val coordinator = CaptureOnboardingCoordinator(owner, client, profileRepository = repository)
-
-        coordinator.refreshSourceProfiles()
-        coordinator.select(profile, "CAD")
-        coordinator.setNotificationAccess(NotificationAccessState.Granted)
-        coordinator.observeSourceTest(evidence())
-        coordinator.authorizeCapture(consent = true)
+        val coordinator = authorizeProfile(client, profile, revision = 7)
 
         assertEquals(7, coordinator.state.value.sourceConfigRevision)
         assertEquals(7, client.lastRequest?.expectedRevision)
@@ -133,17 +123,7 @@ class CaptureOnboardingCoordinatorTest {
     @Test
     fun selectedInstrumentHintIsForwardedWithOwnerMappingRevision() = runTest {
         val client = FakeCaptureApi()
-        val owner = TestOwnerStateProvider(OwnerSessionState.SignedIn("2099-01-01T00:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
-        val repository = object : CaptureProfileRepository {
-            override suspend fun load() = CaptureProfileLoadResult.Available(listOf(hintedProfile), revision = 11)
-        }
-        val coordinator = CaptureOnboardingCoordinator(owner, client, profileRepository = repository)
-
-        coordinator.refreshSourceProfiles()
-        coordinator.select(hintedProfile, "CAD")
-        coordinator.setNotificationAccess(NotificationAccessState.Granted)
-        coordinator.observeSourceTest(evidence())
-        coordinator.authorizeCapture(consent = true)
+        authorizeProfile(client, hintedProfile, revision = 11)
 
         assertEquals(CaptureInstrumentHint("card_suffix", "1234"), client.lastRequest?.sourceScopes?.single()?.instrumentHint)
         assertEquals(11, client.lastRequest?.expectedRevision)
@@ -188,6 +168,22 @@ class CaptureOnboardingCoordinatorTest {
         assertEquals(AppNotificationPermissionState.Unknown, coordinator.state.value.appNotificationPermission)
         assertEquals(true, client.lastRequest?.explicitConsent)
         assertEquals(listOf(com.lofuyu.borderledger.api.CaptureScopeConsent("synthetic-source", "synthetic-account", "CAD")), client.lastRequest?.sourceScopes)
+    }
+
+    private suspend fun authorizeProfile(client: FakeCaptureApi, profile: CaptureSourceProfile, revision: Int): CaptureOnboardingCoordinator {
+        val owner = TestOwnerStateProvider(OwnerSessionState.SignedIn("2099-01-01T00:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
+        val repository = object : CaptureProfileRepository {
+            override suspend fun load() = CaptureProfileLoadResult.Available(listOf(profile), revision = revision)
+        }
+        val coordinator = CaptureOnboardingCoordinator(owner, client, profileRepository = repository)
+
+        coordinator.refreshSourceProfiles()
+        coordinator.select(profile, "CAD")
+        coordinator.setNotificationAccess(NotificationAccessState.Granted)
+        coordinator.observeSourceTest(evidence())
+        coordinator.authorizeCapture(consent = true)
+
+        return coordinator
     }
 
     private fun evidence() = SourceTestEvidence(

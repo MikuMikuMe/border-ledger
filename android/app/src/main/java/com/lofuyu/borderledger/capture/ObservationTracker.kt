@@ -59,59 +59,18 @@ class ObservationTracker(
         val candidates = skipSummariesWhenChildrenExist(messages.toList())
             .sortedWith(compareBy({ stableSortKey(it) }, { it.snapshotOrdinal }))
 
+        val changes = Changes()
+        candidates.forEach { observe(it, changes) }
+        return changes.result()
+    }
+
+    private class Changes {
         val fresh = mutableListOf<ObservedBankMessage>()
         val review = mutableListOf<ObservedBankMessage>()
         val replayed = mutableListOf<ObservedBankMessage>()
         val duplicateEvidence = mutableListOf<DuplicateReviewEvidence>()
 
-        candidates.forEach { input ->
-            val logicalKey = logicalKey(input)
-            val frozenTime = freezeTime(logicalKey, input.notificationPostedAtMillis)
-            val normalized = input.copy(notificationPostedAtMillis = frozenTime)
-            val observationId = normalized.observationId
-            val fingerprint = if (logicalKey == null) contentFingerprint(normalized) else null
-            val priorUnknownIds = fingerprint?.let { seenUnidentifiedContent[it].orEmpty() }.orEmpty()
-            val repeatedUnidentifiedId = logicalKey == null && seenObservationIds.contains(observationId)
-            if (logicalKey == null && (priorUnknownIds.isNotEmpty() || repeatedUnidentifiedId)) {
-                val unidentifiedFingerprint = requireNotNull(fingerprint)
-                val baseDisposition = dispositionFor(normalized)
-                val disposition = if (baseDisposition == ObservationDisposition.ELIGIBLE) {
-                    ObservationDisposition.POSSIBLE_DUPLICATE_REVIEW
-                } else {
-                    baseDisposition
-                }
-                val marked = normalized.withDisposition(disposition)
-                val matchingIds = (priorUnknownIds + if (repeatedUnidentifiedId) observationId else "")
-                    .filter(String::isNotBlank)
-                    .distinct()
-                duplicateEvidence += DuplicateReviewEvidence(
-                    observationId = observationId,
-                    matchingObservationIds = matchingIds,
-                    contentFingerprint = unidentifiedFingerprint,
-                )
-                review += marked
-                seenObservationIds += observationId
-                seenUnidentifiedContent.getOrPut(unidentifiedFingerprint) { mutableSetOf() }.add(observationId)
-                return@forEach
-            }
-            if (seenObservationIds.contains(observationId) || (logicalKey != null && seenLogicalMessageIds.contains(logicalKey))) {
-                replayed += normalized
-                return@forEach
-            }
-
-            seenObservationIds += observationId
-            logicalKey?.let(seenLogicalMessageIds::add)
-            val disposition = dispositionFor(normalized)
-            val marked = normalized.withDisposition(disposition)
-            if (disposition == ObservationDisposition.ELIGIBLE) {
-                fresh += marked
-            } else {
-                review += marked
-            }
-            fingerprint?.let { seenUnidentifiedContent.getOrPut(it) { mutableSetOf() }.add(observationId) }
-        }
-
-        return ObservationDiff(
+        fun result() = ObservationDiff(
             newObservations = fresh.sortedBy(ObservedBankMessage::observationId),
             reviewObservations = review.sortedBy(ObservedBankMessage::observationId),
             replayedObservations = replayed.sortedBy(ObservedBankMessage::observationId),
@@ -119,12 +78,62 @@ class ObservationTracker(
         )
     }
 
+    private fun observe(input: ObservedBankMessage, changes: Changes) {
+        val logicalKey = logicalKey(input)
+        val frozenTime = freezeTime(logicalKey, input.notificationPostedAtMillis)
+        val normalized = input.copy(notificationPostedAtMillis = frozenTime)
+        val observationId = normalized.observationId
+        val fingerprint = if (logicalKey == null) contentFingerprint(normalized) else null
+        if (fingerprint != null && recordDuplicate(normalized, fingerprint, changes)) return
+        if (observationId in seenObservationIds || logicalKey in seenLogicalMessageIds) {
+            changes.replayed += normalized
+            return
+        }
+        seenObservationIds += observationId
+        logicalKey?.let(seenLogicalMessageIds::add)
+        val disposition = dispositionFor(normalized)
+        val marked = normalized.withDisposition(disposition)
+        if (disposition == ObservationDisposition.ELIGIBLE) {
+            changes.fresh += marked
+        } else {
+            changes.review += marked
+        }
+        fingerprint?.let { seenUnidentifiedContent.getOrPut(it) { mutableSetOf() }.add(observationId) }
+    }
+
+    private fun recordDuplicate(normalized: ObservedBankMessage, fingerprint: String, changes: Changes): Boolean {
+        val observationId = normalized.observationId
+        val priorUnknownIds = seenUnidentifiedContent[fingerprint].orEmpty()
+        val repeatedUnidentifiedId = observationId in seenObservationIds
+        if (priorUnknownIds.isEmpty() && !repeatedUnidentifiedId) return false
+        val baseDisposition = dispositionFor(normalized)
+        val disposition = if (baseDisposition == ObservationDisposition.ELIGIBLE) {
+            ObservationDisposition.POSSIBLE_DUPLICATE_REVIEW
+        } else {
+            baseDisposition
+        }
+        val marked = normalized.withDisposition(disposition)
+        val matchingIds = (priorUnknownIds + if (repeatedUnidentifiedId) observationId else "")
+            .filter(String::isNotBlank)
+            .distinct()
+        changes.duplicateEvidence += DuplicateReviewEvidence(
+            observationId = observationId,
+            matchingObservationIds = matchingIds,
+            contentFingerprint = fingerprint,
+        )
+        changes.review += marked
+        seenObservationIds += observationId
+        seenUnidentifiedContent.getOrPut(fingerprint) { mutableSetOf() }.add(observationId)
+        return true
+    }
+
     private fun dispositionFor(message: ObservedBankMessage): ObservationDisposition {
         if (message.notificationPostedAtMillis == null || !message.individualTimestampVerified) {
             return ObservationDisposition.UNSTABLE_IDENTITY_REVIEW
         }
         val postTime = message.notificationPostedAtMillis
-        if (postTime < activatedAtMillis || (message.messageIdentity == null && nowMillis() - postTime > historicalWindowMillis)) {
+        if (postTime < activatedAtMillis) return ObservationDisposition.HISTORICAL_REVIEW
+        if (message.messageIdentity == null && nowMillis() - postTime > historicalWindowMillis) {
             return ObservationDisposition.HISTORICAL_REVIEW
         }
         if (message.messageIdentity == null) {

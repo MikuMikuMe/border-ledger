@@ -41,10 +41,9 @@ function isGregorianDate(value: string): boolean {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1) return false;
   const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return day <= daysInMonth[month - 1];
+  return day >= 1 && day <= (daysInMonth[month - 1] ?? 0);
 }
 
 export function reportingDateForInstant(instant: string, zone: string): string {
@@ -52,23 +51,33 @@ export function reportingDateForInstant(instant: string, zone: string): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+function resolveNotificationTime(timestamp: string, zone: string): Omit<ResolvedEventTime, 'statementPostingDate'> {
+  const date = instantDate(timestamp);
+  const parts = localParts(date, zone);
+  const reportingDate = `${parts.year}-${parts.month}-${parts.day}`;
+  const fraction = date.getUTCMilliseconds();
+  const seconds = parts.second === '00' && fraction === 0 ? '' : `:${parts.second}`;
+  const millis = fraction ? `.${String(fraction).padStart(3, '0')}` : '';
+  return { occurredAt: date.toISOString(), reportingDate, localDateTime: `${reportingDate} ${parts.hour}:${parts.minute}${seconds}${millis}`, basis: 'notification_posted', precision: 'millisecond', inferredYear: Number(parts.year) };
+}
+
 export function resolveEventTime(input: EventTimeInput): ResolvedEventTime {
-  const zone = input.reportingZone ?? 'America/Toronto';
-  const base = { statementPostingDate: input.statementPostingDate ?? null };
-  if (input.mode === 'live' && input.individualTimestamp && input.notificationPostedAt) {
-    const date = instantDate(input.notificationPostedAt);
-    const parts = localParts(date, zone);
-    const reportingDate = `${parts.year}-${parts.month}-${parts.day}`;
-    const fraction = date.getUTCMilliseconds();
-    const seconds = parts.second === '00' && fraction === 0 ? '' : `:${parts.second}`;
-    const millis = fraction ? `.${String(fraction).padStart(3, '0')}` : '';
-    return { ...base, occurredAt: date.toISOString(), reportingDate, localDateTime: `${reportingDate} ${parts.hour}:${parts.minute}${seconds}${millis}`, basis: 'notification_posted', precision: 'millisecond', inferredYear: Number(parts.year) };
+  const statementPostingDate = input.statementPostingDate ?? null;
+  const notification = input.individualTimestamp ? input.notificationPostedAt : null;
+  if (input.mode === 'live' && notification) {
+    return { statementPostingDate, ...resolveNotificationTime(notification, input.reportingZone ?? 'America/Toronto') };
   }
-  if (input.mode === 'historical') {
-    const date = input.bankTransactionDate ?? input.statementPostingDate;
-    if (date && isGregorianDate(date)) {
-      return { ...base, occurredAt: null, reportingDate: date, localDateTime: null, basis: input.bankTransactionDate ? 'bank_transaction_date' : 'statement_posting_date', precision: 'date', inferredYear: null };
-    }
-  }
-  return { ...base, occurredAt: null, reportingDate: null, localDateTime: null, basis: 'unresolved', precision: 'unknown', inferredYear: null };
+  if (input.mode === 'historical') return resolveHistoricalTime(input.bankTransactionDate, statementPostingDate);
+  return unresolvedEventTime(statementPostingDate);
+}
+
+function resolveHistoricalTime(bankTransactionDate: EventTimeInput['bankTransactionDate'], statementPostingDate: string | null): ResolvedEventTime {
+  const date = bankTransactionDate ?? statementPostingDate;
+  if (!date || !isGregorianDate(date)) return unresolvedEventTime(statementPostingDate);
+  const basis = bankTransactionDate ? 'bank_transaction_date' : 'statement_posting_date';
+  return { statementPostingDate, occurredAt: null, reportingDate: date, localDateTime: null, basis, precision: 'date', inferredYear: null };
+}
+
+function unresolvedEventTime(statementPostingDate: string | null): ResolvedEventTime {
+  return { statementPostingDate, occurredAt: null, reportingDate: null, localDateTime: null, basis: 'unresolved', precision: 'unknown', inferredYear: null };
 }

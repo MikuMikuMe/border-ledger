@@ -1,5 +1,6 @@
 package com.lofuyu.borderledger.sync
 
+import com.lofuyu.borderledger.capture.CaptureUploadRetry
 import com.lofuyu.borderledger.auth.CaptureWorkBoundary
 import android.content.Context
 import androidx.work.Constraints
@@ -176,12 +177,12 @@ private class UploadScheduleRetryCoordinator(
     fun request(code: String = "retryable_upload_failure") {
         if (retryJob?.isActive == true) return
         val firstDelay = backoffMillis(1).coerceAtLeast(0L)
-        health.uploadRetryPending(
+        health.uploadRetryPending(CaptureUploadRetry(
             attempt = 1,
             maxAttempts = maxAttempts,
             nextRetryAtMillis = clock() + firstDelay,
             code = code,
-        )
+        ))
         retryJob = scope.launch(health.context()) {
             var attemptNumber = 1
             var waitMillis = firstDelay
@@ -201,11 +202,11 @@ private class UploadScheduleRetryCoordinator(
                 }
                 attemptNumber += 1
                 waitMillis = backoffMillis(attemptNumber).coerceAtLeast(0L)
-                health.uploadRetryPending(
+                health.uploadRetryPending(CaptureUploadRetry(
                     attempt = attemptNumber,
                     maxAttempts = maxAttempts,
                     nextRetryAtMillis = clock() + waitMillis,
-                )
+                ))
             }
         }
     }

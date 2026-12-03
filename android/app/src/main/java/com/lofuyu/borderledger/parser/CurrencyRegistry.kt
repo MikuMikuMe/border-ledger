@@ -48,10 +48,10 @@ class CurrencyRegistry(entries: Map<String, CurrencyMeta> = DEFAULT_ENTRIES) {
             if (decimal.signum() <= 0 || decimal.scale() > meta.minorUnitDigits) {
                 null
             } else {
-            val scaled = decimal.setScale(meta.minorUnitDigits, RoundingMode.UNNECESSARY)
-                .movePointRight(meta.minorUnitDigits)
-            val value = scaled.toBigIntegerExact()
-            if (value > MAX_SAFE_BIG_INTEGER || value < MIN_SAFE_BIG_INTEGER) null else value.toLong()
+                val scaled = decimal.setScale(meta.minorUnitDigits, RoundingMode.UNNECESSARY)
+                    .movePointRight(meta.minorUnitDigits)
+                val value = scaled.toBigIntegerExact()
+                value.takeIf { it in MIN_SAFE_BIG_INTEGER..MAX_SAFE_BIG_INTEGER }?.toLong()
             }
         } catch (_: ArithmeticException) {
             null

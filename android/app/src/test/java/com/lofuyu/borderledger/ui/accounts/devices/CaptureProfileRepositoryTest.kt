@@ -15,6 +15,25 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class CaptureProfileRepositoryTest {
+    private val localBocProfile = SourceProfile.syntheticBocCreditCard(
+        sourceProfileId = "boc",
+        packageName = "com.example.bank",
+        channelId = "alerts",
+        senderDisplayNames = setOf("Bank"),
+    )
+
+    private fun repository(profile: SourceProfile, mappings: List<SourceMapping>, revision: Int): DeviceCaptureProfileRepository {
+        val device = MobileDevice(
+            id = "device-1", name = "Pixel", platform = "android", status = "paired",
+            credentialExpiresAt = null, revokedAt = null, sourceMappings = mappings, revision = revision,
+        )
+        return DeviceCaptureProfileRepository(
+            devices = FakeDeviceManagementRepository(device),
+            deviceId = device.id,
+            localProfiles = MutableSourceProfileRegistry().apply { register(profile) },
+        )
+    }
+
     @Test
     fun sourceProfilesRejectUnknownAllowedCurrencies() {
         assertThrows(IllegalArgumentException::class.java) {
@@ -29,34 +48,13 @@ class CaptureProfileRepositoryTest {
     @Test
     fun ownerDeviceMappingLoadsOnlyWhenItMatchesAnApprovedSupportedLocalProfile() = runTest {
         val registeredCurrencies = CurrencyRegistry.DEFAULT_ENTRIES.keys.toList()
-        val localProfile = SourceProfile.syntheticBocCreditCard(
-            sourceProfileId = "boc",
-            packageName = "com.example.bank",
-            channelId = "alerts",
-            senderDisplayNames = setOf("Bank"),
-        )
-        val repository = DeviceCaptureProfileRepository(
-            devices = FakeDeviceManagementRepository(
-                MobileDevice(
-                    id = "device-1",
-                    name = "Pixel",
-                    platform = "android",
-                    status = "paired",
-                    credentialExpiresAt = null,
-                    revokedAt = null,
-                    sourceMappings = listOf(
-                        SourceMapping(
-                            sourceProfileId = "boc",
-                            accountId = "account-1",
-                            allowedCurrencies = registeredCurrencies,
-                        ),
-                    ),
-                    revision = 4,
-                ),
+        val repository = repository(localBocProfile, listOf(
+            SourceMapping(
+                sourceProfileId = "boc",
+                accountId = "account-1",
+                allowedCurrencies = registeredCurrencies,
             ),
-            deviceId = "device-1",
-            localProfiles = MutableSourceProfileRegistry().apply { register(localProfile) },
-        )
+        ), revision = 4)
 
         val result = repository.load()
 
@@ -70,34 +68,13 @@ class CaptureProfileRepositoryTest {
 
     @Test
     fun unrecognizedServerCurrencyIsNotSilentlyDroppedFromOwnerConsent() = runTest {
-        val localProfile = SourceProfile.syntheticBocCreditCard(
-            sourceProfileId = "boc",
-            packageName = "com.example.bank",
-            channelId = "alerts",
-            senderDisplayNames = setOf("Bank"),
-        )
-        val repository = DeviceCaptureProfileRepository(
-            devices = FakeDeviceManagementRepository(
-                MobileDevice(
-                    id = "device-1",
-                    name = "Pixel",
-                    platform = "android",
-                    status = "paired",
-                    credentialExpiresAt = null,
-                    revokedAt = null,
-                    sourceMappings = listOf(
-                        SourceMapping(
-                            sourceProfileId = "boc",
-                            accountId = "account-1",
-                            allowedCurrencies = listOf(CurrencyRegistry.DEFAULT_ENTRIES.keys.first(), "ZZZ"),
-                        ),
-                    ),
-                    revision = 4,
-                ),
+        val repository = repository(localBocProfile, listOf(
+            SourceMapping(
+                sourceProfileId = "boc",
+                accountId = "account-1",
+                allowedCurrencies = listOf(CurrencyRegistry.DEFAULT_ENTRIES.keys.first(), "ZZZ"),
             ),
-            deviceId = "device-1",
-            localProfiles = MutableSourceProfileRegistry().apply { register(localProfile) },
-        )
+        ), revision = 4)
 
         val result = repository.load()
 
@@ -109,36 +86,15 @@ class CaptureProfileRepositoryTest {
 
     @Test
     fun boundedHintedMappingLoadsForCaptureAuthorization() = runTest {
-        val localProfile = SourceProfile.syntheticBocCreditCard(
-            sourceProfileId = "boc",
-            packageName = "com.example.bank",
-            channelId = "alerts",
-            senderDisplayNames = setOf("Bank"),
-            instrumentHint = ParserInstrumentHint(InstrumentHintKind.CARD_SUFFIX, "1234"),
-        )
-        val repository = DeviceCaptureProfileRepository(
-            devices = FakeDeviceManagementRepository(
-                MobileDevice(
-                    id = "device-1",
-                    name = "Pixel",
-                    platform = "android",
-                    status = "paired",
-                    credentialExpiresAt = null,
-                    revokedAt = null,
-                    sourceMappings = listOf(
-                        SourceMapping(
-                            sourceProfileId = "boc",
-                            accountId = "account-1",
-                            allowedCurrencies = CurrencyRegistry.DEFAULT_ENTRIES.keys.toList(),
-                            instrumentHint = InstrumentHint("card_suffix", "1234"),
-                        ),
-                    ),
-                    revision = 4,
-                ),
+        val localProfile = localBocProfile.copy(instrumentHint = ParserInstrumentHint(InstrumentHintKind.CARD_SUFFIX, "1234"))
+        val repository = repository(localProfile, listOf(
+            SourceMapping(
+                sourceProfileId = "boc",
+                accountId = "account-1",
+                allowedCurrencies = CurrencyRegistry.DEFAULT_ENTRIES.keys.toList(),
+                instrumentHint = InstrumentHint("card_suffix", "1234"),
             ),
-            deviceId = "device-1",
-            localProfiles = MutableSourceProfileRegistry().apply { register(localProfile) },
-        )
+        ), revision = 4)
 
         val result = repository.load()
 
@@ -151,31 +107,10 @@ class CaptureProfileRepositoryTest {
 
     @Test
     fun sameAccountCurrencyCanRepresentTwoIndependentlyHintedInstruments() = runTest {
-        val localProfile = SourceProfile.syntheticBocCreditCard(
-            sourceProfileId = "boc",
-            packageName = "com.example.bank",
-            channelId = "alerts",
-            senderDisplayNames = setOf("Bank"),
-        )
-        val repository = DeviceCaptureProfileRepository(
-            devices = FakeDeviceManagementRepository(
-                MobileDevice(
-                    id = "device-1",
-                    name = "Pixel",
-                    platform = "android",
-                    status = "paired",
-                    credentialExpiresAt = null,
-                    revokedAt = null,
-                    sourceMappings = listOf(
-                        SourceMapping("boc", "account-1", listOf("CNY"), InstrumentHint("card_suffix", "1234")),
-                        SourceMapping("boc", "account-1", listOf("CNY"), InstrumentHint("card_suffix", "5678")),
-                    ),
-                    revision = 8,
-                ),
-            ),
-            deviceId = "device-1",
-            localProfiles = MutableSourceProfileRegistry().apply { register(localProfile) },
-        )
+        val repository = repository(localBocProfile, listOf(
+            SourceMapping("boc", "account-1", listOf("CNY"), InstrumentHint("card_suffix", "1234")),
+            SourceMapping("boc", "account-1", listOf("CNY"), InstrumentHint("card_suffix", "5678")),
+        ), revision = 8)
 
         val result = repository.load()
 
@@ -187,36 +122,15 @@ class CaptureProfileRepositoryTest {
 
     @Test
     fun mismatchedInstrumentMappingRemainsImportOnly() = runTest {
-        val localProfile = SourceProfile.syntheticBocCreditCard(
-            sourceProfileId = "boc",
-            packageName = "com.example.bank",
-            channelId = "alerts",
-            senderDisplayNames = setOf("Bank"),
-            instrumentHint = ParserInstrumentHint(InstrumentHintKind.CARD_SUFFIX, "1234"),
-        )
-        val repository = DeviceCaptureProfileRepository(
-            devices = FakeDeviceManagementRepository(
-                MobileDevice(
-                    id = "device-1",
-                    name = "Pixel",
-                    platform = "android",
-                    status = "paired",
-                    credentialExpiresAt = null,
-                    revokedAt = null,
-                    sourceMappings = listOf(
-                        SourceMapping(
-                            sourceProfileId = "boc",
-                            accountId = "account-1",
-                            allowedCurrencies = CurrencyRegistry.DEFAULT_ENTRIES.keys.toList(),
-                            instrumentHint = InstrumentHint("card_suffix", "9999"),
-                        ),
-                    ),
-                    revision = 4,
-                ),
+        val localProfile = localBocProfile.copy(instrumentHint = ParserInstrumentHint(InstrumentHintKind.CARD_SUFFIX, "1234"))
+        val repository = repository(localProfile, listOf(
+            SourceMapping(
+                sourceProfileId = "boc",
+                accountId = "account-1",
+                allowedCurrencies = CurrencyRegistry.DEFAULT_ENTRIES.keys.toList(),
+                instrumentHint = InstrumentHint("card_suffix", "9999"),
             ),
-            deviceId = "device-1",
-            localProfiles = MutableSourceProfileRegistry().apply { register(localProfile) },
-        )
+        ), revision = 4)
 
         val result = repository.load()
 
@@ -229,22 +143,7 @@ class CaptureProfileRepositoryTest {
     @Test
     fun unknownOrCmbMappingRemainsImportOnly() = runTest {
         val cmb = SourceProfile.disabledCmbCreditCard()
-        val repository = DeviceCaptureProfileRepository(
-            devices = FakeDeviceManagementRepository(
-                MobileDevice(
-                    id = "device-1",
-                    name = "Pixel",
-                    platform = "android",
-                    status = "paired",
-                    credentialExpiresAt = null,
-                    revokedAt = null,
-                    sourceMappings = listOf(SourceMapping(cmb.sourceProfileId, "account-1", listOf(CurrencyRegistry.DEFAULT_ENTRIES.keys.first()))),
-                    revision = 1,
-                ),
-            ),
-            deviceId = "device-1",
-            localProfiles = MutableSourceProfileRegistry().apply { register(cmb) },
-        )
+        val repository = repository(cmb, listOf(SourceMapping(cmb.sourceProfileId, "account-1", listOf(CurrencyRegistry.DEFAULT_ENTRIES.keys.first()))), revision = 1)
 
         val result = repository.load()
 

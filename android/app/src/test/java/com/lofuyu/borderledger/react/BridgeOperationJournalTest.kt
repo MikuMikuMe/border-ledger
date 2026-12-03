@@ -49,15 +49,19 @@ class BridgeOperationJournalTest {
         var applied=0
         val repository=com.lofuyu.borderledger.recurring.RecurringRepository(object: com.lofuyu.borderledger.recurring.OwnerRecurringApi {
             override suspend fun readPage(query: com.lofuyu.borderledger.recurring.RecurringQuery)=error("Not called")
-            override suspend fun readSummary(query: com.lofuyu.borderledger.recurring.RecurringSummaryQuery)=error("Not called")
-            override suspend fun readDetail(id: String,cursor: String?,limit: Int)=error("Not called")
-            override suspend fun classify(id: String,expectedRevision: Int,classification: String): com.lofuyu.borderledger.recurring.RecurringClassificationAck {
+            override suspend fun readSummary(query: com.lofuyu.borderledger.recurring.RecurringDateRange)=error("Not called")
+            override suspend fun readDetail(query: com.lofuyu.borderledger.recurring.RecurringDetailQuery)=error("Not called")
+            override suspend fun classify(change: com.lofuyu.borderledger.recurring.RecurringClassificationChange): com.lofuyu.borderledger.recurring.RecurringClassificationAck {
+                val (id, expectedRevision, classification) = change
                 assertEquals("stream-1",id); assertEquals(3,expectedRevision); assertEquals("bill",classification)
                 applied++
                 throw com.lofuyu.borderledger.api.TransportFailure.Retryable
             }
         })
-        val submit: suspend () -> String? = { repository.classify("stream-1",3,"bill"); null }
+        val submit: suspend () -> String? = {
+            repository.classify(com.lofuyu.borderledger.recurring.RecurringClassificationChange("stream-1", 3, "bill"))
+            null
+        }
         BridgeOperationJournal(disk).start(BridgeOperationRequest("recurring-1","recurring_classify","stream-1:3:bill","owner"),submit)
         val result=BridgeOperationJournal(disk).start(BridgeOperationRequest("recurring-2","recurring_classify","stream-1:3:bill","owner"),submit)
         assertEquals(1,applied)

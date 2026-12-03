@@ -1,10 +1,7 @@
 import type { LedgerContext } from './tenant-context';
 import type {
-  RecurringClassification,
   RecurringDetailPage,
-  RecurringPage,
   RecurringStream,
-  RecurringSummary,
 } from '../src/domain/recurring';
 import {
   readRecurringDetail,
@@ -18,6 +15,7 @@ import {
   validateRecurringSummaryQuery,
 } from './validation';
 import type { D1Database } from './db-types';
+import { integerInRange, isRecord } from './input-bounds';
 
 const DEFAULT_LIMIT = 50;
 
@@ -27,13 +25,13 @@ export class RecurringServiceError extends Error {
   readonly retryable: boolean;
   readonly currentRevision?: number;
 
-  constructor(code: string, message: string, status = 400, retryable = false, currentRevision?: number) {
+  constructor(code: string, message: string, status = 400, details: { retryable?: boolean; currentRevision?: number } = {}) {
     super(message);
     this.name = 'RecurringServiceError';
     this.code = code;
     this.status = status;
-    this.retryable = retryable;
-    this.currentRevision = currentRevision;
+    this.retryable = details.retryable ?? false;
+    this.currentRevision = details.currentRevision;
   }
 }
 
@@ -126,27 +124,36 @@ export async function readMobileRecurringDetail(db: D1Database, context: LedgerC
   };
 }
 
-export async function classifyMobileRecurring(db: D1Database, context: LedgerContext, id: string, body: unknown) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) invalid('The recurring classification body is not valid.');
-  const record = body as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== 'expectedRevision' && key !== 'classification')) {
+function readClassificationInput(body: unknown) {
+  if (!isRecord(body)) invalid('The recurring classification body is not valid.');
+  if (Object.keys(body).some((key) => key !== 'expectedRevision' && key !== 'classification')) {
     invalid('The recurring classification body contains unsupported fields.');
   }
-  if (!Number.isSafeInteger(record.expectedRevision) || (record.expectedRevision as number) < 0) invalid('The expected revision is not valid.');
+  const { expectedRevision } = body;
+  if (!integerInRange(expectedRevision, 0, Number.MAX_SAFE_INTEGER)) invalid('The expected revision is not valid.');
   const classification = validateRecurringClassification(body);
   if ('error' in classification) invalid(classification.error);
+  return { classification: classification.classification, expectedRevision };
+}
+
+export async function classifyMobileRecurring(db: D1Database, context: LedgerContext, id: string, body: unknown) {
+  const input = readClassificationInput(body);
   let result;
   try {
-    result = await updateRecurringClassification(db, context, id, { classification: classification.classification as RecurringClassification, expectedRevision: record.expectedRevision as number });
+    result = await updateRecurringClassification(db, context, id, input);
   } catch {
     throw new RecurringServiceError(
       'temporarily_unavailable',
       'The recurring classification could not be safely acknowledged.',
       503,
-      true,
+      { retryable: true },
     );
   }
   if (result.kind === 'not_found') throw new RecurringServiceError('not_found', 'Recurring stream not found.', 404);
-  if (result.kind === 'conflict') throw new RecurringServiceError('revision_conflict', 'The recurring stream changed; refresh before saving.', 409, false, result.revision);
+  if (result.kind === 'conflict') {
+    throw new RecurringServiceError('revision_conflict', 'The recurring stream changed; refresh before saving.', 409, {
+      currentRevision: result.revision,
+    });
+  }
   return { id, revision: result.revision, updatedAt: result.updatedAt ?? new Date().toISOString() };
 }

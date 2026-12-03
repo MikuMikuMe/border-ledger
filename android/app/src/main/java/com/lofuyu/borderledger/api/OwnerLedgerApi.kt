@@ -9,7 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 private val OWNER_DATE_PATTERN = Regex("^\\d{4}-\\d{2}-\\d{2}$")
@@ -120,41 +119,9 @@ class HttpWorkerOwnerLedgerApi(
     private suspend fun read(url: String, maxBytes: Int): ByteArray {
         val request = ownerInterceptor.intercept(MobileRequest("GET", url))
         return withContext(Dispatchers.IO) {
-            val connection = try {
-                (URL(request.url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = request.method
-                    connectTimeout = NETWORK_TIMEOUT_MILLIS
-                    readTimeout = NETWORK_TIMEOUT_MILLIS
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Cache-Control", "no-store")
-                    request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
-                }
-            } catch (_: IOException) {
-                throw TransportFailure.Offline
-            }
+            val connection = request.openJsonConnection(NETWORK_TIMEOUT_MILLIS)
             try {
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                if (code !in 200..299) throw when (code) {
-                    HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> TransportFailure.Unauthorized
-                    HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_NOT_IMPLEMENTED -> TransportFailure.Unavailable
-                    else -> TransportFailure.Retryable
-                }
-                val bytes = stream?.use { input ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8 * 1024)
-                    var total = 0
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > maxBytes) throw TransportFailure.Unavailable
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
-                } ?: ByteArray(0)
-                if (bytes.isEmpty()) throw TransportFailure.Unavailable
-                bytes
+                readBounded(responseStream(connection), maxBytes)
             } catch (error: TransportFailure) {
                 throw error
             } catch (_: IOException) {
@@ -163,6 +130,30 @@ class HttpWorkerOwnerLedgerApi(
                 connection.disconnect()
             }
         }
+    }
+
+    private fun responseStream(connection: HttpURLConnection): java.io.InputStream {
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        if (code !in 200..299) throw when (code) {
+            HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> TransportFailure.Unauthorized
+            HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_NOT_IMPLEMENTED -> TransportFailure.Unavailable
+            else -> TransportFailure.Retryable
+        }
+        return stream ?: throw TransportFailure.Unavailable
+    }
+
+    private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray = stream.use { input ->
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var count = input.read(buffer)
+        while (count >= 0) {
+            if (count > maxBytes - output.size()) throw TransportFailure.Unavailable
+            output.write(buffer, 0, count)
+            count = input.read(buffer)
+        }
+        if (output.size() == 0) throw TransportFailure.Unavailable
+        output.toByteArray()
     }
 
     private fun queryString(values: Map<String, String>): String = values.entries.joinToString(prefix = "?", separator = "&") {
