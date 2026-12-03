@@ -42,6 +42,45 @@ function request(path: string, token: string, init: RequestInit = {}) {
   });
 }
 
+async function reviewCandidateFixture() {
+  const fixture = await createAlertFixture({ migrationNames: task18MigrationNames });
+  const alertId = '00000000-0000-4000-8000-000000000021';
+  await postAlerts(fixture.db, [event({
+    eventId: alertId,
+    observationId: 'review-observation-21',
+    bankReference: null,
+  })]);
+  const sourceBefore = (await fixture.db.prepare('SELECT payload_digest, merchant, event_money_currency, event_money_amount_minor FROM alert_events WHERE event_id = ?').bind(alertId).all()).results;
+  await commitStatementRows(fixture.db, OWNER_LEDGER, {
+    importId: 'review-candidate-import',
+    accountId: 'account-boc',
+    filename: 'review.csv',
+    fileSha256: '9'.repeat(64),
+    rows: [{
+      id: 'review-statement-row',
+      accountId: 'account-boc',
+      date: '2026-10-13',
+      merchant: 'Synthetic merchant',
+      amountMinor: -1234,
+      currency: 'CAD',
+      category: 'Groceries',
+      kind: 'expense',
+      status: 'confirmed',
+      source: 'statement',
+      fingerprint: 'review-candidate-fingerprint',
+      sourceIdentity: { accountId: 'account-boc', fileSha256: '9'.repeat(64), rowIndex: 0 },
+    }],
+  });
+  await expect(fixture.db.prepare(`SELECT id, fx_lock_date FROM transactions
+    WHERE id IN (?, ?) ORDER BY id`).bind(alertId, 'review-statement-row').all()).resolves.toMatchObject({
+    results: [
+      { id: alertId, fx_lock_date: '2026-10-13' },
+      { id: 'review-statement-row', fx_lock_date: '2026-10-13' },
+    ],
+  });
+  return { fixture, alertId, sourceBefore };
+}
+
 describe('Task 16 mobile owner Review API', () => {
   it('rejects unknown allocated review currencies at the request boundary', async () => {
     const fixture = await createAlertFixture({ migrationNames: task18MigrationNames });
@@ -98,41 +137,7 @@ describe('Task 16 mobile owner Review API', () => {
   }, 30_000);
 
   it('returns bounded review evidence and a safe candidate link action without mutating source evidence', async () => {
-    const fixture = await createAlertFixture({ migrationNames: task18MigrationNames });
-    const alertId = '00000000-0000-4000-8000-000000000021';
-    await postAlerts(fixture.db, [event({
-      eventId: alertId,
-      observationId: 'review-observation-21',
-      bankReference: null,
-    })]);
-    const sourceBefore = (await fixture.db.prepare('SELECT payload_digest, merchant, event_money_currency, event_money_amount_minor FROM alert_events WHERE event_id = ?').bind(alertId).all()).results;
-    await commitStatementRows(fixture.db, OWNER_LEDGER, {
-      importId: 'review-candidate-import',
-      accountId: 'account-boc',
-      filename: 'review.csv',
-      fileSha256: '9'.repeat(64),
-      rows: [{
-        id: 'review-statement-row',
-        accountId: 'account-boc',
-        date: '2026-10-13',
-        merchant: 'Synthetic merchant',
-        amountMinor: -1234,
-        currency: 'CAD',
-        category: 'Groceries',
-        kind: 'expense',
-        status: 'confirmed',
-        source: 'statement',
-        fingerprint: 'review-candidate-fingerprint',
-        sourceIdentity: { accountId: 'account-boc', fileSha256: '9'.repeat(64), rowIndex: 0 },
-      }],
-    });
-    await expect(fixture.db.prepare(`SELECT id, fx_lock_date FROM transactions
-      WHERE id IN (?, ?) ORDER BY id`).bind(alertId, 'review-statement-row').all()).resolves.toMatchObject({
-      results: [
-        { id: alertId, fx_lock_date: '2026-10-13' },
-        { id: 'review-statement-row', fx_lock_date: '2026-10-13' },
-      ],
-    });
+    const { fixture, alertId, sourceBefore } = await reviewCandidateFixture();
     const token = await owner(fixture);
 
     const response = await worker.fetch(request('/api/mobile/v1/alerts?limit=1', token), mobileEnv(fixture.db) as never);

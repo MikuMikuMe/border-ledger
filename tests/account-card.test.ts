@@ -9,6 +9,10 @@ import { demoAccounts, demoTransactions } from '../src/domain/demo-data';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+function buttonWithText(container: HTMLElement, text: string) {
+  return Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes(text));
+}
+
 function mockLunchFlowAccountApp(plaidRequests: string[]) {
   return privateFetchSpy().mockImplementation(async (input) => {
     const path = new URL(String(input), 'https://ledger.example.test').pathname;
@@ -62,7 +66,7 @@ describe('account card options', () => {
       await Promise.resolve();
     });
 
-    const accountsNavigation = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Accounts & settings'));
+    const accountsNavigation = buttonWithText(container, 'Accounts & settings');
     expect(accountsNavigation).toBeDefined();
 
     act(() => {
@@ -103,9 +107,9 @@ describe('account card options', () => {
       root?.render(createElement(App));
     });
 
-    const accountsNavigation = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Accounts & settings'));
+    const accountsNavigation = buttonWithText(container, 'Accounts & settings');
     act(() => accountsNavigation?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    const connectButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Start bank connection'));
+    const connectButton = buttonWithText(container, 'Start bank connection');
     expect(connectButton).toBeDefined();
     await act(async () => connectButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     await act(async () => plaidOptions?.onSuccess('public-sandbox-token', {
@@ -130,7 +134,7 @@ describe('account card options', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    const accountsNavigation = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Accounts & settings'));
+    const accountsNavigation = buttonWithText(container, 'Accounts & settings');
     act(() => accountsNavigation?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     const optionsButton = container.querySelector<HTMLButtonElement>('button[aria-label="Open Everyday Chequing options"]');
     expect(optionsButton).not.toBeNull();

@@ -132,6 +132,7 @@ describe('full-window Overview report', () => {
       if (url.pathname === '/api/reports/summary') {
         reportCalls.push(url);
         const includeProvisional = url.searchParams.get('includeProvisional') === 'true';
+        const provisionalAmount = (amount: number) => includeProvisional ? amount : 0;
         return jsonResponse({
           ledgerId: 'personal',
           asOf: '2026-10-14T12:00:00.000Z',
@@ -141,12 +142,12 @@ describe('full-window Overview report', () => {
           to: url.searchParams.get('to'),
           includeProvisional,
           currencyTotals: [
-            { currency: 'CAD', confirmedMinorUnits: 100_000, provisionalMinorUnits: includeProvisional ? 3_000 : 0, confirmedCount: 501, provisionalCount: includeProvisional ? 1 : 0 },
-            { currency: 'USD', confirmedMinorUnits: 20_000, provisionalMinorUnits: includeProvisional ? 500 : 0, confirmedCount: 1, provisionalCount: includeProvisional ? 1 : 0 },
+            { currency: 'CAD', confirmedMinorUnits: 100_000, provisionalMinorUnits: provisionalAmount(3_000), confirmedCount: 501, provisionalCount: provisionalAmount(1) },
+            { currency: 'USD', confirmedMinorUnits: 20_000, provisionalMinorUnits: provisionalAmount(500), confirmedCount: 1, provisionalCount: provisionalAmount(1) },
           ],
           dailyTotals: [
-            { date: '2026-10-05', currency: 'USD', confirmedMinorUnits: 20_000, provisionalMinorUnits: includeProvisional ? 500 : 0 },
-            { date: '2026-10-12', currency: 'CAD', confirmedMinorUnits: 100_000, provisionalMinorUnits: includeProvisional ? 3_000 : 0 },
+            { date: '2026-10-05', currency: 'USD', confirmedMinorUnits: 20_000, provisionalMinorUnits: provisionalAmount(500) },
+            { date: '2026-10-12', currency: 'CAD', confirmedMinorUnits: 100_000, provisionalMinorUnits: provisionalAmount(3_000) },
           ],
           reviewCount: 7,
           excludedCount: 4,

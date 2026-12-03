@@ -31,7 +31,8 @@ function Assert-TextNotContains([string]$Text, [string]$Needle, [string]$Label) 
     if ($Text.IndexOf($Needle, [System.StringComparison]::Ordinal) -ge 0) { throw "Unexpected ${Label}: $Needle" }
 }
 
-function Assert-RouteWiring([string]$Source, [string]$RouteGuard, [string]$RequiredScope, [string]$Handler, [string]$Label) {
+function Assert-RouteWiring([string]$Source, [string]$RouteGuard, [string]$RequiredScope, [string]$Handler) {
+    $Label = $Handler.TrimEnd('(')
     $start = $Source.IndexOf($RouteGuard, [System.StringComparison]::Ordinal)
     if ($start -lt 0) { throw "Missing ${Label} route guard: $RouteGuard" }
     $nextRoute = $Source.IndexOf('    if (request.method ===', $start + $RouteGuard.Length, [System.StringComparison]::Ordinal)
@@ -122,9 +123,9 @@ Assert-TextNotContains $workerReview 'UPDATE transaction_source_records' 'source
 Assert-TextNotContains $workerReview 'DELETE FROM transaction_source_records' 'source record deletion'
 Assert-TextContains $workerText 'const mobileAlertReviewMatch = url.pathname.match(/^\/api\/mobile\/v1\/alerts\/([^/]+)\/review$/);' 'PATCH alert review route matcher'
 Assert-TextContains $workerText 'const mobileAnnotationMatch = url.pathname.match(/^\/api\/mobile\/v1\/transactions\/([^/]+)\/annotation$/);' 'PATCH annotation route matcher'
-Assert-RouteWiring $workerText "if (request.method === 'GET' && url.pathname === '/api/mobile/v1/alerts') {" 'ledger:read' 'readMobileAlertPage(' 'GET alerts'
-Assert-RouteWiring $workerText "if (request.method === 'PATCH' && mobileAlertReviewMatch) {" 'ledger:review' 'applyMobileAlertReview(' 'PATCH alert review'
-Assert-RouteWiring $workerText "if (request.method === 'PATCH' && mobileAnnotationMatch) {" 'ledger:review' 'annotateMobileTransaction(' 'PATCH annotation'
+Assert-RouteWiring $workerText "if (request.method === 'GET' && url.pathname === '/api/mobile/v1/alerts') {" 'ledger:read' 'readMobileAlertPage('
+Assert-RouteWiring $workerText "if (request.method === 'PATCH' && mobileAlertReviewMatch) {" 'ledger:review' 'applyMobileAlertReview('
+Assert-RouteWiring $workerText "if (request.method === 'PATCH' && mobileAnnotationMatch) {" 'ledger:review' 'annotateMobileTransaction('
 $workerRouteState = 'present'
 
 Write-Output "TASK_REVIEW_STATIC_OK bounded_dto=true owner_get_alerts=true capture_post_alerts_rejected=true revision_actions=true snapshot_gates=true no_noop_ui=true worker_review_routes=$workerRouteState"
