@@ -26,6 +26,24 @@ import org.junit.Test
 import java.time.Instant
 
 class LedgerRepositoryTest {
+    private fun signedInOwner(): FakeOwnerState {
+        val identity = com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal")
+        val binding = com.lofuyu.borderledger.auth.SessionBinding(identity, "test-session")
+        return FakeOwnerState(OwnerSessionState.SignedIn("2026-10-13T01:00:00Z", emptyList(), null, binding = binding))
+    }
+
+    private suspend fun refreshWithFailure(failure: Throwable, expected: LedgerRepository.SnapshotRefreshResult): Pair<FakeOwnerReadCache, FakeOwnerState> {
+        val owner = signedInOwner()
+        val cache = FakeOwnerReadCache()
+        val api = object : OwnerLedgerApi {
+            override suspend fun readSnapshot(): ByteArray = throw failure
+        }
+        val repository = repository(owner, cache, api)
+        repository.writeOwnerSnapshot(entry())
+        assertEquals(expected, repository.refreshOwnerSnapshot(Instant.parse("2026-10-13T00:30:00Z")))
+        return cache to owner
+    }
+
     @Test
     fun lateSnapshotFromPreviousAccountCannotReplaceNewAccountCache() = runTest {
         val first = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")
@@ -66,7 +84,7 @@ class LedgerRepositoryTest {
     @Test
     fun onlySignedInOwnerCanPersistAndReadSnapshot() = runTest {
         val cache = FakeOwnerReadCache()
-        val owner = FakeOwnerState(OwnerSessionState.SignedIn("2026-10-13T01:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
+        val owner = signedInOwner()
         val repository = repository(owner, cache)
 
         assertTrue(repository.writeOwnerSnapshot(entry()))
@@ -75,18 +93,7 @@ class LedgerRepositoryTest {
 
     @Test
     fun remoteUnauthorizedRefreshClearsOwnerReadCache() = runTest {
-        val cache = FakeOwnerReadCache()
-        val owner = FakeOwnerState(OwnerSessionState.SignedIn("2026-10-13T01:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
-        val api = object : OwnerLedgerApi {
-            override suspend fun readSnapshot(): ByteArray = throw TransportFailure.Unauthorized
-        }
-        val repository = repository(owner, cache, api)
-        repository.writeOwnerSnapshot(entry())
-
-        assertEquals(
-            LedgerRepository.SnapshotRefreshResult.Unauthorized,
-            repository.refreshOwnerSnapshot(Instant.parse("2026-10-13T00:30:00Z")),
-        )
+        val (cache, owner) = refreshWithFailure(TransportFailure.Unauthorized, LedgerRepository.SnapshotRefreshResult.Unauthorized)
         assertTrue(cache.cleared)
         assertTrue(cache.writes.isEmpty())
         assertTrue(owner.state.value is OwnerSessionState.Expired)
@@ -94,18 +101,7 @@ class LedgerRepositoryTest {
 
     @Test
     fun offlineRefreshRetainsOwnerReadCacheAndSignedInState() = runTest {
-        val cache = FakeOwnerReadCache()
-        val owner = FakeOwnerState(OwnerSessionState.SignedIn("2026-10-13T01:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
-        val api = object : OwnerLedgerApi {
-            override suspend fun readSnapshot(): ByteArray = throw TransportFailure.Offline
-        }
-        val repository = repository(owner, cache, api)
-        repository.writeOwnerSnapshot(entry())
-
-        assertEquals(
-            LedgerRepository.SnapshotRefreshResult.Offline,
-            repository.refreshOwnerSnapshot(Instant.parse("2026-10-13T00:30:00Z")),
-        )
+        val (cache, owner) = refreshWithFailure(TransportFailure.Offline, LedgerRepository.SnapshotRefreshResult.Offline)
         assertFalse(cache.cleared)
         assertTrue(cache.writes.isNotEmpty())
         assertTrue(owner.state.value is OwnerSessionState.SignedIn)
@@ -114,7 +110,7 @@ class LedgerRepositoryTest {
     @Test
     fun acknowledgedCaptureInvalidatesOwnerReadCacheWithoutRefreshingIt() = runTest {
         val cache = FakeOwnerReadCache()
-        val owner = FakeOwnerState(OwnerSessionState.SignedIn("2026-10-13T01:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
+        val owner = signedInOwner()
         val store = SingleUploadStore(QueuedAlert("local-1", "personal", EVENT_ID, byteArrayOf(1), 10L))
         val client = object : com.lofuyu.borderledger.api.CaptureUploadClient {
             override suspend fun upload(batch: List<CaptureUploadEvent>): CaptureUploadResult =

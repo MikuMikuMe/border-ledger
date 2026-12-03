@@ -152,32 +152,8 @@ class LedgerExportCoordinator(
         }
         _state.value = ExportState.Streaming(request, destination.uri)
         return try {
-            val result = withContext(Dispatchers.IO) {
-                var bytesWritten = 0L
-                val prefix = ByteArrayOutputStream(CANONICAL_LEDGER_HEADER.toByteArray(StandardCharsets.UTF_8).size)
-                val headerBytes = CANONICAL_LEDGER_HEADER.toByteArray(StandardCharsets.UTF_8)
-                val output = destination.openOutputStream().buffered()
-                try {
-                    val receipt = gateway.streamLedgerCsv(request) { chunk ->
-                        if (chunk.isNotEmpty()) {
-                            val remaining = headerBytes.size - prefix.size()
-                            if (remaining > 0) prefix.write(chunk, 0, minOf(remaining, chunk.size))
-                            output.write(chunk)
-                            bytesWritten += chunk.size
-                        }
-                    } ?: throw MissingWorkerReceiptException(bytesWritten)
-                    output.flush()
-                    if (!prefix.toByteArray().contentEquals(headerBytes)) throw InvalidExportException
-                    ExportWriteResult(bytesWritten, receipt)
-                } finally {
-                    output.close()
-                }
-            }
-            val current = if (result.receipt.receiptId.isBlank()) {
-                ExportState.AwaitingWorkerReceipt(request, destination.uri, result.bytesWritten, handoff)
-            } else {
-                ExportState.Completed(request, destination.uri, result.bytesWritten, handoff, result.receipt)
-            }
+            val result = withContext(Dispatchers.IO) { writeLedger(request, destination) }
+            val current = ExportState.Completed(request, destination.uri, result.bytesWritten, handoff, result.receipt)
             _state.value = current
             current
         } catch (error: CancellationException) {
@@ -203,6 +179,28 @@ class LedgerExportCoordinator(
         }
     }
 
+    private suspend fun writeLedger(request: LedgerExportRequest, destination: ExportDestination): ExportWriteResult {
+        var bytesWritten = 0L
+        val headerBytes = CANONICAL_LEDGER_HEADER.toByteArray(StandardCharsets.UTF_8)
+        val prefix = ByteArrayOutputStream(headerBytes.size)
+        val output = destination.openOutputStream().buffered()
+        try {
+            val receipt = gateway.streamLedgerCsv(request) { chunk ->
+                if (chunk.isNotEmpty()) {
+                    val remaining = headerBytes.size - prefix.size()
+                    if (remaining > 0) prefix.write(chunk, 0, minOf(remaining, chunk.size))
+                    output.write(chunk)
+                    bytesWritten += chunk.size
+                }
+            } ?: throw MissingWorkerReceiptException(bytesWritten)
+            output.flush()
+            if (!prefix.toByteArray().contentEquals(headerBytes)) throw InvalidExportException
+            return ExportWriteResult(bytesWritten, receipt)
+        } finally {
+            output.close()
+        }
+    }
+
     fun createSaveDocumentIntent(fileName: String = "border-ledger-export.csv"): Intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType("text/csv")
@@ -219,13 +217,20 @@ class LedgerExportCoordinator(
     }
 
     private fun validate(request: LedgerExportRequest): ExportFailure? {
-        val currency = request.filters.currency
-        if (currency != null && CurrencyRegistry().metadata(currency) == null) return ExportFailure("invalid_currency", "Choose a registered ISO currency filter.")
-        val startDate = request.filters.startDate
-        val endDate = request.filters.endDate
+        request.filters.currency?.let { currency ->
+            if (CurrencyRegistry().metadata(currency) == null) return ExportFailure("invalid_currency", "Choose a registered ISO currency filter.")
+        }
+        return validateDateRange(request.filters)
+    }
+
+    private fun validateDateRange(filters: LedgerExportFilters): ExportFailure? {
+        val startDate = filters.startDate
+        val endDate = filters.endDate
         if (startDate != null && !isDate(startDate)) return ExportFailure("invalid_start_date", "The export start date is not valid.")
         if (endDate != null && !isDate(endDate)) return ExportFailure("invalid_end_date", "The export end date is not valid.")
-        if (startDate != null && endDate != null && startDate > endDate) return ExportFailure("invalid_date_range", "The export date range is not valid.")
+        if (startDate != null && endDate != null) {
+            if (startDate > endDate) return ExportFailure("invalid_date_range", "The export date range is not valid.")
+        }
         return null
     }
 
@@ -247,8 +252,6 @@ class LedgerExportCoordinator(
     private class MissingWorkerReceiptException(val bytesWritten: Long) : Exception()
     private object InvalidExportException : Exception()
 
-    private companion object {
-    }
 }
 
 fun canonicalCsvCell(value: String?, numeric: Boolean = false): String {

@@ -136,6 +136,37 @@ enum class ExtractionIgnoreReason {
 
 class NotificationExtractor {
     fun extract(snapshot: AndroidNotificationSnapshot, profile: SourceProfile): ExtractionResult {
+        sourceGate(snapshot, profile)?.let { return it }
+        evidenceGate(snapshot, profile)?.let { return it }
+        val children = matchingChildren(snapshot, profile)
+        if (snapshot.isGroupSummary && children.isEmpty()) {
+            val summary = buildMessage(snapshot, profile, Member(summaryOnly = true))
+                .withDisposition(ObservationDisposition.SUMMARY_ONLY_REVIEW)
+            return ExtractionResult.NeedsReview(ExtractionReviewReason.SUMMARY_ONLY, summary)
+        }
+        val messages = if (children.isEmpty()) {
+            listOf(buildMessage(snapshot, profile, Member()))
+        } else {
+            children.mapIndexed { index, child ->
+                buildMessage(snapshot, profile, Member(child, ordinal = index + 1, multiplicity = children.size))
+            }
+        }
+        if (snapshot.contentCapability == NotificationContentCapability.SCREENSHOT_ONLY_RICH_CONTENT) {
+            return ExtractionResult.NeedsReview(
+                ExtractionReviewReason.SCREENSHOT_ONLY_CONTENT,
+                messages.firstOrNull()?.copy(
+                    contentCapability = NotificationContentCapability.SCREENSHOT_ONLY_RICH_CONTENT,
+                    title = null,
+                    text = null,
+                    textLines = emptyList(),
+                    textTruncated = false,
+                ),
+            )
+        }
+        return ExtractionResult.Accepted(messages)
+    }
+
+    private fun sourceGate(snapshot: AndroidNotificationSnapshot, profile: SourceProfile): ExtractionResult? {
         if (!profile.approved) return ExtractionResult.Ignored(ExtractionIgnoreReason.UNAPPROVED_PROFILE)
         if (snapshot.sourceProfileId != profile.sourceProfileId) {
             return ExtractionResult.Ignored(ExtractionIgnoreReason.PROFILE_MISMATCH)
@@ -152,6 +183,10 @@ class NotificationExtractor {
         if (!profile.matchesCategory(snapshot.notificationCategory)) {
             return ExtractionResult.Ignored(ExtractionIgnoreReason.CATEGORY_NOT_APPROVED)
         }
+        return null
+    }
+
+    private fun evidenceGate(snapshot: AndroidNotificationSnapshot, profile: SourceProfile): ExtractionResult? {
         when (snapshot.isPrivateConversation) {
             true -> return ExtractionResult.Ignored(ExtractionIgnoreReason.PRIVATE_CONVERSATION)
             null -> return ExtractionResult.NeedsReview(ExtractionReviewReason.CONVERSATION_CONTEXT_UNKNOWN)
@@ -173,55 +208,29 @@ class NotificationExtractor {
             return ExtractionResult.NeedsReview(ExtractionReviewReason.MISSING_CAPTURE_TIME)
         }
 
-        if (snapshot.isGroupSummary && snapshot.childMessages.isEmpty()) {
-            val summary = buildMessage(snapshot, profile, child = null, ordinal = 1, multiplicity = 1, summaryOnly = true)
-                .withDisposition(ObservationDisposition.SUMMARY_ONLY_REVIEW)
-            return ExtractionResult.NeedsReview(ExtractionReviewReason.SUMMARY_ONLY, summary)
-        }
+        return null
+    }
 
-        val children = if (snapshot.isGroupSummary) {
+    private fun matchingChildren(snapshot: AndroidNotificationSnapshot, profile: SourceProfile) =
+        if (snapshot.isGroupSummary) {
             snapshot.childMessages
                 .filter { profile.matchesSender(it.senderDisplayName ?: snapshot.senderDisplayName) }
                 .sortedWith(compareBy({ it.messageIdentity ?: "" }, { it.postedAtMillis ?: Long.MAX_VALUE }, { it.text ?: "" }))
         } else {
             emptyList()
         }
-        if (snapshot.isGroupSummary && children.isEmpty()) {
-            val summary = buildMessage(snapshot, profile, child = null, ordinal = 1, multiplicity = 1, summaryOnly = true)
-                .withDisposition(ObservationDisposition.SUMMARY_ONLY_REVIEW)
-            return ExtractionResult.NeedsReview(ExtractionReviewReason.SUMMARY_ONLY, summary)
-        }
-        val multiplicity = if (children.isEmpty()) 1 else children.size
-        val messages = if (children.isEmpty()) {
-            listOf(buildMessage(snapshot, profile, child = null, ordinal = 1, multiplicity = 1))
-        } else {
-            children.mapIndexed { index, child ->
-                buildMessage(snapshot, profile, child, ordinal = index + 1, multiplicity = multiplicity)
-            }
-        }
-        if (snapshot.contentCapability == NotificationContentCapability.SCREENSHOT_ONLY_RICH_CONTENT) {
-            return ExtractionResult.NeedsReview(
-                ExtractionReviewReason.SCREENSHOT_ONLY_CONTENT,
-                messages.firstOrNull()?.copy(
-                    contentCapability = NotificationContentCapability.SCREENSHOT_ONLY_RICH_CONTENT,
-                    title = null,
-                    text = null,
-                    textLines = emptyList(),
-                    textTruncated = false,
-                ),
-            )
-        }
-        return ExtractionResult.Accepted(messages)
-    }
 
-    private fun buildMessage(
-        snapshot: AndroidNotificationSnapshot,
-        profile: SourceProfile,
-        child: NotificationMessageSnapshot?,
-        ordinal: Int,
-        multiplicity: Int,
-        summaryOnly: Boolean = false,
-    ): ObservedBankMessage {
+    private data class Member(
+        val child: NotificationMessageSnapshot? = null,
+        val ordinal: Int = 1,
+        val multiplicity: Int = 1,
+        val summaryOnly: Boolean = false,
+    )
+
+    private data class MessageTime(val childTimestamp: Long?, val isIndividual: Boolean, val postedAt: Long?)
+
+    private fun messageTime(snapshot: AndroidNotificationSnapshot, member: Member): MessageTime {
+        val (child, _, _, summaryOnly) = member
         val childTimestamp = child?.postedAtMillis?.takeIf { it > 0L }
         val isIndividual = when {
             summaryOnly -> false
@@ -234,13 +243,22 @@ class NotificationExtractor {
             isIndividual -> snapshot.notificationPostedAtMillis
             else -> null
         }
-        val content = when {
-            summaryOnly -> NotificationContentCapability.SUMMARY_ONLY
-            snapshot.contentCapability != NotificationContentCapability.BOUNDED_TEXT -> snapshot.contentCapability
-            child != null && child.text.isNullOrBlank() && child.title.isNullOrBlank() -> NotificationContentCapability.GENERIC_OS_NOTIFICATION
-            child == null && snapshot.text.isNullOrBlank() && snapshot.title.isNullOrBlank() -> NotificationContentCapability.GENERIC_OS_NOTIFICATION
-            else -> NotificationContentCapability.BOUNDED_TEXT
-        }
+        return MessageTime(childTimestamp, isIndividual, postedAt)
+    }
+
+    private fun contentCapability(snapshot: AndroidNotificationSnapshot, member: Member): NotificationContentCapability {
+        val child = member.child
+        if (member.summaryOnly) return NotificationContentCapability.SUMMARY_ONLY
+        if (snapshot.contentCapability != NotificationContentCapability.BOUNDED_TEXT) return snapshot.contentCapability
+        val hasText = if (child == null) hasText(snapshot.text, snapshot.title) else hasText(child.text, child.title)
+        return if (hasText) NotificationContentCapability.BOUNDED_TEXT else NotificationContentCapability.GENERIC_OS_NOTIFICATION
+    }
+
+    private fun hasText(text: String?, title: String?) = !text.isNullOrBlank() || !title.isNullOrBlank()
+
+    private data class MessageText(val title: BoundedText, val text: BoundedText, val lines: List<String>)
+
+    private fun messageText(snapshot: AndroidNotificationSnapshot, child: NotificationMessageSnapshot?, content: NotificationContentCapability): MessageText {
         val rawTitle = child?.title ?: snapshot.title
         val rawText = child?.text ?: snapshot.text
         val boundedTitle = if (content == NotificationContentCapability.BOUNDED_TEXT) {
@@ -248,12 +266,13 @@ class NotificationExtractor {
         } else {
             BoundedText(null, false)
         }
-        val boundedText = if (content == NotificationContentCapability.BOUNDED_TEXT || content == NotificationContentCapability.GENERIC_OS_NOTIFICATION) {
+        val permitsText = content == NotificationContentCapability.BOUNDED_TEXT || content == NotificationContentCapability.GENERIC_OS_NOTIFICATION
+        val boundedText = if (permitsText) {
             boundText(rawText, MAX_TEXT_CHARS)
         } else {
             BoundedText(null, false)
         }
-        val lines = if (content == NotificationContentCapability.BOUNDED_TEXT || content == NotificationContentCapability.GENERIC_OS_NOTIFICATION) {
+        val lines = if (permitsText) {
             (child?.text ?: snapshot.textLines.joinToString("\n"))
                 .orEmpty()
                 .lines()
@@ -263,6 +282,14 @@ class NotificationExtractor {
         } else {
             emptyList()
         }
+        return MessageText(boundedTitle, boundedText, lines)
+    }
+
+    private fun buildMessage(snapshot: AndroidNotificationSnapshot, profile: SourceProfile, member: Member): ObservedBankMessage {
+        val (child, ordinal, multiplicity, summaryOnly) = member
+        val (childTimestamp, isIndividual, postedAt) = messageTime(snapshot, member)
+        val content = contentCapability(snapshot, member)
+        val (boundedTitle, boundedText, lines) = messageText(snapshot, child, content)
         val key = boundText(snapshot.notificationKey, MAX_KEY_CHARS).value.orEmpty()
         return ObservedBankMessage(
             sourceProfileId = profile.sourceProfileId,

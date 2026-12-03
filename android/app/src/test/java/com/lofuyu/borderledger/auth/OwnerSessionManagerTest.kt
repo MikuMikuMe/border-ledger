@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class OwnerSessionManagerTest {
+    private var now = Instant.parse("2026-10-13T12:00:00Z")
+
     private val callback = CallbackConfiguration(
         scheme = "https",
         host = "pf.example.com",
@@ -241,8 +243,7 @@ class OwnerSessionManagerTest {
     fun expiredAccessUsesOneRefreshForConcurrentOwnerCalls() = runTest {
         val store = TestOwnerSessionStore(session = syntheticSession(expiresAt = "2020-01-01T00:00:00Z"))
         val client = TestOwnerLoginClient()
-        var now = Instant.parse("2026-10-13T12:00:00Z")
-        val manager = manager(store, client) { now }
+        val manager = manager(store, client)
         manager.restore()
         client.refreshCalls.set(0)
         now = Instant.parse("2100-01-01T00:00:00Z")
@@ -261,8 +262,7 @@ class OwnerSessionManagerTest {
     fun ownerAuthInterceptorRefreshesExpiredAccessWithOneRefresh() = runTest {
         val store = TestOwnerSessionStore(session = syntheticSession(expiresAt = "2020-01-01T00:00:00Z"))
         val client = TestOwnerLoginClient()
-        var now = Instant.parse("2026-10-13T12:00:00Z")
-        val manager = manager(store, client) { now }
+        val manager = manager(store, client)
         manager.restore()
         client.refreshCalls.set(0)
         now = Instant.parse("2100-01-01T00:00:00Z")
@@ -389,14 +389,13 @@ class OwnerSessionManagerTest {
         client: TestOwnerLoginClient,
         capture: TestCaptureCredentialProvider = TestCaptureCredentialProvider(null),
         local: TestLocalDataPolicy = TestLocalDataPolicy(),
-        clock: () -> Instant = { Instant.parse("2026-10-13T12:00:00Z") },
     ) = OwnerSessionManager(
         store = store,
         client = client,
         captureCredentials = capture,
         localData = local,
         callbackConfiguration = callback,
-        clock = clock,
+        clock = { now },
     )
 
     private fun syntheticSession(expiresAt: String) = OwnerSessionRecord(

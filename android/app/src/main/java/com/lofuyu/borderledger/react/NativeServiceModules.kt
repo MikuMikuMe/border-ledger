@@ -38,20 +38,6 @@ private data class RecurringClassifyRequest(
     val classification: RecurringClassification,
 )
 
-private data class ReviewLinkRequest(
-    val targetId: String?,
-    val candidateTransactionId: String?,
-    val relation: ReviewRelation?,
-    val allocatedMoney: ReviewMoney?,
-)
-
-private data class ReviewRequest(
-    val eventId: String,
-    val expectedRevision: Int,
-    val decision: ReviewDecision,
-    val link: ReviewLinkRequest,
-)
-
 private fun reviewMoney(value: ReadableMap?): ReviewMoney? = value?.let {
     ReviewMoney(
         currency = requireNotNull(it.text("currency")),
@@ -334,7 +320,7 @@ class RecurringModule(context: ReactApplicationContext, private val r: NativeSer
 
     override fun readPlanOccurrences(v: ReadableMap, p: Promise) = s.call(p) {
         val from = requireNotNull(v.text("startDate")); val to = requireNotNull(v.text("endDate"))
-        r.container.recurringRepository.readOccurrences(from, to).map(BridgePayloads::planOccurrence)
+        r.container.recurringRepository.readOccurrences(RecurringDateRange(from, to)).map(BridgePayloads::planOccurrence)
     }
 
     override fun startSavePlan(v: ReadableMap, p: Promise) = s.call(p) {
@@ -343,7 +329,9 @@ class RecurringModule(context: ReactApplicationContext, private val r: NativeSer
         val input = RecurringPlanInput(requireNotNull(d.text("accountId")), requireNotNull(d.text("currency")), requireNotNull(d.text("merchant")), requireNotNull(d.text("direction")), requireNotNull(d.text("amountMinor")).toLong(), requireNotNull(d.text("frequency")), requireNotNull(d.text("startDate")), d.text("endDate"), d.getBoolean("enabled"))
         require(revision >= 0)
         r.write(WriteRequest(operation, "recurring_plan_save", listOf(id, revision, input).toString()) {
-            val saved = if (id == null) r.container.recurringRepository.createPlan(operation, input) else r.container.recurringRepository.updatePlan(id, revision, input)
+            val repository = r.container.recurringRepository
+            val saved = if (id == null) repository.createPlan(RecurringPlanCreation(operation, input))
+                else repository.updatePlan(RecurringPlanUpdate(id, revision, input))
             saved.id
         })
     }
@@ -361,7 +349,7 @@ class RecurringModule(context: ReactApplicationContext, private val r: NativeSer
     override fun readSummary(v: ReadableMap, p: Promise) = s.call(p) {
         val start = requireNotNull(v.text("startDate"))
         val end = requireNotNull(v.text("endDate"))
-        BridgePayloads.recurringSummary(r.container.recurringRepository.readSummary(RecurringSummaryQuery(start, end)))
+        BridgePayloads.recurringSummary(r.container.recurringRepository.readSummary(RecurringDateRange(start, end)))
     }
 
     override fun readDetail(v: ReadableMap, p: Promise) = s.call(p) {
@@ -369,7 +357,7 @@ class RecurringModule(context: ReactApplicationContext, private val r: NativeSer
         val cursor = v.text("cursor")
         val limit = v.integer("limit")
         require(limit in 1..100)
-        BridgePayloads.recurringDetail(r.container.recurringRepository.readDetail(id, cursor, limit))
+        BridgePayloads.recurringDetail(r.container.recurringRepository.readDetail(RecurringDetailQuery(id, cursor, limit)))
     }
 
     override fun startClassify(v: ReadableMap, p: Promise) = s.call(p) {
@@ -387,9 +375,7 @@ class RecurringModule(context: ReactApplicationContext, private val r: NativeSer
         )
         r.write(WriteRequest(request.operationId, "recurring_classify", listOf(id, revision, classification).toString()) {
             r.container.recurringRepository.classify(
-                request.streamId,
-                request.expectedRevision,
-                request.classification.wireValue,
+                RecurringClassificationChange(request.streamId, request.expectedRevision, request.classification.wireValue),
             )
             null
         })
@@ -428,15 +414,7 @@ class ReviewModule(context: ReactApplicationContext, private val r: NativeServic
             link.relation,
             link.allocatedMoney,
         ).toString()) {
-            r.container.reviewRepository.reviewAlert(
-                request.eventId,
-                request.expectedRevision,
-                request.decision,
-                link.targetId,
-                link.candidateTransactionId,
-                link.relation,
-                link.allocatedMoney,
-            )
+            r.container.reviewRepository.reviewAlert(request)
             null
         })
     }
@@ -445,12 +423,7 @@ class ReviewModule(context: ReactApplicationContext, private val r: NativeServic
         val op = requireNotNull(v.text("operationId"))
         val value = annotation(requireNotNull(v.getMap("value")))
         r.write(WriteRequest(op, "annotate", value.toString()) {
-            r.container.reviewRepository.annotateTransaction(
-                value.transactionId,
-                value.expectedRevision,
-                value.category,
-                value.note,
-            )
+            r.container.reviewRepository.annotateTransaction(value)
             null
         })
     }

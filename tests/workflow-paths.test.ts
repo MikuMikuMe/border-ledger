@@ -28,16 +28,15 @@ function triggerPaths(source: string, trigger: WorkflowTrigger): string[] {
   const triggerIndex = lines.findIndex((line) => new RegExp(`^  ${trigger}:\\s*$`).test(line));
   if (triggerIndex < 0) return [];
 
-  const pathsIndex = lines.findIndex((line, index) => {
-    if (index <= triggerIndex) return false;
-    if (line.trim() && (line.match(/^\s*/) ?? [''])[0].length <= 2) return false;
-    return /^    paths:\s*$/.test(line);
-  });
+  const triggerBody = lines.slice(triggerIndex + 1);
+  const nextTrigger = triggerBody.findIndex((line) => /^ {0,2}\S/.test(line));
+  const section = nextTrigger < 0 ? triggerBody : triggerBody.slice(0, nextTrigger);
+  const pathsIndex = section.findIndex((line) => /^    paths:\s*$/.test(line));
   if (pathsIndex < 0) return [];
 
   const paths: string[] = [];
-  for (const line of lines.slice(pathsIndex + 1)) {
-    if (line.trim() && (line.match(/^\s*/) ?? [''])[0].length <= 4) break;
+  for (const line of section.slice(pathsIndex + 1)) {
+    if (/^ {0,4}\S/.test(line)) break;
     const item = line.match(/^\s{6}-\s*(.+?)\s*$/);
     if (item) paths.push(item[1].replace(/^['"]|['"]$/g, ''));
   }

@@ -231,29 +231,16 @@ private class FakeReviewRepository(
 
     override suspend fun readAlerts(query: ReviewQuery): ReviewPageDto = if (reads++ == 0) initial else refreshed
 
-    override suspend fun reviewAlert(
-        eventId: String,
-        expectedRevision: Int,
-        decision: ReviewDecision,
-        targetId: String?,
-        candidateTransactionId: String?,
-        relation: ReviewRelation?,
-        allocatedMoney: ReviewMoney?,
-    ): ReviewRevisionAck {
-        reviewCalls += Triple(eventId, expectedRevision, decision)
-        reviewTargetCalls += ReviewTargetCall(targetId, candidateTransactionId, relation)
+    override suspend fun reviewAlert(request: ReviewRequest): ReviewRevisionAck {
+        reviewCalls += Triple(request.eventId, request.expectedRevision, request.decision)
+        reviewTargetCalls += ReviewTargetCall(request.link.targetId, request.link.candidateTransactionId, request.link.relation)
         val result = actionResult
         if (result is Throwable) throw result
         return result as ReviewRevisionAck
     }
 
-    override suspend fun annotateTransaction(
-        transactionId: String,
-        expectedRevision: Int,
-        category: String,
-        note: String?,
-    ): ReviewRevisionAck {
-        annotationCalls += Triple(transactionId, expectedRevision, category)
+    override suspend fun annotateTransaction(annotation: ReviewAnnotationDto): ReviewRevisionAck {
+        annotationCalls += Triple(annotation.transactionId, annotation.expectedRevision, annotation.category)
         val result = annotationResult
         if (result is Throwable) throw result
         return result as ReviewRevisionAck

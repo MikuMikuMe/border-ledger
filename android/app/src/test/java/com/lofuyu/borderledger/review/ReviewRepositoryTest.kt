@@ -104,17 +104,17 @@ class ReviewRepositoryTest {
             requests,
         )
 
-        repository.reviewAlert(
+        repository.reviewAlert(ReviewRequest(
             eventId = "event-1",
             expectedRevision = 4,
             decision = ReviewDecision.IGNORE,
-        )
-        repository.annotateTransaction(
+        ))
+        repository.annotateTransaction(ReviewAnnotationDto(
             transactionId = "transaction-1",
             expectedRevision = 8,
             category = "Travel",
             note = null,
-        )
+        ))
 
         val reviewRequest = requests[0]
         assertEquals("PATCH", reviewRequest.method)
@@ -137,15 +137,17 @@ class ReviewRepositoryTest {
         val requests = mutableListOf<MobileRequest>()
         val repository = repository(ReviewHttpResponse(200, ackJson("event-1", 5)), requests)
 
-        repository.reviewAlert(
+        repository.reviewAlert(ReviewRequest(
             eventId = "event-1",
             expectedRevision = 4,
             decision = ReviewDecision.LINK,
-            targetId = "statement-1",
-            candidateTransactionId = "event-1",
-            relation = ReviewRelation.REFUND_OF,
-            allocatedMoney = ReviewMoney("CAD", 1234),
-        )
+            link = ReviewLinkRequest(
+                targetId = "statement-1",
+                candidateTransactionId = "event-1",
+                relation = ReviewRelation.REFUND_OF,
+                allocatedMoney = ReviewMoney("CAD", 1234),
+            ),
+        ))
 
         val body = JSONObject(String(requireNotNull(requests.single().body)))
         assertEquals(4, body.getInt("expectedRevision"))
@@ -162,10 +164,10 @@ class ReviewRepositoryTest {
         val badTimestamp = repository(ReviewHttpResponse(200, "{\"id\":\"event-1\",\"revision\":1,\"updatedAt\":\"not-a-date\"}"))
 
         assertTrue(runCatching {
-            repository.reviewAlert("event-1", 0, ReviewDecision.KEEP_SEPARATE)
+            repository.reviewAlert(ReviewRequest("event-1", 0, ReviewDecision.KEEP_SEPARATE))
         }.exceptionOrNull() is ReviewResponseInvalid)
         assertTrue(runCatching {
-            badTimestamp.reviewAlert("event-1", 0, ReviewDecision.KEEP_SEPARATE)
+            badTimestamp.reviewAlert(ReviewRequest("event-1", 0, ReviewDecision.KEEP_SEPARATE))
         }.exceptionOrNull() is ReviewResponseInvalid)
     }
 
@@ -176,7 +178,7 @@ class ReviewRepositoryTest {
         )
 
         val error = runCatching {
-            repository.reviewAlert("event-1", 4, ReviewDecision.IGNORE)
+            repository.reviewAlert(ReviewRequest("event-1", 4, ReviewDecision.IGNORE))
         }.exceptionOrNull()
 
         assertEquals(9, (error as ReviewRevisionConflict).currentRevision)
@@ -187,7 +189,7 @@ class ReviewRepositoryTest {
         val requests = mutableListOf<MobileRequest>()
         val repository = repository(ReviewHttpResponse(200, ackJson("event-1", 3)), requests)
 
-        repository.annotateTransaction("event-1", 2, "Food", "Updated from Review")
+        repository.annotateTransaction(ReviewAnnotationDto("event-1", 2, "Food", "Updated from Review"))
 
         val request = requests.single()
         assertEquals("PATCH", request.method)

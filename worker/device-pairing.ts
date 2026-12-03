@@ -1,3 +1,4 @@
+import { nonEmptyString, isRecord } from './input-bounds';
 import type { LedgerContext } from './tenant-context';
 import type { D1Database, D1Result } from './db-types';
 import {
@@ -103,7 +104,7 @@ interface PairingRow {
 }
 
 function bounded(value: string, field: string, max: number) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new MobileAuthError('invalid_request', `The ${field} is not valid.`, 400);
+  if (!nonEmptyString(value, max)) throw new MobileAuthError('invalid_request', `The ${field} is not valid.`, 400);
   return value;
 }
 
@@ -132,17 +133,18 @@ function validateCredentialHash(value: string) {
   if (!/^[A-Fa-f0-9]{64}$/.test(bounded(value, 'credential hash', 64))) throw new MobileAuthError('invalid_request', 'The capture credential hash is not valid.', 400);
 }
 
+function suppliedInstrumentHint(scope: PairingScopeInput) {
+  if (scope.instrumentHint !== undefined) return scope.instrumentHint;
+  if (scope.hintKind === undefined && scope.hintValue === undefined) return null;
+  return { kind: scope.hintKind, value: scope.hintValue };
+}
+
 function pairingInstrumentHint(scope: PairingScopeInput) {
-  const legacyHintPresent = scope.hintKind !== undefined || scope.hintValue !== undefined;
-  const hint = scope.instrumentHint !== undefined
-    ? scope.instrumentHint
-    : legacyHintPresent
-      ? { kind: scope.hintKind, value: scope.hintValue }
-      : null;
+  const hint = suppliedInstrumentHint(scope);
   if (hint === null) return null;
-  if (!hint || typeof hint !== 'object' || Array.isArray(hint)) throw new MobileAuthError('invalid_request', 'The instrument hint is not valid.', 400);
-  const kind = (hint as { kind?: unknown }).kind;
-  const value = (hint as { value?: unknown }).value;
+  if (!isRecord(hint)) throw new MobileAuthError('invalid_request', 'The instrument hint is not valid.', 400);
+  const kind = hint.kind;
+  const value = hint.value;
   if (typeof kind !== 'string' || typeof value !== 'string') throw new MobileAuthError('invalid_request', 'The instrument hint is not valid.', 400);
   return {
     kind: bounded(kind, 'instrument hint kind', 64),
@@ -151,7 +153,7 @@ function pairingInstrumentHint(scope: PairingScopeInput) {
 }
 
 export async function startPairing(db: D1Database, input: PairingStartInput, config: MobileAuthConfig): Promise<PairingSession> {
-  const environmentHash = await assertEnvironment(input.environment ?? config.environment, config);
+  const environmentHash = await pairingEnvironment(input.environment, config);
   bounded(input.deviceName, 'device name', 80);
   const platform = bounded(input.platform ?? 'android', 'device platform', 64);
   const verifierChallenge = bounded(input.verifierChallenge, 'pairing verifier challenge', 128);
@@ -169,42 +171,59 @@ export async function startPairing(db: D1Database, input: PairingStartInput, con
         (id, device_id, device_name, platform, device_verifier_hash, user_code_hash, expires_at, environment_hash)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(pairingId, deviceId, input.deviceName, platform, deviceVerifierHash, userCodeHash, expiresAt, environmentHash).run();
       return { pairingId, userCode, expiresAt, minPollSeconds: 5, deviceId };
-    } catch (error) {
-      if (attempt === 4) throw new MobileAuthError('temporarily_unavailable', 'The pairing session could not be created.', 503);
-      // Unique code collisions are retried without logging the code or verifier.
-      if (!(error instanceof Error)) continue;
+    } catch {
+      // Retry insert failures without logging the code or verifier.
     }
   }
   throw new MobileAuthError('temporarily_unavailable', 'The pairing session could not be created.', 503);
+}
+
+type ScopeHint = ReturnType<typeof pairingInstrumentHint>;
+type SourceMapping = { account_id: string; hint_kind: string; hint_value: string };
+
+const NO_HINT = { kind: 'none', value: '' };
+
+function validateScopeKey(scope: PairingScopeInput, seen: Set<string>) {
+  bounded(scope.sourceProfileId, 'source profile', 128);
+  bounded(scope.accountId, 'account', 128);
+  bounded(scope.currency, 'currency', 12);
+  const hint = pairingInstrumentHint(scope);
+  const { kind, value } = hint ?? NO_HINT;
+  const key = `${scope.sourceProfileId}\u0000${scope.accountId}\u0000${scope.currency}\u0000${kind}\u0000${value}`;
+  if (seen.has(key)) throw new MobileAuthError('invalid_request', 'Capture source scopes must be unique.', 400);
+  seen.add(key);
+  return hint;
+}
+
+function mappedAccounts(mappings: SourceMapping[], hint: ScopeHint) {
+  const matching = hint ? mappings.filter(mapping => mapping.hint_kind === hint.kind && mapping.hint_value === hint.value) : mappings;
+  return new Set(matching.map(mapping => mapping.account_id));
+}
+
+function validateMappingAccounts(mappings: SourceMapping[], scope: PairingScopeInput, hint: ScopeHint) {
+  const accounts = mappedAccounts(mappings, hint);
+  if (accounts.size === 1 && accounts.has(scope.accountId)) return;
+  if (!hint) throw new MobileAuthError('ambiguous_scope', 'An explicit source hint is required for this mapping.', 409);
+  if (accounts.size === 0) throw new MobileAuthError('forbidden', 'The source hint is not approved for this account.', 403);
+  throw new MobileAuthError('ambiguous_scope', 'The source hint is ambiguous across approved accounts.', 409);
+}
+
+async function validateApprovedScope(db: D1Database, context: LedgerContext, scope: PairingScopeInput, hint: ScopeHint) {
+  const source = await db.prepare(`SELECT id FROM source_profiles WHERE id = ? AND ledger_id = ? AND status = 'approved'`).bind(scope.sourceProfileId, context.ledgerId).first<{ id: string }>();
+  if (!source) throw new MobileAuthError('forbidden', 'The source profile is not approved.', 403);
+  const currency = await db.prepare(`SELECT 1 AS allowed FROM account_currencies WHERE ledger_id = ? AND account_id = ? AND currency = ?`).bind(context.ledgerId, scope.accountId, scope.currency).first<{ allowed: number }>();
+  if (!currency) throw new MobileAuthError('forbidden', 'The selected account currency is not approved.', 403);
+  const mappings = await db.prepare(`SELECT account_id, hint_kind, hint_value FROM source_account_mappings
+    WHERE ledger_id = ? AND source_profile_id = ? AND approval_status = 'approved'`).bind(context.ledgerId, scope.sourceProfileId).all<SourceMapping>();
+  validateMappingAccounts(mappings.results, scope, hint);
 }
 
 async function validateSourceScopes(db: D1Database, context: LedgerContext, scopes: readonly PairingScopeInput[]) {
   if (scopes.length === 0 || scopes.length > 100) throw new MobileAuthError('invalid_request', 'At least one capture source scope is required.', 400);
   const seen = new Set<string>();
   for (const scope of scopes) {
-    bounded(scope.sourceProfileId, 'source profile', 128);
-    bounded(scope.accountId, 'account', 128);
-    bounded(scope.currency, 'currency', 12);
-    const hint = pairingInstrumentHint(scope);
-    const key = `${scope.sourceProfileId}\u0000${scope.accountId}\u0000${scope.currency}\u0000${hint?.kind ?? 'none'}\u0000${hint?.value ?? ''}`;
-    if (seen.has(key)) throw new MobileAuthError('invalid_request', 'Capture source scopes must be unique.', 400);
-    seen.add(key);
-    const source = await db.prepare(`SELECT id FROM source_profiles WHERE id = ? AND ledger_id = ? AND status = 'approved'`).bind(scope.sourceProfileId, context.ledgerId).first<{ id: string }>();
-    if (!source) throw new MobileAuthError('forbidden', 'The source profile is not approved.', 403);
-    const currency = await db.prepare(`SELECT 1 AS allowed FROM account_currencies WHERE ledger_id = ? AND account_id = ? AND currency = ?`).bind(context.ledgerId, scope.accountId, scope.currency).first<{ allowed: number }>();
-    if (!currency) throw new MobileAuthError('forbidden', 'The selected account currency is not approved.', 403);
-    const mappings = await db.prepare(`SELECT account_id, hint_kind, hint_value FROM source_account_mappings
-      WHERE ledger_id = ? AND source_profile_id = ? AND approval_status = 'approved'`).bind(context.ledgerId, scope.sourceProfileId).all<{ account_id: string; hint_kind: string; hint_value: string }>();
-    if (hint) {
-      const matchingAccounts = new Set(mappings.results
-        .filter((mapping) => mapping.hint_kind === hint.kind && mapping.hint_value === hint.value)
-        .map((mapping) => mapping.account_id));
-      if (matchingAccounts.size === 0) throw new MobileAuthError('forbidden', 'The source hint is not approved for this account.', 403);
-      if (matchingAccounts.size !== 1 || !matchingAccounts.has(scope.accountId)) throw new MobileAuthError('ambiguous_scope', 'The source hint is ambiguous across approved accounts.', 409);
-    } else {
-      const distinctAccounts = new Set(mappings.results.map((mapping) => mapping.account_id));
-      if (distinctAccounts.size !== 1 || !distinctAccounts.has(scope.accountId)) throw new MobileAuthError('ambiguous_scope', 'An explicit source hint is required for this mapping.', 409);
-    }
+    const hint = validateScopeKey(scope, seen);
+    await validateApprovedScope(db, context, scope, hint);
   }
 }
 
@@ -225,27 +244,8 @@ function approvalExpiry(pairing: PairingRow, at: Date) {
   return new Date(Math.min(expiry.getTime(), at.getTime() + 10 * 60 * 1000)).toISOString();
 }
 
-export async function approvePairing(db: D1Database, input: PairingApprovalInput, config: MobileAuthConfig) {
-  if (input.owner.consent !== true) throw new MobileAuthError('consent_required', 'Explicit capture consent is required.', 403);
-  const owner = immutableFinancialContext(input.owner);
-  await assertFinancialAuthority(db, owner, 'devices:manage');
-  const environmentHash = await assertEnvironment(input.environment ?? config.environment, config);
-  if (owner.environmentHash !== environmentHash) throw new MobileAuthError('environment_mismatch', 'The pairing environment is not valid.', 403);
-  const normalizedScopes = input.sourceScopes.map((scope) => ({
-    ...scope,
-    instrumentHint: pairingInstrumentHint(scope),
-  }));
-  const context = owner;
-  await validateSourceScopes(db, context, normalizedScopes);
-  const at = now(config);
-  const pairing = await readPairing(db, bounded(input.pairingId, 'pairing id', 128));
-  if (!pairing) throw new MobileAuthError('not_found', 'The pairing session was not found.', 404);
-  await validatePairingApprovalState(db, pairing, owner, at);
-  const scopesJson = JSON.stringify(normalizedScopes.map(({ sourceProfileId, accountId, currency, instrumentHint }) => ({ sourceProfileId, accountId, currency, instrumentHint })));
-  if (sameApprovedPairing(pairing, owner, scopesJson)) {
-    await assertFinancialAuthority(db, owner, 'devices:manage');
-    return;
-  }
+function pairingApprovalStatements(db: D1Database, owner: PairingApprovalOwner, approval: { pairing: PairingRow; scopes: readonly PairingScopeInput[]; scopesJson: string; at: Date }) {
+  const { pairing, scopes, scopesJson, at } = approval;
   const approvalExpiresAt = approvalExpiry(pairing, at);
   const statements = [
     db.prepare(`UPDATE hosted_device_pairings SET ledger_id = ?, user_id = ?, status = 'approved', requested_scopes_json = ?, approved_at = ?, approved_subject_hash = ?, approved_family_id = ?, approval_expires_at = ?, updated_at = CURRENT_TIMESTAMP
@@ -255,7 +255,8 @@ export async function approvePairing(db: D1Database, input: PairingApprovalInput
     db.prepare(`INSERT INTO mobile_devices (id, ledger_id, device_name, platform, status, paired_at, expires_at)
       SELECT ?, ?, ?, ?, 'paired', ?, ? WHERE changes() = 1`).bind(pairing.device_id, owner.ledgerId, pairing.device_name, pairing.platform, at.toISOString(), isoAfter(at, CAPTURE_LIFETIME)),
   ];
-  for (const scope of normalizedScopes) {
+  for (const scope of scopes) {
+    const hint = scope.instrumentHint ?? NO_HINT;
     statements.push(db.prepare(`INSERT INTO device_source_scopes
       (id, ledger_id, device_id, source_profile_id, account_id, currency, instrument_hint_kind, instrument_hint_value, status, expires_at)
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?
@@ -263,9 +264,41 @@ export async function approvePairing(db: D1Database, input: PairingApprovalInput
       ON CONFLICT(device_id, source_profile_id, account_id, currency, instrument_hint_kind, instrument_hint_value)
       DO UPDATE SET status = 'approved', expires_at = excluded.expires_at, updated_at = CURRENT_TIMESTAMP`).bind(
       randomId(), owner.ledgerId, pairing.device_id, scope.sourceProfileId, scope.accountId, scope.currency,
-      scope.instrumentHint?.kind ?? 'none', scope.instrumentHint?.value ?? '', isoAfter(at, CAPTURE_LIFETIME), pairing.id, owner.ledgerId, owner.subjectHash, scopesJson,
+      hint.kind, hint.value, isoAfter(at, CAPTURE_LIFETIME), pairing.id, owner.ledgerId, owner.subjectHash, scopesJson,
     ));
   }
+  return statements;
+}
+
+async function pairingEnvironment(environment: string | undefined, config: MobileAuthConfig) {
+  return assertEnvironment(environment ?? config.environment, config);
+}
+
+async function pairingConsentOwner(db: D1Database, input: PairingApprovalInput, config: MobileAuthConfig) {
+  if (input.owner.consent !== true) throw new MobileAuthError('consent_required', 'Explicit capture consent is required.', 403);
+  const owner = immutableFinancialContext(input.owner);
+  await assertFinancialAuthority(db, owner, 'devices:manage');
+  const environmentHash = await pairingEnvironment(input.environment, config);
+  if (owner.environmentHash !== environmentHash) throw new MobileAuthError('environment_mismatch', 'The pairing environment is not valid.', 403);
+  return owner;
+}
+
+export async function approvePairing(db: D1Database, input: PairingApprovalInput, config: MobileAuthConfig) {
+  const owner = await pairingConsentOwner(db, input, config);
+  const normalizedScopes = input.sourceScopes.map((scope) => ({
+    ...scope,
+    instrumentHint: pairingInstrumentHint(scope),
+  }));
+  await validateSourceScopes(db, owner, normalizedScopes);
+  const at = now(config);
+  const pairing = await requiredPairing(db, input.pairingId);
+  await validatePairingApprovalState(db, pairing, owner, at);
+  const scopesJson = JSON.stringify(normalizedScopes.map(({ sourceProfileId, accountId, currency, instrumentHint }) => ({ sourceProfileId, accountId, currency, instrumentHint })));
+  if (sameApprovedPairing(pairing, owner, scopesJson)) {
+    await assertFinancialAuthority(db, owner, 'devices:manage');
+    return;
+  }
+  const statements = pairingApprovalStatements(db, owner, { pairing, scopes: normalizedScopes, scopesJson, at });
   const guards = [financialAuthorityGuard(db, owner, 'devices:manage'), ...normalizedScopes.map(scope => {
     const mapping = approvedSourceMapping(owner, { ...scope, allowedCurrencies: [scope.currency] }, scope.currency);
     return devicePublicationGuard(db, owner, mapping.sql, mapping.bindings);
@@ -326,33 +359,48 @@ function claimPublicationSucceeded(results: D1Result[]) {
   return results.length === 5 && results.slice(2).every(result => Number(result.meta?.changes ?? 0) === 1);
 }
 
-export async function claimPairing(db: D1Database, input: PairingClaimInput, config: MobileAuthConfig): Promise<PairingClaimResult> {
-  validateCredentialHash(input.credentialHash);
-  const environmentHash = await assertEnvironment(input.environment ?? config.environment, config);
-  const at = now(config);
-  const digest = await requestDigest({ flow: 'pairing-claim', pairingId: input.pairingId, verifierHash: await hashSecret(input.verifier), credentialHash: input.credentialHash, environmentHash });
-  const pairing = await readPairing(db, bounded(input.pairingId, 'pairing id', 128));
+async function requiredPairing(db: D1Database, pairingId: string) {
+  const pairing = await readPairing(db, bounded(pairingId, 'pairing id', 128));
   if (!pairing) throw new MobileAuthError('not_found', 'The pairing session was not found.', 404);
+  return pairing;
+}
+
+async function verifiedClaimPairing(db: D1Database, input: PairingClaimInput, environmentHash: string) {
+  const pairing = await requiredPairing(db, input.pairingId);
   const verifierHash = await hashSecret(await pkceChallenge(input.verifier));
   if (verifierHash !== pairing.device_verifier_hash || pairing.environment_hash !== environmentHash) throw new MobileAuthError('unauthorized', 'The pairing verifier is not valid.');
+  return pairing;
+}
+
+async function unapprovedClaimState(db: D1Database, pairing: PairingRow, at: Date): Promise<PairingClaimResult | null> {
   if (isExpired(pairing.expires_at, at)) {
     await db.prepare(`UPDATE hosted_device_pairings SET status = 'expired', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status <> 'claimed'`).bind(pairing.id).run();
     return { state: 'expired', deviceId: pairing.device_id, credentialExpiresAt: null };
   }
   if (pairing.status === 'pending') return { state: 'pending', deviceId: null, credentialExpiresAt: null };
-  const context = await activePairingLedger(db, pairing, at);
-  const replay = await claimReplay(db, { context, digest, at, pairingId: pairing.id }, config);
-  if (replay) return replay;
-  if (pairing.status === 'revoked') throw new MobileAuthError('revoked', 'The pairing session is revoked.', 409);
-  if (pairing.status === 'claimed') {
-    if (pairing.credential_hash !== input.credentialHash) throw new MobileAuthError('claim_conflict', 'The pairing claim conflicts with an existing credential.', 409);
-    const existing = await db.prepare(`SELECT id, expires_at FROM capture_credentials WHERE ledger_id = ? AND device_id = ? AND credential_hash = ?`)
-      .bind(context.ledgerId, pairing.device_id, input.credentialHash).first<{ id: string; expires_at: string }>();
-    if (!existing) throw new MobileAuthError('claim_conflict', 'The pairing credential is not available.', 409);
-    await validateClaimDisclosure(db, pairing.id, config);
-    return { state: 'claimed', userId: context.userId, ledgerId: context.ledgerId, deviceId: pairing.device_id, credentialExpiresAt: existing.expires_at };
-  }
-  if (pairing.status !== 'approved' || !pairing.approved_subject_hash) throw new MobileAuthError('not_approved', 'The pairing is awaiting explicit owner approval.', 202);
+  return null;
+}
+
+interface PairingClaim {
+  context: LedgerContext;
+  pairing: PairingRow;
+  credentialHash: string;
+  at: Date;
+  digest: string;
+}
+
+async function existingClaim(db: D1Database, claim: PairingClaim, config: MobileAuthConfig): Promise<PairingClaimResult> {
+  const { context, pairing, credentialHash } = claim;
+  if (pairing.credential_hash !== credentialHash) throw new MobileAuthError('claim_conflict', 'The pairing claim conflicts with an existing credential.', 409);
+  const existing = await db.prepare(`SELECT id, expires_at FROM capture_credentials WHERE ledger_id = ? AND device_id = ? AND credential_hash = ?`)
+    .bind(context.ledgerId, pairing.device_id, credentialHash).first<{ id: string; expires_at: string }>();
+  if (!existing) throw new MobileAuthError('claim_conflict', 'The pairing credential is not available.', 409);
+  await validateClaimDisclosure(db, pairing.id, config);
+  return { state: 'claimed', userId: context.userId, ledgerId: context.ledgerId, deviceId: pairing.device_id, credentialExpiresAt: existing.expires_at };
+}
+
+async function publishClaim(db: D1Database, claim: PairingClaim, config: MobileAuthConfig): Promise<PairingClaimResult> {
+  const { context, pairing, credentialHash, at, digest } = claim;
   const credentialId = randomId();
   const credentialExpiresAt = isoAfter(at, CAPTURE_LIFETIME);
   const revocation = await captureRevocationCapability(config, credentialId, 1, credentialExpiresAt);
@@ -362,9 +410,9 @@ export async function claimPairing(db: D1Database, input: PairingClaimInput, con
     claimPublicationGuard(db, context, pairing),
     db.prepare(`UPDATE hosted_device_pairings SET status = 'claimed', credential_hash = ?, claimed_at = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ? AND ledger_id = ? AND status = 'approved' AND julianday(expires_at)>julianday('now') AND credential_hash IS NULL`)
-      .bind(input.credentialHash, at.toISOString(), pairing.id, context.ledgerId),
+      .bind(credentialHash, at.toISOString(), pairing.id, context.ledgerId),
     db.prepare(`INSERT INTO capture_credentials (id, ledger_id, device_id, credential_hash, credential_type, scope, generation, issued_at, expires_at, environment_hash, revocation_capability_hash)
-      SELECT ?, ?, ?, ?, 'capture', ?, 1, ?, ?, ?, ? WHERE changes() = 1`).bind(credentialId, context.ledgerId, pairing.device_id, input.credentialHash, CAPTURE_SCOPE, at.toISOString(), credentialExpiresAt, await hashSecret(config.environment), await hashSecret(revocation)),
+      SELECT ?, ?, ?, ?, 'capture', ?, 1, ?, ?, ?, ? WHERE changes() = 1`).bind(credentialId, context.ledgerId, pairing.device_id, credentialHash, CAPTURE_SCOPE, at.toISOString(), credentialExpiresAt, await hashSecret(config.environment), await hashSecret(revocation)),
     db.prepare(`INSERT INTO owner_replay_records (id, ledger_id, request_kind, request_digest, response_ciphertext, response_iv, ttl_seconds, expires_at)
       SELECT ?, ?, 'pairing-claim', ?, ?, ?, 60, ? WHERE changes() = 1`).bind(crypto.randomUUID(), context.ledgerId, digest, sealed.ciphertext, sealed.iv, isoAfter(at, REPLAY_LIFETIME)),
   ], () => validateClaimDisclosure(db, pairing.id, config)).catch(error => {
@@ -377,12 +425,35 @@ export async function claimPairing(db: D1Database, input: PairingClaimInput, con
   throw new MobileAuthError('claim_conflict', 'The pairing claim conflicts with an existing credential.', 409);
 }
 
+export async function claimPairing(db: D1Database, input: PairingClaimInput, config: MobileAuthConfig): Promise<PairingClaimResult> {
+  validateCredentialHash(input.credentialHash);
+  const environmentHash = await pairingEnvironment(input.environment, config);
+  const at = now(config);
+  const digest = await requestDigest({ flow: 'pairing-claim', pairingId: input.pairingId, verifierHash: await hashSecret(input.verifier), credentialHash: input.credentialHash, environmentHash });
+  const pairing = await verifiedClaimPairing(db, input, environmentHash);
+  const unapproved = await unapprovedClaimState(db, pairing, at);
+  if (unapproved) return unapproved;
+  const context = await activePairingLedger(db, pairing, at);
+  const replay = await claimReplay(db, { context, digest, at, pairingId: pairing.id }, config);
+  if (replay) return replay;
+  const claim = { context, pairing, credentialHash: input.credentialHash, at, digest };
+  return completeClaim(db, claim, config);
+}
+
+async function completeClaim(db: D1Database, claim: PairingClaim, config: MobileAuthConfig) {
+  const { pairing } = claim;
+  if (pairing.status === 'revoked') throw new MobileAuthError('revoked', 'The pairing session is revoked.', 409);
+  if (pairing.status === 'claimed') return existingClaim(db, claim, config);
+  if (pairing.status !== 'approved' || !pairing.approved_subject_hash) throw new MobileAuthError('not_approved', 'The pairing is awaiting explicit owner approval.', 202);
+  return publishClaim(db, claim, config);
+}
+
 export async function renewCaptureCredential(db: D1Database, input: { owner: OwnerContext & { consent: true }; deviceId: string; credentialHash: string; environment?: string }, config: MobileAuthConfig): Promise<PairingClaimResult> {
   validateCredentialHash(input.credentialHash);
   if (input.owner.consent !== true) throw new MobileAuthError('consent_required', 'Explicit capture consent is required.', 403);
   const owner = immutableFinancialContext(ownerContextForConsent(input.owner));
   await assertFinancialAuthority(db, owner, 'devices:manage');
-  const environmentHash = await assertEnvironment(input.environment ?? config.environment, config);
+  const environmentHash = await pairingEnvironment(input.environment, config);
   if (owner.environmentHash !== environmentHash) throw new MobileAuthError('environment_mismatch', 'The capture environment is not valid.', 403);
   await activePairingOwner(db, owner);
   const at = now(config);

@@ -138,7 +138,7 @@ class EncryptedOutboxDao(private val records: EncryptedRecordStore, private val 
                 val acknowledged = input.readBoolean()
                 val ackCode = readNullable(input)
                 val size = input.readInt()
-                if (size < 0 || size > MAX_PAYLOAD_BYTES) throw SecureStorageException("Encrypted outbox payload is not valid.")
+                if (size !in 0..MAX_PAYLOAD_BYTES) throw SecureStorageException("Encrypted outbox payload is not valid.")
                 val payload = ByteArray(size).also(input::readFully)
                 QueuedAlert(localId, ownerLedgerId, eventId, payload, createdAt, acknowledged, ackCode)
             }

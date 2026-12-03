@@ -1,8 +1,8 @@
 import { ClientRequest as Request } from './helpers/client-request';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createD1Fixture, currentMigrationNames } from './helpers/d1';
+import { createD1Fixture } from './helpers/d1';
 import worker from '../worker/index';
-import { createImportPreviewForOwner, commitImportForOwner, decideImportDuplicateForOwner } from '../worker/mobile-import';
+import { createImportPreviewForOwner, commitImportForOwner, stageImportChunkForOwner, decideImportDuplicateForOwner } from '../worker/mobile-import';
 import { createOpaqueCredential, hashSecret, type OwnerContext, type OwnerScope } from '../worker/mobile-auth';
 import {
   IMPORT_PREVIEW_TTL_MS,
@@ -39,7 +39,7 @@ const ROUTE_ENVIRONMENT = 'sandbox';
 const ROUTE_SESSION_KEY = 'task12-route-session-key';
 
 async function createImportFixture() {
-  const fixture = await createD1Fixture(currentMigrationNames);
+  const fixture = await createD1Fixture('current-schema');
   await fixture.db.prepare(`INSERT INTO owner_session_families
     (id,ledger_id,subject_hash,access_generation,refresh_generation,access_expires_at,refresh_expires_at,scope_json,environment_hash)
     VALUES (?,?,?,1,1,?,?,?,?)`).bind(owner.familyId,owner.ledgerId,owner.subjectHash,owner.expiresAt,owner.expiresAt,
@@ -98,6 +98,28 @@ function routeEnv(db: Awaited<ReturnType<typeof createD1Fixture>>['db']) {
     MOBILE_SESSION_ENCRYPTION_KEY: ROUTE_SESSION_KEY,
     ASSETS: { fetch: async () => new Response('not found', { status: 404 }) },
   };
+}
+
+type ImportFixture = Awaited<ReturnType<typeof createImportFixture>>;
+
+async function stageRows(fixture: ImportFixture, input: { accountId: string; fileName: string; fileSha256: string; key: string }, rows: ReturnType<typeof importRow>[]) {
+  const preview = await createImportPreviewForOwner(fixture.db, owner, {
+    accountId: input.accountId,
+    fileName: input.fileName,
+    fileSizeBytes: 4096,
+    fileSha256: input.fileSha256,
+    format: 'csv',
+    rowCount: rows.length,
+    idempotencyKey: input.key,
+  }, new Date('2027-01-10T12:00:00.000Z'));
+  const staged = await stageImportChunkForOwner(fixture.db, owner, {
+    previewId: preview.id,
+    chunkIndex: 0,
+    operationId: `chunk-${input.key}`,
+    rowStart: 0,
+    rows,
+  });
+  return { preview, staged };
 }
 
 describe('Task 12 mobile import/export primitives', () => {
@@ -188,29 +210,47 @@ describe('Task 12 mobile import/export primitives', () => {
       .rejects.toMatchObject({ code: 'idempotency_conflict', status: 409 });
   });
 
+  it('recovers readiness when the final chunk was stored before the ready update failed', async () => {
+    const fixture = await createImportFixture();
+    fixtures.push(fixture);
+    const accountId = 'task12-readiness-account';
+    await fixture.db.prepare(`INSERT INTO accounts (id, name, institution, currency, currency_mode, kind, status)
+      VALUES (?, 'Readiness test', 'Synthetic bank', 'CAD', 'single', 'chequing', 'import_only')`).bind(accountId).run();
+    const preview = await createImportPreviewForOwner(fixture.db, owner, {
+      accountId, fileName: 'readiness.csv', fileSizeBytes: 4096, fileSha256: '6'.repeat(64),
+      format: 'csv', rowCount: 2, idempotencyKey: 'readiness',
+    });
+    const first = { previewId: preview.id, operationId: 'chunk-0', chunkIndex: 0, rowStart: 0, rows: [importRow(accountId)] };
+    const last = { previewId: preview.id, operationId: 'chunk-1', chunkIndex: 1, rowStart: 1,
+      rows: [{ ...importRow(accountId), rowId: 'row-2', rowIndex: 1, fingerprint: 'row-2-fingerprint' }] };
+    await stageImportChunkForOwner(fixture.db, owner, first);
+    await expect(stageImportChunkForOwner(fixture.db, owner, first)).resolves.toMatchObject({ state: 'staged', revision: preview.revision });
+    await fixture.db.prepare(`CREATE TRIGGER fail_ready BEFORE UPDATE OF status ON import_previews
+      WHEN NEW.status = 'ready' BEGIN SELECT RAISE(ABORT, 'readiness interrupted'); END`).run();
+    await expect(stageImportChunkForOwner(fixture.db, owner, last)).rejects.toThrow(/readiness interrupted/);
+    await expect(fixture.db.prepare('SELECT count(*) AS count FROM import_chunks WHERE preview_id = ?').bind(preview.id).first()).resolves.toEqual({ count: 2 });
+    await fixture.db.prepare('DROP TRIGGER fail_ready').run();
+
+    const recovered = await stageImportChunkForOwner(fixture.db, owner, last);
+    expect(recovered).toMatchObject({ state: 'ready', revision: preview.revision + 1 });
+    await expect(stageImportChunkForOwner(fixture.db, owner, last)).resolves.toEqual(recovered);
+    await expect(stageImportChunkForOwner(fixture.db, owner, { ...last, operationId: 'different-operation' }))
+      .rejects.toMatchObject({ code: 'chunk_conflict' });
+    const commit = { previewId: preview.id, expectedRevision: recovered.revision, rowIds: ['row-1'], operationId: 'commit-recovered' };
+    await expect(commitImportForOwner(fixture.db, owner, commit)).resolves.toMatchObject({ publishedRows: 1 });
+    await expect(commitImportForOwner(fixture.db, owner, commit)).resolves.toMatchObject({ publishedRows: 1 });
+  });
+
   it('allows a publication retry after the preview revision advanced to publishing', async () => {
     const fixture = await createImportFixture();
     fixtures.push(fixture);
     await fixture.db.prepare(`INSERT INTO accounts (id, name, institution, currency, currency_mode, kind, status)
       VALUES ('task12-publication-account', 'Task 12 account', 'Synthetic bank', 'CAD', 'single', 'chequing', 'import_only')`).run();
     await fixture.db.prepare('DROP TRIGGER transactions_fx_lock_date_default').run();
-    const preview = await createImportPreviewForOwner(fixture.db, owner, {
-      accountId: 'task12-publication-account',
-      fileName: 'statement.csv',
-      fileSizeBytes: 4096,
-      fileSha256: 'c'.repeat(64),
-      format: 'csv',
-      rowCount: 1,
-      idempotencyKey: 'publication-retry',
-    }, new Date('2027-01-10T12:00:00.000Z'));
-    const row = importRow('task12-publication-account');
-    const staged = await (await import('../worker/mobile-import')).stageImportChunkForOwner(fixture.db, owner, {
-      previewId: preview.id,
-      chunkIndex: 0,
-      operationId: 'chunk-publication-retry',
-      rowStart: 0,
-      rows: [row],
-    });
+    const accountId = 'task12-publication-account';
+    const { preview, staged } = await stageRows(fixture, {
+      accountId, fileName: 'statement.csv', fileSha256: 'c'.repeat(64), key: 'publication-retry',
+    }, [importRow(accountId)]);
     await fixture.db.prepare(`UPDATE import_previews SET status = 'publishing', operation_id = ?, selected_row_ids_json = ?, selected_count = 1, revision = revision + 1 WHERE id = ?`)
       .bind('commit-publication-retry', JSON.stringify(['row-1']), preview.id).run();
 
@@ -237,22 +277,10 @@ describe('Task 12 mobile import/export primitives', () => {
       (id, source_kind, identity_key, transaction_id, account_id, event_id, content_digest)
       VALUES ('alert-source-1', 'alert', 'alert:source-1', 'alert-candidate-1', 'task12-duplicate-account', 'alert-event-1', 'alert-content-1')`).run();
 
-    const preview = await createImportPreviewForOwner(fixture.db, owner, {
-      accountId: 'task12-duplicate-account',
-      fileName: 'duplicates.csv',
-      fileSizeBytes: 4096,
-      fileSha256: 'f'.repeat(64),
-      format: 'csv',
-      rowCount: 1,
-      idempotencyKey: 'duplicate-contract',
-    }, new Date('2027-01-10T12:00:00.000Z'));
-    const staged = await (await import('../worker/mobile-import')).stageImportChunkForOwner(fixture.db, owner, {
-      previewId: preview.id,
-      chunkIndex: 0,
-      operationId: 'chunk-duplicate-contract',
-      rowStart: 0,
-      rows: [importRow('task12-duplicate-account')],
-    });
+    const accountId = 'task12-duplicate-account';
+    const { preview, staged } = await stageRows(fixture, {
+      accountId, fileName: 'duplicates.csv', fileSha256: 'f'.repeat(64), key: 'duplicate-contract',
+    }, [importRow(accountId)]);
 
     expect(staged.duplicateCandidates).toEqual([{
       id: expect.any(String),
@@ -361,24 +389,12 @@ describe('Task 12 mobile import/export primitives', () => {
     fixtures.push(fixture);
     await fixture.db.prepare(`INSERT INTO accounts (id, name, institution, currency, currency_mode, kind, status)
       VALUES ('task12-operation-account', 'Task 12 account', 'Synthetic bank', 'CAD', 'single', 'chequing', 'import_only')`).run();
-    const preview = await createImportPreviewForOwner(fixture.db, owner, {
-      accountId: 'task12-operation-account',
-      fileName: 'statement.csv',
-      fileSizeBytes: 4096,
-      fileSha256: '7'.repeat(64),
-      format: 'csv',
-      rowCount: 2,
-      idempotencyKey: 'operation-selection',
-    }, new Date('2027-01-10T12:00:00.000Z'));
-    const row1 = importRow('task12-operation-account');
-    const row2 = { ...row1, rowId: 'row-2', rowIndex: 1, fingerprint: 'row-2-fingerprint' };
-    const staged = await (await import('../worker/mobile-import')).stageImportChunkForOwner(fixture.db, owner, {
-      previewId: preview.id,
-      chunkIndex: 0,
-      operationId: 'chunk-operation-selection',
-      rowStart: 0,
-      rows: [row1, row2],
-    });
+    const accountId = 'task12-operation-account';
+    const row = importRow(accountId);
+    const rows = [row, { ...row, rowId: 'row-2', rowIndex: 1, fingerprint: 'row-2-fingerprint' }];
+    const { preview, staged } = await stageRows(fixture, {
+      accountId, fileName: 'statement.csv', fileSha256: '7'.repeat(64), key: 'operation-selection',
+    }, rows);
     await fixture.db.prepare(`UPDATE import_previews SET status = 'publishing', operation_id = ?, selected_row_ids_json = ?, revision = revision + 1 WHERE id = ?`)
       .bind('commit-operation-selection', JSON.stringify(['row-1']), preview.id).run();
 

@@ -3,6 +3,19 @@ import { describe, expect, it } from 'vitest';
 import { createAlertFixture, event, postAlerts, CAPTURE_SECRET } from './helpers/alerts';
 import { hashSecret } from '../worker/mobile-auth';
 
+async function captureStatus(fixture: Awaited<ReturnType<typeof createAlertFixture>>, eventId?: string, secret = CAPTURE_SECRET) {
+  const worker = (await import('../worker/index')).default;
+  const url = new URL('https://pf.example.com/api/mobile/v1/status');
+  if (eventId !== undefined) url.searchParams.set('eventId', eventId);
+  return worker.fetch(new Request(url, { headers: { authorization: `Bearer ${secret}` } }), {
+    DB: fixture.db,
+    LEDGER_APP_ORIGIN: 'https://pf.example.com',
+    MOBILE_ENVIRONMENT: 'sandbox',
+    MOBILE_ACCESS_AUTHORIZATION_URL: 'https://pf.example.com/mobile/authorize',
+    MOBILE_SESSION_ENCRYPTION_KEY: 'synthetic-session-key-for-alert-tests',
+  } as never);
+}
+
 describe('mobile alert idempotency', () => {
   it('returns the same receipt and projection identity for duplicate and renewed-credential retries', async () => {
     const fixture = await createAlertFixture();
@@ -40,14 +53,7 @@ describe('mobile alert idempotency', () => {
   it('allows a lost-response receipt to be recovered through the scoped status route', async () => {
     const fixture = await createAlertFixture();
     await postAlerts(fixture.db, [event()]);
-    const worker = (await import('../worker/index')).default;
-    const response = await worker.fetch(new Request(`https://pf.example.com/api/mobile/v1/status?eventId=${encodeURIComponent(event().eventId)}`, { headers: { authorization: `Bearer ${CAPTURE_SECRET}` } }), {
-      DB: fixture.db,
-      LEDGER_APP_ORIGIN: 'https://pf.example.com',
-      MOBILE_ENVIRONMENT: 'sandbox',
-      MOBILE_ACCESS_AUTHORIZATION_URL: 'https://pf.example.com/mobile/authorize',
-      MOBILE_SESSION_ENCRYPTION_KEY: 'synthetic-session-key-for-alert-tests',
-    } as never);
+    const response = await captureStatus(fixture, event().eventId);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ receipt: { eventId: event().eventId, status: 'replayed', receiptId: event().eventId } });
   });
@@ -57,14 +63,7 @@ describe('mobile alert idempotency', () => {
     await fixture.db.prepare('UPDATE capture_credentials SET expires_at = ? WHERE id = ?')
       .bind('2027-01-11T00:00:00+00:00', 'capture-credential').run();
     await postAlerts(fixture.db, [event()]);
-    const worker = (await import('../worker/index')).default;
-    const response = await worker.fetch(new Request(`https://pf.example.com/api/mobile/v1/status?eventId=${encodeURIComponent(event().eventId)}`, { headers: { authorization: `Bearer ${CAPTURE_SECRET}` } }), {
-      DB: fixture.db,
-      LEDGER_APP_ORIGIN: 'https://pf.example.com',
-      MOBILE_ENVIRONMENT: 'sandbox',
-      MOBILE_ACCESS_AUTHORIZATION_URL: 'https://pf.example.com/mobile/authorize',
-      MOBILE_SESSION_ENCRYPTION_KEY: 'synthetic-session-key-for-alert-tests',
-    } as never);
+    const response = await captureStatus(fixture, event().eventId);
     const body = await response.json() as Record<string, unknown>;
     expect(response.status).toBe(200);
     expect(Object.keys(body).sort()).toEqual(['credentialExpiresAt', 'deviceId', 'ingestionState', 'lastAcceptedAt', 'receipt']);
@@ -81,14 +80,7 @@ describe('mobile alert idempotency', () => {
   ])('rejects a capture credential expiry that is not a valid RFC3339 instant: %s', async (expiresAt) => {
     const fixture = await createAlertFixture();
     await fixture.db.prepare('UPDATE capture_credentials SET expires_at = ? WHERE id = ?').bind(expiresAt, 'capture-credential').run();
-    const worker = (await import('../worker/index')).default;
-    const response = await worker.fetch(new Request('https://pf.example.com/api/mobile/v1/status', { headers: { authorization: `Bearer ${CAPTURE_SECRET}` } }), {
-      DB: fixture.db,
-      LEDGER_APP_ORIGIN: 'https://pf.example.com',
-      MOBILE_ENVIRONMENT: 'sandbox',
-      MOBILE_ACCESS_AUTHORIZATION_URL: 'https://pf.example.com/mobile/authorize',
-      MOBILE_SESSION_ENCRYPTION_KEY: 'synthetic-session-key-for-alert-tests',
-    } as never);
+    const response = await captureStatus(fixture);
 
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({ code: 'expired' });
@@ -96,14 +88,7 @@ describe('mobile alert idempotency', () => {
 
   it('rejects a status eventId that is not the v4 UUID format used by alert events', async () => {
     const fixture = await createAlertFixture();
-    const worker = (await import('../worker/index')).default;
-    const response = await worker.fetch(new Request('https://pf.example.com/api/mobile/v1/status?eventId=00000000-0000-4000-0000-000000000001', { headers: { authorization: `Bearer ${CAPTURE_SECRET}` } }), {
-      DB: fixture.db,
-      LEDGER_APP_ORIGIN: 'https://pf.example.com',
-      MOBILE_ENVIRONMENT: 'sandbox',
-      MOBILE_ACCESS_AUTHORIZATION_URL: 'https://pf.example.com/mobile/authorize',
-      MOBILE_SESSION_ENCRYPTION_KEY: 'synthetic-session-key-for-alert-tests',
-    } as never);
+    const response = await captureStatus(fixture, '00000000-0000-4000-0000-000000000001');
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: 'invalid_request' });
   });
@@ -120,14 +105,7 @@ describe('mobile alert idempotency', () => {
         .bind('capture-scope-cad-2', 'capture-device-2', 'source-boc', 'account-boc', 'CAD', 'approved'),
     ]);
     await postAlerts(fixture.db, [event()]);
-    const worker = (await import('../worker/index')).default;
-    const status = await worker.fetch(new Request(`https://pf.example.com/api/mobile/v1/status?eventId=${encodeURIComponent(event().eventId)}`, { headers: { authorization: `Bearer ${otherSecret}` } }), {
-      DB: fixture.db,
-      LEDGER_APP_ORIGIN: 'https://pf.example.com',
-      MOBILE_ENVIRONMENT: 'sandbox',
-      MOBILE_ACCESS_AUTHORIZATION_URL: 'https://pf.example.com/mobile/authorize',
-      MOBILE_SESSION_ENCRYPTION_KEY: 'synthetic-session-key-for-alert-tests',
-    } as never);
+    const status = await captureStatus(fixture, event().eventId, otherSecret);
     expect(await status.json()).toMatchObject({ deviceId: 'capture-device-2', receipt: null, lastAcceptedAt: null });
 
     const retry = await postAlerts(fixture.db, [event()], otherSecret);

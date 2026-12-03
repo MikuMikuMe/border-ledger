@@ -57,12 +57,13 @@ private class FakeRecurringApi(
 
     override suspend fun readPage(query: RecurringQuery): RecurringPageDto = error("not used")
 
-    override suspend fun readSummary(query: RecurringSummaryQuery): RecurringSummaryDto = error("not used")
+    override suspend fun readSummary(query: RecurringDateRange): RecurringSummaryDto = error("not used")
 
-    override suspend fun readDetail(id: String, cursor: String?, limit: Int): RecurringDetailDto =
+    override suspend fun readDetail(query: RecurringDetailQuery): RecurringDetailDto =
         if (readCount++ == 0) detail else refreshedDetail
 
-    override suspend fun classify(id: String, expectedRevision: Int, classification: String): RecurringClassificationAck {
+    override suspend fun classify(change: RecurringClassificationChange): RecurringClassificationAck {
+        val (id, expectedRevision, classification) = change
         classifyCalls += Triple(id, expectedRevision, classification)
         return RecurringClassificationAck(id, expectedRevision + 1, "2026-10-14T00:00:00Z")
     }

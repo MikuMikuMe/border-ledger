@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {BackHandler, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {BackHandler, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
 import {focusAccessibility, useAccessibilityReturnFocus, type FocusTarget} from '../features/finance/accessibilityFocus';
@@ -100,6 +100,7 @@ function SettingsLinks({dark, onOpen, onAbout}: {dark: boolean; onOpen(page: Pag
   </>;
 }
 const addChoices = [['manual', 'Enter manually'], ['scan', 'Scan receipt']] as const;
+const addActionLabel = 'Add transaction';
 type AddChoice = AddRequest['mode'];
 function QuickAddMenu({dark, onChoose}: {dark: boolean; onChoose(mode: AddChoice): void}) {
   const firstOption = useRef<React.ComponentRef<typeof View>>(null);
@@ -113,8 +114,15 @@ function QuickAddMenu({dark, onChoose}: {dark: boolean; onChoose(mode: AddChoice
 }
 function QuickAdd({dark, open, onToggle, trigger, remember}: {dark: boolean; open: boolean; onToggle(open: boolean): void; trigger: FocusTarget; remember(ref: FocusTarget): void}) {
   const p = palette(dark);
-  return <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Add transaction options" accessibilityState={{expanded: open}} onPress={() => {if (!open) remember(trigger); onToggle(!open);}} style={({pressed}) => [styles.addButton, {backgroundColor: p.accent}, pressed && styles.pressed]}>
-    <Text style={[styles.addLabel, {color: p.onAccent}]}>+ Add</Text>
+  return <Pressable
+    ref={trigger}
+    accessibilityRole="button"
+    accessibilityLabel={addActionLabel}
+    accessibilityState={{expanded: open}}
+    onPress={() => {if (!open) remember(trigger); onToggle(!open);}}
+    style={({pressed}) => [styles.addButton, {backgroundColor: p.accent}, pressed && styles.addButtonPressed]}
+  >
+    <Text style={[styles.addLabel, styles.addButtonLabel, {color: p.onAccent}]}>{addActionLabel}</Text>
   </Pressable>;
 }
 function useAddRequest(selected: Page, isFocused: boolean, closeMenu: () => void, onAccounts: () => void) {
@@ -132,6 +140,14 @@ function useAddRequest(selected: Page, isFocused: boolean, closeMenu: () => void
     setRequest(current => current ?? next);
   };
   return {request, choose};
+}
+function HeaderContent({title, dark, accessibility, children}: React.PropsWithChildren<{title: string; dark: boolean; accessibility: 'auto' | 'no-hide-descendants'}>) {
+  const {width, fontScale} = useWindowDimensions();
+  const titleNeedsOwnLine = width < 280 * fontScale;
+  return <View style={styles.headerContent}>
+    <Text importantForAccessibility={accessibility} accessibilityRole="header" style={[styles.title, titleNeedsOwnLine && styles.fullWidthTitle, themeStyles[Number(dark)].text]}>{title}</Text>
+    {children}
+  </View>;
 }
 export function ShellNavigation({dark, initialDestination, isFocused = true, onAbout, onSignOut, renderPage}: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -162,8 +178,9 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
   return <SafeAreaView style={[styles.safe, themeStyles[Number(dark)].safe]} edges={['top', 'bottom', 'left', 'right']}>
     <View style={styles.header} onLayout={({nativeEvent: {layout}}) => setHeaderBottom(layout.y + layout.height)}>
       {canGoBack ? <Pressable importantForAccessibility={backgroundAccessibility} accessibilityRole="button" accessibilityLabel={`Back to ${pageHeading[path[path.length - 2]]}`} onPress={() => setPath(backPath(path))} android_ripple={themeStyles[Number(dark)].ripple} style={styles.back}><Text style={[styles.backText, themeStyles[Number(dark)].text]}>Back</Text></Pressable> : null}
-      <Text importantForAccessibility={backgroundAccessibility} accessibilityRole="header" style={[styles.title, themeStyles[Number(dark)].text]}>{pageHeading[selected]}</Text>
-      {selected === 'activity' ? <QuickAdd dark={dark} open={menuOpen} onToggle={setMenuOpen} trigger={addTrigger} remember={remember}/> : null}
+      <HeaderContent title={pageHeading[selected]} dark={dark} accessibility={backgroundAccessibility}>
+        {selected === 'activity' ? <QuickAdd dark={dark} open={menuOpen} onToggle={setMenuOpen} trigger={addTrigger} remember={remember}/> : null}
+      </HeaderContent>
     </View>
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" importantForAccessibility={backgroundAccessibility} style={styles.mainScroll} contentContainerStyle={styles.content}>
       {selected === 'more' ? <MorePage dark={dark} onOpen={open} onAbout={onAbout} onSignOut={() => {void signOut();}} busy={busy} status={status}/> : renderPage(selected, open, addRequest, scrollToTop)}
@@ -180,22 +197,26 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
 const styles = StyleSheet.create({
   safe: {flex: 1},
   header: {paddingHorizontal: 22, paddingVertical: 8, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 16},
-  title: {flex: 1, fontFamily: 'Newsreader', fontSize: 34, lineHeight: 39},
+  headerContent: {flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 8},
+  title: {flexGrow: 1, flexShrink: 0, maxWidth: '100%', fontFamily: 'Newsreader', fontSize: 34, lineHeight: 39},
+  fullWidthTitle: {width: '100%'},
   back: {minWidth: 48, minHeight: 48, justifyContent: 'center'},
   backText: {fontFamily: 'DMSans', fontSize: 16},
   content: {width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 22, paddingBottom: 32},
   mainScroll: {flex: 1},
   menuBackdrop: {position: 'absolute', bottom: 0, left: 0, right: 0},
-  addPopover: {position: 'absolute', right: 22, maxWidth: '90%', gap: 8},
-  addButton: {minHeight: 48, minWidth: 64, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center', borderRadius: 12},
+  addPopover: {position: 'absolute', end: 22, maxWidth: '90%', gap: 8},
+  addButton: {minHeight: 48, minWidth: 48, maxWidth: '100%', marginStart: 'auto', paddingHorizontal: 16, paddingVertical: 8, justifyContent: 'center', alignItems: 'center', borderRadius: 12},
+  addButtonLabel: {textAlign: 'center'},
+  addButtonPressed: {opacity: 0.85},
   addMenu: {minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8, borderWidth: 1},
   addLabel: {fontFamily: 'DMSans', fontSize: 16, fontWeight: '600'},
   section: {fontFamily: 'Newsreader', fontSize: 23, marginTop: 28, marginBottom: 8},
   row: {minHeight: 56, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth},
   rowTitle: {fontFamily: 'DMSans', fontSize: 18, fontWeight: '500'},
   description: {fontFamily: 'DMSans', fontSize: 14, lineHeight: 21, marginTop: 4},
-  bar: {flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 6, gap: 4, borderTopWidth: StyleSheet.hairlineWidth},
-  tab: {flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingVertical: 8, borderWidth: 2},
+  bar: {flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8, paddingVertical: 6, gap: 4, borderTopWidth: StyleSheet.hairlineWidth},
+  tab: {flexGrow: 1, minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingVertical: 8, borderWidth: 2},
   tabText: {fontFamily: 'DMSans', fontSize: 13, fontWeight: '500', textAlign: 'center'},
   activeText: {fontWeight: '700'},
   signOut: {fontFamily: 'DMSans', fontSize: 16},

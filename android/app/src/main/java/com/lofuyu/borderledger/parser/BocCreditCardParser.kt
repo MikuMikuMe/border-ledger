@@ -24,198 +24,148 @@ class BocCreditCardParser(
     private val currencies: CurrencyRegistry = CurrencyRegistry(),
     private val eventIdProvider: EventIdProvider,
 ) : BankAlertParser {
+    private inner class Template(val message: ObservedBankMessage) {
+        val raw = message.scalarText()
+        val normalized = normalizeText(raw)
+        val headers = normalized.lineSequence().map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() && it.length <= MAX_TYPE_TOKEN_CHARS && ':' !in it && '=' !in it }
+            .toSet()
+    }
+
     override fun parse(message: ObservedBankMessage, profile: SourceProfile): ParseResult {
+        sourceRejection(message, profile)?.let { return it }
+        val template = Template(message)
+        if (message.contentCapability != NotificationContentCapability.BOUNDED_TEXT) {
+            return unknownEvent(template, profile, ParseReviewReason.UNSUPPORTED_NOTIFICATION_CONTENT)
+        }
+        val eventType = classifyType(template)
+        if (eventType == BankAlertEventType.UNKNOWN) return unknownEvent(template, profile, ParseReviewReason.UNKNOWN_EVENT_TYPE)
+
+        // Classify the header before scanning labeled amounts in the template.
+        val amounts = parseComponents(template)
+        val event = buildEvent(template, profile, eventType, amounts.components)
+        val reasons = linkedSetOf<ParseReviewReason>()
+        amounts.failure?.let(reasons::add)
+        addObservationReasons(reasons, template)
+        addMoneyReasons(reasons, event, amounts.failure, profile)
+        return if (reasons.isEmpty()) ParseResult.Complete(event)
+        else ParseResult.NeedsReview(message.observationId, reasons.toList(), event)
+    }
+
+    private fun sourceRejection(message: ObservedBankMessage, profile: SourceProfile): ParseResult? {
         if (!profile.approved || profile.sourceKind != SourceProfileKind.BOC_CREDIT_CARD) {
             return ParseResult.Ignored(message.observationId, ParseIgnoreReason.UNAPPROVED_PROFILE)
         }
-        if (message.sourceProfileId != profile.sourceProfileId || !profile.matchesPackage(message.packageName) ||
-            !profile.matchesChannel(message.channelId) || !profile.matchesSender(message.senderDisplayName)
-        ) {
+        if (!matchesProfile(message, profile)) {
             return ParseResult.Ignored(message.observationId, ParseIgnoreReason.UNRELATED_SOURCE)
         }
         if (message.capturedAtMillis <= 0L) {
             return ParseResult.NeedsReview(message.observationId, listOf(ParseReviewReason.UNRESOLVED_TIME), null)
         }
 
-        val unsupportedContent = message.contentCapability != NotificationContentCapability.BOUNDED_TEXT
-        if (unsupportedContent) {
-            val event = buildEvent(
-                message = message,
-                profile = profile,
-                eventType = BankAlertEventType.UNKNOWN,
-                direction = MoneyDirection.UNKNOWN,
-                components = emptyList(),
-                primaryRole = null,
-            )
-            return ParseResult.NeedsReview(
-                message.observationId,
-                listOf(ParseReviewReason.UNSUPPORTED_NOTIFICATION_CONTENT),
-                event,
-            )
-        }
+        return null
+    }
 
-        val text = normalizeText(message.scalarText())
-        val eventType = classifyType(text)
-        if (eventType == BankAlertEventType.UNKNOWN) {
-            val event = buildEvent(message, profile, eventType, MoneyDirection.UNKNOWN, emptyList(), null)
-            return ParseResult.NeedsReview(
-                message.observationId,
-                listOf(ParseReviewReason.UNKNOWN_EVENT_TYPE),
-                event,
-            )
-        }
+    private fun matchesProfile(message: ObservedBankMessage, profile: SourceProfile): Boolean =
+        message.sourceProfileId == profile.sourceProfileId && profile.matchesPackage(message.packageName) &&
+            profile.matchesChannel(message.channelId) && profile.matchesSender(message.senderDisplayName)
 
-        // Type/header is classified before this money scan. This prevents a
-        // balance, limit, or FX number in an unrelated template from becoming a charge.
-        val componentParse = parseComponents(text)
-        val components = componentParse.components
-        val primaryRole = primaryRoleFor(eventType)
-        val primary = components.firstOrNull { it.role == primaryRole }
-        val direction = directionFor(eventType)
-        val reasons = linkedSetOf<ParseReviewReason>()
+    private fun unknownEvent(template: Template, profile: SourceProfile, reason: ParseReviewReason): ParseResult {
+        val event = buildEvent(template, profile, BankAlertEventType.UNKNOWN, emptyList())
+        return ParseResult.NeedsReview(template.message.observationId, listOf(reason), event)
+    }
 
-        componentParse.failure?.let(reasons::add)
-        if (message.notificationPostedAtMillis == null || !message.individualTimestampVerified) {
-            reasons += ParseReviewReason.UNRESOLVED_TIME
-        }
-        if (hasInvalidBankDisplayedTime(text)) {
-            reasons += ParseReviewReason.INVALID_BANK_DISPLAYED_TIME
-        }
-        if (message.observationDisposition == ObservationDisposition.HISTORICAL_REVIEW) {
-            reasons += ParseReviewReason.HISTORICAL_REVIEW
-        }
-        if (message.observationDisposition == ObservationDisposition.POSSIBLE_DUPLICATE_REVIEW) {
-            reasons += ParseReviewReason.POSSIBLE_DUPLICATE
-        }
-        if (message.observationDisposition == ObservationDisposition.UNSTABLE_IDENTITY_REVIEW ||
-            message.observationDisposition == ObservationDisposition.SUMMARY_ONLY_REVIEW
-        ) {
-            reasons += ParseReviewReason.UNSTABLE_IDENTITY
-        }
-
-        val amountRequired = eventType != BankAlertEventType.UNKNOWN
-        if (amountRequired && primary == null && componentParse.failure == null) {
-            reasons += ParseReviewReason.UNRESOLVED_MONEY
-        }
-        if (primary != null && primary.currency !in profile.allowedCurrencies) {
-            reasons += ParseReviewReason.INVALID_MONEY
-        }
-        if (eventType in setOf(BankAlertEventType.PURCHASE_NOTICE, BankAlertEventType.REFUND_NOTICE, BankAlertEventType.FEE_NOTICE) &&
-            profile.instrumentHint == null
-        ) {
-            reasons += ParseReviewReason.UNRESOLVED_INSTRUMENT
-        }
-        if (eventType == BankAlertEventType.FEE_NOTICE && componentParse.failure == null && primary != null && feeTreatment(text) == FeeTreatment.UNKNOWN) {
-            reasons += ParseReviewReason.FEE_TREATMENT_UNKNOWN
-        }
-        if (eventType == BankAlertEventType.REFUND_NOTICE && direction != MoneyDirection.INFLOW) {
-            reasons += ParseReviewReason.INVALID_DIRECTION
-        }
-
-        val event = buildEvent(message, profile, eventType, direction, components, primaryRole)
-        return if (reasons.isEmpty()) {
-            ParseResult.Complete(event)
-        } else {
-            ParseResult.NeedsReview(message.observationId, reasons.toList(), event)
+    private fun addObservationReasons(reasons: MutableSet<ParseReviewReason>, template: Template) {
+        val message = template.message
+        if (message.notificationPostedAtMillis == null || !message.individualTimestampVerified) reasons += ParseReviewReason.UNRESOLVED_TIME
+        if (hasInvalidBankDisplayedTime(template)) reasons += ParseReviewReason.INVALID_BANK_DISPLAYED_TIME
+        when (message.observationDisposition) {
+            ObservationDisposition.HISTORICAL_REVIEW -> reasons += ParseReviewReason.HISTORICAL_REVIEW
+            ObservationDisposition.POSSIBLE_DUPLICATE_REVIEW -> reasons += ParseReviewReason.POSSIBLE_DUPLICATE
+            ObservationDisposition.UNSTABLE_IDENTITY_REVIEW, ObservationDisposition.SUMMARY_ONLY_REVIEW -> reasons += ParseReviewReason.UNSTABLE_IDENTITY
+            ObservationDisposition.ELIGIBLE -> Unit
         }
     }
 
-    private fun classifyType(text: String): BankAlertEventType {
-        return when {
-            hasTemplateLine(text, "交易失败提醒", "交易失败", "交易失敗提醒", "交易失敗", "declined", "declined notice", "failed", "failed notice", "failure", "transaction failed", "transaction declined") -> BankAlertEventType.DECLINED
-            hasTemplateLine(text, "撤销", "撤銷", "取消", "reversal", "reversed", "reversal notice", "authorization reversal") -> BankAlertEventType.AUTHORIZATION_REVERSAL
-            hasTemplateLine(text, "退款", "退款通知", "refund", "refund notice") -> BankAlertEventType.REFUND_NOTICE
-            hasTemplateLine(text, "预授权", "預授權", "预授权提醒", "預授權提醒", "preauthorization", "pre-authorisation", "preauthorization notice", "hold", "hold notice") -> BankAlertEventType.HOLD_NOTICE
-            hasTemplateLine(text, "还款", "還款", "还款通知", "還款通知", "repayment", "repayment notice") -> BankAlertEventType.REPAYMENT_NOTICE
-            hasTemplateLine(text, "转账", "轉帳", "转账通知", "轉帳通知", "transfer", "transfer notice", "wallet funding") -> BankAlertEventType.TRANSFER_NOTICE
-            hasTemplateLine(text, "手续费", "手續費", "利息", "手续费通知", "手續費通知", "fee", "fee notice", "interest", "interest notice") -> BankAlertEventType.FEE_NOTICE
-            hasTemplateLine(text, "调整", "調整", "调整通知", "調整通知", "adjustment", "adjustment notice") -> BankAlertEventType.ADJUSTMENT_NOTICE
-            hasTemplateLine(text, "交易提醒", "交易提示", "消费", "消費", "purchase", "purchase notice", "transaction purchase") -> BankAlertEventType.PURCHASE_NOTICE
-            else -> BankAlertEventType.UNKNOWN
-        }
+    private fun addMoneyReasons(reasons: MutableSet<ParseReviewReason>, event: BankAlertEventInput, failure: ParseReviewReason?, profile: SourceProfile) {
+        if (event.eventMoney == null && failure == null) reasons += ParseReviewReason.UNRESOLVED_MONEY
+        if (event.eventMoney != null && event.eventMoney.currency !in profile.allowedCurrencies) reasons += ParseReviewReason.INVALID_MONEY
+        addNoticeReasons(reasons, event, failure)
     }
 
-    private fun hasTemplateLine(text: String, vararg tokens: String): Boolean {
-        val knownTokens = tokens.map { normalizeText(it).trim().lowercase(Locale.ROOT) }.toSet()
-        return normalizeText(text)
-            .lineSequence()
-            .map { it.trim().lowercase(Locale.ROOT) }
-            .filter { it.isNotBlank() && it.length <= MAX_TYPE_TOKEN_CHARS && ':' !in it && '=' !in it }
-            .any(knownTokens::contains)
+    private fun addNoticeReasons(reasons: MutableSet<ParseReviewReason>, event: BankAlertEventInput, failure: ParseReviewReason?) {
+        if (event.eventType in INSTRUMENT_REQUIRED && event.instrumentHint == null) reasons += ParseReviewReason.UNRESOLVED_INSTRUMENT
+        if (failure == null && event.hasUnknownFeeTreatment()) reasons += ParseReviewReason.FEE_TREATMENT_UNKNOWN
+        if (event.eventType == BankAlertEventType.REFUND_NOTICE && event.direction != MoneyDirection.INFLOW) reasons += ParseReviewReason.INVALID_DIRECTION
     }
 
-    private fun parseComponents(text: String): ComponentParse {
-        val components = mutableListOf<MoneyComponent>()
-        var failure: ParseReviewReason? = null
-        text.lines().forEach { rawLine ->
-            val line = normalizeText(rawLine).trim()
-            if (line.isBlank() || isNonMoneyScalar(line)) return@forEach
-            val label = LABEL_PATTERN.find(line) ?: return@forEach
-            val role = roleForLabel(label.groupValues[1]) ?: return@forEach
-            val candidate = label.groupValues[2].trim()
-            val money = MONEY_PATTERN.matchEntire(candidate)
-            if (money == null) {
-                failure = failure ?: ParseReviewReason.INVALID_MONEY
-                return@forEach
-            }
-            val leadingCurrency = money.groupValues[1].takeIf(String::isNotBlank)
-            val trailingCurrency = money.groupValues[3].takeIf(String::isNotBlank)
-            val leadingCode = currencies.resolveCurrencyToken(leadingCurrency)
-            val trailingCode = currencies.resolveCurrencyToken(trailingCurrency)
-            if (leadingCurrency != null && trailingCurrency != null &&
-                (leadingCode == null || trailingCode == null || leadingCode != trailingCode)
-            ) {
-                failure = failure ?: ParseReviewReason.AMBIGUOUS_CURRENCY
-                return@forEach
-            }
-            val currency = leadingCode ?: trailingCode
-            if (currency == null) {
-                failure = failure ?: ParseReviewReason.AMBIGUOUS_CURRENCY
-                return@forEach
-            }
-            val amountMinor = currencies.parseMinor(money.groupValues[2], currency)
-            if (amountMinor == null) {
-                failure = failure ?: ParseReviewReason.INVALID_MONEY
-                return@forEach
-            }
-            components += MoneyComponent(role, currency, amountMinor)
-        }
-        val duplicateRole = components.groupingBy(MoneyComponent::role).eachCount().values.any { it > 1 }
-        if (duplicateRole) failure = failure ?: ParseReviewReason.AMBIGUOUS_CURRENCY
-        return ComponentParse(components = components, failure = failure)
+    private fun BankAlertEventInput.hasUnknownFeeTreatment() =
+        eventType == BankAlertEventType.FEE_NOTICE && eventMoney != null && feeTreatment == FeeTreatment.UNKNOWN
+
+    private fun classifyType(template: Template): BankAlertEventType =
+        TEMPLATES.firstOrNull { (_, tokens) -> tokens.any(template.headers::contains) }?.first ?: BankAlertEventType.UNKNOWN
+
+    private fun parseComponents(template: Template): ComponentParse {
+        val parsed = template.normalized.lineSequence().mapNotNull(::parseMoneyLine).toList()
+        val components = parsed.flatMap(ComponentParse::components)
+        val firstFailure = parsed.firstNotNullOfOrNull(ComponentParse::failure)
+        val duplicateRole = components.distinctBy(MoneyComponent::role).size != components.size
+        return ComponentParse(components, firstFailure ?: ParseReviewReason.AMBIGUOUS_CURRENCY.takeIf { duplicateRole })
+    }
+
+    private fun parseMoneyLine(raw: String): ComponentParse? {
+        val line = raw.trim()
+        if (isNonMoneyScalar(line)) return null
+        val label = LABEL_PATTERN.find(line) ?: return null
+        val role = roleForLabel(label.groupValues[1]) ?: return null
+        val money = MONEY_PATTERN.matchEntire(label.groupValues[2].trim()) ?: return invalidComponent(ParseReviewReason.INVALID_MONEY)
+        val currency = componentCurrency(money) ?: return invalidComponent(ParseReviewReason.AMBIGUOUS_CURRENCY)
+        val amount = currencies.parseMinor(money.groupValues[2], currency) ?: return invalidComponent(ParseReviewReason.INVALID_MONEY)
+        return ComponentParse(listOf(MoneyComponent(role, currency, amount)))
+    }
+
+    private fun invalidComponent(reason: ParseReviewReason) = ComponentParse(emptyList(), reason)
+
+    private fun componentCurrency(money: MatchResult): String? {
+        val leading = money.groupValues[1].takeIf(String::isNotBlank)
+        val trailing = money.groupValues[3].takeIf(String::isNotBlank)
+        val leadingCode = currencies.resolveCurrencyToken(leading)
+        val trailingCode = currencies.resolveCurrencyToken(trailing)
+        if (leading == null) return trailingCode
+        if (trailing == null) return leadingCode
+        return leadingCode.takeIf { it == trailingCode }
     }
 
     private fun buildEvent(
-        message: ObservedBankMessage,
+        template: Template,
         profile: SourceProfile,
         eventType: BankAlertEventType,
-        direction: MoneyDirection,
         components: List<MoneyComponent>,
-        primaryRole: MoneyRole?,
     ): BankAlertEventInput {
-        val primary = primaryRole?.let { role -> components.firstOrNull { it.role == role } }
+        val message = template.message
+        val primary = primaryRoleFor(eventType)?.let { role -> components.firstOrNull { it.role == role } }
         val hasPostedTime = message.notificationPostedAtMillis != null && message.individualTimestampVerified
         val eventTimeBasis = if (hasPostedTime) EventTimeBasis.NOTIFICATION_POSTED else EventTimeBasis.UNRESOLVED
-        val fee = feeTreatment(message.scalarText())
+        val fee = feeTreatment(template)
         return BankAlertEventInput(
             schemaVersion = 1,
             eventId = eventIdProvider.eventIdFor(message),
             observationId = message.observationId,
             sourceProfileId = profile.sourceProfileId,
             parserVersion = profile.parserVersion,
-            notificationPostedAt = if (hasPostedTime) message.notificationPostedAtMillis?.let(::instantString) else null,
+            notificationPostedAt = if (hasPostedTime) instantString(message.notificationPostedAtMillis) else null,
             capturedAt = instantString(message.capturedAtMillis),
             eventTimeBasis = eventTimeBasis,
             eventType = eventType,
-            direction = direction,
+            direction = directionFor(eventType),
             instrumentHint = profile.instrumentHint,
             eventMoney = primary?.let { Money(it.currency, it.amountMinor) },
             primaryMoneyRole = primary?.role,
             amounts = components,
             feeTreatment = fee,
-            bankReference = extractScalarValue(message.scalarText(), REFERENCE_PATTERN, MAX_REFERENCE_CHARS),
-            bankDisplayedTime = parseBankDisplayedTime(message.scalarText()),
-            merchant = extractScalarValue(message.scalarText(), MERCHANT_PATTERN, MAX_MERCHANT_CHARS),
+            bankReference = extractScalarValue(template, REFERENCE_PATTERN, MAX_REFERENCE_CHARS),
+            bankDisplayedTime = parseBankDisplayedTime(template.raw),
+            merchant = extractScalarValue(template, MERCHANT_PATTERN, MAX_MERCHANT_CHARS),
             completeness = EventCompleteness(
                 individualTimestamp = hasPostedTime,
                 supportedSource = true,
@@ -238,12 +188,9 @@ class BocCreditCardParser(
         else -> MoneyDirection.NONE
     }
 
-    private fun feeTreatment(text: String): FeeTreatment {
-        val normalized = normalizeText(text).lowercase(Locale.ROOT)
-        val headerLines = normalized.lineSequence()
-            .map(String::trim)
-            .filter { it.isNotBlank() && ':' !in it && '=' !in it && it.length <= MAX_TYPE_TOKEN_CHARS }
-            .toSet()
+    private fun feeTreatment(template: Template): FeeTreatment {
+        val headerLines = template.headers
+        val normalized = template.normalized.lowercase(Locale.ROOT)
         return when {
             headerLines.any { it in setOf("含手续费", "含手續費", "fee included", "included fee") } -> FeeTreatment.INCLUDED
             headerLines.any { it in setOf("手续费", "手續費", "手续费通知", "手續費通知", "separate fee", "fee", "interest", "interest notice") } ||
@@ -257,59 +204,42 @@ class BocCreditCardParser(
         val match = TIME_PATTERN.find(line) ?: return null
         val raw = match.groupValues[1].trim().replace('/', '-')
         val dateAndTime = raw.split(Regex("\\s+"))
-        val date = dateAndTime.firstOrNull() ?: return null
-        val dateParts = date.split('-')
-        if (dateParts.size != 3) return null
-        val yearText = dateParts[0]
-        val year = when (yearText.length) {
-            2 -> yearText.toIntOrNull()?.plus(2_000)
-            4 -> yearText.toIntOrNull()
-            else -> null
-        }?.takeIf { it in 1..9_999 } ?: return null
-        val month = dateParts[1].toIntOrNull() ?: return null
-        val day = dateParts[2].toIntOrNull() ?: return null
-        val localDate = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
-        val time = dateAndTime.getOrNull(1)
-        val normalized = if (time == null) {
-            localDate.toString()
-        } else {
-            val timeParts = time.split(':')
-            if (timeParts.size !in 2..3) return null
-            val hour = timeParts[0].toIntOrNull() ?: return null
-            val minute = timeParts[1].toIntOrNull() ?: return null
-            val second = if (timeParts.size == 3) timeParts[2].toIntOrNull() else null
-            if (timeParts.size == 3 && second == null) return null
-            val localTime = runCatching {
-                if (second == null) LocalTime.of(hour, minute) else LocalTime.of(hour, minute, second)
-            }.getOrNull() ?: return null
-            val normalizedTime = if (second == null) {
-                "%02d:%02d".format(Locale.ROOT, localTime.hour, localTime.minute)
-            } else {
-                "%02d:%02d:%02d".format(Locale.ROOT, localTime.hour, localTime.minute, localTime.second)
-            }
-            "${localDate} $normalizedTime"
-        }
-        val precision = if (time == null) BankTimePrecision.DATE else if (time.count { it == ':' } == 1) BankTimePrecision.MINUTE else BankTimePrecision.SECOND
-        return BankDisplayedTime(
-            localDateTime = normalized,
-            zone = null,
-            precision = precision,
-            yearProvenance = when {
-                yearText.length == 4 -> BankYearProvenance.EXPLICIT
-                yearText.length == 2 -> BankYearProvenance.TWO_DIGIT
-                else -> BankYearProvenance.MISSING
-            },
-        )
+        val parts = dateAndTime.first().split('-')
+        val date = localDate(parts) ?: return null
+        val provenance = if (parts[0].length == 2) BankYearProvenance.TWO_DIGIT else BankYearProvenance.EXPLICIT
+        val time = dateAndTime.getOrNull(1) ?: return BankDisplayedTime(date.toString(), null, BankTimePrecision.DATE, provenance)
+        val formatted = displayedTime(time) ?: return null
+        return BankDisplayedTime("$date ${formatted.first}", null, formatted.second, provenance)
     }
 
-    private fun hasInvalidBankDisplayedTime(text: String): Boolean = normalizeText(text)
+    private fun localDate(parts: List<String>): LocalDate? {
+        val year = when (parts[0].length) {
+            2 -> parts[0].toInt() + 2000
+            4 -> parts[0].toInt()
+            else -> return null
+        }
+        if (year < 1) return null
+        return runCatching { LocalDate.of(year, parts[1].toInt(), parts[2].toInt()) }.getOrNull()
+    }
+
+    private fun displayedTime(time: String): Pair<String, BankTimePrecision>? {
+        val parts = time.split(':').map(String::toInt)
+        val local = runCatching { LocalTime.of(parts[0], parts[1], parts.getOrElse(2) { 0 }) }.getOrNull() ?: return null
+        return if (parts.size == 2) {
+            "%02d:%02d".format(Locale.ROOT, local.hour, local.minute) to BankTimePrecision.MINUTE
+        } else {
+            "%02d:%02d:%02d".format(Locale.ROOT, local.hour, local.minute, local.second) to BankTimePrecision.SECOND
+        }
+    }
+
+    private fun hasInvalidBankDisplayedTime(template: Template): Boolean = template.normalized
         .lineSequence()
         .map(String::trim)
         .filter(BANK_TIME_LABEL_PATTERN::matches)
         .any { parseBankDisplayedTime(it) == null }
 
-    private fun extractScalarValue(text: String, pattern: Regex, limit: Int): String? =
-        pattern.find(normalizeText(text))?.groupValues?.getOrNull(1)?.trim()?.take(limit)?.ifBlank { null }
+    private fun extractScalarValue(template: Template, pattern: Regex, limit: Int): String? =
+        pattern.find(template.normalized)?.groupValues?.getOrNull(1)?.trim()?.take(limit)?.ifBlank { null }
 
     private fun instantString(millis: Long): String = Instant.ofEpochMilli(millis).toString()
 
@@ -349,6 +279,18 @@ class BocCreditCardParser(
     private fun containsAny(value: String, vararg candidates: String): Boolean = candidates.any(value::contains)
 
     companion object {
+        private val TEMPLATES = listOf(
+            BankAlertEventType.DECLINED to setOf("交易失败提醒", "交易失败", "交易失敗提醒", "交易失敗", "declined", "declined notice", "failed", "failed notice", "failure", "transaction failed", "transaction declined"),
+            BankAlertEventType.AUTHORIZATION_REVERSAL to setOf("撤销", "撤銷", "取消", "reversal", "reversed", "reversal notice", "authorization reversal"),
+            BankAlertEventType.REFUND_NOTICE to setOf("退款", "退款通知", "refund", "refund notice"),
+            BankAlertEventType.HOLD_NOTICE to setOf("预授权", "預授權", "预授权提醒", "預授權提醒", "preauthorization", "pre-authorisation", "preauthorization notice", "hold", "hold notice"),
+            BankAlertEventType.REPAYMENT_NOTICE to setOf("还款", "還款", "还款通知", "還款通知", "repayment", "repayment notice"),
+            BankAlertEventType.TRANSFER_NOTICE to setOf("转账", "轉帳", "转账通知", "轉帳通知", "transfer", "transfer notice", "wallet funding"),
+            BankAlertEventType.FEE_NOTICE to setOf("手续费", "手續費", "利息", "手续费通知", "手續費通知", "fee", "fee notice", "interest", "interest notice"),
+            BankAlertEventType.ADJUSTMENT_NOTICE to setOf("调整", "調整", "调整通知", "調整通知", "adjustment", "adjustment notice"),
+            BankAlertEventType.PURCHASE_NOTICE to setOf("交易提醒", "交易提示", "消费", "消費", "purchase", "purchase notice", "transaction purchase"),
+        )
+        private val INSTRUMENT_REQUIRED = setOf(BankAlertEventType.PURCHASE_NOTICE, BankAlertEventType.REFUND_NOTICE, BankAlertEventType.FEE_NOTICE)
         private const val MAX_MERCHANT_CHARS = 120
         private const val MAX_REFERENCE_CHARS = 80
         private const val MAX_TYPE_TOKEN_CHARS = 64

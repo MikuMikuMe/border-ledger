@@ -24,8 +24,7 @@ object SyntheticNotificationFixtures {
         packageName = PACKAGE,
         channelId = CHANNEL,
         senderDisplayNames = setOf("Bank of China"),
-        instrumentHint = instrumentHint,
-    )
+    ).copy(instrumentHint = instrumentHint)
 
     fun snapshot(
         body: String? = "交易提醒\n消费\n交易金额: CAD 12.34\n商户名称: Synthetic Market",

@@ -1,3 +1,4 @@
+import { isIsoDate } from './input-bounds';
 import type { LedgerContext } from './tenant-context';
 import { assertFinancialAuthority } from './financial-authority';
 import type { D1Database } from './db-types';
@@ -44,19 +45,18 @@ export function isFullLedgerSelection(selection: ExportSelection, filters: Expor
   return selection === 'all' || (!filters.currency && !filters.startDate && !filters.endDate);
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function isRealDate(value: string) {
-  if (!DATE_RE.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
-}
-
 function validateFilters(filters: ExportFilters) {
   if (filters.currency !== undefined && getCurrencyMeta(filters.currency) === null) throw new MobileExportError('invalid_request', 'The export currency is not valid.', 400);
-  if (filters.startDate !== undefined && !isRealDate(filters.startDate)) throw new MobileExportError('invalid_request', 'The export start date is not valid.', 400);
-  if (filters.endDate !== undefined && !isRealDate(filters.endDate)) throw new MobileExportError('invalid_request', 'The export end date is not valid.', 400);
-  if (filters.startDate && filters.endDate && filters.startDate > filters.endDate) throw new MobileExportError('invalid_request', 'The export date range is not valid.', 400);
+  validateDateFilter(filters.startDate, 'start');
+  validateDateFilter(filters.endDate, 'end');
+  if (filters.startDate === undefined || filters.endDate === undefined) return;
+  if (filters.startDate > filters.endDate) throw new MobileExportError('invalid_request', 'The export date range is not valid.', 400);
+}
+
+function validateDateFilter(value: string | undefined, field: 'start' | 'end') {
+  if (value !== undefined && !isIsoDate(value)) {
+    throw new MobileExportError('invalid_request', `The export ${field} date is not valid.`, 400);
+  }
 }
 
 function assertOwner(owner: OwnerContext) {

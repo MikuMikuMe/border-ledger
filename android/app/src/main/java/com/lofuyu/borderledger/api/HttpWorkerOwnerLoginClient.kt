@@ -1,5 +1,6 @@
 package com.lofuyu.borderledger.api
 
+import com.lofuyu.borderledger.auth.MobileRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
@@ -7,8 +8,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
-import java.net.UnknownHostException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -31,7 +30,7 @@ class HttpWorkerOwnerLoginClient(
             .put("state", input.state)
             .put("deviceId", input.deviceId)
             .put("environment", environment)
-        val result = request("POST", "/api/mobile/v1/auth/requests", body = body)
+        val result = request { post("requests", body) }
             ?: throw TransportFailure.Retryable
         return OwnerLoginStartResponse(
             requestId = result.requiredString("requestId"),
@@ -50,36 +49,32 @@ class HttpWorkerOwnerLoginClient(
             .put("environment", environment)
             .put("callbackUrl", callbackUrl)
             .put("staySignedIn", input.staySignedIn)
-        return parseTokenResponse(request("POST", "/api/mobile/v1/auth/exchanges", body = body, idempotencyKey = input.idempotencyKey))
+        return parseTokenResponse(request { post("exchanges", body, input.idempotencyKey) })
     }
 
     override suspend fun refresh(input: OwnerRefreshRequest): OwnerTokenResponse = parseTokenResponse(
-        request(
-            method = "POST",
-            path = "/api/mobile/v1/auth/refresh",
-            bearer = input.refreshToken,
-            idempotencyKey = input.idempotencyKey,
-        ),
+        request { post("refresh", idempotencyKey = input.idempotencyKey).withBearer(input.refreshToken) },
     )
 
     override suspend fun logout(accessToken: String) {
-        request("POST", "/api/mobile/v1/auth/logout", bearer = accessToken)
+        request { post("logout").withBearer(accessToken) }
     }
 
     override suspend fun revoke(intent: RevocationIntent) {
-        request("POST", "/api/mobile/v1/auth/revocations", bearer = intent.capability)
+        request { post("revocations").withBearer(intent.capability) }
     }
 
-    private suspend fun request(
-        method: String,
-        path: String,
-        body: JSONObject? = null,
-        bearer: String? = null,
-        idempotencyKey: String? = null,
-    ): JSONObject? = runInterruptible(Dispatchers.IO) {
-        val request = requestExecutor.submit<JSONObject?> {
-            requestBlocking(method, path, body, bearer, idempotencyKey)
+    private fun post(route: String, body: JSONObject? = null, idempotencyKey: String? = null): MobileRequest {
+        val headers = buildMap {
+            put("X-Ledger-Protocol", "2")
+            if (idempotencyKey != null) put("Idempotency-Key", idempotencyKey)
+            if (body != null) put("Content-Type", "application/json; charset=utf-8")
         }
+        return MobileRequest("POST", origin.trimEnd('/') + "/api/mobile/v1/auth/" + route, headers, body?.toString()?.toByteArray(Charsets.UTF_8))
+    }
+
+    private suspend fun request(buildRequest: () -> MobileRequest): JSONObject? = runInterruptible(Dispatchers.IO) {
+        val request = requestExecutor.submit<JSONObject?> { requestBlocking(buildRequest()) }
         try {
             request.get(networkTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
@@ -92,57 +87,34 @@ class HttpWorkerOwnerLoginClient(
         }
     }
 
-    private fun requestBlocking(
-        method: String,
-        path: String,
-        body: JSONObject?,
-        bearer: String?,
-        idempotencyKey: String?,
-    ): JSONObject? {
-        val connection = try {
-            (URL(origin.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = networkTimeoutMillis
-                readTimeout = networkTimeoutMillis
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("X-Ledger-Protocol", "2")
-                setRequestProperty("Cache-Control", "no-store")
-                if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
-                if (idempotencyKey != null) setRequestProperty("Idempotency-Key", idempotencyKey)
-                if (body != null) {
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                }
-            }
-        } catch (_: UnknownHostException) {
-            throw TransportFailure.Offline
-        } catch (_: IOException) {
-            throw TransportFailure.Offline
-        }
+    private fun requestBlocking(request: MobileRequest): JSONObject? {
+        val connection = request.openJsonConnection(networkTimeoutMillis)
         return try {
-            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            if (code == HttpURLConnection.HTTP_NO_CONTENT) return null
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw when (code) {
-                HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> TransportFailure.Unauthorized
-                409 -> TransportFailure.StaleRevocation
-                426 -> TransportFailure.UpdateRequired
-                else -> TransportFailure.Retryable
-            }
-            if (responseText.isBlank()) null else JSONObject(responseText)
+            request.body?.let { body -> connection.outputStream.use { it.write(body) } }
+            readResponse(connection)
         } catch (error: TransportFailure) {
             throw error
         } catch (_: JSONException) {
             throw TransportFailure.Retryable
-        } catch (_: UnknownHostException) {
-            throw TransportFailure.Offline
         } catch (_: IOException) {
             throw TransportFailure.Offline
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun readResponse(connection: HttpURLConnection): JSONObject? {
+        val code = connection.responseCode
+        if (code == HttpURLConnection.HTTP_NO_CONTENT) return null
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw when (code) {
+            HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> TransportFailure.Unauthorized
+            409 -> TransportFailure.StaleRevocation
+            426 -> TransportFailure.UpdateRequired
+            else -> TransportFailure.Retryable
+        }
+        return if (responseText.isBlank()) null else JSONObject(responseText)
     }
 
     private fun parseTokenResponse(json: JSONObject?): OwnerTokenResponse {

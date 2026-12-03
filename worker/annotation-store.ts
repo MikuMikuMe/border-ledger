@@ -1,10 +1,11 @@
+import { nonEmptyString } from './input-bounds';
 import type { D1Database, LedgerId } from './db-types';
 import { assertFinancialAuthority, immutableFinancialContext, type FinancialContext } from './financial-authority';
 import { ledgerScopedIdentifier } from './ledger-identifiers';
 import { reviewStateGuard, publishReview } from './review-publication';
 
 function text(value: string, field: string, max = 2048) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new RangeError(`${field} is not bounded.`);
+  if (!nonEmptyString(value, max)) throw new RangeError(`${field} is not bounded.`);
   return value;
 }
 

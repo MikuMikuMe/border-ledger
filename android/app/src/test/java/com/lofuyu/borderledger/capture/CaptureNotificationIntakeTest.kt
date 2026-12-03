@@ -83,7 +83,7 @@ class CaptureNotificationIntakeTest {
         kotlinx.coroutines.withContext(health.context(first)) {
             health.pendingCount(7); health.storedIntakeCount(9)
             health.uploadSucceeded(1000); health.cacheSnapshotRecorded(2000)
-            health.uploadRetryPending(2, 3, 3000)
+            health.uploadRetryPending(CaptureUploadRetry(2, 3, 3000))
         }
         current = null; health.pauseMonitoring(); current = second
         val beforeConsent = health.snapshot(second)

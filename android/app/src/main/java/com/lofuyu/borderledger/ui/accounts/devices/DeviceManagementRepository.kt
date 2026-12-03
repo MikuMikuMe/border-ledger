@@ -144,36 +144,50 @@ class DeviceCaptureProfileRepository(
             .filter { it.approved && it.sourceKind == SourceProfileKind.BOC_CREDIT_CARD }
             .associateBy(SourceProfile::sourceProfileId)
         val mappedProfiles = device.sourceMappings.mapNotNull { mapping ->
-            val local = approvedProfiles[mapping.sourceProfileId] ?: return@mapNotNull null
-            val currencies = mapping.allowedCurrencies.distinct()
-            if (currencies.isEmpty() || currencies.size != mapping.allowedCurrencies.size) return@mapNotNull null
-            if (currencies.any { it !in local.allowedCurrencies }) return@mapNotNull null
-            if (!local.instrumentHint.matches(mapping.instrumentHint)) return@mapNotNull null
-            val instrumentHint = mapping.instrumentHint?.toCaptureInstrumentHintOrNull()
-                ?: if (mapping.instrumentHint == null) null else return@mapNotNull null
-            CaptureSourceProfile(
-                sourceProfileId = local.sourceProfileId,
-                displayName = local.displayName,
-                accountId = mapping.accountId,
-                instrumentLabel = mapping.instrumentHint?.let { "${it.kind}: ${it.value}" }
-                    ?: local.instrumentHint?.let { "${it.kind.wireValue}: ${it.value}" }
-                    ?: "Approved source mapping",
-                currencies = currencies,
-                instrumentHint = instrumentHint,
-            )
+            mappedProfile(mapping, approvedProfiles[mapping.sourceProfileId])
         }
         if (mappedProfiles.size != device.sourceMappings.size) {
             return CaptureProfileLoadResult.Unavailable(CaptureProfileUnavailableReason.SourceProfileUnavailable)
         }
+        if (hasDuplicateScopes(mappedProfiles)) {
+            return CaptureProfileLoadResult.Unavailable(CaptureProfileUnavailableReason.MappingNotSupported)
+        }
+        return CaptureProfileLoadResult.Available(mappedProfiles, device.revision)
+    }
+
+    private fun hasDuplicateScopes(mappedProfiles: List<CaptureSourceProfile>): Boolean {
         val scopeKeys = mappedProfiles.flatMap { profile ->
             profile.currencies.map { currency ->
                 listOf(profile.sourceProfileId, profile.accountId, currency, profile.instrumentHint?.kind, profile.instrumentHint?.value)
             }
         }
-        if (scopeKeys.distinct().size != scopeKeys.size) {
-            return CaptureProfileLoadResult.Unavailable(CaptureProfileUnavailableReason.MappingNotSupported)
-        }
-        return CaptureProfileLoadResult.Available(mappedProfiles, device.revision)
+        return scopeKeys.distinct().size != scopeKeys.size
+    }
+
+    private fun approvedCurrencies(mapping: SourceMapping, local: SourceProfile): List<String>? {
+        val currencies = mapping.allowedCurrencies.distinct()
+        if (currencies.isEmpty() || currencies.size != mapping.allowedCurrencies.size) return null
+        return currencies.takeIf { it.all(local.allowedCurrencies::contains) }
+    }
+
+    private fun instrumentLabel(mapping: SourceMapping, local: SourceProfile): String =
+        mapping.instrumentHint?.let { "${it.kind}: ${it.value}" }
+            ?: local.instrumentHint?.let { "${it.kind.wireValue}: ${it.value}" }
+            ?: "Approved source mapping"
+
+    private fun mappedProfile(mapping: SourceMapping, local: SourceProfile?): CaptureSourceProfile? {
+        if (local == null) return null
+        val currencies = approvedCurrencies(mapping, local) ?: return null
+        if (!local.instrumentHint.matches(mapping.instrumentHint)) return null
+        val instrumentHint = mapping.instrumentHint?.let { it.toCaptureInstrumentHintOrNull() ?: return null }
+        return CaptureSourceProfile(
+            sourceProfileId = local.sourceProfileId,
+            displayName = local.displayName,
+            accountId = mapping.accountId,
+            instrumentLabel = instrumentLabel(mapping, local),
+            currencies = currencies,
+            instrumentHint = instrumentHint,
+        )
     }
 
     private fun com.lofuyu.borderledger.parser.InstrumentHint?.matches(hint: InstrumentHint?): Boolean = when {
@@ -187,45 +201,46 @@ class DeviceCaptureProfileRepository(
 }
 
 private class UrlConnectionDeviceHttpTransport : DeviceHttpTransport {
-    override suspend fun execute(request: MobileRequest): DeviceHttpResponse = withContext(Dispatchers.IO) {
-        val connection = try {
-            (URL(request.url).openConnection() as HttpURLConnection).apply {
-                requestMethod = request.method
-                connectTimeout = TIMEOUT_MILLIS
-                readTimeout = TIMEOUT_MILLIS
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-store")
-                request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
-                request.body?.let { body ->
-                    doOutput = true
-                    setFixedLengthStreamingMode(body.size)
-                    outputStream.use { it.write(body) }
+    override suspend fun execute(request: MobileRequest): DeviceHttpResponse {
+        return withContext(Dispatchers.IO) {
+            val connection = try {
+                (URL(request.url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = request.method
+                    connectTimeout = TIMEOUT_MILLIS
+                    readTimeout = TIMEOUT_MILLIS
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Cache-Control", "no-store")
+                    request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
+                    request.body?.let { body ->
+                        doOutput = true
+                        setFixedLengthStreamingMode(body.size)
+                        outputStream.use { it.write(body) }
+                    }
                 }
+            } catch (_: IOException) {
+                throw TransportFailure.Offline
             }
-        } catch (_: IOException) {
-            throw TransportFailure.Offline
-        }
-        try {
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            DeviceHttpResponse(
-                statusCode = status,
-                body = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty(),
-            )
-        } catch (_: IOException) {
-            throw TransportFailure.Offline
-        } finally {
-            connection.disconnect()
+            try {
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                DeviceHttpResponse(
+                    statusCode = status,
+                    body = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty(),
+                )
+            } catch (_: IOException) {
+                throw TransportFailure.Offline
+            } finally {
+                connection.disconnect()
+            }
         }
     }
 
     private companion object { const val TIMEOUT_MILLIS = 15_000 }
 }
 
-private fun JSONArray?.toMobileDevices(): List<MobileDevice> = if (this == null) emptyList() else buildList(length()) {
-    for (index in 0 until length()) {
-        optJSONObject(index)?.let { add(it.toMobileDevice()) }
-    }
+private fun JSONArray?.toMobileDevices(): List<MobileDevice> {
+    if (this == null) return emptyList()
+    return (0 until length()).mapNotNull { optJSONObject(it)?.toMobileDevice() }
 }
 
 private fun JSONObject.toMobileDevice(): MobileDevice {
@@ -243,23 +258,19 @@ private fun JSONObject.toMobileDevice(): MobileDevice {
     )
 }
 
-private fun JSONArray?.toSourceMappings(): List<SourceMapping> = if (this == null) emptyList() else buildList(length()) {
-    for (index in 0 until length()) {
-        val value = optJSONObject(index) ?: continue
-        val hint = value.optJSONObject("instrumentHint")?.let {
-            InstrumentHint(it.getString("kind"), it.getString("value"))
-        }
-        add(
-            SourceMapping(
-                sourceProfileId = value.getString("sourceProfileId"),
-                accountId = value.getString("accountId"),
-                allowedCurrencies = value.optJSONArray("allowedCurrencies")?.toStrings().orEmpty(),
-                instrumentHint = hint,
-            ),
-        )
-    }
+private fun JSONArray?.toSourceMappings(): List<SourceMapping> {
+    if (this == null) return emptyList()
+    return (0 until length()).mapNotNull { optJSONObject(it)?.toSourceMapping() }
 }
 
-private fun JSONArray.toStrings(): List<String> = buildList(length()) {
-    for (index in 0 until length()) add(getString(index))
+private fun JSONObject.toSourceMapping(): SourceMapping {
+    val hint = optJSONObject("instrumentHint")?.let {
+        InstrumentHint(it.getString("kind"), it.getString("value"))
+    }
+    return SourceMapping(
+        sourceProfileId = getString("sourceProfileId"),
+        accountId = getString("accountId"),
+        allowedCurrencies = optJSONArray("allowedCurrencies")?.let { values -> List(values.length(), values::getString) }.orEmpty(),
+        instrumentHint = hint,
+    )
 }

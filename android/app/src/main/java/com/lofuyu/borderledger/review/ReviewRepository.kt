@@ -1,6 +1,7 @@
 package com.lofuyu.borderledger.review
 
 import com.lofuyu.borderledger.api.TransportFailure
+import com.lofuyu.borderledger.api.openJsonConnection
 import com.lofuyu.borderledger.auth.ApiEnvironment
 import com.lofuyu.borderledger.auth.MobileRequest
 import com.lofuyu.borderledger.auth.OwnerAuthInterceptor
@@ -8,10 +9,12 @@ import com.lofuyu.borderledger.auth.OwnerCredentialProvider
 import com.lofuyu.borderledger.parser.CurrencyRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -36,7 +39,7 @@ data class ReviewQuery(
 ) {
     init {
         require(limit in 1..ReviewLimits.MAX_PAGE_ITEMS)
-        require(cursor == null || cursor.length <= ReviewLimits.MAX_STRING_LENGTH)
+        require(cursor.fits(ReviewLimits.MAX_STRING_LENGTH))
     }
 }
 
@@ -79,9 +82,9 @@ data class ReviewTransactionComparisonDto(
     val source: String,
 ) {
     init {
-        require(id.isNotBlank() && id.length <= ReviewLimits.MAX_ID_LENGTH)
+        require(id.isBoundedText(ReviewLimits.MAX_ID_LENGTH))
         require(date.matches(DATE_PATTERN))
-        require(merchant.isNotBlank() && merchant.length <= 160)
+        require(merchant.isBoundedText(160))
         require(amountMinor in -ReviewLimits.MAX_MONEY_AMOUNT_MINOR..ReviewLimits.MAX_MONEY_AMOUNT_MINOR)
         require(currency.matches(CURRENCY_PATTERN))
         require(kind in VALID_TRANSACTION_KINDS)
@@ -126,10 +129,10 @@ data class ReviewAnnotationDto(
     val note: String?,
 ) {
     init {
-        require(transactionId.isNotBlank() && transactionId.length <= ReviewLimits.MAX_ID_LENGTH)
+        require(transactionId.isBoundedText(ReviewLimits.MAX_ID_LENGTH))
         require(expectedRevision >= 0)
-        require(category.isNotBlank() && category.length <= ReviewLimits.MAX_CATEGORY_LENGTH)
-        require(note == null || note.length <= ReviewLimits.MAX_NOTE_LENGTH)
+        require(category.isBoundedText(ReviewLimits.MAX_CATEGORY_LENGTH))
+        require(note.fits(ReviewLimits.MAX_NOTE_LENGTH))
     }
 }
 
@@ -158,14 +161,15 @@ data class ReviewAlertDto(
         require(state in VALID_STATES)
         require(reportingDate == null || reportingDate.matches(DATE_PATTERN))
         require(revision >= 0)
-        require(reasonCodes.size <= ReviewLimits.MAX_REASON_CODES && reasonCodes.all { it.isNotBlank() && it.length <= 64 })
+        require(reasonCodes.size <= ReviewLimits.MAX_REASON_CODES)
+        require(reasonCodes.all { it.isBoundedText(64) })
         require(provenance.size <= ReviewLimits.MAX_PROVENANCE)
         require(candidates.size <= ReviewLimits.MAX_CANDIDATES)
         require(links.size <= ReviewLimits.MAX_LINKS)
-        require(linkDisabledReason == null || linkDisabledReason.length <= ReviewLimits.MAX_STRING_LENGTH)
-        require(transactionId == null || (transactionId.isNotBlank() && transactionId.length <= ReviewLimits.MAX_ID_LENGTH))
+        require(linkDisabledReason.fits(ReviewLimits.MAX_STRING_LENGTH))
+        require(transactionId == null || transactionId.isBoundedText(ReviewLimits.MAX_ID_LENGTH))
         require(annotation == null || annotation.transactionId == transactionId)
-        require(annotationDisabledReason == null || annotationDisabledReason.length <= ReviewLimits.MAX_STRING_LENGTH)
+        require(annotationDisabledReason.fits(ReviewLimits.MAX_STRING_LENGTH))
     }
 }
 
@@ -177,7 +181,7 @@ data class ReviewPageDto(
     init {
         require(items.size <= ReviewLimits.MAX_PAGE_ITEMS)
         require(limit in 1..ReviewLimits.MAX_PAGE_ITEMS)
-        require(nextCursor == null || nextCursor.length <= ReviewLimits.MAX_STRING_LENGTH)
+        require(nextCursor.fits(ReviewLimits.MAX_STRING_LENGTH))
     }
 }
 
@@ -209,25 +213,26 @@ data class ReviewRevisionAck(
     val updatedAt: String,
 )
 
+data class ReviewLinkRequest(
+    val targetId: String? = null,
+    val candidateTransactionId: String? = null,
+    val relation: ReviewRelation? = null,
+    val allocatedMoney: ReviewMoney? = null,
+)
+
+data class ReviewRequest(
+    val eventId: String,
+    val expectedRevision: Int,
+    val decision: ReviewDecision,
+    val link: ReviewLinkRequest = ReviewLinkRequest(),
+)
+
 interface ReviewRepository {
     suspend fun readAlerts(query: ReviewQuery = ReviewQuery()): ReviewPageDto
 
-    suspend fun reviewAlert(
-        eventId: String,
-        expectedRevision: Int,
-        decision: ReviewDecision,
-        targetId: String? = null,
-        candidateTransactionId: String? = null,
-        relation: ReviewRelation? = null,
-        allocatedMoney: ReviewMoney? = null,
-    ): ReviewRevisionAck
+    suspend fun reviewAlert(request: ReviewRequest): ReviewRevisionAck
 
-    suspend fun annotateTransaction(
-        transactionId: String,
-        expectedRevision: Int,
-        category: String,
-        note: String?,
-    ): ReviewRevisionAck
+    suspend fun annotateTransaction(annotation: ReviewAnnotationDto): ReviewRevisionAck
 }
 
 data class ReviewHttpResponse(val statusCode: Int, val body: String)
@@ -262,80 +267,54 @@ class HttpWorkerReviewRepository(
     private val ownerInterceptor = OwnerAuthInterceptor(ownerCredentials, ApiEnvironment(origin, environment))
 
     override suspend fun readAlerts(query: ReviewQuery): ReviewPageDto {
-        val path = queryPath(
-            "/api/mobile/v1/alerts",
-            buildMap {
-                put("limit", query.limit.toString())
-                query.cursor?.let { put("cursor", it) }
-            },
-        )
-        return ReviewJson.decodePage(readSuccess(execute(MobileRequest("GET", "$origin$path")), path))
+        val path = buildString {
+            append("/api/mobile/v1/alerts?limit=").append(query.limit)
+            query.cursor?.let { append("&cursor=").append(it.urlEncoded()) }
+        }
+        return ReviewJson.decodePage(execute(MobileRequest("GET", "$origin$path")))
     }
 
-    override suspend fun reviewAlert(
-        eventId: String,
-        expectedRevision: Int,
-        decision: ReviewDecision,
-        targetId: String?,
-        candidateTransactionId: String?,
-        relation: ReviewRelation?,
-        allocatedMoney: ReviewMoney?,
-    ): ReviewRevisionAck {
-        validateId(eventId, "eventId")
-        require(expectedRevision >= 0)
-        require(targetId == null || targetId.length <= ReviewLimits.MAX_ID_LENGTH)
-        require(candidateTransactionId == null || candidateTransactionId.length <= ReviewLimits.MAX_ID_LENGTH)
-        val path = "/api/mobile/v1/alerts/${encode(eventId)}/review"
+    override suspend fun reviewAlert(request: ReviewRequest): ReviewRevisionAck {
+        require(request.eventId.isBoundedText(ReviewLimits.MAX_ID_LENGTH)) { "eventId is not valid." }
+        require(request.expectedRevision >= 0)
+        require(request.link.targetId.fits(ReviewLimits.MAX_ID_LENGTH))
+        require(request.link.candidateTransactionId.fits(ReviewLimits.MAX_ID_LENGTH))
+        val path = "/api/mobile/v1/alerts/${request.eventId.urlEncoded()}/review"
+        return patch(path, ReviewJson.reviewBody(request))
+    }
+
+    override suspend fun annotateTransaction(annotation: ReviewAnnotationDto): ReviewRevisionAck {
+        val path = "/api/mobile/v1/transactions/${annotation.transactionId.urlEncoded()}/annotation"
+        return patch(path, ReviewJson.annotationBody(annotation))
+    }
+
+    private suspend fun patch(path: String, body: String): ReviewRevisionAck {
         val response = execute(
             MobileRequest(
                 method = "PATCH",
                 url = "$origin$path",
                 headers = JSON_HEADERS,
-                body = ReviewJson.reviewBody(expectedRevision, decision, targetId, candidateTransactionId, relation, allocatedMoney)
-                    .toByteArray(StandardCharsets.UTF_8),
+                body = body.toByteArray(StandardCharsets.UTF_8),
             ),
         )
-        return ReviewJson.decodeAck(readSuccess(response, path))
+        return ReviewJson.decodeAck(response)
     }
 
-    override suspend fun annotateTransaction(
-        transactionId: String,
-        expectedRevision: Int,
-        category: String,
-        note: String?,
-    ): ReviewRevisionAck {
-        validateId(transactionId, "transactionId")
-        require(expectedRevision >= 0)
-        require(category.isNotBlank() && category.length <= ReviewLimits.MAX_CATEGORY_LENGTH)
-        require(note == null || note.length <= ReviewLimits.MAX_NOTE_LENGTH)
-        val path = "/api/mobile/v1/transactions/${encode(transactionId)}/annotation"
-        val response = execute(
-            MobileRequest(
-                method = "PATCH",
-                url = "$origin$path",
-                headers = JSON_HEADERS,
-                body = ReviewJson.annotationBody(expectedRevision, category, note)
-                    .toByteArray(StandardCharsets.UTF_8),
-            ),
-        )
-        return ReviewJson.decodeAck(readSuccess(response, path))
-    }
-
-    private suspend fun execute(request: MobileRequest): ReviewHttpResponse {
+    private suspend fun execute(request: MobileRequest): JSONObject {
         val response = transport.execute(ownerInterceptor.intercept(request))
         if (response.body.toByteArray(StandardCharsets.UTF_8).size > ReviewLimits.MAX_RESPONSE_BYTES) {
             throw ReviewResponseInvalid("The owner Review response is too large.")
         }
-        return response
+        if (response.statusCode in 200..299) return response.jsonBody()
+        failRequest(request, response)
     }
 
-    private fun readSuccess(response: ReviewHttpResponse, route: String): String {
-        if (response.statusCode in 200..299) return response.body
+    private fun failRequest(request: MobileRequest, response: ReviewHttpResponse): Nothing {
         val error = runCatching { JSONObject(response.body) }.getOrNull()
         val currentRevision = error?.optInt("currentRevision", -1)?.takeIf { it >= 0 }
         when (response.statusCode) {
             HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> throw TransportFailure.Unauthorized
-            HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_NOT_IMPLEMENTED -> throw ReviewRouteUnavailable(response.statusCode, route)
+            HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_NOT_IMPLEMENTED -> throw ReviewRouteUnavailable(response.statusCode, request.url.removePrefix(origin))
             HttpURLConnection.HTTP_CONFLICT -> throw ReviewRevisionConflict(currentRevision)
         }
         val code = error?.optString("code")?.takeIf { it.isNotBlank() }
@@ -344,16 +323,11 @@ class HttpWorkerReviewRepository(
         throw ReviewRequestFailed(response.statusCode, code, message)
     }
 
-    private fun validateId(value: String, field: String) {
-        require(value.isNotBlank() && value.length <= ReviewLimits.MAX_ID_LENGTH) { "$field is not valid." }
+    private fun ReviewHttpResponse.jsonBody(): JSONObject = runCatching { JSONObject(body) }.getOrElse {
+        throw ReviewResponseInvalid("The owner Review response is not valid JSON.")
     }
 
-    private fun queryPath(base: String, query: Map<String, String>): String = query.entries.joinToString(
-        separator = "&",
-        prefix = "$base?",
-    ) { "${encode(it.key)}=${encode(it.value)}" }
-
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+    private fun String.urlEncoded(): String = URLEncoder.encode(this, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
     private companion object {
         val JSON_HEADERS = mapOf(
@@ -363,83 +337,77 @@ class HttpWorkerReviewRepository(
     }
 }
 
-object ReviewJson {
-    fun decodePage(body: String): ReviewPageDto {
-        val root = parseObject(body)
-        val items = root.optJSONArray("items") ?: throw ReviewResponseInvalid("The Review page items are missing.")
-        if (items.length() > ReviewLimits.MAX_PAGE_ITEMS) throw ReviewResponseInvalid("The Review page is too large.")
+internal object ReviewJson {
+    fun decodePage(root: JSONObject): ReviewPageDto {
+        val items = pageItems(root)
         val page = root.optJSONObject("page") ?: throw ReviewResponseInvalid("The Review page metadata is missing.")
-        val limit = requiredInteger(page, "limit")
+        val limit = page.field("limit").requiredInteger()
         if (limit !in 1..ReviewLimits.MAX_PAGE_ITEMS) throw ReviewResponseInvalid("The Review page limit is invalid.")
-        val nextCursor = nullableString(page, "nextCursor", ReviewLimits.MAX_STRING_LENGTH)
+        val nextCursor = page.field("nextCursor").nullableText(ReviewLimits.MAX_STRING_LENGTH)
         return ReviewPageDto(
-            items = buildList(items.length()) {
-                for (index in 0 until items.length()) add(decodeAlert(items.optJSONObject(index) ?: invalid("Review item")))
-            },
+            items = items.readObjects("Review item", ::decodeAlert),
             nextCursor = nextCursor,
             limit = limit,
         )
     }
 
-    fun decodeAck(body: String): ReviewRevisionAck {
-        val root = parseObject(body)
-        val id = requiredString(root, "id", ReviewLimits.MAX_ID_LENGTH)
-        val revision = requiredInteger(root, "revision")
+    private fun pageItems(root: JSONObject): JSONArray {
+        val items = root.optJSONArray("items") ?: throw ReviewResponseInvalid("The Review page items are missing.")
+        if (items.length() > ReviewLimits.MAX_PAGE_ITEMS) throw ReviewResponseInvalid("The Review page is too large.")
+        return items
+    }
+
+    fun decodeAck(root: JSONObject): ReviewRevisionAck {
+        val id = root.field("id").requiredId()
+        val revision = root.field("revision").requiredInteger()
         if (revision < 1) throw ReviewResponseInvalid("The Review acknowledgement revision is invalid.")
-        val updatedAt = requiredString(root, "updatedAt", ReviewLimits.MAX_STRING_LENGTH)
+        val updatedAt = root.field("updatedAt").requiredText(ReviewLimits.MAX_STRING_LENGTH)
         if (runCatching { Instant.parse(updatedAt) }.isFailure) {
             throw ReviewResponseInvalid("The Review acknowledgement timestamp is invalid.")
         }
         return ReviewRevisionAck(id, revision, updatedAt)
     }
 
-    fun reviewBody(
-        expectedRevision: Int,
-        decision: ReviewDecision,
-        targetId: String?,
-        candidateTransactionId: String?,
-        relation: ReviewRelation?,
-        allocatedMoney: ReviewMoney?,
-    ): String = JSONObject()
-        .put("expectedRevision", expectedRevision)
-        .put("decision", decision.wireValue)
+    fun reviewBody(request: ReviewRequest): String = JSONObject()
+        .put("expectedRevision", request.expectedRevision)
+        .put("decision", request.decision.wireValue)
         .also { body ->
-            targetId?.let { body.put("targetId", it) }
-            candidateTransactionId?.let { body.put("candidateTransactionId", it) }
-            relation?.let { body.put("relation", it.wireValue) }
-            allocatedMoney?.let {
+            request.link.targetId?.let { body.put("targetId", it) }
+            request.link.candidateTransactionId?.let { body.put("candidateTransactionId", it) }
+            request.link.relation?.let { body.put("relation", it.wireValue) }
+            request.link.allocatedMoney?.let {
                 body.put("allocatedMoney", JSONObject().put("currency", it.currency).put("amountMinor", it.amountMinor))
             }
         }
         .toString()
 
-    fun annotationBody(expectedRevision: Int, category: String, note: String?): String = JSONObject()
-        .put("expectedRevision", expectedRevision)
-        .put("category", category)
-        .put("note", note ?: JSONObject.NULL)
+    fun annotationBody(annotation: ReviewAnnotationDto): String = JSONObject()
+        .put("expectedRevision", annotation.expectedRevision)
+        .put("category", annotation.category)
+        .put("note", annotation.note ?: JSONObject.NULL)
         .toString()
 
     private fun decodeAlert(value: JSONObject): ReviewAlertDto {
         return try {
-            val eventId = requiredString(value, "eventId", ReviewLimits.MAX_ID_LENGTH)
+            val eventId = value.field("eventId").requiredId()
             if (!eventId.matches(EVENT_ID_PATTERN)) throw ReviewResponseInvalid("The alert event ID is invalid.")
-            val countedMoney = nullableMoney(value, "countedMoney")
-            val affectedMoney = nullableMoney(value, "affectedMoney")
-            val reasonCodes = requiredStringArray(value, "reasonCodes", ReviewLimits.MAX_REASON_CODES)
+            val countedMoney = value.field("countedMoney").nullableObject()?.let(::decodeMoney)
+            val affectedMoney = value.field("affectedMoney").nullableObject()?.let(::decodeMoney)
+            val reasonCodes = reasonCodes(value)
             val sourceEvidence = decodeSourceEvidence(value.optJSONObject("sourceEvidence") ?: invalid("Alert sourceEvidence"))
             val provenance = decodeProvenance(value)
             val candidates = decodeCandidates(value)
             val links = decodeLinks(value)
             val linkAction = decodeLinkAction(value)
-            val transactionId = nullableString(value, "transactionId", ReviewLimits.MAX_ID_LENGTH)
+            val transactionId = value.field("transactionId").nullableId()
             val annotation = decodeAnnotation(value)
             ReviewAlertDto(
                 eventId = eventId,
-                eventType = requiredString(value, "eventType", ReviewLimits.MAX_STRING_LENGTH),
-                state = requiredString(value, "state", ReviewLimits.MAX_STRING_LENGTH),
+                eventType = value.field("eventType").requiredText(ReviewLimits.MAX_STRING_LENGTH),
+                state = value.field("state").requiredText(ReviewLimits.MAX_STRING_LENGTH),
                 countedMoney = countedMoney,
-                reportingDate = nullableString(value, "reportingDate", ReviewLimits.MAX_STRING_LENGTH),
-                revision = requiredInteger(value, "revision"),
+                reportingDate = value.field("reportingDate").nullableText(ReviewLimits.MAX_STRING_LENGTH),
+                revision = value.field("revision").requiredInteger(),
                 reasonCodes = reasonCodes,
                 sourceEvidence = sourceEvidence,
                 provenance = provenance,
@@ -447,10 +415,10 @@ object ReviewJson {
                 candidates = candidates,
                 links = links,
                 linkAction = linkAction,
-                linkDisabledReason = nullableString(value, "linkDisabledReason", ReviewLimits.MAX_STRING_LENGTH),
+                linkDisabledReason = value.field("linkDisabledReason").nullableText(ReviewLimits.MAX_STRING_LENGTH),
                 transactionId = transactionId,
                 annotation = annotation,
-                annotationDisabledReason = nullableString(value, "annotationDisabledReason", ReviewLimits.MAX_STRING_LENGTH),
+                annotationDisabledReason = value.field("annotationDisabledReason").nullableText(ReviewLimits.MAX_STRING_LENGTH),
             )
         } catch (error: ReviewResponseInvalid) {
             throw error
@@ -459,29 +427,26 @@ object ReviewJson {
         }
     }
 
-    private fun nullableMoney(value: JSONObject, name: String): ReviewMoney? {
-        if (!value.has(name)) invalid("Alert $name")
-        if (value.isNull(name)) return null
-        val money = value.optJSONObject(name) ?: invalid("Alert $name")
+    private fun decodeMoney(money: JSONObject): ReviewMoney {
         return ReviewMoney(
-            currency = requiredString(money, "currency", 3),
-            amountMinor = requiredLong(money, "amountMinor"),
+            currency = money.field("currency").requiredText(3),
+            amountMinor = money.field("amountMinor").requiredLong(),
         )
     }
 
     private fun decodeSourceEvidence(value: JSONObject): ReviewSourceEvidenceDto {
         val eventMoney = if (!value.has("eventMoney")) invalid("Alert sourceEvidence.eventMoney") else if (value.isNull("eventMoney")) null else {
             val money = value.optJSONObject("eventMoney") ?: invalid("Alert sourceEvidence.eventMoney")
-            ReviewMoney(requiredString(money, "currency", 3), requiredLong(money, "amountMinor"))
+            decodeMoney(money)
         }
         return ReviewSourceEvidenceDto(
-            sourceProfileId = requiredString(value, "sourceProfileId", ReviewLimits.MAX_ID_LENGTH),
-            parserVersion = requiredString(value, "parserVersion", 64),
-            eventTimeBasis = requiredString(value, "eventTimeBasis", 64),
-            capturedAt = requiredString(value, "capturedAt", 64),
-            notificationPostedAt = nullableString(value, "notificationPostedAt", 64),
-            bankReference = nullableString(value, "bankReference", 128),
-            merchant = nullableString(value, "merchant", 160),
+            sourceProfileId = value.field("sourceProfileId").requiredId(),
+            parserVersion = value.field("parserVersion").requiredText(64),
+            eventTimeBasis = value.field("eventTimeBasis").requiredText(64),
+            capturedAt = value.field("capturedAt").requiredText(64),
+            notificationPostedAt = value.field("notificationPostedAt").nullableText(64),
+            bankReference = value.field("bankReference").nullableText(128),
+            merchant = value.field("merchant").nullableText(160),
             eventMoney = eventMoney,
         )
     }
@@ -489,171 +454,157 @@ object ReviewJson {
     private fun decodeProvenance(value: JSONObject): List<ReviewProvenanceDto> {
         val array = value.optJSONArray("provenance") ?: invalid("Alert provenance")
         if (array.length() > ReviewLimits.MAX_PROVENANCE) throw ReviewResponseInvalid("The alert provenance is too large.")
-        return buildList(array.length()) {
-            for (index in 0 until array.length()) {
-                val item = array.optJSONObject(index) ?: invalid("Alert provenance")
-                add(ReviewProvenanceDto(
-                    sourceKind = requiredString(item, "sourceKind", 64),
-                    sourceId = requiredString(item, "sourceId", ReviewLimits.MAX_ID_LENGTH),
-                    basis = requiredString(item, "basis", 64),
-                    revision = requiredInteger(item, "revision").also { if (it < 1) invalid("Alert provenance revision") },
-                ))
-            }
-        }
+        return array.readObjects("Alert provenance", ::readProvenance)
+    }
+
+    private fun readProvenance(item: JSONObject): ReviewProvenanceDto {
+        return ReviewProvenanceDto(
+            sourceKind = item.field("sourceKind").requiredText(64),
+            sourceId = item.field("sourceId").requiredId(),
+            basis = item.field("basis").requiredText(64),
+            revision = item.field("revision").requiredInteger().also { if (it < 1) invalid("Alert provenance revision") },
+        )
     }
 
     private fun decodeCandidates(value: JSONObject): List<ReviewCandidateDto> {
         val array = value.optJSONArray("candidates") ?: invalid("Alert candidates")
         if (array.length() > ReviewLimits.MAX_CANDIDATES) throw ReviewResponseInvalid("The alert candidates are too large.")
-        return buildList(array.length()) {
-            for (index in 0 until array.length()) {
-                val item = array.optJSONObject(index) ?: invalid("Alert candidate")
-                val score = requiredInteger(item, "score")
-                if (score !in 0..100) invalid("Alert candidate score")
-                val relation = nullableRelation(item, "relation")
-                val status = requiredString(item, "status", 32)
-                if (status !in VALID_CANDIDATE_STATES) invalid("Alert candidate status")
-                val evidenceBasis = requiredString(item, "evidenceBasis", 64)
-                if (evidenceBasis !in VALID_CANDIDATE_EVIDENCE) invalid("Alert candidate evidence")
-                add(ReviewCandidateDto(
-                    id = requiredString(item, "id", ReviewLimits.MAX_ID_LENGTH),
-                    statementTransactionId = requiredString(item, "statementTransactionId", ReviewLimits.MAX_ID_LENGTH),
-                    candidateTransactionId = requiredString(item, "candidateTransactionId", ReviewLimits.MAX_ID_LENGTH),
-                    score = score,
-                    reasonCodes = requiredStringArray(item, "reasonCodes", ReviewLimits.MAX_REASON_CODES),
-                    status = status,
-                    evidenceBasis = evidenceBasis,
-                    relation = relation,
-                    targetTransaction = decodeTransaction(item.optJSONObject("targetTransaction") ?: invalid("Alert candidate targetTransaction")),
-                ))
-            }
-        }
+        return array.readObjects("Alert candidate", ::readCandidate)
+    }
+
+    private fun readCandidate(item: JSONObject): ReviewCandidateDto {
+        val score = item.field("score").requiredInteger()
+        if (score !in 0..100) invalid("Alert candidate score")
+        val relation = item.field("relation").nullableRelation()
+        val status = item.field("status").requiredText(32)
+        if (status !in VALID_CANDIDATE_STATES) invalid("Alert candidate status")
+        val evidenceBasis = item.field("evidenceBasis").requiredText(64)
+        if (evidenceBasis !in VALID_CANDIDATE_EVIDENCE) invalid("Alert candidate evidence")
+        return ReviewCandidateDto(
+            id = item.field("id").requiredId(),
+            statementTransactionId = item.field("statementTransactionId").requiredId(),
+            candidateTransactionId = item.field("candidateTransactionId").requiredId(),
+            score = score,
+            reasonCodes = reasonCodes(item),
+            status = status,
+            evidenceBasis = evidenceBasis,
+            relation = relation,
+            targetTransaction = decodeTransaction(item.optJSONObject("targetTransaction") ?: invalid("Alert candidate targetTransaction")),
+        )
     }
 
     private fun decodeLinks(value: JSONObject): List<ReviewLinkEvidenceDto> {
         val array = value.optJSONArray("links") ?: invalid("Alert links")
         if (array.length() > ReviewLimits.MAX_LINKS) throw ReviewResponseInvalid("The alert links are too large.")
-        return buildList(array.length()) {
-            for (index in 0 until array.length()) {
-                val item = array.optJSONObject(index) ?: invalid("Alert link")
-                val targetEventId = nullableString(item, "targetEventId", ReviewLimits.MAX_ID_LENGTH)
-                val targetTransactionId = nullableString(item, "targetTransactionId", ReviewLimits.MAX_ID_LENGTH)
-                if ((targetEventId == null) == (targetTransactionId == null)) invalid("Alert link target")
-                val relation = ReviewRelation.fromWire(requiredString(item, "relation", 64)) ?: invalid("Alert link relation")
-                val evidenceBasis = requiredString(item, "evidenceBasis", 64)
-                if (evidenceBasis !in VALID_LINK_EVIDENCE) invalid("Alert link evidence")
-                add(ReviewLinkEvidenceDto(
-                    id = requiredString(item, "id", ReviewLimits.MAX_ID_LENGTH),
-                    targetEventId = targetEventId,
-                    targetTransactionId = targetTransactionId,
-                    relation = relation,
-                    allocatedMoney = nullableMoney(item, "allocatedMoney"),
-                    evidenceBasis = evidenceBasis,
-                    revision = requiredInteger(item, "revision").also { if (it < 1) invalid("Alert link revision") },
-                ))
-            }
-        }
+        return array.readObjects("Alert link", ::readLink)
+    }
+
+    private fun readLink(item: JSONObject): ReviewLinkEvidenceDto {
+        val targetEventId = item.field("targetEventId").nullableId()
+        val targetTransactionId = item.field("targetTransactionId").nullableId()
+        if ((targetEventId == null) == (targetTransactionId == null)) invalid("Alert link target")
+        val relation = ReviewRelation.fromWire(item.field("relation").requiredText(64)) ?: invalid("Alert link relation")
+        val evidenceBasis = item.field("evidenceBasis").requiredText(64)
+        if (evidenceBasis !in VALID_LINK_EVIDENCE) invalid("Alert link evidence")
+        return ReviewLinkEvidenceDto(
+            id = item.field("id").requiredId(),
+            targetEventId = targetEventId,
+            targetTransactionId = targetTransactionId,
+            relation = relation,
+            allocatedMoney = item.field("allocatedMoney").nullableObject()?.let(::decodeMoney),
+            evidenceBasis = evidenceBasis,
+            revision = item.field("revision").requiredInteger().also { if (it < 1) invalid("Alert link revision") },
+        )
     }
 
     private fun decodeLinkAction(value: JSONObject): ReviewLinkActionDto? {
-        if (!value.has("linkAction")) invalid("Alert linkAction")
-        if (value.isNull("linkAction")) return null
-        val item = value.optJSONObject("linkAction") ?: invalid("Alert linkAction")
+        val item = value.field("linkAction").nullableObject() ?: return null
         return ReviewLinkActionDto(
-            targetId = requiredString(item, "targetId", ReviewLimits.MAX_ID_LENGTH),
-            candidateTransactionId = requiredString(item, "candidateTransactionId", ReviewLimits.MAX_ID_LENGTH),
-            relation = ReviewRelation.fromWire(requiredString(item, "relation", 64)) ?: invalid("Alert linkAction relation"),
-            allocatedMoney = nullableMoney(item, "allocatedMoney"),
+            targetId = item.field("targetId").requiredId(),
+            candidateTransactionId = item.field("candidateTransactionId").requiredId(),
+            relation = ReviewRelation.fromWire(item.field("relation").requiredText(64)) ?: invalid("Alert linkAction relation"),
+            allocatedMoney = item.field("allocatedMoney").nullableObject()?.let(::decodeMoney),
         )
     }
 
     private fun decodeAnnotation(value: JSONObject): ReviewAnnotationDto? {
-        if (!value.has("annotation")) invalid("Alert annotation")
-        if (value.isNull("annotation")) return null
-        val item = value.optJSONObject("annotation") ?: invalid("Alert annotation")
-        val expectedRevision = requiredInteger(item, "expectedRevision")
+        val item = value.field("annotation").nullableObject() ?: return null
+        val expectedRevision = item.field("expectedRevision").requiredInteger()
         if (expectedRevision < 0) invalid("Alert annotation expectedRevision")
-        val note = nullableString(item, "note", ReviewLimits.MAX_NOTE_LENGTH)
+        val note = item.field("note").nullableText(ReviewLimits.MAX_NOTE_LENGTH)
         return ReviewAnnotationDto(
-            transactionId = requiredString(item, "transactionId", ReviewLimits.MAX_ID_LENGTH),
+            transactionId = item.field("transactionId").requiredId(),
             expectedRevision = expectedRevision,
-            category = requiredString(item, "category", ReviewLimits.MAX_CATEGORY_LENGTH),
+            category = item.field("category").requiredText(ReviewLimits.MAX_CATEGORY_LENGTH),
             note = note,
         )
     }
 
     private fun decodeTransaction(value: JSONObject): ReviewTransactionComparisonDto = ReviewTransactionComparisonDto(
-        id = requiredString(value, "id", ReviewLimits.MAX_ID_LENGTH),
-        date = requiredString(value, "date", 32),
-        merchant = requiredString(value, "merchant", 160),
-        amountMinor = requiredLong(value, "amountMinor"),
-        currency = requiredString(value, "currency", 3),
-        kind = requiredString(value, "kind", 32),
-        status = requiredString(value, "status", 32),
-        source = requiredString(value, "source", 32),
+        id = value.field("id").requiredId(),
+        date = value.field("date").requiredText(32),
+        merchant = value.field("merchant").requiredText(160),
+        amountMinor = value.field("amountMinor").requiredLong(),
+        currency = value.field("currency").requiredText(3),
+        kind = value.field("kind").requiredText(32),
+        status = value.field("status").requiredText(32),
+        source = value.field("source").requiredText(32),
     )
 
-    private fun nullableRelation(value: JSONObject, name: String): ReviewRelation? {
-        if (!value.has(name)) invalid("Alert $name")
-        if (value.isNull(name)) return null
-        return ReviewRelation.fromWire(requiredString(value, name, 64)) ?: invalid("Alert $name")
+    private fun reasonCodes(value: JSONObject): List<String> {
+        val array = value.optJSONArray("reasonCodes") ?: invalid("Alert reasonCodes")
+        if (array.length() > ReviewLimits.MAX_REASON_CODES) throw ReviewResponseInvalid("The alert reasonCodes is too large.")
+        return List(array.length()) { index -> ReviewField("reasonCodes", array.opt(index)).requiredText(64) }
     }
 
-    private fun requiredStringArray(value: JSONObject, name: String, maxItems: Int): List<String> {
-        val array = value.optJSONArray(name) ?: invalid("Alert $name")
-        if (array.length() > maxItems) throw ReviewResponseInvalid("The alert $name is too large.")
-        return buildList(array.length()) {
-            for (index in 0 until array.length()) add(requiredString(array, index, name))
+    private fun <T> JSONArray.readObjects(label: String, decode: (JSONObject) -> T): List<T> =
+        List(length()) { index -> decode(optJSONObject(index) ?: invalid(label)) }
+
+    private fun JSONObject.field(name: String): ReviewField = ReviewField(name, opt(name))
+
+    private class ReviewField(private val name: String, private val raw: Any?) {
+        fun requiredId(): String = requiredText(ReviewLimits.MAX_ID_LENGTH)
+
+        fun nullableId(): String? = nullableText(ReviewLimits.MAX_ID_LENGTH)
+
+        fun requiredText(max: Int): String {
+            val text = raw as? String ?: invalidValue()
+            if (!text.isBoundedText(max)) invalidValue()
+            return text
         }
-    }
 
-    private fun requiredString(value: org.json.JSONArray, index: Int, name: String): String {
-        val raw = value.opt(index)
-        if (raw !is String || raw.isBlank() || raw.length > 64) throw ReviewResponseInvalid("The Review field $name is invalid.")
-        return raw
-    }
-
-    private fun parseObject(body: String): JSONObject = runCatching {
-        if (body.toByteArray(StandardCharsets.UTF_8).size > ReviewLimits.MAX_RESPONSE_BYTES) {
-            throw ReviewResponseInvalid("The owner Review response is too large.")
+        fun nullableText(max: Int): String? {
+            if (raw == null) throw ReviewResponseInvalid("The Review field $name is missing.")
+            if (raw === JSONObject.NULL) return null
+            val text = raw as? String ?: invalidValue()
+            if (text.length > max) invalidValue()
+            return text
         }
-        JSONObject(body)
-    }.getOrElse { error ->
-        if (error is ReviewResponseInvalid) throw error
-        throw ReviewResponseInvalid("The owner Review response is not valid JSON.")
-    }
 
-    private fun requiredString(value: JSONObject, name: String, max: Int): String {
-        val raw = value.opt(name)
-        if (raw !is String || raw.isBlank() || raw.length > max) throw ReviewResponseInvalid("The Review field $name is invalid.")
-        return raw
-    }
-
-    private fun nullableString(value: JSONObject, name: String, max: Int): String? {
-        if (!value.has(name)) throw ReviewResponseInvalid("The Review field $name is missing.")
-        if (value.isNull(name)) return null
-        val raw = value.opt(name)
-        if (raw !is String || raw.length > max) throw ReviewResponseInvalid("The Review field $name is invalid.")
-        return raw
-    }
-
-    private fun requiredInteger(value: JSONObject, name: String): Int {
-        val raw = value.opt(name)
-        val text = raw?.toString()
-        val parsed = if (raw is Number && text != null && text.matches(INTEGER_PATTERN)) text.toLongOrNull() else null
-        if (parsed == null || parsed !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
-            throw ReviewResponseInvalid("The Review field $name is invalid.")
+        fun nullableObject(): JSONObject? {
+            if (raw === JSONObject.NULL) return null
+            return raw as? JSONObject ?: invalid("Alert $name")
         }
-        return parsed.toInt()
-    }
 
-    private fun requiredLong(value: JSONObject, name: String): Long {
-        val raw = value.opt(name)
-        val text = raw?.toString()
-        if (raw !is Number || text == null || !text.matches(INTEGER_PATTERN)) {
-            throw ReviewResponseInvalid("The Review field $name is invalid.")
+        fun nullableRelation(): ReviewRelation? {
+            if (raw === JSONObject.NULL) return null
+            if (raw == null) invalid("Alert $name")
+            return ReviewRelation.fromWire(requiredText(64)) ?: invalid("Alert $name")
         }
-        return text.toLongOrNull() ?: throw ReviewResponseInvalid("The Review field $name is invalid.")
+
+        fun requiredInteger(): Int {
+            val parsed = requiredLong()
+            if (parsed !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) invalidValue()
+            return parsed.toInt()
+        }
+
+        fun requiredLong(): Long {
+            val text = (raw as? Number)?.toString() ?: invalidValue()
+            if (!text.matches(INTEGER_PATTERN)) invalidValue()
+            return text.toLongOrNull() ?: invalidValue()
+        }
+
+        private fun invalidValue(): Nothing = throw ReviewResponseInvalid("The Review field $name is invalid.")
     }
 
     private fun invalid(field: String): Nothing = throw ReviewResponseInvalid("The $field is invalid.")
@@ -661,40 +612,16 @@ object ReviewJson {
 
 private class UrlConnectionReviewHttpTransport : ReviewHttpTransport {
     override suspend fun execute(request: MobileRequest): ReviewHttpResponse = withContext(Dispatchers.IO) {
-        val connection = try {
-            (URL(request.url).openConnection() as HttpURLConnection).apply {
-                requestMethod = request.method
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-store")
-                request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
-                request.body?.let { body ->
-                    doOutput = true
-                    setFixedLengthStreamingMode(body.size)
-                    outputStream.use { it.write(body) }
-                }
-            }
-        } catch (_: IOException) {
-            throw TransportFailure.Offline
-        }
+        val connection = request.openJsonConnection(15_000)
         try {
+            request.body?.let { body ->
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use { it.write(body) }
+            }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val bytes = stream?.use { input ->
-                val output = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8 * 1024)
-                var total = 0
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > ReviewLimits.MAX_RESPONSE_BYTES) throw ReviewResponseInvalid("The owner Review response is too large.")
-                    output.write(buffer, 0, count)
-                }
-                output.toByteArray()
-            } ?: ByteArray(0)
-            ReviewHttpResponse(status, String(bytes, StandardCharsets.UTF_8))
+            val body = stream?.use(::readResponseBody).orEmpty()
+            ReviewHttpResponse(status, body)
         } catch (error: TransportFailure) {
             throw error
         } catch (error: ReviewResponseInvalid) {
@@ -705,12 +632,31 @@ private class UrlConnectionReviewHttpTransport : ReviewHttpTransport {
             connection.disconnect()
         }
     }
+    private fun readResponseBody(input: InputStream): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (output.size() + count > ReviewLimits.MAX_RESPONSE_BYTES) {
+                throw ReviewResponseInvalid("The owner Review response is too large.")
+            }
+            output.write(buffer, 0, count)
+        }
+        return output.toString(StandardCharsets.UTF_8.name())
+    }
+
 }
+
+private val INTEGER_PATTERN = Regex("^-?\\d+$")
+
+private fun String?.fits(max: Int): Boolean = this == null || length <= max
+
+private fun String.isBoundedText(max: Int): Boolean = isNotBlank() && length <= max
 
 private val EVENT_ID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
 private val CURRENCY_PATTERN = Regex("^[A-Z]{3}$")
 private val DATE_PATTERN = Regex("^\\d{4}-\\d{2}-\\d{2}$")
-private val INTEGER_PATTERN = Regex("^-?\\d+$")
 private val VALID_EVENT_TYPES = setOf(
     "purchase_notice",
     "authorization_reversal",

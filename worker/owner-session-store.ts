@@ -1,8 +1,9 @@
+import { nonEmptyString, integerInRange } from './input-bounds';
 import type { LedgerContext } from './tenant-context';
 import type { D1Database, LedgerId } from './db-types';
 
 function text(value: string, field: string, max = 512) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new RangeError(`${field} is not bounded.`);
+  if (!nonEmptyString(value, max)) throw new RangeError(`${field} is not bounded.`);
   return value;
 }
 
@@ -116,7 +117,7 @@ export interface OwnerSessionFamilyInput {
 export async function createOwnerSessionFamily(db: D1Database, context: LedgerContext, input: OwnerSessionFamilyInput) {
   const accessGeneration = input.accessGeneration ?? 1;
   const refreshGeneration = input.refreshGeneration ?? 1;
-  if (!Number.isInteger(accessGeneration) || accessGeneration < 1 || !Number.isInteger(refreshGeneration) || refreshGeneration < 1) throw new RangeError('Session generations must be positive.');
+  if (!integerInRange(accessGeneration, 1, Infinity) || !integerInRange(refreshGeneration, 1, Infinity)) throw new RangeError('Session generations must be positive.');
   const familyId = text(input.id, 'session family id');
   const accessExpiresAt = timestamp(input.accessExpiresAt, 'access expiry');
   const refreshExpiresAt = timestamp(input.refreshExpiresAt, 'refresh expiry');

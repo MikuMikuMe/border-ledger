@@ -102,8 +102,11 @@ function shiftDay(date: string, days: number) {
   return value.toISOString().slice(0, 10);
 }
 
+const inactiveStatuses = new Set<RecurringSourceStatus>(['EARLY_DETECTION', 'INACTIVE', 'TOMBSTONED']);
+
 function activeOutflow<Code extends CurrencyCode>(stream: RecurringStream<Code>) {
-  if (!stream.isOutflow || stream.sourceStatus === 'EARLY_DETECTION' || stream.sourceStatus === 'INACTIVE' || stream.sourceStatus === 'TOMBSTONED' || stream.classification === 'excluded') return false;
+  const active = !inactiveStatuses.has(stream.sourceStatus) && stream.classification !== 'excluded';
+  if (!active || !stream.isOutflow) return false;
   return stream.memberships.some((membership) => membership.status !== 'pending' && membership.currency === stream.currency && (membership.kind === 'expense' || membership.kind === 'fee'));
 }
 

@@ -112,4 +112,18 @@ describe('Plaid recurring adapter', () => {
     expect(() => normalizeRecurringSnapshot(malformed as unknown as PlaidRecurringResponse, 'item-1', new Map([['plaid-cad', 'account-cad']]))).toThrow('first_date');
     expect(() => normalizeRecurringSnapshot({ outflow_streams: 'not-an-array', inflow_streams: [] } as unknown as PlaidRecurringResponse, 'item-1', new Map())).toThrow('outflow_streams');
   });
+
+  it.each([
+    [{ average_amount: { amount: -1, iso_currency_code: 'CAD' } }, 'incompatible outflow sign'],
+    [{ average_amount: { amount: Number.MAX_SAFE_INTEGER, iso_currency_code: 'CAD' } }, 'outside the safe integer range'],
+    [{ last_amount: { amount: 1, iso_currency_code: 'USD' } }, 'currency does not match'],
+    [{ predicted_amount: { amount: 1, iso_currency_code: 'XYZ' } }, 'unsupported secondary amount currency'],
+    [{ is_outflow: null }, 'is_outflow must be boolean'],
+  ])('rejects publishing a stream with %j', (fields, error) => {
+    const response = {
+      ...validRecurringResponse,
+      outflow_streams: [{ ...validRecurringResponse.outflow_streams[0], ...fields }],
+    };
+    expect(() => normalizeRecurringSnapshot(response as unknown as PlaidRecurringResponse, 'item-1', new Map([['plaid-cad', 'account-cad']]))).toThrow(error);
+  });
 });

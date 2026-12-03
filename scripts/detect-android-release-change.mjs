@@ -8,7 +8,7 @@ const FRONTEND_BUILD_SCRIPTS = new Set(['build']);
 const FRONTEND_BUILD_DEPENDENCIES = new Set(['@types/react', '@types/react-dom', '@vitejs/plugin-react', 'vite', 'typescript']);
 
 function readFrontendSource(root) {
-  const files = ['index.html', 'vite.config.ts'];
+  const files = ['index.html', 'vite.config.ts'].map((name) => join(root, name)).filter(existsSync);
   const visit = (directory) => {
     if (!existsSync(directory)) return;
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -18,8 +18,7 @@ function readFrontendSource(root) {
     }
   };
   visit(join(root, 'src'));
-  return files.filter((path) => existsSync(join(root, path)) || existsSync(path))
-    .map((path) => readFileSync(existsSync(path) ? path : join(root, path), 'utf8'))
+  return files.map((path) => readFileSync(path, 'utf8'))
     .join('\n');
 }
 
@@ -98,14 +97,8 @@ function lockfileAffectsFrontend(beforeValue, currentValue, frontendSource) {
     ...dependencyClosure(before, frontendRoots),
     ...dependencyClosure(current, frontendRoots),
   ]);
-  const packagePaths = new Set([...Object.keys(beforePackages), ...Object.keys(currentPackages)]);
-  return [...packagePaths].some((path) => {
-    if (!path.startsWith('node_modules/')) return false;
-    const beforePackage = beforePackages[path] ?? null;
-    const currentPackage = currentPackages[path] ?? null;
-    if (JSON.stringify(beforePackage) === JSON.stringify(currentPackage)) return false;
-    return frontendPackagePaths.has(path);
-  });
+  return [...frontendPackagePaths].some((path) =>
+    JSON.stringify(beforePackages[path]) !== JSON.stringify(currentPackages[path]));
 }
 
 function packageAffectsFrontend({ packageBefore, packageCurrent, packageLockBefore, packageLockCurrent, frontendSource }) {
@@ -124,13 +117,9 @@ function packageAffectsFrontend({ packageBefore, packageCurrent, packageLockBefo
 
 export function shouldPublishAndroidRelease({ eventName, changedPaths, packageDiff = '', packageBefore = '', packageCurrent = '', packageLockBefore = '', packageLockCurrent = '', frontendSource = readFrontendSource(process.cwd()) }) {
   if (eventName === 'workflow_dispatch') return true;
-  if (changedPaths.length === 0) return false;
-
-  const appSourceChanged = changedPaths.some((path) => APP_SOURCE_PATH.test(path));
+  if (changedPaths.some((path) => APP_SOURCE_PATH.test(path))) return true;
   const packageChanged = changedPaths.some((path) => path === 'package.json' || path === 'package-lock.json');
-  if (!packageChanged) return appSourceChanged;
-
-  return appSourceChanged || packageAffectsFrontend({ packageBefore, packageCurrent, packageLockBefore, packageLockCurrent, frontendSource });
+  return packageChanged && packageAffectsFrontend({ packageBefore, packageCurrent, packageLockBefore, packageLockCurrent, frontendSource });
 }
 
 if (fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

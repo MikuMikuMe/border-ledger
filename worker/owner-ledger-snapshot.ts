@@ -100,6 +100,27 @@ function signedAmount(amount: number, kind: string) {
   return kind === 'refund' ? -Math.abs(amount) : Math.abs(amount);
 }
 
+function snapshotAccounts(rows: AccountRow[]) {
+  const accountMap = new Map<string, OwnerLedgerSnapshot['accounts'][number]>();
+  for (const row of rows) {
+    const account = accountMap.get(row.id) ?? {
+      id: row.id,
+      displayName: row.name,
+      institution: row.institution,
+      instrument: row.kind,
+      currencies: [row.currency],
+      lastSuccessfulSyncAt: row.last_synced_at,
+    };
+    const currency = row.account_currency ?? row.currency;
+    const hasRoom = account.currencies.length < MAX_ACCOUNT_CURRENCIES;
+    const newCurrency = currency && !account.currencies.includes(currency);
+    if (newCurrency && hasRoom) account.currencies.push(currency);
+    accountMap.set(row.id, account);
+  }
+
+  return [...accountMap.values()];
+}
+
 /** Owner-only, bounded render snapshot. Reports are aggregated separately so
  * a five-thousand-row Activity payload cannot truncate Overview totals. */
 export async function readOwnerLedgerSnapshot(db: D1Database, context: LedgerContext): Promise<OwnerLedgerSnapshot> {
@@ -130,26 +151,11 @@ export async function readOwnerLedgerSnapshot(db: D1Database, context: LedgerCon
     readLedgerReport(db, context, { timeZone }),
   ]);
 
-  const accountMap = new Map<string, OwnerLedgerSnapshot['accounts'][number]>();
-  for (const row of accountRows.results ?? []) {
-    const account = accountMap.get(row.id) ?? {
-      id: row.id,
-      displayName: row.name,
-      institution: row.institution,
-      instrument: row.kind,
-      currencies: [row.currency],
-      lastSuccessfulSyncAt: row.last_synced_at,
-    };
-    const currency = row.account_currency ?? row.currency;
-    if (currency && !account.currencies.includes(currency) && account.currencies.length < MAX_ACCOUNT_CURRENCIES) account.currencies.push(currency);
-    accountMap.set(row.id, account);
-  }
-
   return {
     schemaVersion: 1,
     snapshotAt: report.asOf,
     timeZone,
-    accounts: [...accountMap.values()],
+    accounts: snapshotAccounts(accountRows.results ?? []),
     transactions: (transactionRows.results ?? []).map((row) => ({
       id: row.id,
       occurredAt: row.date,

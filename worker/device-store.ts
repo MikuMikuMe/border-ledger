@@ -1,3 +1,4 @@
+import { nonEmptyString } from './input-bounds';
 import { financialAuthorityGuard, immutableFinancialContext, type FinancialContext } from './financial-authority';
 import { ledgerScopedIdentifier } from './ledger-identifiers';
 import { approvedSourceMapping, devicePublicationGuard } from './device-publication';
@@ -8,7 +9,7 @@ const MAX_CONFIG_BYTES = 16 * 1024;
 const MAX_CAPTURE_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 
 function text(value: string, field: string, max = MAX_TEXT) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new RangeError(`${field} is not bounded.`);
+  if (!nonEmptyString(value, max)) throw new RangeError(`${field} is not bounded.`);
   return value;
 }
 

@@ -25,6 +25,36 @@ describe('F02/F03 report lens', () => {
     expect(view.totals).toEqual([{currency:'CAD',amount:'1000'},{currency:'CNY',amount:'2000'}]);
     expect(view.lanes[0].points.map(p=>[p.date,p.amount])).toEqual([['2026-10-16','-200'],['2026-10-17','1200']]);
   });
+  it('keeps legacy amounts and real zeroes while dropping lanes made only of excluded activity',()=>{
+    const stats={
+      ...report,
+      currencyTotals:[
+        {currency:'CAD',confirmedMinorUnits:'0',provisionalMinorUnits:'0',confirmedCount:2,provisionalCount:0},
+        {currency:'CNY',confirmedMinorUnits:'0',provisionalMinorUnits:'2000',confirmedCount:0,provisionalCount:1},
+        {currency:'USD',confirmedMinorUnits:'500',provisionalMinorUnits:'0',confirmedCount:0,provisionalCount:0},
+      ],
+      dailyTotals:[
+        ...report.dailyTotals.map(day=>({...day,confirmedMinorUnits:'0',provisionalMinorUnits:'0'})),
+        {date:'2026-10-17',currency:'CNY',confirmedMinorUnits:'0',provisionalMinorUnits:'2000'},
+      ],
+    };
+    expect(reportView(stats,false,null).totals).toEqual([{currency:'CAD',amount:'0'},{currency:'USD',amount:'500'}]);
+    expect(reportView(stats,false,null).lanes.map(lane=>lane.currency)).toEqual(['CAD']);
+    expect(reportView(stats,true,'CNY').lanes[0].points[0].amount).toBe('2000');
+  });
+  it('skips comparisons against excluded-only periods but keeps qualifying zero net spending',()=>{
+    const priorTotal={...report.currencyTotals[1],confirmedMinorUnits:'0',provisionalMinorUnits:'0',confirmedCount:0,provisionalCount:0};
+    const prior={...report,from:'2026-09-14',to:'2026-09-30',currencyTotals:[priorTotal]};
+    expect(comparableTotals(report,prior,false,null)).toEqual([]);
+    expect(comparableTotals(report,{...prior,currencyTotals:[{...priorTotal,confirmedCount:2}]},false,null)).toContainEqual({currency:'CAD',previous:'0',difference:'1000'});
+  });
+  it('does not compare a missing converted total as zero',()=>{
+    const current={...report,reportingCurrency:'CAD',fx:{...report.fx,complete:true,unavailableSourceCurrencies:[]}};
+    const covered={confirmedMinorUnits:'400',provisionalMinorUnits:'0',confirmedCount:3,provisionalCount:0};
+    const prior={...current,from:'2026-09-14',to:'2026-09-30',convertedTotals:covered};
+    expect(comparableTotals(current,prior,false,null)).toEqual([]);
+    expect(comparableTotals({...current,convertedTotals:{...covered,confirmedMinorUnits:'0'}},prior,false,null)).toEqual([{currency:'CAD',previous:'400',difference:'-400'}]);
+  });
   it('places missing dates in the recorded daily timeline as zeroes',()=>{
     const lane=reportView(report,false,null).lanes[0];
     const filled=fillReportDays(lane,'2026-10-15','2026-10-18');

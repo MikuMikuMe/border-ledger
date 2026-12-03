@@ -1,3 +1,4 @@
+import { nonEmptyString, integerInRange } from './input-bounds';
 import { assertFinancialAuthority, financialAuthorityPredicate, immutableFinancialContext, type FinancialContext } from './financial-authority';
 import type { CurrencyCode, D1Database, LedgerId, LedgerPreferenceRow } from './db-types';
 
@@ -27,7 +28,7 @@ export class PreferenceRevisionConflictError extends Error {
 }
 
 function validTimezone(value: string) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 128) throw new RangeError('Reporting timezone is not bounded.');
+  if (!nonEmptyString(value, 128)) throw new RangeError('Reporting timezone is not bounded.');
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: value }).format();
   } catch {
@@ -64,9 +65,9 @@ async function validatePreferredCurrency(db: D1Database, preferredCurrency: Curr
 }
 export async function updatePreferences(db: D1Database, context: FinancialContext, expectedRevision: number, input: ReportingPreferencesInput) {
   context = immutableFinancialContext(context);
-  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) throw new RangeError('Preference revision is not valid.');
+  if (!integerInRange(expectedRevision, 0, Infinity)) throw new RangeError('Preference revision is not valid.');
   validTimezone(input.reportingTimezone);
-  if (!Number.isInteger(input.weekStart) || input.weekStart < 0 || input.weekStart > 6) throw new RangeError('Week start is not valid.');
+  if (!integerInRange(input.weekStart, 0, 6)) throw new RangeError('Week start is not valid.');
   await validatePreferredCurrency(db, input.preferredCurrency);
   const authority = financialAuthorityPredicate(context, 'preferences:write');
   const result = await db.prepare(`UPDATE ledger_preferences SET

@@ -42,6 +42,13 @@ export async function applyMigrations(db: D1Database, migrationNames: readonly s
   }
 }
 
+async function initializeSchema(db: D1Database, schema: readonly string[] | 'current-schema') {
+  if (schema !== 'current-schema') return applyMigrations(db, schema);
+  const sql = await readFile(new URL('../../worker/schema.sql', import.meta.url), 'utf8');
+  const { unstable_splitSqlQuery } = await import('wrangler');
+  await db.batch(unstable_splitSqlQuery(sql).map(statement => db.prepare(statement)));
+}
+
 async function startMiniflare():Promise<Miniflare> {
  for(let attempt=0;attempt<5;attempt++){
   const port=await findSafeLoopbackPort();
@@ -57,11 +64,11 @@ async function startMiniflare():Promise<Miniflare> {
  }
  throw new Error('Unable to start the D1 test transport');
 }
-export async function createD1Fixture(migrationNames:readonly string[]=legacyMigrationNames):Promise<{db:D1Database;url:URL;dispose():Promise<void>}> {
+export async function createD1Fixture(schema: readonly string[] | 'current-schema' = legacyMigrationNames):Promise<{db:D1Database;url:URL;dispose():Promise<void>}> {
  const miniflare=await startMiniflare();
  try {
   const db=await miniflare.getD1Database('DB') as unknown as D1Database;
-  await applyMigrations(db,migrationNames);
+  await initializeSchema(db, schema);
   return {db,url:await miniflare.ready,dispose:()=>miniflare.dispose()};
  }catch(error){
   await miniflare.dispose().catch(()=>{});

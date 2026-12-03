@@ -30,7 +30,7 @@ function detailError(error: unknown) {
   return 'The recurring detail could not be loaded.';
 }
 
-export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetailsProps) {
+function useRecurringDetails({ streamId, onSaved }: Omit<RecurringDetailsProps, 'onClose'>) {
   const ledgerApi = useLedgerApi();
   const [detail, setDetail] = useState<RecurringDetailPage | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -73,6 +73,11 @@ export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetail
     }
   };
 
+  return { detail, status, error, saving, saveError, saveClassification };
+}
+
+export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetailsProps) {
+  const { detail, status, error, saving, saveError, saveClassification } = useRecurringDetails({ streamId, onSaved });
   return (
     <aside className="panel recurring-details-panel" aria-label="Recurring payment details">
       <div className="section-heading">
@@ -83,11 +88,7 @@ export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetail
       {status === 'error' ? <div className="recurring-detail-state is-error" role="alert"><CircleAlert size={17} /><span>{error}</span></div> : null}
       {status === 'ready' && detail ? (
         <>
-          <div className="recurring-detail-summary">
-            <div><span>Typical amount</span><strong>{displayAmount(detail.stream.lastAmountMinor ?? detail.stream.averageAmountMinor, detail.stream.currency)}</strong><small>Source estimate · {detail.stream.currency}</small></div>
-            <div><span>Frequency</span><strong>{detail.stream.frequency === 'UNKNOWN' ? detail.stream.sourceFrequency : detail.stream.frequency.replace('_', ' ')}</strong></div>
-            <div><span>Next expected</span><strong>{detail.stream.predictedNextDate ? formatDate(detail.stream.predictedNextDate) : 'Not predicted'}</strong></div>
-          </div>
+          <RecurringSummary stream={detail.stream} />
           <div className="recurring-detail-controls">
             <label><span>Classification</span><select aria-label={`Classification for ${detail.stream.merchantName ?? 'recurring payment'}`} value={detail.classification} disabled={saving} onChange={(event) => void saveClassification(event.target.value as RecurringClassification)}>{classifications.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
             <span className={`recurring-source-status ${detail.stream.sourceStatus.toLowerCase()}`}><CircleCheck size={13} /> {detail.stream.sourceStatus.replace('_', ' ')}</span>
@@ -97,6 +98,16 @@ export function RecurringDetails({ streamId, onClose, onSaved }: RecurringDetail
         </>
       ) : null}
     </aside>
+  );
+}
+
+function RecurringSummary({ stream }: { stream: RecurringDetailPage['stream'] }) {
+  return (
+    <div className="recurring-detail-summary">
+      <div><span>Typical amount</span><strong>{displayAmount(stream.lastAmountMinor ?? stream.averageAmountMinor, stream.currency)}</strong><small>Source estimate · {stream.currency}</small></div>
+      <div><span>Frequency</span><strong>{stream.frequency === 'UNKNOWN' ? stream.sourceFrequency : stream.frequency.replace('_', ' ')}</strong></div>
+      <div><span>Next expected</span><strong>{stream.predictedNextDate ? formatDate(stream.predictedNextDate) : 'Not predicted'}</strong></div>
+    </div>
   );
 }
 

@@ -167,33 +167,41 @@ class HttpWorkerCaptureUploadClient(
             val root = JSONObject(body.toString(StandardCharsets.UTF_8))
             val acksJson = root.optJSONArray("acks") ?: throw IllegalArgumentException("Missing acks")
             if (acksJson.length() > batchIds.size) throw IllegalArgumentException("Too many acknowledgements")
-            val seen = mutableSetOf<String>()
-            val acks = buildList(acksJson.length()) {
-                for (index in 0 until acksJson.length()) {
-                    val ack = acksJson.optJSONObject(index) ?: throw IllegalArgumentException("Malformed acknowledgement")
-                    val eventId = ack.optString("eventId", "")
-                    val status = ack.optString("status", "")
-                    if (eventId !in batchIds || !seen.add(eventId) || status !in setOf("accepted", "replayed", "rejected", "conflict")) {
-                        throw IllegalArgumentException("Acknowledgement does not match the request")
-                    }
-                    val reasonCodes = ack.optJSONArray("reasonCodes")?.let { values ->
-                        buildList(values.length()) { for (i in 0 until values.length()) add(values.optString(i, "")) }
-                    } ?: emptyList()
-                    add(CaptureEventAcknowledgement(
-                        eventId = eventId,
-                        status = status,
-                        projectionState = ack.optString("projectionState", "").takeIf(String::isNotBlank),
-                        reasonCodes = reasonCodes,
-                        receiptId = ack.optString("receiptId", "").takeIf(String::isNotBlank),
-                        revision = if (ack.has("revision") && !ack.isNull("revision")) ack.optInt("revision") else null,
-                        errorCode = ack.optJSONObject("error")?.optString("code", "")?.takeIf(String::isNotBlank),
-                    ))
-                }
-            }
-            CaptureUploadResult.Success(acks)
+            CaptureUploadResult.Success(parseAcknowledgements(acksJson, batchIds))
         } catch (_: Exception) {
             CaptureUploadResult.Retryable("malformed_response", null)
         }
+    }
+
+    private fun parseAcknowledgements(acksJson: JSONArray, batchIds: List<String>): List<CaptureEventAcknowledgement> {
+        val seen = mutableSetOf<String>()
+        return buildList(acksJson.length()) {
+            for (index in 0 until acksJson.length()) {
+                val ack = acksJson.optJSONObject(index) ?: throw IllegalArgumentException("Malformed acknowledgement")
+                add(parseAcknowledgement(ack, batchIds, seen))
+            }
+        }
+    }
+
+    private fun parseAcknowledgement(ack: JSONObject, batchIds: List<String>, seen: MutableSet<String>): CaptureEventAcknowledgement {
+        val eventId = ack.optString("eventId", "")
+        val status = ack.optString("status", "")
+        if (eventId !in batchIds || !seen.add(eventId)) {
+            throw IllegalArgumentException("Acknowledgement does not match the request")
+        }
+        require(status in setOf("accepted", "replayed", "rejected", "conflict")) { "Acknowledgement does not match the request" }
+        val reasonCodes = ack.optJSONArray("reasonCodes")?.let { values ->
+            buildList(values.length()) { for (i in 0 until values.length()) add(values.optString(i, "")) }
+        } ?: emptyList()
+        return CaptureEventAcknowledgement(
+            eventId = eventId,
+            status = status,
+            projectionState = ack.optString("projectionState", "").takeIf(String::isNotBlank),
+            reasonCodes = reasonCodes,
+            receiptId = ack.optString("receiptId", "").takeIf(String::isNotBlank),
+            revision = if (ack.has("revision") && !ack.isNull("revision")) ack.optInt("revision") else null,
+            errorCode = ack.optJSONObject("error")?.optString("code", "")?.takeIf(String::isNotBlank),
+        )
     }
 
     private fun retryAfter(headers: Map<String, String>): Long? = headers.entries

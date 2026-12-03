@@ -35,9 +35,9 @@ class EncryptedOwnerReadCache(private val records: EncryptedRecordStore) : Owner
         if (expected == null) return null
         val bytes = records.read(LedgerRecord.FINANCIAL_READ_CACHE) ?: return null
         val entry = decode(bytes) ?: return null
-        val authenticated = runCatching { Instant.parse(entry.lastAuthenticatedAt) }.getOrNull()
-        val refreshExpiry = runCatching { Instant.parse(entry.refreshExpiresAt) }.getOrNull()
-        if (!entry.belongsTo(expected) || authenticated == null || refreshExpiry == null) return null
+        if (!entry.belongsTo(expected)) return null
+        val authenticated = runCatching { Instant.parse(entry.lastAuthenticatedAt) }.getOrNull() ?: return null
+        val refreshExpiry = runCatching { Instant.parse(entry.refreshExpiresAt) }.getOrNull() ?: return null
         val leaseExpiry = minOf(refreshExpiry, authenticated.plus(Duration.ofHours(24)))
         if (!now.isBefore(leaseExpiry)) {
             records.delete(LedgerRecord.FINANCIAL_READ_CACHE)

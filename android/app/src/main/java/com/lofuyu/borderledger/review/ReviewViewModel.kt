@@ -42,6 +42,14 @@ data class ReviewViewState(
     val hasAuthoritativeData: Boolean = false,
 )
 
+private enum class ReviewAction(val successSubject: String, val conflictSubject: String) {
+    Decision("Review decision", "This review"),
+    AlertAnnotation("Category and note", "The category and note"),
+    TransactionAnnotation("Annotation", "The transaction annotation"),
+}
+
+private data class ReviewFeedback(val success: String? = null, val error: String? = null)
+
 class ReviewViewModel(
     private val repository: ReviewRepository,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -77,69 +85,51 @@ class ReviewViewModel(
         }
     }
 
-    fun resolve(alert: ReviewAlertDto, decision: ReviewDecision) {
+    private fun currentReview(alert: ReviewAlertDto): ReviewAlertDto? {
         val current = _state.value.items.singleOrNull { it.eventId == alert.eventId }
         if (current == null) {
             _state.value = _state.value.copy(
                 actionError = "This review is no longer loaded; refresh before saving.",
                 actionMessage = null,
             )
-            return
+            return null
         }
         if (current.revision != alert.revision) {
             _state.value = _state.value.copy(
                 actionError = "This review changed locally; refresh before saving.",
                 actionMessage = null,
             )
-            return
+            return null
         }
+        return current
+    }
+
+    fun resolve(alert: ReviewAlertDto, decision: ReviewDecision) {
+        val current = currentReview(alert) ?: return
         current.actionDisabledReason(decision)?.let { reason ->
             _state.value = _state.value.copy(actionError = reason, actionMessage = null)
             return
         }
-        if (_state.value.pendingActionKey != null) return
-
-        val actionKey = "alert:${current.eventId}"
-        _state.value = _state.value.copy(
-            pendingActionKey = actionKey,
-            actionError = null,
-            actionMessage = null,
-        )
-        scope.launch {
-            try {
-                val linkAction = if (decision == ReviewDecision.LINK) current.linkAction else null
-                val acknowledgement = repository.reviewAlert(
+        saveReviewAction("alert:${current.eventId}", ReviewAction.Decision) {
+            val linkAction = if (decision == ReviewDecision.LINK) current.linkAction else null
+            repository.reviewAlert(
+                ReviewRequest(
                     eventId = current.eventId,
                     expectedRevision = current.revision,
                     decision = decision,
-                    targetId = linkAction?.targetId,
-                    candidateTransactionId = linkAction?.candidateTransactionId,
-                    relation = linkAction?.relation,
-                    allocatedMoney = linkAction?.allocatedMoney,
-                )
-                refreshPage(successMessage = "Review decision accepted at revision ${acknowledgement.revision}.")
-            } catch (error: ReviewRevisionConflict) {
-                refreshPage(actionError = conflictMessage(error))
-            } catch (error: Throwable) {
-                _state.value = _state.value.copy(
-                    pendingActionKey = null,
-                    actionError = actionErrorMessage(error),
-                    actionMessage = null,
-                )
-            }
+                    link = ReviewLinkRequest(
+                        targetId = linkAction?.targetId,
+                        candidateTransactionId = linkAction?.candidateTransactionId,
+                        relation = linkAction?.relation,
+                        allocatedMoney = linkAction?.allocatedMoney,
+                    ),
+                ),
+            ).revision
         }
     }
 
     fun saveAnnotation(alert: ReviewAlertDto, category: String, note: String?) {
-        val current = _state.value.items.singleOrNull { it.eventId == alert.eventId }
-        if (current == null) {
-            _state.value = _state.value.copy(actionError = "This review is no longer loaded; refresh before saving.", actionMessage = null)
-            return
-        }
-        if (current.revision != alert.revision) {
-            _state.value = _state.value.copy(actionError = "This review changed locally; refresh before saving.", actionMessage = null)
-            return
-        }
+        val current = currentReview(alert) ?: return
         val annotation = current.annotation
         if (annotation == null) {
             _state.value = _state.value.copy(
@@ -148,63 +138,51 @@ class ReviewViewModel(
             )
             return
         }
-        if (category.isBlank() || category.length > ReviewLimits.MAX_CATEGORY_LENGTH || note?.length ?: 0 > ReviewLimits.MAX_NOTE_LENGTH) {
+        val categoryValid = category.isNotBlank() && category.length <= ReviewLimits.MAX_CATEGORY_LENGTH
+        val noteValid = (note?.length ?: 0) <= ReviewLimits.MAX_NOTE_LENGTH
+        if (!categoryValid || !noteValid) {
             _state.value = _state.value.copy(
                 actionError = "Category and note must stay within the owner Review limits.",
                 actionMessage = null,
             )
             return
         }
-        if (_state.value.pendingActionKey != null) return
-        _state.value = _state.value.copy(
-            pendingActionKey = "annotation:${current.eventId}",
-            actionError = null,
-            actionMessage = null,
-        )
-        scope.launch {
-            try {
-                val acknowledgement = repository.annotateTransaction(annotation.transactionId, annotation.expectedRevision, category, note)
-                refreshPage(successMessage = "Category and note accepted at revision ${acknowledgement.revision}.")
-            } catch (error: ReviewRevisionConflict) {
-                refreshPage(
-                    actionError = error.currentRevision?.let {
-                        "The category and note changed elsewhere at revision $it; your action was not applied. The authoritative list was refreshed."
-                    } ?: "The category and note changed elsewhere; your action was not applied. The authoritative list was refreshed.",
-                )
-            } catch (error: Throwable) {
-                _state.value = _state.value.copy(
-                    pendingActionKey = null,
-                    actionError = actionErrorMessage(error),
-                    actionMessage = null,
-                )
-            }
+        saveReviewAction("annotation:${current.eventId}", ReviewAction.AlertAnnotation) {
+            repository.annotateTransaction(annotation.copy(category = category, note = note)).revision
         }
     }
 
     fun saveAnnotation(transactionId: String, expectedRevision: Int, category: String, note: String?) {
-        if (transactionId.isBlank() || expectedRevision < 0 || category.isBlank()) {
+        val validTarget = transactionId.isNotBlank() && expectedRevision >= 0
+        if (!validTarget || category.isBlank()) {
             _state.value = _state.value.copy(
                 actionError = "Annotation requires a transaction ID, category, and non-negative revision.",
                 actionMessage = null,
             )
             return
         }
+        saveReviewAction("transaction:$transactionId", ReviewAction.TransactionAnnotation) {
+            repository.annotateTransaction(ReviewAnnotationDto(transactionId, expectedRevision, category, note)).revision
+        }
+    }
+
+    private fun saveReviewAction(
+        actionKey: String,
+        action: ReviewAction,
+        save: suspend () -> Int,
+    ) {
         if (_state.value.pendingActionKey != null) return
         _state.value = _state.value.copy(
-            pendingActionKey = "transaction:$transactionId",
+            pendingActionKey = actionKey,
             actionError = null,
             actionMessage = null,
         )
         scope.launch {
             try {
-                val acknowledgement = repository.annotateTransaction(transactionId, expectedRevision, category, note)
-                refreshPage(successMessage = "Annotation accepted at revision ${acknowledgement.revision}.")
+                val revision = save()
+                refreshPage(ReviewFeedback(success = "${action.successSubject} accepted at revision $revision."))
             } catch (error: ReviewRevisionConflict) {
-                refreshPage(
-                    actionError = error.currentRevision?.let {
-                        "The transaction annotation changed elsewhere at revision $it; your action was not applied. The authoritative list was refreshed."
-                    } ?: "The transaction annotation changed elsewhere; your action was not applied. The authoritative list was refreshed.",
-                )
+                refreshPage(ReviewFeedback(error = conflictMessage(action, error)))
             } catch (error: Throwable) {
                 _state.value = _state.value.copy(
                     pendingActionKey = null,
@@ -215,16 +193,13 @@ class ReviewViewModel(
         }
     }
 
-    private suspend fun refreshPage(
-        successMessage: String? = null,
-        actionError: String? = null,
-    ) {
+    private suspend fun refreshPage(feedback: ReviewFeedback = ReviewFeedback()) {
         _state.value = _state.value.copy(
             loading = true,
             error = null,
             pendingActionKey = null,
-            actionError = actionError,
-            actionMessage = successMessage,
+            actionError = feedback.error,
+            actionMessage = feedback.success,
         )
         runCatching { repository.readAlerts() }
             .onSuccess { page ->
@@ -232,8 +207,8 @@ class ReviewViewModel(
                     loading = false,
                     items = page.items,
                     nextCursor = page.nextCursor,
-                    actionError = actionError,
-                    actionMessage = successMessage,
+                    actionError = feedback.error,
+                    actionMessage = feedback.success,
                     hasAuthoritativeData = true,
                 )
             }
@@ -241,15 +216,16 @@ class ReviewViewModel(
                 _state.value = _state.value.copy(
                     loading = false,
                     error = readErrorMessage(error),
-                    actionError = actionError,
-                    actionMessage = successMessage,
+                    actionError = feedback.error,
+                    actionMessage = feedback.success,
                 )
             }
     }
 
-    private fun conflictMessage(error: ReviewRevisionConflict): String = error.currentRevision?.let {
-        "This review changed elsewhere at revision $it; your action was not applied. The authoritative list was refreshed."
-    } ?: "This review changed elsewhere; your action was not applied. The authoritative list was refreshed."
+    private fun conflictMessage(action: ReviewAction, error: ReviewRevisionConflict): String {
+        val revision = error.currentRevision?.let { " at revision $it" }.orEmpty()
+        return "${action.conflictSubject} changed elsewhere$revision; your action was not applied. The authoritative list was refreshed."
+    }
 
     private fun readErrorMessage(error: Throwable): String = when (error) {
         TransportFailure.Offline -> "Owner Review data is unavailable offline."
@@ -277,17 +253,21 @@ fun ReviewAlertDto.actionDisabledReason(decision: ReviewDecision): String? {
         } else {
             "Action disabled: this alert is already in state $state; only needs_review alerts can be resolved."
         }
-        ReviewDecision.LINK -> if (state.lowercase(Locale.ROOT) !in setOf("needs_review", "provisional")) {
-            "Link disabled: this alert is already in state $state; only provisional or needs_review alerts can be linked."
-        } else if (linkAction == null || linkAction.targetId.isBlank() || linkAction.candidateTransactionId.isBlank()) {
-            linkDisabledReason ?: LINK_ACTION_UNAVAILABLE_REASON
-        } else if (linkAction.relation !in setOf(ReviewRelation.CONFIRMS, ReviewRelation.REFUND_OF)) {
-            LINK_RELATION_UNSUPPORTED_REASON
-        } else {
-            null
-        }
+        ReviewDecision.LINK -> linkActionDisabledReason()
         ReviewDecision.CLASSIFY -> CLASSIFICATION_UNSUPPORTED_REASON
     }
+}
+
+private fun ReviewAlertDto.linkActionDisabledReason(): String? {
+    if (state.lowercase(Locale.ROOT) !in setOf("needs_review", "provisional")) {
+        return "Link disabled: this alert is already in state $state; only provisional or needs_review alerts can be linked."
+    }
+    val action = linkAction ?: return linkDisabledReason ?: LINK_ACTION_UNAVAILABLE_REASON
+    if (action.targetId.isBlank() || action.candidateTransactionId.isBlank()) {
+        return linkDisabledReason ?: LINK_ACTION_UNAVAILABLE_REASON
+    }
+    if (action.relation !in setOf(ReviewRelation.CONFIRMS, ReviewRelation.REFUND_OF)) return LINK_RELATION_UNSUPPORTED_REASON
+    return null
 }
 
 fun ReviewAlertDto.annotationActionDisabledReason(): String? {
