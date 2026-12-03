@@ -1,6 +1,9 @@
 import { assertCaptureAuthority, assertCaptureScope, immutableCaptureContext } from './capture-authority';
 import { resolveActiveLedgerContext, resolveLedgerContext, type LedgerContext } from './tenant-context';
 import type { D1Database, LedgerId } from './db-types.ts';
+import { parseRfc3339Instant } from './mobile-auth-time';
+
+export { normalizeRfc3339Instant, parseRfc3339Instant } from './mobile-auth-time';
 
 export const OWNER_SCOPES = [
   'ledger:read',
@@ -116,7 +119,6 @@ export class MobileAuthError extends Error {
 }
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-const HEX_RE = /^[A-Fa-f0-9]+$/;
 
 function encoder() {
   return new TextEncoder();
@@ -157,9 +159,9 @@ function constantTimeEqual(left: string, right: string) {
 }
 
 export async function hashSecret(value: string) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 4096) throw new MobileAuthError('invalid_request', 'The credential input is not valid.', 400);
-  const digest = await crypto.subtle.digest('SHA-256', digestBuffer(utf8(value)));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const validLength = typeof value === 'string' && value.length > 0 && value.length <= 4096;
+  if (!validLength) throw new MobileAuthError('invalid_request', 'The credential input is not valid.', 400);
+  return hashBytes(utf8(value));
 }
 
 export async function hashBytes(value: Uint8Array) {
@@ -168,7 +170,8 @@ export async function hashBytes(value: Uint8Array) {
 }
 
 export async function pkceChallenge(verifier: string) {
-  if (typeof verifier !== 'string' || verifier.length < 43 || verifier.length > 128 || !BASE64URL_RE.test(verifier)) {
+  const validLength = typeof verifier === 'string' && verifier.length >= 43 && verifier.length <= 128;
+  if (!validLength || !BASE64URL_RE.test(verifier)) {
     throw new MobileAuthError('invalid_request', 'The PKCE verifier is not valid.', 400);
   }
   const digest = await crypto.subtle.digest('SHA-256', digestBuffer(utf8(verifier)));
@@ -202,25 +205,39 @@ export function assertEnvironment(environment: string | undefined, config: Mobil
   return hashSecret(config.environment);
 }
 
-export function assertHttpsCallback(callbackUrl: string | undefined, config: MobileAuthConfig) {
-  if (!callbackUrl) throw new MobileAuthError('callback_mismatch', 'The callback is not valid.', 400);
-  let expected: URL;
-  let actual: URL;
+function sameCallbackResource(expected: URL, actual: URL) {
+  return expected.pathname === actual.pathname && expected.search === actual.search && expected.hash === actual.hash;
+}
+
+function callbackMismatch() {
+  return new MobileAuthError('callback_mismatch', 'The callback is not valid.', 400);
+}
+
+function httpsCallbackUrl(value: string) {
+  let url: URL;
   try {
-    expected = new URL(config.callbackUrl);
-    actual = new URL(callbackUrl);
+    url = new URL(value);
   } catch {
-    throw new MobileAuthError('callback_mismatch', 'The callback is not valid.', 400);
+    throw callbackMismatch();
   }
-  const exact = expected.protocol === 'https:' && actual.protocol === 'https:' && expected.origin === actual.origin && expected.pathname === actual.pathname && expected.search === actual.search && expected.hash === actual.hash;
-  if (!exact || actual.origin !== config.canonicalOrigin) throw new MobileAuthError('callback_mismatch', 'The callback is not valid.', 400);
+  if (url.protocol !== 'https:') throw callbackMismatch();
+  return url;
+}
+
+export function assertHttpsCallback(callbackUrl: string | undefined, config: MobileAuthConfig) {
+  if (!callbackUrl) throw callbackMismatch();
+  const expected = httpsCallbackUrl(config.callbackUrl);
+  const actual = httpsCallbackUrl(callbackUrl);
+  const sameOrigin = expected.origin === actual.origin && actual.origin === config.canonicalOrigin;
+  if (!sameOrigin || !sameCallbackResource(expected, actual)) throw callbackMismatch();
   return { origin: actual.origin, path: actual.pathname };
 }
 
 export function assertAccessIdentity(identity: AccessIdentity, config: MobileAuthConfig) {
   const issuerOkay = (config.approvedAccessIssuers ?? []).includes(identity.issuer);
   const audienceOkay = (config.approvedAccessAudiences ?? []).includes(identity.audience);
-  if (!identity.subject || !issuerOkay || !audienceOkay) throw new MobileAuthError('identity_not_approved', 'The Access identity is not approved for this ledger.', 403);
+  const approved = issuerOkay && audienceOkay;
+  if (!identity.subject || !approved) throw new MobileAuthError('identity_not_approved', 'The Access identity is not approved for this ledger.', 403);
 }
 
 export function validateScope(scope: string): scope is OwnerScope {
@@ -290,93 +307,89 @@ function bearer(value: Request | string) {
   return header.slice(7);
 }
 
-const RFC3339_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
-
-export function parseRfc3339Instant(value: unknown): Date | null {
-  if (typeof value !== 'string') return null;
-  const match = RFC3339_INSTANT.exec(value);
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const second = Number(match[6]);
-  const offsetHour = match[8] === undefined ? 0 : Number(match[8]);
-  const offsetMinute = match[9] === undefined ? 0 : Number(match[9]);
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  if (month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1] || hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return null;
-  const parsed = new Date(value);
-  return Number.isFinite(parsed.valueOf()) ? parsed : null;
-}
-
-export function normalizeRfc3339Instant(value: string) {
-  return parseRfc3339Instant(value)?.toISOString() ?? null;
-}
-
 function validExpiry(expiresAt: string, current: Date) {
   const expiry = parseRfc3339Instant(expiresAt);
   if (!expiry || expiry.getTime() <= current.getTime()) throw new MobileAuthError('expired', 'The mobile credential has expired.', 401);
 }
 
-function normalizeCaptureInstrumentHint(value: CaptureInstrumentHint | null | undefined): CaptureInstrumentHint | null {
-  if (!value || (value.kind === 'none' && value.value === '')) return null;
-  return { kind: value.kind, value: value.value };
-}
-
 function storedCaptureInstrumentHint(kind: string, value: string): CaptureInstrumentHint | null {
-  return normalizeCaptureInstrumentHint({ kind, value });
+  if (kind === 'none' && value === '') return null;
+  return { kind, value };
 }
 
-function sameCaptureInstrumentHint(left: CaptureInstrumentHint | null | undefined, right: CaptureInstrumentHint | null | undefined) {
-  const leftHint = normalizeCaptureInstrumentHint(left);
-  const rightHint = normalizeCaptureInstrumentHint(right);
-  return leftHint?.kind === rightHint?.kind && leftHint?.value === rightHint?.value;
+interface CredentialLifetime {
+  generation: number;
+  expiresAt: string;
+  environmentHash: string;
 }
 
-export async function authenticateOwner(credential: Request | string, db: D1Database, config: MobileAuthConfig, requiredScope?: OwnerScope): Promise<OwnerContext> {
-  const raw = bearer(credential);
-  const payload = await readOpaqueCredential<{
-    kind?: unknown;
-    familyId?: unknown;
-    generation?: unknown;
-    expiresAt?: unknown;
-    environmentHash?: unknown;
-  }>(raw, config);
-  if (payload.kind !== 'owner-access' || typeof payload.familyId !== 'string' || typeof payload.generation !== 'number' || typeof payload.expiresAt !== 'string' || typeof payload.environmentHash !== 'string') {
-    throw new MobileAuthError('wrong_credential_type', 'An owner credential is required.', 403);
-  }
-  const current = now(config);
+function hasCredentialLifetime(payload: Record<string, unknown>): payload is Record<string, unknown> & CredentialLifetime {
+  return typeof payload.generation === 'number' && typeof payload.expiresAt === 'string' && typeof payload.environmentHash === 'string';
+}
+
+function validateCredentialLifetime(payload: CredentialLifetime, current: Date, config: MobileAuthConfig) {
   validExpiry(payload.expiresAt, current);
+  return matchCredentialEnvironment(payload.environmentHash, config);
+}
+
+async function matchCredentialEnvironment(environmentHash: string, config: MobileAuthConfig) {
   const expectedEnvironmentHash = await hashSecret(config.environment);
-  if (!constantTimeEqual(payload.environmentHash, expectedEnvironmentHash)) throw new MobileAuthError('environment_mismatch', 'The mobile environment is not valid.', 401);
-  const family = await db.prepare(`SELECT id, ledger_id, subject_hash, device_id, access_generation, access_expires_at,
-      refresh_expires_at, revoked_at, scope_json, environment_hash
-    FROM owner_session_families WHERE id = ?`).bind(payload.familyId).first<{
-    id: string;
-    ledger_id: LedgerId;
-    subject_hash: string;
-    device_id: string | null;
-    access_generation: number;
-    access_expires_at: string;
-    refresh_expires_at: string;
-    revoked_at: string | null;
-    scope_json: string;
-    environment_hash: string;
-  }>();
-  if (!family || family.revoked_at || family.access_generation !== payload.generation || family.environment_hash !== expectedEnvironmentHash) {
-    throw new MobileAuthError('revoked', 'The owner session is not active.', 401);
-  }
-  validExpiry(family.access_expires_at, current);
+  if (!constantTimeEqual(environmentHash, expectedEnvironmentHash)) throw new MobileAuthError('environment_mismatch', 'The mobile environment is not valid.', 401);
+  return expectedEnvironmentHash;
+}
+
+async function readOwnerAccess(raw: string, config: MobileAuthConfig) {
+  const payload = await readOpaqueCredential(raw, config);
+  const isOwner = payload.kind === 'owner-access' && typeof payload.familyId === 'string';
+  if (!isOwner || !hasCredentialLifetime(payload)) throw new MobileAuthError('wrong_credential_type', 'An owner credential is required.', 403);
+  const { familyId, generation, expiresAt, environmentHash } = payload;
+  return { familyId, generation, expiresAt, environmentHash };
+}
+
+function ownerScopes(scopeJson: string) {
   let scopes: OwnerScope[];
   try {
-    scopes = JSON.parse(family.scope_json) as OwnerScope[];
+    scopes = JSON.parse(scopeJson) as OwnerScope[];
   } catch {
     throw new MobileAuthError('invalid_session', 'The owner session is not valid.', 401);
   }
   if (!scopes.every(validateScope)) throw new MobileAuthError('invalid_session', 'The owner session is not valid.', 401);
+  return scopes;
+}
+
+function assertOwnerScope(scopes: readonly OwnerScope[], requiredScope?: OwnerScope) {
   if (requiredScope && !scopes.includes(requiredScope)) throw new MobileAuthError('forbidden', 'The owner session lacks the required scope.', 403);
+}
+
+interface OwnerFamily {
+  id: string;
+  ledger_id: LedgerId;
+  subject_hash: string;
+  device_id: string | null;
+  access_generation: number;
+  access_expires_at: string;
+  revoked_at: string | null;
+  scope_json: string;
+  environment_hash: string;
+}
+
+function matchesOwnerAccess(family: OwnerFamily, payload: CredentialLifetime) {
+  return !family.revoked_at && family.access_generation === payload.generation && family.environment_hash === payload.environmentHash;
+}
+
+export async function authenticateOwner(credential: Request | string, db: D1Database, config: MobileAuthConfig, requiredScope?: OwnerScope): Promise<OwnerContext> {
+  const payload = await readOwnerAccess(bearer(credential), config);
+  const current = now(config);
+  const expectedEnvironmentHash = await validateCredentialLifetime(payload, current, config);
+  const family = await db.prepare(`SELECT id, ledger_id, subject_hash, device_id, access_generation, access_expires_at,
+      revoked_at, scope_json, environment_hash
+    FROM owner_session_families WHERE id = ?`).bind(payload.familyId).first<OwnerFamily>();
+  if (!family || !matchesOwnerAccess(family, payload)) {
+    throw new MobileAuthError('revoked', 'The owner session is not active.', 401);
+  }
+  validExpiry(family.access_expires_at, current);
+  const scopes = ownerScopes(family.scope_json);
+  assertOwnerScope(scopes, requiredScope);
   return {
     credentialType: 'owner',
     ...await activeMobileLedger(db, family.ledger_id),
@@ -390,31 +403,32 @@ export async function authenticateOwner(credential: Request | string, db: D1Data
   };
 }
 
-export async function authenticateCapture(credential: Request | string, db: D1Database, config: MobileAuthConfig): Promise<CaptureContext> {
-  const raw = bearer(credential);
-  if (isMobileCredential(raw)) throw new MobileAuthError('wrong_credential_type', 'A capture credential is required.', 403);
-  const credentialHash = await hashSecret(raw);
-  const current = now(config);
-  const row = await db.prepare(`SELECT c.id, c.device_id, c.credential_type, c.scope, c.generation, c.expires_at, c.revoked_at, c.environment_hash,
-      d.ledger_id, d.status, d.source_config_revision
-    FROM capture_credentials c JOIN mobile_devices d ON d.id = c.device_id AND d.ledger_id = c.ledger_id
-    WHERE c.credential_hash = ?`).bind(credentialHash).first<{
-    id: string;
-    device_id: string;
-    credential_type: string;
-    scope: string;
-    generation: number;
-    expires_at: string;
-    revoked_at: string | null;
-    environment_hash: string;
-    ledger_id: LedgerId;
-    status: string;
-    source_config_revision:number;
-  }>();
-  const environmentHash = await hashSecret(config.environment);
-  if (!row || row.credential_type !== 'capture' || row.scope !== CAPTURE_SCOPE || row.environment_hash !== environmentHash) throw new MobileAuthError('unauthorized', 'The capture credential is not valid.');
+interface CaptureGrant {
+  id: string;
+  device_id: string;
+  credential_type: string;
+  scope: string;
+  generation: number;
+  expires_at: string;
+  revoked_at: string | null;
+  environment_hash: string;
+  ledger_id: LedgerId;
+  status: string;
+  source_config_revision: number;
+}
+
+function matchesCaptureScope(row: CaptureGrant, environmentHash: string) {
+  return row.credential_type === 'capture' && row.scope === CAPTURE_SCOPE && row.environment_hash === environmentHash;
+}
+
+function assertActiveCapture(row: CaptureGrant | null, validation: { environmentHash: string; current: Date }): asserts row is CaptureGrant {
+  const { environmentHash, current } = validation;
+  if (!row || !matchesCaptureScope(row, environmentHash)) throw new MobileAuthError('unauthorized', 'The capture credential is not valid.');
   validExpiry(row.expires_at, current);
   if (row.revoked_at || row.status === 'revoked') throw new MobileAuthError('revoked', 'The capture credential is revoked.', 401);
+}
+
+async function readCaptureSourceScopes(db: D1Database, row: CaptureGrant, current: Date) {
   const scopes = await db.prepare(`SELECT source_profile_id AS sourceProfileId, account_id AS accountId, currency,
       instrument_hint_kind AS instrumentHintKind, instrument_hint_value AS instrumentHintValue
     FROM device_source_scopes WHERE ledger_id = ? AND device_id = ? AND status = 'approved'
@@ -426,6 +440,26 @@ export async function authenticateCapture(credential: Request | string, db: D1Da
       instrumentHintKind: string;
       instrumentHintValue: string;
     }>();
+  return scopes.results.map((scope) => ({
+    sourceProfileId: scope.sourceProfileId,
+    accountId: scope.accountId,
+    currency: scope.currency,
+    instrumentHint: storedCaptureInstrumentHint(scope.instrumentHintKind, scope.instrumentHintValue),
+  }));
+}
+
+export async function authenticateCapture(credential: Request | string, db: D1Database, config: MobileAuthConfig): Promise<CaptureContext> {
+  const raw = bearer(credential);
+  if (isMobileCredential(raw)) throw new MobileAuthError('wrong_credential_type', 'A capture credential is required.', 403);
+  const credentialHash = await hashSecret(raw);
+  const current = now(config);
+  const row = await db.prepare(`SELECT c.id, c.device_id, c.credential_type, c.scope, c.generation, c.expires_at, c.revoked_at, c.environment_hash,
+      d.ledger_id, d.status, d.source_config_revision
+    FROM capture_credentials c JOIN mobile_devices d ON d.id = c.device_id AND d.ledger_id = c.ledger_id
+    WHERE c.credential_hash = ?`).bind(credentialHash).first<CaptureGrant>();
+  const environmentHash = await hashSecret(config.environment);
+  assertActiveCapture(row, { environmentHash, current });
+  const sourceScopes = await readCaptureSourceScopes(db, row, current);
   const context:CaptureContext = {
     sourceConfigRevision:row.source_config_revision,
     credentialType: 'capture',
@@ -435,46 +469,44 @@ export async function authenticateCapture(credential: Request | string, db: D1Da
     generation: row.generation,
     scope: CAPTURE_SCOPE,
     expiresAt: row.expires_at,
-    sourceScopes: scopes.results.map((scope) => ({
-      sourceProfileId: scope.sourceProfileId,
-      accountId: scope.accountId,
-      currency: scope.currency,
-      instrumentHint: storedCaptureInstrumentHint(scope.instrumentHintKind, scope.instrumentHintValue),
-    })),
+    sourceScopes,
     environmentHash,
   };
   await assertCaptureAuthority(db,context);
   return immutableCaptureContext(context);
 }
 
+interface RevocationGrant extends CredentialLifetime {
+  grantType: RevocationGrantType;
+  grantId: string;
+}
+
+async function readRevocationGrant(raw: string, config: MobileAuthConfig): Promise<RevocationGrant> {
+  const payload = await readOpaqueCredential(raw, config);
+  const { grantType, grantId } = payload;
+  const isRevocation = payload.kind === 'revocation' && typeof grantId === 'string';
+  const validGrantType = grantType === 'owner-family' || grantType === 'capture-credential';
+  const validGrant = isRevocation && validGrantType;
+  if (!validGrant || !hasCredentialLifetime(payload)) throw new MobileAuthError('wrong_credential_type', 'A revocation capability is required.', 403);
+  const { generation, expiresAt, environmentHash } = payload;
+  return { grantType, grantId, generation, expiresAt, environmentHash };
+}
+
+async function readCurrentRevocationLedger(db: D1Database, payload: RevocationGrant, capabilityHash: string) {
+  const sql = payload.grantType === 'owner-family'
+    ? 'SELECT ledger_id, revocation_generation AS generation, revocation_capability_hash FROM owner_session_families WHERE id = ?'
+    : 'SELECT ledger_id, generation, revocation_capability_hash FROM capture_credentials WHERE id = ?';
+  const grant = await db.prepare(sql).bind(payload.grantId).first<{ ledger_id: string; generation: number; revocation_capability_hash: string }>();
+  const matchesGrant = grant?.generation === payload.generation && constantTimeEqual(grant.revocation_capability_hash, capabilityHash);
+  if (!grant || !matchesGrant) throw new MobileAuthError('revocation_not_current', 'The revocation capability is no longer current.', 409);
+  return grant.ledger_id;
+}
+
 export async function authenticateRevocation(credential: Request | string, db: D1Database, config: MobileAuthConfig): Promise<RevocationContext> {
   const raw = bearer(credential);
-  const payload = await readOpaqueCredential<{
-    kind?: unknown;
-    grantType?: unknown;
-    grantId?: unknown;
-    generation?: unknown;
-    expiresAt?: unknown;
-    environmentHash?: unknown;
-  }>(raw, config);
-  if (payload.kind !== 'revocation' || (payload.grantType !== 'owner-family' && payload.grantType !== 'capture-credential') || typeof payload.grantId !== 'string' || typeof payload.generation !== 'number' || typeof payload.expiresAt !== 'string' || typeof payload.environmentHash !== 'string') throw new MobileAuthError('wrong_credential_type', 'A revocation capability is required.', 403);
-  const current = now(config);
-  validExpiry(payload.expiresAt, current);
-  const environmentHash = await hashSecret(config.environment);
-  if (!constantTimeEqual(payload.environmentHash, environmentHash)) throw new MobileAuthError('environment_mismatch', 'The mobile environment is not valid.', 401);
-  const capabilityHash = await hashSecret(raw);
-  let ledgerId: string;
-  if (payload.grantType === 'owner-family') {
-    const family = await db.prepare(`SELECT id, ledger_id, revoked_at, revocation_generation, revocation_capability_hash, refresh_expires_at
-      FROM owner_session_families WHERE id = ?`).bind(payload.grantId).first<{ id: string; ledger_id: string; revoked_at: string | null; revocation_generation: number; revocation_capability_hash: string; refresh_expires_at: string }>();
-    if (!family || family.revocation_generation !== payload.generation || !constantTimeEqual(family.revocation_capability_hash, capabilityHash)) throw new MobileAuthError('revocation_not_current', 'The revocation capability is no longer current.', 409);
-    ledgerId = family.ledger_id;
-  } else {
-    const capture = await db.prepare(`SELECT id, ledger_id, revoked_at, generation, revocation_capability_hash, expires_at
-      FROM capture_credentials WHERE id = ?`).bind(payload.grantId).first<{ id: string; ledger_id: string; revoked_at: string | null; generation: number; revocation_capability_hash: string; expires_at: string }>();
-    if (!capture || capture.generation !== payload.generation || !constantTimeEqual(capture.revocation_capability_hash, capabilityHash)) throw new MobileAuthError('revocation_not_current', 'The revocation capability is no longer current.', 409);
-    ledgerId = capture.ledger_id;
-  }
+  const payload = await readRevocationGrant(raw, config);
+  const environmentHash = await validateCredentialLifetime(payload, now(config), config);
+  const ledgerId = await readCurrentRevocationLedger(db, payload, await hashSecret(raw));
   return {
     credentialType: 'revocation',
     ...await activeMobileLedger(db, ledgerId),
@@ -502,30 +534,40 @@ export async function assertCaptureEventScope(db:D1Database,context:CaptureConte
   await assertCaptureScope(db,context,scope,config?now(config).toISOString():undefined);
 }
 
+function assertMobileRoute(allowed: boolean, message: string) {
+  if (!allowed) throw new MobileAuthError('forbidden', message, 403);
+}
+
+function assertCaptureRoute(pathname: string, requiredScope?: OwnerScope | CaptureScope) {
+  assertMobileRoute(CAPTURE_ROUTE_RE.test(pathname), 'The capture credential cannot access this route.');
+  const scopeAllowed = requiredScope === undefined || requiredScope === CAPTURE_SCOPE;
+  assertMobileRoute(scopeAllowed, 'The capture credential cannot access this scope.');
+}
+
 export function authorizeMobileRoute(context: MobileContext, pathname: string, requiredScope?: OwnerScope | CaptureScope) {
-  if (!MOBILE_OWNER_ROUTE_RE.test(pathname)) throw new MobileAuthError('forbidden', 'The credential cannot access this route.', 403);
-  if (context.credentialType === 'owner') {
-    if (OWNER_RESTRICTED_ROUTE_RE.test(pathname)) throw new MobileAuthError('forbidden', 'The owner credential cannot access this route.', 403);
-    if (requiredScope && !context.scopes.includes(requiredScope as OwnerScope)) throw new MobileAuthError('forbidden', 'The owner session lacks the required scope.', 403);
-    return context;
+  assertMobileRoute(MOBILE_OWNER_ROUTE_RE.test(pathname), 'The credential cannot access this route.');
+  switch (context.credentialType) {
+    case 'owner':
+      assertMobileRoute(!OWNER_RESTRICTED_ROUTE_RE.test(pathname), 'The owner credential cannot access this route.');
+      assertOwnerScope(context.scopes, requiredScope as OwnerScope | undefined);
+      break;
+    case 'capture':
+      assertCaptureRoute(pathname, requiredScope);
+      break;
+    case 'revocation':
+      assertMobileRoute(REVOCATION_ROUTE_RE.test(pathname), 'The revocation capability cannot access this route.');
+      break;
+    default:
+      assertMobileRoute(PAIRING_VERIFIER_ROUTE_RE.test(pathname), 'The pairing verifier cannot access this route.');
   }
-  if (context.credentialType === 'capture') {
-    if (!CAPTURE_ROUTE_RE.test(pathname)) throw new MobileAuthError('forbidden', 'The capture credential cannot access this route.', 403);
-    if (requiredScope !== undefined && requiredScope !== CAPTURE_SCOPE) throw new MobileAuthError('forbidden', 'The capture credential cannot access this scope.', 403);
-    return context;
-  }
-  if (context.credentialType === 'revocation') {
-    if (!REVOCATION_ROUTE_RE.test(pathname)) throw new MobileAuthError('forbidden', 'The revocation capability cannot access this route.', 403);
-    return context;
-  }
-  if (!PAIRING_VERIFIER_ROUTE_RE.test(pathname)) throw new MobileAuthError('forbidden', 'The pairing verifier cannot access this route.', 403);
   return context;
 }
 
 export function requireRecentOwnerApproval(approvedAt: string, config: Pick<MobileAuthConfig, 'now'>) {
   const current = now(config).getTime();
   const approval = Date.parse(approvedAt);
-  if (!Number.isFinite(approval) || approval > current || current - approval > 10 * 60 * 1000) throw new MobileAuthError('recent_approval_required', 'A recent owner approval is required.', 403);
+  const outsideWindow = approval > current || current - approval > 10 * 60 * 1000;
+  if (!Number.isFinite(approval) || outsideWindow) throw new MobileAuthError('recent_approval_required', 'A recent owner approval is required.', 403);
 }
 
 export function isAllowedMobileOrigin(request: Request, config: Pick<MobileAuthConfig, 'canonicalOrigin'>) {

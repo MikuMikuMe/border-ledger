@@ -52,6 +52,9 @@ describe('Worker reconciliation routes', () => {
     expect(replayPayload).toMatchObject({ importId: firstPayload.importId, accepted: 0, duplicates: 1 });
     await expect(fixture.db.prepare('SELECT COUNT(*) AS count FROM imports').all()).resolves.toMatchObject({ results: [{ count: 1 }] });
     await expect(fixture.db.prepare('SELECT COUNT(*) AS count FROM import_commit_operations').all()).resolves.toMatchObject({ results: [{ count: 1 }] });
+    await expect(fixture.db.prepare(`SELECT COUNT(*) AS count, SUM(amount_minor) AS total_minor
+      FROM transactions WHERE account_id = 'route-account' AND currency = 'CAD'`).all())
+      .resolves.toMatchObject({ results: [{ count: 1, total_minor: -100 }] });
   });
 
   it('uses registered currencies for reads and reports while hiding superseded alert evidence', async () => {

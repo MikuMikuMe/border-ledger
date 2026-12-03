@@ -1,19 +1,10 @@
 import type { LedgerContext } from './tenant-context';
-import {
-  insertFxSnapshotIfAbsent,
-  readFxSnapshot,
-  type D1Database,
-  type FxRateSnapshotRow,
-} from './db-types';
+import type { D1Database } from './db-types';
 import { getCurrencyMeta } from '../src/domain/currencies';
 import { manualMatchPredicate } from './manual-match-predicate';
-import {
-  convertMinorUnits,
-  fetchFrankfurterSnapshot,
-  isFxProviderError,
-  parseFrankfurterRates,
-  type ValidatedFxRates,
-} from './fx-rates';
+import { convertReportRows, safeInteger, type ConversionRow } from './ledger-report-conversion';
+
+export { computeFxSnapshotDigest, FxSnapshotIntegrityError, warmFxSnapshot } from './ledger-report-snapshots';
 
 export interface LedgerReportQuery {
   from?: string | null;
@@ -119,16 +110,6 @@ interface SourceRow {
   count: number;
 }
 
-interface ConversionRow {
-  date: string;
-  lock_date: string;
-  amount_minor: number;
-  currency: string;
-  kind: 'expense' | 'refund' | 'fee';
-  status: 'confirmed' | 'provisional';
-  institution: string;
-}
-
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_TIMEZONES = new Set(['America/Toronto', 'Asia/Shanghai', 'UTC']);
 
@@ -171,14 +152,28 @@ function validateCategory(value:string|null) {
   return value;
 }
 
+function validDateBoundary(value: LedgerReport['from']) {
+  return !value || isCalendarDate(value);
+}
+
+function validateDateRange({ from, to }: Pick<LedgerReport, 'from' | 'to'>) {
+  const dateError = 'The report date range is not valid.';
+  if (!validDateBoundary(from) || !validDateBoundary(to)) throw new RangeError(dateError);
+  if (to && (from ?? '') > to) throw new RangeError(dateError);
+}
+
+function validateCurrency(value: LedgerReportQuery['currency'], message: string) {
+  if (value == null) return null;
+  if (getCurrencyMeta(value) === null) throw new RangeError(message);
+  return value;
+}
+
 function validateQuery(input: LedgerReportQuery) {
   const from = input.from ?? null;
   const to = input.to ?? null;
-  if ((from && !isCalendarDate(from)) || (to && !isCalendarDate(to)) || (from && to && from > to)) throw new RangeError('The report date range is not valid.');
-  const currency = input.currency ?? null;
-  if (currency !== null && getCurrencyMeta(currency) === null) throw new RangeError('The report currency is not valid.');
-  const reportingCurrency = input.reportingCurrency ?? null;
-  if (reportingCurrency !== null && getCurrencyMeta(reportingCurrency) === null) throw new RangeError('The reporting currency is not valid.');
+  validateDateRange({ from, to });
+  const currency = validateCurrency(input.currency, 'The report currency is not valid.');
+  const reportingCurrency = validateCurrency(input.reportingCurrency, 'The reporting currency is not valid.');
   const category=validateCategory(input.category??null);
   const timeZone = input.timeZone ?? 'America/Toronto';
   if (!VALID_TIMEZONES.has(timeZone)) throw new RangeError('The report timezone is not supported.');
@@ -218,248 +213,25 @@ function emptyFx(): LedgerReportFx {
   };
 }
 
-function hex(buffer: ArrayBuffer) {
-  return [...new Uint8Array(buffer)].map((value) => value.toString(16).padStart(2, '0')).join('');
+interface ConversionSelection {
+  where: string;
+  bindings: unknown[];
+  countedSpending: string;
 }
 
-export async function computeFxSnapshotDigest(effectiveDate: string, ratesJson: string) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${effectiveDate}\n${ratesJson}`));
-  return hex(digest);
-}
-
-export class FxSnapshotIntegrityError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'FxSnapshotIntegrityError';
-  }
-}
-
-async function decodeStoredSnapshot(row: FxRateSnapshotRow): Promise<ValidatedFxRates> {
-  const expectedDigest = await computeFxSnapshotDigest(row.effective_date, row.rates_json);
-  if (row.content_digest.toLowerCase() !== expectedDigest) {
-    throw new FxSnapshotIntegrityError(`The FX snapshot for ${row.requested_date} failed integrity validation.`);
-  }
-
-  try {
-    const payload = JSON.parse(row.rates_json) as unknown;
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('object required');
-    const rates = Object.entries(payload as Record<string, unknown>);
-    if (rates.length === 0) throw new Error('rates required');
-    const validated = parseFrankfurterRates(rates.map(([quote, rate]) => ({
-      date: row.effective_date,
-      base: 'EUR',
-      quote,
-      rate,
-    })));
-    if (validated.effectiveDate !== row.effective_date) throw new Error('effective date mismatch');
-    return validated;
-  } catch {
-    throw new FxSnapshotIntegrityError(`The FX snapshot for ${row.requested_date} is malformed.`);
-  }
-}
-
-async function loadFxSnapshot(
+async function readConvertedReport(
   db: D1Database,
-  requestedDate: string,
+  selection: ConversionSelection,
+  currency: NonNullable<LedgerReportQuery['reportingCurrency']>,
   dependencies: LedgerReportDependencies,
-): Promise<ValidatedFxRates | null> {
-  const existing = await readFxSnapshot(db, requestedDate);
-  if (existing) return decodeStoredSnapshot(existing);
-
-  const fetched = await fetchFrankfurterSnapshot(requestedDate, dependencies.fetcher ?? fetch);
-  const ratesJson = JSON.stringify(fetched.rates);
-  const row: FxRateSnapshotRow = {
-    requested_date: requestedDate,
-    effective_date: fetched.effectiveDate,
-    provider: 'frankfurter',
-    rates_json: ratesJson,
-    content_digest: await computeFxSnapshotDigest(fetched.effectiveDate, ratesJson),
-    fetched_at: (dependencies.now?.() ?? new Date()).toISOString(),
-  };
-  const inserted = await insertFxSnapshotIfAbsent(db, row);
-  if (inserted) return decodeStoredSnapshot(row);
-  const winner = await readFxSnapshot(db, requestedDate);
-  return winner ? decodeStoredSnapshot(winner) : null;
-}
-
-export async function warmFxSnapshot(
-  db: D1Database,
-  requestedDate: string,
-  dependencies: LedgerReportDependencies = {},
 ) {
-  return loadFxSnapshot(db, requestedDate, dependencies);
-}
-
-const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-const MIN_SAFE_INTEGER_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
-
-function safeInteger(value: unknown, label: string) {
-  let integer: bigint;
-  if (typeof value === 'bigint') {
-    integer = value;
-  } else if (typeof value === 'number' && Number.isInteger(value)) {
-    if (!Number.isSafeInteger(value)) throw new RangeError(`${label} is outside the safe integer range.`);
-    integer = BigInt(value);
-  } else if (typeof value === 'string' && /^-?\d+$/.test(value)) {
-    integer = BigInt(value);
-  } else {
-    throw new RangeError(`${label} is not a valid integer.`);
-  }
-  if (integer > MAX_SAFE_INTEGER_BIGINT || integer < MIN_SAFE_INTEGER_BIGINT) {
-    throw new RangeError(`${label} is outside the safe integer range.`);
-  }
-  return Number(integer);
-}
-
-function safeNumberFromBigInt(value: bigint, label: string) {
-  if (value > MAX_SAFE_INTEGER_BIGINT || value < MIN_SAFE_INTEGER_BIGINT) {
-    throw new RangeError(`${label} is outside the safe integer range.`);
-  }
-  return Number(value);
-}
-
-function signedSpendingAmount(row: ConversionRow) {
-  const amount = safeInteger(row.amount_minor, 'Transaction amount');
-  return row.kind === 'refund' ? -Math.abs(amount) : Math.abs(amount);
-}
-
-function isChineseBank(institution: string) {
-  const normalized = institution.normalize('NFKC').toLocaleLowerCase('en-US');
-  return normalized.includes('bank of china')
-    || normalized.includes('boc')
-    || normalized.includes('中国银行')
-    || normalized.includes('中國銀行');
-}
-
-function roundBasisPoints(value: bigint, basisPoints: number) {
-  const numerator = (value < 0n ? -value : value) * BigInt(basisPoints);
-  const denominator = 10_000n;
-  const rounded = numerator / denominator + (numerator % denominator * 2n >= denominator ? 1n : 0n);
-  return value < 0n ? -rounded : rounded;
-}
-
-async function convertedReport(
-  db: D1Database,
-  query: ReturnType<typeof validateQuery>,
-  where: string,
-  bindings: unknown[],
-  confirmed: string,
-  provisional: string,
-  dependencies: LedgerReportDependencies,
-): Promise<{
-  convertedTotals: LedgerReportConvertedTotals;
-  convertedDailyTotals: LedgerReportConvertedDailyTotal[];
-  fx: LedgerReportFx;
-}> {
   const rows = await db.prepare(`SELECT t.date, COALESCE(t.fx_lock_date, t.date) AS lock_date,
       t.amount_minor, t.currency, t.kind, t.status, COALESCE(a.institution, '') AS institution
     FROM effective_transactions t
     JOIN accounts a ON a.id = t.account_id AND a.ledger_id = t.ledger_id
-    WHERE ${where} AND (${confirmed} OR ${query.includeProvisional ? provisional : '0'})
-    ORDER BY t.date, t.id`).bind(...bindings).all<ConversionRow>();
-  const countedRows = rows.results ?? [];
-  const lockDates = [...new Set(countedRows.map((row) => row.lock_date))].sort();
-  const snapshots = new Map<string, ValidatedFxRates | null>();
-  for (const lockDate of lockDates) {
-    const needsProviderRate = countedRows.some((row) => row.lock_date === lockDate && row.currency !== query.reportingCurrency);
-    if (!needsProviderRate) {
-      snapshots.set(lockDate, null);
-      continue;
-    }
-    try {
-      snapshots.set(lockDate, await loadFxSnapshot(db, lockDate, dependencies));
-    } catch (error) {
-      if (!isFxProviderError(error)) throw error;
-      snapshots.set(lockDate, null);
-    }
-  }
-
-  const totals = {
-    confirmedMinorUnits: 0n,
-    provisionalMinorUnits: 0n,
-    confirmedCount: 0n,
-    provisionalCount: 0n,
-  };
-  const daily = new Map<string, { date: string; confirmedMinorUnits: bigint; provisionalMinorUnits: bigint }>();
-  const unavailable = new Set<string>();
-  let bocEligible = false;
-  let bocIncomplete = false;
-  let bocBase = 0n;
-
-  for (const row of countedRows) {
-    const snapshot = snapshots.get(row.lock_date) ?? null;
-    const converted = row.currency === query.reportingCurrency || snapshot
-      ? convertMinorUnits({
-        amountMinorUnits: signedSpendingAmount(row),
-        sourceCurrency: row.currency,
-        targetCurrency: query.reportingCurrency!,
-        ...(snapshot ? { rates: snapshot } : {}),
-      })
-      : null;
-    const eligibleBoc = row.currency !== 'CNY' && isChineseBank(row.institution);
-    if (eligibleBoc) bocEligible = true;
-    if (converted === null) {
-      unavailable.add(row.currency);
-      if (eligibleBoc) bocIncomplete = true;
-      continue;
-    }
-
-    const convertedBigInt = BigInt(converted);
-    const day = daily.get(row.date) ?? { date: row.date, confirmedMinorUnits: 0n, provisionalMinorUnits: 0n };
-    if (row.status === 'confirmed') {
-      totals.confirmedMinorUnits += convertedBigInt;
-      totals.confirmedCount += 1n;
-      day.confirmedMinorUnits += convertedBigInt;
-    } else {
-      totals.provisionalMinorUnits += convertedBigInt;
-      totals.provisionalCount += 1n;
-      day.provisionalMinorUnits += convertedBigInt;
-    }
-    daily.set(row.date, day);
-    if (eligibleBoc) bocBase += convertedBigInt;
-  }
-
-  const observedDates = [...new Set([...snapshots.values()]
-    .filter((snapshot): snapshot is ValidatedFxRates => snapshot !== null)
-    .map((snapshot) => snapshot.effectiveDate))].sort();
-  let chineseBankBand: LedgerReportChineseBankBand | null = null;
-  if (bocEligible && !bocIncomplete) {
-    const firstBound = roundBasisPoints(bocBase, 10_000 - 150);
-    const secondBound = roundBasisPoints(bocBase, 10_000 + 150);
-    chineseBankBand = {
-      eligible: true,
-      currency: query.reportingCurrency!,
-      baseMinorUnits: safeNumberFromBigInt(bocBase, 'BOC base total'),
-      lowerMinorUnits: safeNumberFromBigInt(firstBound < secondBound ? firstBound : secondBound, 'BOC lower bound'),
-      upperMinorUnits: safeNumberFromBigInt(firstBound > secondBound ? firstBound : secondBound, 'BOC upper bound'),
-      percentageBasisPoints: 150,
-    };
-  }
-
-  return {
-    convertedTotals: {
-      confirmedMinorUnits: safeNumberFromBigInt(totals.confirmedMinorUnits, 'Converted confirmed total'),
-      provisionalMinorUnits: safeNumberFromBigInt(totals.provisionalMinorUnits, 'Converted provisional total'),
-      confirmedCount: safeNumberFromBigInt(totals.confirmedCount, 'Converted confirmed count'),
-      provisionalCount: safeNumberFromBigInt(totals.provisionalCount, 'Converted provisional count'),
-    },
-    convertedDailyTotals: [...daily.values()].sort((left, right) => left.date.localeCompare(right.date)).map((day) => ({
-      date: day.date,
-      confirmedMinorUnits: safeNumberFromBigInt(day.confirmedMinorUnits, 'Converted daily confirmed total'),
-      provisionalMinorUnits: safeNumberFromBigInt(day.provisionalMinorUnits, 'Converted daily provisional total'),
-    })),
-    fx: {
-      provider: 'frankfurter',
-      complete: unavailable.size === 0,
-      unavailableSourceCurrencies: [...unavailable].sort(),
-      lockedDateCount: lockDates.length,
-      observedDateRange: {
-        earliest: observedDates[0] ?? null,
-        latest: observedDates.at(-1) ?? null,
-      },
-      chineseBankBand,
-    },
-  };
+    WHERE ${selection.where} AND ${selection.countedSpending}
+    ORDER BY t.date, t.id`).bind(...selection.bindings).all<ConversionRow>();
+  return convertReportRows(db, rows.results ?? [], currency, dependencies);
 }
 
 /**
@@ -478,24 +250,25 @@ export async function readLedgerReport(
   const spending = "t.kind IN ('expense', 'refund', 'fee')";
   const signedAmount = "CASE WHEN t.kind = 'refund' THEN -ABS(t.amount_minor) ELSE ABS(t.amount_minor) END";
   const confirmed = `t.status = 'confirmed' AND ${spending}`;
-  const provisional = `t.status = 'provisional' AND ${spending}`;
+  const provisional = query.includeProvisional ? `t.status = 'provisional' AND ${spending}` : '0';
+  const countedSpending = `(${confirmed} OR ${provisional})`;
 
   const summary = await db.prepare(`SELECT t.currency,
       COALESCE(SUM(CASE WHEN ${confirmed} THEN ${signedAmount} ELSE 0 END), 0) AS confirmed_minor_units,
-      COALESCE(SUM(CASE WHEN ${query.includeProvisional ? provisional : '0'} THEN ${signedAmount} ELSE 0 END), 0) AS provisional_minor_units,
+      COALESCE(SUM(CASE WHEN ${provisional} THEN ${signedAmount} ELSE 0 END), 0) AS provisional_minor_units,
       SUM(CASE WHEN ${confirmed} THEN 1 ELSE 0 END) AS confirmed_count,
-      SUM(CASE WHEN ${query.includeProvisional ? provisional : '0'} THEN 1 ELSE 0 END) AS provisional_count
+      SUM(CASE WHEN ${provisional} THEN 1 ELSE 0 END) AS provisional_count
     FROM effective_transactions t WHERE ${where} GROUP BY t.currency ORDER BY t.currency`).bind(...bindings).all<SummaryRow>();
   const daily = await db.prepare(`SELECT t.date, t.currency,
       COALESCE(SUM(CASE WHEN ${confirmed} THEN ${signedAmount} ELSE 0 END), 0) AS confirmed_minor_units,
-      COALESCE(SUM(CASE WHEN ${query.includeProvisional ? provisional : '0'} THEN ${signedAmount} ELSE 0 END), 0) AS provisional_minor_units
+      COALESCE(SUM(CASE WHEN ${provisional} THEN ${signedAmount} ELSE 0 END), 0) AS provisional_minor_units
     FROM effective_transactions t WHERE ${where} GROUP BY t.date, t.currency ORDER BY t.date, t.currency`).bind(...bindings).all<DailyRow>();
   const reviews = await db.prepare(`SELECT COUNT(*) AS count FROM effective_transactions t WHERE ${where} AND t.status = 'needs_review'`).bind(...bindings).first<CountRow>();
   const excluded = await db.prepare(`SELECT COUNT(*) AS count FROM effective_transactions t WHERE ${where}
-    AND status <> 'needs_review' AND NOT (${confirmed} OR ${query.includeProvisional ? provisional : '0'})`).bind(...bindings).first<CountRow>();
+    AND status <> 'needs_review' AND NOT ${countedSpending}`).bind(...bindings).first<CountRow>();
   const sources = await db.prepare(`SELECT t.source, COUNT(*) AS count FROM effective_transactions t WHERE ${where} GROUP BY t.source ORDER BY t.source`).bind(...bindings).all<SourceRow>();
   const converted = query.reportingCurrency
-    ? await convertedReport(db, query, where, bindings, confirmed, provisional, dependencies)
+    ? await readConvertedReport(db, { where, bindings, countedSpending }, query.reportingCurrency, dependencies)
     : { convertedTotals: null, convertedDailyTotals: [], fx: emptyFx() };
 
   return {

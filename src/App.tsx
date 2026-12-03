@@ -40,90 +40,31 @@ import { formatDate, formatMoney } from './domain/format';
 import { LedgerApiError } from './domain/api';
 import { serializeTransactionsCsv } from './domain/export';
 import { openPlaidLink, type PlaidAccountMetadata, type PlaidInstitutionMetadata } from './plaid-link';
-import { formatReportingDay, getReportWindows, reportConversionState, type ReportingTimezone, type WeekStartsOn, type ReportCurrencyTotal, type ReportDailyTotal } from './domain/reporting';
-import type { Account, ReportWindow, Transaction } from './domain/types';
+import { formatReportingDay, getReportWindows, reportConversionState, type ReportingTimezone, type WeekStartsOn } from './domain/reporting';
+import type { ReportWindow, Transaction } from './domain/types';
 import { CustomWindowPicker, CustomChartNote } from './components/CustomWindowPicker';
-import { getCurrencyMeta, supportedCurrencyCodes, type CurrencyCode } from './domain/currencies';
+import { supportedCurrencyCodes, type CurrencyCode } from './domain/currencies';
 import RecurringView from './components/RecurringView';
 import { WealthView } from './components/wealth/WealthView';
 import './wealth.css';
 import './overview-conversion.css';
 import MobileAuthorizationPage from './MobileAuthorizationPage';
 import { LunchFlowSection } from './lunchflow';
-import { ManualTransactions, parseAccountCurrencies } from './components/ManualTransactions';
+import { ManualTransactions } from './components/ManualTransactions';
 import { CategoryManager } from './components/CategoryManager';
 import { SourceConversionNote } from './components/SourceConversionNote';
 import { readTheme, setTheme, type Theme } from './theme';
-export {TransactionTable} from './components/TransactionTable';
+import { mapApiAccount, mapApiPreferences, mapApiTransaction, type AppAccount, type ReportingPreferences } from './workspace-records';
+import { mapApiReport, reportRequestPath, type ChineseBankBand, type OverviewReport } from './workspace-report';
+
+import { orderedCurrencies, reportTotals, convertedReportTotal, chartCurrenciesForReport, chartDataForRange, chartPeriodLabel, type CurrencyTotals } from './workspace-report-chart';
+
+export { TransactionTable } from './components/TransactionTable';
+export { mapApiReport, reportRequestPath } from './workspace-report';
 
 type View = 'analysis' | 'overview' | 'budget' | 'recurring' | 'wealth' | 'transactions' | 'imports' | 'accounts';
 type UtilityPanel = 'notifications' | 'profile' | null;
 type AppRoute = 'landing' | 'workspace' | 'mobile-authorization';
-type AccountProvider = 'plaid' | 'lunchflow' | null;
-type AppAccount = Omit<Account, 'currency' | 'provider'> & { currency: CurrencyCode; provider: AccountProvider; currencies?: string[] };
-type CurrencyTotals = Record<string, number>;
-interface ChartEntry {
-  day: string;
-  totals: CurrencyTotals;
-}
-
-interface ConvertedTotals {
-  confirmedMinorUnits: number;
-  provisionalMinorUnits: number;
-  confirmedCount: number;
-  provisionalCount: number;
-}
-
-interface ConvertedDailyTotal {
-  date: string;
-  confirmedMinorUnits: number;
-  provisionalMinorUnits: number;
-}
-
-interface ChineseBankBand {
-  eligible: true;
-  currency: CurrencyCode;
-  baseMinorUnits: number;
-  lowerMinorUnits: number;
-  upperMinorUnits: number;
-  percentageBasisPoints: 150;
-}
-
-interface ReportFx {
-  provider: 'frankfurter';
-  complete: boolean;
-  unavailableSourceCurrencies: CurrencyCode[];
-  lockedDateCount: number;
-  observedDateRange: { earliest: string | null; latest: string | null };
-  chineseBankBand: ChineseBankBand | null;
-}
-
-interface OverviewReport {
-  ledgerId: string;
-  asOf: string | null;
-  timeBasis: string;
-  timeZone: string | null;
-  from: string | null;
-  to: string | null;
-  includeProvisional: boolean;
-  currencyTotals: ReportCurrencyTotal[];
-  dailyTotals: ReportDailyTotal[];
-  reportingCurrency: CurrencyCode | null;
-  convertedTotals: ConvertedTotals | null;
-  convertedDailyTotals: ConvertedDailyTotal[];
-  fx: ReportFx;
-  reviewCount: number;
-  excludedCount: number;
-  sourceCoverage: Record<string, number>;
-}
-
-interface ReportingPreferences {
-  reportingTimezone: ReportingTimezone;
-  weekStart: 0 | 1;
-  preferredCurrency: CurrencyCode | null;
-  revision: number;
-}
-
 const landingWindows: ReportWindow[] = [
   { key: 'today', label: 'Today', start: '2026-10-12', end: '2026-10-12' },
   { key: 'week', label: 'This week', start: '2026-10-06', end: '2026-10-12' },
@@ -140,88 +81,6 @@ const navItems: Array<{ id: View; label: string; icon: typeof LayoutDashboard }>
   { id: 'imports', label: 'Import & review', icon: FileUp },
   { id: 'accounts', label: 'Accounts & settings', icon: Landmark },
 ];
-
-function orderedCurrencies(currencies: Iterable<string>, preferredCurrency: CurrencyCode | null = null) {
-  const ordered = [...new Set(currencies)]
-    .filter((currency) => getCurrencyMeta(currency) !== null)
-    .sort((left, right) => {
-      const priority = (currency: string) => currency === 'CAD' ? 0 : currency === 'CNY' ? 1 : 2;
-      return priority(left) - priority(right) || left.localeCompare(right);
-    });
-  if (!preferredCurrency || !ordered.includes(preferredCurrency)) return ordered;
-  return [preferredCurrency, ...ordered.filter((currency) => currency !== preferredCurrency)];
-}
-
-function sumChartEntries(entries: CurrencyTotals[]) {
-  return entries.reduce<CurrencyTotals>((totals, entry) => {
-    for (const [currency, amount] of Object.entries(entry)) totals[currency] = (totals[currency] ?? 0) + amount;
-    return totals;
-  }, {});
-}
-
-function reportTotals(report: OverviewReport, includeProvisional: boolean) {
-  return report.currencyTotals.reduce<CurrencyTotals>((totals, entry) => {
-    totals[entry.currency] = entry.confirmedMinorUnits + (includeProvisional ? entry.provisionalMinorUnits : 0);
-    return totals;
-  }, {});
-}
-
-function convertedReportTotal(report: OverviewReport, includeProvisional: boolean) {
-  if (!report.reportingCurrency || !report.convertedTotals) return null;
-  if (reportConversionState(report, includeProvisional) === 'unavailable') return null;
-  const amount = report.convertedTotals.confirmedMinorUnits + (includeProvisional ? report.convertedTotals.provisionalMinorUnits : 0);
-  return Number.isSafeInteger(amount) ? amount : null;
-}
-
-function chartCurrenciesForReport(report: OverviewReport, preferredCurrency: CurrencyCode | null = null) {
-  if (report.reportingCurrency) return [report.reportingCurrency];
-  return orderedCurrencies([
-    ...report.currencyTotals.map((entry) => entry.currency),
-    ...report.dailyTotals.map((entry) => entry.currency),
-  ], preferredCurrency);
-}
-
-function chartDay(date: string, window: ReportWindow) { return window.key === 'custom' ? date : date.slice(8); }
-
-function chartDataForRange(range: ChartRange, report: OverviewReport, includeProvisional: boolean, selectedWindow: ReportWindow): ChartEntry[] {
-  const daily = new Map<string, CurrencyTotals>();
-  const dailyTotals = report.reportingCurrency
-    ? report.convertedDailyTotals.map((entry) => ({ ...entry, currency: report.reportingCurrency! }))
-    : report.dailyTotals;
-  for (const entry of dailyTotals) {
-    if (entry.date < selectedWindow.start || entry.date > selectedWindow.end) continue;
-    const current = daily.get(entry.date) ?? {};
-    const amount = entry.confirmedMinorUnits + (includeProvisional ? entry.provisionalMinorUnits : 0);
-    // Preserve signed refunds in the chart model. The visual uses magnitude
-    // only for bar height and marks the direction; the table exposes the
-    // signed amount to assistive technology.
-    current[entry.currency] = (current[entry.currency] ?? 0) + amount;
-    daily.set(entry.date, current);
-  }
-  const dates = [...daily.keys()].sort();
-  if (range === 'daily') {
-    return (dates.length > 0 ? dates : [selectedWindow.end]).slice(-12).map((date) => ({
-      day: chartDay(date, selectedWindow),
-      totals: daily.get(date) ?? {},
-    }));
-  }
-  if (range === 'weekly') {
-    const split = Math.max(1, Math.ceil(dates.length / 2));
-    return [
-      { day: 'W1', totals: sumChartEntries(dates.slice(0, split).map((date) => daily.get(date) ?? {})) },
-      { day: 'W2', totals: sumChartEntries(dates.slice(split).map((date) => daily.get(date) ?? {})) },
-    ];
-  }
-  return [{ day: selectedWindow.end.slice(0, 7).replace('-', ' '), totals: sumChartEntries(dates.map((date) => daily.get(date) ?? {})) }];
-}
-
-function chartPeriodLabel(range: ChartRange, selectedWindow: ReportWindow) {
-  if (selectedWindow.key === 'custom') return 'CUSTOM RANGE';
-  const month = new Intl.DateTimeFormat('en-CA', { month: 'short' }).format(new Date(`${selectedWindow.end}T12:00:00Z`)).toUpperCase();
-  if (range === 'weekly') return `W1 — W2 ${month}`;
-  if (range === 'monthly') return `${month} ${selectedWindow.end.slice(0, 4)}`;
-  return `${selectedWindow.start.slice(5)} — ${selectedWindow.end.slice(5)}`;
-}
 
 function syncLabel(accounts: AppAccount[]) {
   const latest = accounts
@@ -244,274 +103,11 @@ function syncTimestampLabel(value: string | null) {
   return new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date);
 }
 
-function mapAccountKind(value: unknown): Account['kind'] | null {
-  return value === 'savings' || value === 'credit' || value === 'chequing' ? value : null;
-}
-
-function mapAccountProvider(value: unknown): AccountProvider {
-  return value === 'plaid' || value === 'lunchflow' ? value : null;
-}
-
-function accountIdentity(value: Record<string, unknown>) {
-  if (typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.institution !== 'string') return null;
-  return { id: value.id, name: value.name, institution: value.institution };
-}
-
-function mapAccountStatus(value: unknown): Account['status'] {
-  if (value === 'connected') return 'connected';
-  if (value === 'needs_attention') return 'needs_attention';
-  return 'import_only';
-}
-
-function mapApiAccount(value: Record<string, unknown>): AppAccount | null {
-  const currency = typeof value.currency === 'string' && getCurrencyMeta(value.currency) ? value.currency : null;
-  const kind = mapAccountKind(value.kind);
-  const identity = accountIdentity(value);
-  if (!identity || !currency || !kind) return null;
-  return {
-    ...identity,
-    currency,
-    currencies: parseAccountCurrencies(value.currencies_json, currency),
-    kind,
-    status: mapAccountStatus(value.status),
-    lastSyncedAt: typeof value.last_synced_at === 'string' ? value.last_synced_at : null,
-    plaidItemId: typeof value.plaid_item_id === 'string' ? value.plaid_item_id : null,
-    provider: mapAccountProvider(value.provider),
-  };
-}
-
-function mapApiPreferences(value: unknown): ReportingPreferences | null {
-  if (!value || typeof value !== 'object') return null;
-  const record = value as Record<string, unknown>;
-  const reportingTimezone = record.reportingTimezone === 'Asia/Shanghai' ? 'Asia/Shanghai' : record.reportingTimezone === 'America/Toronto' ? 'America/Toronto' : null;
-  const weekStart = record.weekStart === 0 ? 0 : record.weekStart === 1 ? 1 : null;
-  const preferredCurrency = record.preferredCurrency === null || record.preferredCurrency === undefined
-    ? null
-    : typeof record.preferredCurrency === 'string' && getCurrencyMeta(record.preferredCurrency)
-      ? record.preferredCurrency
-      : null;
-  if (!reportingTimezone || weekStart === null || !Number.isInteger(record.revision) || Number(record.revision) < 0) return null;
-  return { reportingTimezone, weekStart, preferredCurrency, revision: Number(record.revision) };
-}
-
-function mapApiTransactionSource(value: unknown): Transaction['source'] | null {
-  const sourceValue = typeof value === 'string' ? value : '';
-  return ['statement', 'plaid', 'alert', 'manual', 'lunchflow'].includes(sourceValue) ? sourceValue as Transaction['source'] : null;
-}
-
-function mapSourceTime(value: unknown): Transaction['sourceTime'] {
-  if (!isRecord(value) || typeof value.time !== 'string' || !value.time.trim()) return undefined;
-  const { kind, time, zone, precision } = value;
-  if (kind !== 'bank' && kind !== 'notification') return undefined;
-  return { kind, time, zone: typeof zone === 'string' ? zone : null, precision: typeof precision === 'string' ? precision : null };
-}
-
-function mapApiTransaction(value: Record<string, unknown>): Transaction | null {
-  const currency = typeof value.currency === 'string' && getCurrencyMeta(value.currency) ? value.currency : null;
-  const kind = ['expense', 'income', 'transfer', 'refund', 'fee'].includes(value.kind as string) ? value.kind as Transaction['kind'] : null;
-  const status = ['confirmed', 'provisional', 'needs_review'].includes(value.status as string) ? value.status as Transaction['status'] : null;
-  const source = mapApiTransactionSource(value.source);
-  if (typeof value.id !== 'string' || typeof value.account_id !== 'string' || typeof value.date !== 'string' || typeof value.merchant !== 'string' || typeof value.amount_minor !== 'number' || !Number.isInteger(value.amount_minor) || !currency || !kind || !status || !source || typeof value.category !== 'string' || typeof value.fingerprint !== 'string') return null;
-  return {
-    id: value.id,
-    accountId: value.account_id,
-    date: value.date,
-    merchant: value.merchant,
-    amountMinor: value.amount_minor,
-    currency,
-    category: value.category,
-    kind,
-    status,
-    source,
-    sourceTime: mapSourceTime(value.source_time),
-    fingerprint: value.fingerprint,
-    note: typeof value.note === 'string' ? value.note : undefined,
-    annotationRevision: nonNegativeSafeInteger(value.annotation_revision) ?? undefined,
-  };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function safeInteger(value: unknown) {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
-}
-
-function nonNegativeSafeInteger(value: unknown) {
-  const integer = safeInteger(value);
-  return integer !== null && integer >= 0 ? integer : null;
-}
-
-function mapRegisteredCurrency(value: unknown): CurrencyCode | null {
-  return typeof value === 'string' && getCurrencyMeta(value) ? value : null;
-}
-
-function validReportDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-function mapConvertedTotals(value: unknown): ConvertedTotals | null {
-  if (!isRecord(value)) return null;
-  const confirmedMinorUnits = safeInteger(value.confirmedMinorUnits);
-  const provisionalMinorUnits = safeInteger(value.provisionalMinorUnits);
-  const confirmedCount = nonNegativeSafeInteger(value.confirmedCount);
-  const provisionalCount = nonNegativeSafeInteger(value.provisionalCount);
-  if (confirmedMinorUnits === null || provisionalMinorUnits === null || confirmedCount === null || provisionalCount === null) return null;
-  return { confirmedMinorUnits, provisionalMinorUnits, confirmedCount, provisionalCount };
-}
-
-function mapConvertedDailyTotals(value: unknown): ConvertedDailyTotal[] | null {
-  if (!Array.isArray(value)) return null;
-  const totals: ConvertedDailyTotal[] = [];
-  for (const entry of value) {
-    if (!isRecord(entry) || !validReportDate(entry.date)) return null;
-    const confirmedMinorUnits = safeInteger(entry.confirmedMinorUnits);
-    const provisionalMinorUnits = safeInteger(entry.provisionalMinorUnits);
-    if (confirmedMinorUnits === null || provisionalMinorUnits === null) return null;
-    totals.push({ date: entry.date, confirmedMinorUnits, provisionalMinorUnits });
-  }
-  return totals;
-}
-
-function mapReportFx(value: unknown): ReportFx | null {
-  if (!isRecord(value) || value.provider !== 'frankfurter' || typeof value.complete !== 'boolean') return null;
-  if (!Array.isArray(value.unavailableSourceCurrencies)) return null;
-  const unavailableSourceCurrencies: CurrencyCode[] = [];
-  for (const currency of value.unavailableSourceCurrencies) {
-    const code = mapRegisteredCurrency(currency);
-    if (!code) return null;
-    unavailableSourceCurrencies.push(code);
-  }
-  const lockedDateCount = nonNegativeSafeInteger(value.lockedDateCount);
-  if (lockedDateCount === null || !isRecord(value.observedDateRange)) return null;
-  const earliest = value.observedDateRange.earliest;
-  const latest = value.observedDateRange.latest;
-  if (earliest !== null && !validReportDate(earliest)) return null;
-  if (latest !== null && !validReportDate(latest)) return null;
-
-  let chineseBankBand: ChineseBankBand | null = null;
-  if (value.chineseBankBand !== null) {
-    if (!isRecord(value.chineseBankBand) || value.chineseBankBand.eligible !== true) return null;
-    const currency = mapRegisteredCurrency(value.chineseBankBand.currency);
-    const baseMinorUnits = safeInteger(value.chineseBankBand.baseMinorUnits);
-    const lowerMinorUnits = safeInteger(value.chineseBankBand.lowerMinorUnits);
-    const upperMinorUnits = safeInteger(value.chineseBankBand.upperMinorUnits);
-    if (!currency || baseMinorUnits === null || lowerMinorUnits === null || upperMinorUnits === null || value.chineseBankBand.percentageBasisPoints !== 150) return null;
-    chineseBankBand = { eligible: true, currency, baseMinorUnits, lowerMinorUnits, upperMinorUnits, percentageBasisPoints: 150 };
-  }
-
-  return {
-    provider: 'frankfurter',
-    complete: value.complete,
-    unavailableSourceCurrencies,
-    lockedDateCount,
-    observedDateRange: { earliest, latest },
-    chineseBankBand,
-  };
-}
-
-const sourceOnlyReportFx: ReportFx = {
-  provider: 'frankfurter',
-  complete: true,
-  unavailableSourceCurrencies: [],
-  lockedDateCount: 0,
-  observedDateRange: { earliest: null, latest: null },
-  chineseBankBand: null,
-};
-
-export function mapApiReport(value: unknown): OverviewReport | null {
-  if (!isRecord(value)) return null;
-  const report = isRecord(value.report) ? value.report : value;
-  if (!Array.isArray(report.currencyTotals) || !Array.isArray(report.dailyTotals)) return null;
-  const currencyTotals: ReportCurrencyTotal[] = [];
-  for (const entry of report.currencyTotals) {
-    if (!isRecord(entry) || typeof entry.currency !== 'string' || getCurrencyMeta(entry.currency) === null) return null;
-    const confirmedMinorUnits = safeInteger(entry.confirmedMinorUnits);
-    const provisionalMinorUnits = safeInteger(entry.provisionalMinorUnits);
-    const confirmedCount = safeInteger(entry.confirmedCount);
-    const provisionalCount = safeInteger(entry.provisionalCount);
-    if (confirmedMinorUnits === null || provisionalMinorUnits === null || confirmedCount === null || provisionalCount === null) return null;
-    currencyTotals.push({ currency: entry.currency, confirmedMinorUnits, provisionalMinorUnits, confirmedCount, provisionalCount });
-  }
-  const dailyTotals: ReportDailyTotal[] = [];
-  for (const entry of report.dailyTotals) {
-    if (!isRecord(entry) || typeof entry.date !== 'string' || typeof entry.currency !== 'string' || getCurrencyMeta(entry.currency) === null) return null;
-    const confirmedMinorUnits = safeInteger(entry.confirmedMinorUnits);
-    const provisionalMinorUnits = safeInteger(entry.provisionalMinorUnits);
-    if (confirmedMinorUnits === null || provisionalMinorUnits === null) return null;
-    dailyTotals.push({ date: entry.date, currency: entry.currency, confirmedMinorUnits, provisionalMinorUnits });
-  }
-  const reviewCount = safeInteger(report.reviewCount);
-  const excludedCount = safeInteger(report.excludedCount);
-  if (reviewCount === null || excludedCount === null) return null;
-
-  let reportingCurrency: CurrencyCode | null = null;
-  if (report.reportingCurrency !== undefined && report.reportingCurrency !== null) {
-    reportingCurrency = mapRegisteredCurrency(report.reportingCurrency);
-    if (!reportingCurrency) return null;
-  }
-  let convertedTotals: ConvertedTotals | null = null;
-  if (report.convertedTotals !== undefined && report.convertedTotals !== null) {
-    convertedTotals = mapConvertedTotals(report.convertedTotals);
-    if (!convertedTotals || reportingCurrency === null) return null;
-  }
-  let convertedDailyTotals: ConvertedDailyTotal[] = [];
-  if (report.convertedDailyTotals !== undefined) {
-    const mappedDailyTotals = mapConvertedDailyTotals(report.convertedDailyTotals);
-    if (!mappedDailyTotals || (reportingCurrency === null && mappedDailyTotals.length > 0)) return null;
-    convertedDailyTotals = mappedDailyTotals;
-  }
-  let fx = sourceOnlyReportFx;
-  if (report.fx !== undefined) {
-    const mappedFx = mapReportFx(report.fx);
-    if (!mappedFx) return null;
-    fx = mappedFx;
-  }
-  if (reportingCurrency !== null && (convertedTotals === null || report.fx === undefined)) return null;
-  const sourceCoverage = isRecord(report.sourceCoverage)
-    ? Object.fromEntries(Object.entries(report.sourceCoverage).flatMap(([source, count]) => {
-      const safeCount = safeInteger(count);
-      return safeCount === null ? [] : [[source, safeCount]];
-    }))
-    : {};
-  if (typeof report.ledgerId !== 'string' || !report.ledgerId) return null;
-  return {
-    ledgerId: report.ledgerId as string,
-    asOf: typeof report.asOf === 'string' ? report.asOf : null,
-    timeBasis: typeof report.timeBasis === 'string' ? report.timeBasis : 'accounting_date',
-    timeZone: typeof report.timeZone === 'string' ? report.timeZone : null,
-    from: typeof report.from === 'string' ? report.from : null,
-    to: typeof report.to === 'string' ? report.to : null,
-    includeProvisional: report.includeProvisional === true,
-    currencyTotals,
-    dailyTotals,
-    reportingCurrency,
-    convertedTotals,
-    convertedDailyTotals,
-    fx,
-    reviewCount,
-    excludedCount,
-    sourceCoverage,
-  };
-}
-
-export function reportRequestPath(window: ReportWindow, includeProvisional: boolean, timeZone: ReportingTimezone, reportingCurrency: CurrencyCode | null = null) {
-  const params = new URLSearchParams({
-    from: window.start,
-    to: window.end,
-    includeProvisional: String(includeProvisional),
-    timeZone,
-  });
-  if (reportingCurrency !== null) params.set('reportingCurrency', reportingCurrency);
-  return `/api/reports/summary?${params.toString()}`;
-}
-
 function connectionErrorMessage(error: unknown) {
-  if (error instanceof LedgerApiError && error.status === 401) return 'This private connection needs Cloudflare Access before it can open.';
-  if (error instanceof LedgerApiError && error.status === 404) return 'The local Worker API is not serving this preview yet.';
+  if (error instanceof LedgerApiError) {
+    if (error.status === 401) return 'This private connection needs Cloudflare Access before it can open.';
+    if (error.status === 404) return 'The local Worker API is not serving this preview yet.';
+  }
   if (error instanceof Error) return error.message;
   return 'The bank connection could not be completed. Try again.';
 }
@@ -594,16 +190,20 @@ function WorkspaceApp() {
 
   useEffect(() => { void refreshWorkspace(); }, []);
 
+  const applyReportingPreferences = (preferences: ReportingPreferences) => {
+    setReportingTimezone(preferences.reportingTimezone);
+    setWeekStartsOn(preferences.weekStart === 0 ? 'sunday' : 'monday');
+    setPreferredCurrency(preferences.preferredCurrency);
+    setPreferencesRevision(preferences.revision);
+  };
+
   useEffect(() => {
     let cancelled = false;
     const loadPreferences = async () => {
       try {
         const preferences = mapApiPreferences(await ledgerApi<unknown>('/api/preferences'));
         if (!preferences || cancelled) return;
-        setReportingTimezone(preferences.reportingTimezone);
-        setWeekStartsOn(preferences.weekStart === 0 ? 'sunday' : 'monday');
-        setPreferredCurrency(preferences.preferredCurrency);
-        setPreferencesRevision(preferences.revision);
+        applyReportingPreferences(preferences);
       } catch {
         // The legacy web surface can still be served without the shared preference route.
         // Keep the documented defaults until the protected route is available.
@@ -633,19 +233,13 @@ function WorkspaceApp() {
         }),
       }));
       if (!saved) throw new Error('The reporting preferences response was incomplete.');
-      setReportingTimezone(saved.reportingTimezone);
-      setWeekStartsOn(saved.weekStart === 0 ? 'sunday' : 'monday');
-      setPreferredCurrency(saved.preferredCurrency);
-      setPreferencesRevision(saved.revision);
+      applyReportingPreferences(saved);
     } catch (error) {
       setActionNotice(connectionErrorMessage(error));
       try {
         const refreshed = mapApiPreferences(await ledgerApi<unknown>('/api/preferences'));
         if (refreshed) {
-          setReportingTimezone(refreshed.reportingTimezone);
-          setWeekStartsOn(refreshed.weekStart === 0 ? 'sunday' : 'monday');
-          setPreferredCurrency(refreshed.preferredCurrency);
-          setPreferencesRevision(refreshed.revision);
+          applyReportingPreferences(refreshed);
         }
       } catch {
         // Preserve the optimistic value if the protected route is temporarily unavailable.
