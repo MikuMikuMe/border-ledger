@@ -78,16 +78,18 @@ internal class GitHubReleaseHttp(
         throw IOException("GitHub release redirect limit exceeded")
     }
 
-    private fun configure(uri: URI, isAsset: Boolean, validators: Map<String, String>): HttpURLConnection = connect(uri).apply {
-        instanceFollowRedirects = false
-        useCaches = false
-        connectTimeout = 5_000
-        readTimeout = 10_000
-        setRequestProperty("User-Agent", "BorderLedger-Android")
-        setRequestProperty("Accept", if (isAsset) "application/octet-stream" else "application/vnd.github+json")
-        if (!isAsset) setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-        validators["ETag"]?.let { setRequestProperty("If-None-Match", it) }
-        validators["Last-Modified"]?.let { setRequestProperty("If-Modified-Since", it) }
+    private fun configure(uri: URI, isAsset: Boolean, validators: Map<String, String>): HttpURLConnection {
+        val connection = connect(uri)
+        connection.instanceFollowRedirects = false
+        connection.useCaches = false
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 10_000
+        connection.setRequestProperty("User-Agent", "BorderLedger-Android")
+        connection.setRequestProperty("Accept", if (isAsset) "application/octet-stream" else "application/vnd.github+json")
+        if (!isAsset) connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        validators["ETag"]?.let { connection.setRequestProperty("If-None-Match", it) }
+        validators["Last-Modified"]?.let { connection.setRequestProperty("If-Modified-Since", it) }
+        return connection
     }
 
     private fun assetRedirect(base: URI, location: String): URI {
