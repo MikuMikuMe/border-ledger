@@ -58,6 +58,16 @@ export interface NormalizedRecurringSnapshot {
 
 const supportedFrequencies = new Set<RecurringFrequency>(['WEEKLY', 'BIWEEKLY', 'SEMI_MONTHLY', 'MONTHLY', 'ANNUALLY', 'UNKNOWN']);
 
+function requireRecord(value: unknown, field: string) {
+  if (!isRecord(value)) throw new Error(`Recurring ${field} must be an object.`);
+  return value;
+}
+
+function requireArray(value: unknown, field: string): readonly unknown[] {
+  if (!Array.isArray(value)) throw new Error(`Recurring ${field} must be an array.`);
+  return value;
+}
+
 function requireString(value: unknown, field: string) {
   if (typeof value !== 'string' || value.trim().length === 0) throw new Error(`Recurring ${field} is required.`);
   return value;
@@ -86,9 +96,9 @@ function normalizeFrequency(value: string) {
   return supportedFrequencies.has(frequency) ? frequency : 'UNKNOWN';
 }
 
-function normalizeMembership(entry: unknown, context: Required<AmountContext>): RecurringMembership {
+function normalizeMembership(value: unknown, context: Required<AmountContext>): RecurringMembership {
   const { field, expectedCurrency } = context;
-  if (!isRecord(entry)) throw new Error(`Recurring ${field} must be an object.`);
+  const entry = requireRecord(value, field);
   const transactionId = requireString(entry.transaction_id, `${field}.transaction_id`);
   const date = validDate(entry.date, `${field}.date`);
   if (!date) throw new Error(`Recurring ${field}.date is required.`);
@@ -105,9 +115,8 @@ function normalizeMembership(entry: unknown, context: Required<AmountContext>): 
 
 function normalizeMemberships(value: unknown, context: Required<AmountContext>): RecurringMembership[] {
   const field = `${context.field}.transactions`;
-  if (value == null) return [];
-  if (!Array.isArray(value)) throw new Error(`Recurring ${field} must be an array.`);
-  return value.map((entry, index) => normalizeMembership(entry, { ...context, field: `${field}[${index}]` }));
+  const entries = requireArray(value ?? [], field);
+  return entries.map((entry, index) => normalizeMembership(entry, { ...context, field: `${field}[${index}]` }));
 }
 
 interface SnapshotContext {
@@ -126,9 +135,9 @@ function optionalMerchantName(value: unknown, field: string) {
   return value == null ? null : requireString(value, field).trim();
 }
 
-function normalizeStream(raw: unknown, { itemId, accountMappings, warnings }: SnapshotContext, location: { field: string; defaultOutflow: boolean }): RecurringStream | null {
+function normalizeStream(value: unknown, { itemId, accountMappings, warnings }: SnapshotContext, location: { field: string; defaultOutflow: boolean }): RecurringStream | null {
   const { field } = location;
-  if (!isRecord(raw)) throw new Error(`Recurring ${field} must be an object.`);
+  const raw = requireRecord(value, field);
   const accountId = requireString(raw.account_id, `${field}.account_id`);
   if (!accountMappings.has(accountId)) {
     warnings.add('unapproved_account');
@@ -168,20 +177,20 @@ function normalizeStream(raw: unknown, { itemId, accountMappings, warnings }: Sn
   };
 }
 
-function assertValidResponse(response: PlaidRecurringResponse) {
-  if (!isRecord(response)) throw new Error('Recurring response must be an object.');
-  if (!Array.isArray(response.inflow_streams)) throw new Error('Recurring inflow_streams must be an array.');
-  if (!Array.isArray(response.outflow_streams)) throw new Error('Recurring outflow_streams must be an array.');
+function normalizeStreamGroup(streams: readonly unknown[], context: SnapshotContext, defaultOutflow: boolean) {
+  return streams.map((stream, index) => normalizeStream(stream, context, { field: `stream[${index}]`, defaultOutflow }));
 }
 
-export function normalizeRecurringSnapshot(response: PlaidRecurringResponse, itemId: string, accountMappings: ReadonlyMap<string, string>): NormalizedRecurringSnapshot {
-  assertValidResponse(response);
+export function normalizeRecurringSnapshot(raw: PlaidRecurringResponse, itemId: string, accountMappings: ReadonlyMap<string, string>): NormalizedRecurringSnapshot {
+  const response = requireRecord(raw, 'response');
+  const inflows = requireArray(response.inflow_streams, 'inflow_streams');
+  const outflows = requireArray(response.outflow_streams, 'outflow_streams');
   const sourceUpdatedAt = validTimestamp(response.updated_at);
   const warnings = new Set<string>();
   const context = { itemId, accountMappings, warnings };
   const streams = [
-    ...response.outflow_streams.map((stream, index) => normalizeStream(stream, context, { field: `stream[${index}]`, defaultOutflow: true })),
-    ...response.inflow_streams.map((stream, index) => normalizeStream(stream, context, { field: `stream[${index}]`, defaultOutflow: false })),
+    ...normalizeStreamGroup(outflows, context, true),
+    ...normalizeStreamGroup(inflows, context, false),
   ].filter((stream): stream is RecurringStream => stream !== null).map((stream) => ({ ...stream, sourceUpdatedAt }));
   return {
     itemId,

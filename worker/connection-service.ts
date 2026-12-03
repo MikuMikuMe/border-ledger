@@ -186,10 +186,6 @@ function parseJson<T>(value: string, fallback: T): T {
   try { return JSON.parse(value) as T; } catch { return fallback; }
 }
 
-function responseJson(response: ConnectionOperation) {
-  return JSON.stringify(response);
-}
-
 async function requestDigest(input: unknown) {
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(input)));
   return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
@@ -215,7 +211,7 @@ async function rememberOperation(env:ConnectionServiceEnv,owner:OwnerContext,res
   const receipt=env.DB.prepare(`INSERT INTO mobile_connection_operations
     (id,ledger_id,owner_subject_hash,operation_kind,idempotency_key,connection_id,state,response_json,request_digest)
     VALUES (?,?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),owner.ledgerId,owner.subjectHash,kind,key,
-      response.connectionId??response.pendingConnectionId??null,response.state,responseJson(response),digest);
+      response.connectionId??response.pendingConnectionId??null,response.state,JSON.stringify(response),digest);
   try {await env.DB.batch([financialAuthorityGuard(env.DB,owner,'connections:manage'),guard,...statements,receipt]);}
   catch(error){const replay=await operationReplay(env,owner,{kind,key,digest});if(replay)return replay;throw error;}
   await assertFinancialAuthority(env.DB,owner,'connections:manage');
@@ -233,9 +229,9 @@ function pendingGuard(env:ConnectionServiceEnv,owner:OwnerContext,connection:Mob
     THEN ? ELSE NULL END WHERE 1 ON CONFLICT(ledger_id) DO NOTHING`).bind(connection.id,owner.ledgerId,connection.expires_at,now(env).toISOString(),owner.ledgerId);
 }
 
-async function providerFailure(error: unknown): Promise<never> {
-  const message = error instanceof Error ? error.message : 'The provider request failed.';
-  throw new ConnectionServiceError('provider_unavailable', message.slice(0, 200), 502, true);
+function providerFailure(error: unknown, { code = 'provider_unavailable', fallback = 'The provider request failed.' } = {}): never {
+  const message = error instanceof Error ? error.message : fallback;
+  throw new ConnectionServiceError(code, message.slice(0, 200), 502, true);
 }
 
 interface MobileConnectionRow {
@@ -405,8 +401,9 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
     }
     const {providerAccounts,normalized}=selectedConnectionAccounts(connection,input.accountIds);
     const credential=pendingCredential(connection);
+    const institution = connection.institution_name ?? 'Plaid institution';
     const publication=await connectionPublicationStatements(env.DB,owner,{
-      ...credential,institution:connection.institution_name??'Plaid institution',
+      ...credential,institution,
       accounts:normalized,
     });
     const statements=[pendingGuard(env,owner,connection),...publication.statements];
@@ -414,7 +411,7 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
       operationId: crypto.randomUUID(),
       state: 'connected',
       connectionId: connection.id,
-      institution: connection.institution_name ?? 'Plaid institution',
+      institution,
       accounts: normalized,
     };
     statements.push(env.DB.prepare(`UPDATE mobile_connections SET state = 'connected', expires_at = NULL,
@@ -431,9 +428,10 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
         THEN ? ELSE NULL END WHERE 1 ON CONFLICT(ledger_id) DO NOTHING`).bind(connection.id,owner.ledgerId,owner.ledgerId),
       env.DB.prepare("UPDATE mobile_connections SET state='canceled',cleanup_state='pending' WHERE id=? AND ledger_id=?").bind(connection.id,owner.ledgerId)]);
     try {
-      if(connection.pending_access_token_ciphertext && connection.pending_access_token_iv){
-        const token=await decryptAccessToken({ciphertext:connection.pending_access_token_ciphertext,iv:connection.pending_access_token_iv},tokenKey(env));
-        await assertFinancialAuthority(env.DB,owner,'connections:manage');await provider.removeItem(token);
+      const ciphertext = connection.pending_access_token_ciphertext;
+      const iv = connection.pending_access_token_iv;
+      if (ciphertext && iv) {
+        await removeProviderItem(owner, { ciphertext, iv });
       }
     } catch {
       return {cleanupState:'uncertain' as const,statements:[env.DB.prepare(`UPDATE mobile_connections
@@ -477,13 +475,9 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
   }
 
   async function removeProviderItem(owner: OwnerContext, credential: { ciphertext: string; iv: string }) {
-    try {
-      const token = await decryptAccessToken(credential, tokenKey(env));
-      await assertFinancialAuthority(env.DB,owner,'connections:manage');
-      await provider.removeItem(token);
-    } catch (error) {
-      throw new ConnectionServiceError('provider_revoke_failed', error instanceof Error ? error.message.slice(0, 200) : 'Provider revocation failed.', 502, true);
-    }
+    const token = await decryptAccessToken(credential, tokenKey(env));
+    await assertFinancialAuthority(env.DB, owner, 'connections:manage');
+    await provider.removeItem(token);
   }
 
   async function revokeProviderConnection(owner: OwnerContext, connection: MobileConnectionRow) {
@@ -493,7 +487,8 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
     if (!item) throw new ConnectionServiceError('not_found', 'The provider credential was not found.', 404);
     const fence = await beginPlaidDisconnect(env.DB, owner, itemId);
     if (!fence) throw new ConnectionServiceError('not_found', 'The provider connection was not found.', 404);
-    await removeProviderItem(owner, { ciphertext: item.access_token_ciphertext, iv: item.access_token_iv });
+    await removeProviderItem(owner, { ciphertext: item.access_token_ciphertext, iv: item.access_token_iv })
+      .catch((error: unknown) => providerFailure(error, { code: 'provider_revoke_failed', fallback: 'Provider revocation failed.' }));
     return disconnectPublicationStatements(env.DB, owner, itemId, fence.revision);
   }
 
@@ -528,7 +523,7 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
       connectionId: row.id,
       itemId: row.item_id,
       institution: row.institution_name,
-      state: row.state === 'connected' || row.state === 'syncing' ? row.state : row.state,
+      state: row.state,
       expiresAt: row.expires_at,
       cleanupState: row.cleanup_state,
       lastSyncedAt: row.last_success_at,
