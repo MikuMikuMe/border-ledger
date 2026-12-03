@@ -168,19 +168,24 @@ function pendingCredential(connection:MobileConnectionRow) {
 }
 
 export function createConnectionService(env: ConnectionServiceEnv, provider: PlaidProvider = createPlaidProvider(env)) {
-  async function createLinkToken(owner: OwnerContext, input: { connectionId?: string; mode?: 'create' | 'update' } = {}): Promise<ConnectionOperation> {
+  type LinkTokenRequest = { connectionId?: string; mode?: 'create' | 'update' };
+
+  async function readReconnectToken(owner: OwnerContext, { connectionId }: LinkTokenRequest) {
+    if (!connectionId) throw new ConnectionServiceError('invalid_request', 'An existing connection is required for update mode.');
+    const connection = await ownedConnection(env, owner, connectionId);
+    if (connection.state !== 'connected' || !connection.item_id) {
+      throw new ConnectionServiceError('invalid_state', 'The connection is not available for reconnect.', 409);
+    }
+    const item = await readStoredPlaidItem(env.DB, owner, connection.item_id);
+    if (!item) throw new ConnectionServiceError('not_found', 'The provider connection was not found.', 404);
+    return decryptAccessToken({ ciphertext: item.access_token_ciphertext, iv: item.access_token_iv }, tokenKey(env));
+  }
+
+  async function createLinkToken(owner: OwnerContext, input: LinkTokenRequest = {}): Promise<ConnectionOperation> {
     owner=immutableFinancialContext(owner);
     await assertFinancialAuthority(env.DB,owner,'connections:manage');
     const mode = input.mode ?? 'create';
-    let accessToken: string | undefined;
-    if (mode === 'update') {
-      if (!input.connectionId) throw new ConnectionServiceError('invalid_request', 'An existing connection is required for update mode.');
-      const connection = await ownedConnection(env, owner, input.connectionId);
-      if (connection.state !== 'connected' || !connection.item_id) throw new ConnectionServiceError('invalid_state', 'The connection is not available for reconnect.', 409);
-      const item = await readStoredPlaidItem(env.DB,owner,connection.item_id);
-      if (!item) throw new ConnectionServiceError('not_found', 'The provider connection was not found.', 404);
-      accessToken = await decryptAccessToken({ ciphertext: item.access_token_ciphertext, iv: item.access_token_iv }, tokenKey(env));
-    }
+    const accessToken = mode === 'update' ? await readReconnectToken(owner, input) : undefined;
     let linkToken: string;
     try {
       const response = await provider.createLinkToken(buildNativePlaidLinkTokenPayload(env, owner, accessToken));
