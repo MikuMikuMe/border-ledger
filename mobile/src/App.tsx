@@ -7,15 +7,17 @@ import { Uniwind } from 'uniwind';
 import NativeSession, { type SessionSnapshot } from './native/specs/NativeSession';
 import NativePreferences, { type Display } from './native/specs/NativePreferences';
 import { SessionCoordinator, type DisplaySnapshot, type MobileAppSnapshot, type PreferencesPort, type SessionPort } from './features/auth/SessionCoordinator';
-import type { SafeSessionSnapshot } from './features/auth/authModel';
+import { presentationForSession, type SafeSessionSnapshot } from './features/auth/authModel';
 import { ReducedMotionContext, statusBarStyle, watchSystemReducedMotion } from './features/auth/presentationPolicy';
 import { LoginScreen } from './screens/LoginScreen';
 import { AboutScreen } from './screens/AboutScreen';
 import { AppShellScreen } from './screens/AppShellScreen';
 import { palette } from './components/ui/palette';
+import { AppUpdateCenter } from './features/update/AppUpdateCenter';
 
 type RootStackParamList = { Login: undefined; Shell: undefined; About: undefined };
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const uniwindTheme = { System: 'system', Light: 'light', Dark: 'dark' } as const;
 
 const SESSION_STATES = new Set<SafeSessionSnapshot['state']>([
   'restoring', 'signing_in', 'awaiting_browser', 'exchanging', 'refreshing', 'signing_out',
@@ -76,6 +78,10 @@ function themedNavigation(dark: boolean): Theme {
   };
 }
 
+function usesDarkTheme(appearance: DisplaySnapshot['appearanceMode'], systemDark: boolean) {
+  return appearance === 'Dark' || (appearance === 'System' && systemDark);
+}
+
 type RootScreenProps = {
   snapshot: MobileAppSnapshot;
   dark: boolean;
@@ -134,6 +140,7 @@ function MobileRoot() {
   const [snapshot, setSnapshot] = useState<MobileAppSnapshot>(coordinator.current());
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [systemReducedMotion, setSystemReducedMotion] = useState(true);
+  const [about, setAbout] = useState(false);
   const previousState = useRef(AppState.currentState);
   const systemScheme = useColorScheme();
 
@@ -155,42 +162,44 @@ function MobileRoot() {
   }, [coordinator]);
 
   useEffect(() => {
-    const theme: 'system' | 'light' | 'dark' = snapshot.display.appearanceMode === 'System'
-      ? 'system'
-      : snapshot.display.appearanceMode === 'Dark' ? 'dark' : 'light';
+    const theme = uniwindTheme[snapshot.display.appearanceMode];
     Uniwind.setTheme(theme);
   }, [snapshot.display.appearanceMode]);
 
   const route = snapshot.route;
-  const dark = snapshot.display.appearanceMode === 'Dark' ||
-    (snapshot.display.appearanceMode === 'System' && systemScheme === 'dark');
+  const dark = usesDarkTheme(snapshot.display.appearanceMode, systemScheme === 'dark');
   const navTheme = themedNavigation(dark);
+  const sensitive = presentationForSession(snapshot.session).busy || snapshot.session.state === 'awaiting_browser';
 
   return (
     <>
       <StatusBar barStyle={statusBarStyle(route === 'login' ? 'login' : 'shell', dark)} />
-      <ReducedMotionContext.Provider value={snapshot.display.reducedMotion || systemReducedMotion}><NavigationContainer theme={navTheme}>
-        <Stack.Navigator
-          key={`${route}:${snapshot.session.sessionEpoch ?? "locked"}`}
-          screenOptions={{
-            headerShadowVisible: false,
-            headerStyle: { backgroundColor: navTheme.colors.background },
-            headerTintColor: navTheme.colors.text,
-            headerTitleStyle: { fontFamily: 'DMSans', fontWeight: '600' },
-          }}
-        >
-          {renderRootScreens({
-            route,
-            snapshot,
-            dark,
-            active,
-            systemReducedMotion,
-            onSignIn: (staySignedIn) => coordinator.beginLogin(staySignedIn),
-            onAppearance: (mode) => coordinator.setAppearance(mode),
-            onSignOut: () => coordinator.signOut(),
-          })}
-        </Stack.Navigator>
-      </NavigationContainer></ReducedMotionContext.Provider>
+      <ReducedMotionContext.Provider value={snapshot.display.reducedMotion || systemReducedMotion}>
+        <AppUpdateCenter dark={dark} active={active} sensitive={sensitive} about={about}>
+          <NavigationContainer theme={navTheme} onStateChange={state => setAbout(state?.routes[state.index]?.name === 'About')}>
+            <Stack.Navigator
+              key={`${route}:${snapshot.session.sessionEpoch ?? "locked"}`}
+              screenOptions={{
+                headerShadowVisible: false,
+                headerStyle: { backgroundColor: navTheme.colors.background },
+                headerTintColor: navTheme.colors.text,
+                headerTitleStyle: { fontFamily: 'DMSans', fontWeight: '600' },
+              }}
+            >
+              {renderRootScreens({
+                route,
+                snapshot,
+                dark,
+                active,
+                systemReducedMotion,
+                onSignIn: (staySignedIn) => coordinator.beginLogin(staySignedIn),
+                onAppearance: (mode) => coordinator.setAppearance(mode),
+                onSignOut: () => coordinator.signOut(),
+              })}
+            </Stack.Navigator>
+          </NavigationContainer>
+        </AppUpdateCenter>
+      </ReducedMotionContext.Provider>
     </>
   );
 }
