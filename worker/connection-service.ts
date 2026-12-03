@@ -1,53 +1,35 @@
 import { assertFinancialAuthority, financialAuthorityGuard, immutableFinancialContext } from './financial-authority';
-import { connectionPublicationStatements, plaidItemIdentifier, plaidClientUserId, readStoredPlaidItem, beginPlaidDisconnect, disconnectPublicationStatements } from './plaid-connection-store';
+import { connectionPublicationStatements, plaidItemIdentifier, readStoredPlaidItem, beginPlaidDisconnect, disconnectPublicationStatements } from './plaid-connection-store';
 import { requestPlaidSync } from './plaid-jobs';
-import type { LedgerContext } from './tenant-context';
 import type { D1Database, D1Statement } from './db-types';
 import type { OwnerContext } from './mobile-auth';
 import { requireRecentOwnerApproval } from './mobile-auth';
-import { buildPlaidRequest, decryptAccessToken, encryptAccessToken, getPlaidEnvironment } from './plaid';
-import { getCurrencyMeta, type CurrencyCode } from '../src/domain/currencies';
-import { selectPlaidAccounts } from './validation';
+import { decryptAccessToken, encryptAccessToken } from './plaid';
+import type { CurrencyCode } from '../src/domain/currencies';
 import { nonEmptyString } from './input-bounds';
+import {
+  ConnectionServiceError,
+  buildNativePlaidLinkTokenPayload,
+  createPlaidProvider,
+  normalizeAccounts,
+  selectVerifiedPlaidAccounts,
+  type NativeConnectionAccount,
+  type NativePlaidAccount,
+  type PlaidProvider,
+  type PlaidProviderEnv,
+} from './native-plaid-provider';
+
+export { ConnectionServiceError, buildNativePlaidLinkTokenPayload, createPlaidProvider, selectVerifiedPlaidAccounts };
+export type { NativeConnectionAccount, NativePlaidAccount, PlaidProvider };
 
 export const CONNECTION_PENDING_TTL_MS = 15 * 60 * 1000;
 const SYNC_CONNECTION_PREFIX = 'plaid:';
 
-export interface ConnectionServiceEnv {
+export interface ConnectionServiceEnv extends PlaidProviderEnv {
   DB: D1Database;
-  PLAID_CLIENT_ID?: string;
-  PLAID_SECRET?: string;
-  PLAID_ENV?: string;
   PLAID_ENCRYPTION_KEY?: string;
-  PLAID_CLIENT_USER_ID?: string;
-  PLAID_WEBHOOK_URL?: string;
-  PLAID_ANDROID_PACKAGE_NAME?: string;
-  PLAID_ANDROID_REDIRECT_URI?: string;
-  LEDGER_APP_ORIGIN?: string;
   SYNC_QUEUE?: { send(message: unknown): Promise<void> };
   now?: () => Date;
-}
-
-export interface NativePlaidAccount {
-  account_id: string;
-  name: string;
-  official_name?: string | null;
-  type: string;
-  subtype?: string | null;
-  mask?: string | null;
-  balances?: {
-    iso_currency_code?: string | null;
-    unofficial_currency_code?: string | null;
-  };
-}
-
-export interface NativeConnectionAccount {
-  providerAccountId: string;
-  name: string;
-  mask: string | null;
-  subtype: string | null;
-  currency: CurrencyCode;
-  kind: 'chequing' | 'savings' | 'credit';
 }
 
 export interface ConnectionOperation {
@@ -63,25 +45,6 @@ export interface ConnectionOperation {
   cleanupState?: 'not_required' | 'pending' | 'succeeded' | 'uncertain';
   lastSyncedAt?: string | null;
   lastError?: string | null;
-}
-
-export interface PlaidProvider {
-  createLinkToken(payload: Record<string, unknown>): Promise<{ link_token: string }>;
-  exchangePublicToken(publicToken: string): Promise<{ access_token: string; item_id: string }>;
-  getItem(accessToken: string): Promise<{ item?: { item_id: string; institution_id?: string | null; institution_name?: string | null } }>;
-  getAccounts(accessToken: string): Promise<{ accounts: NativePlaidAccount[] }>;
-  removeItem(accessToken: string): Promise<void>;
-}
-
-export class ConnectionServiceError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly status = 400,
-    public readonly retryable = false,
-  ) {
-    super(message);
-  }
 }
 
 function now(env: ConnectionServiceEnv) {
@@ -100,86 +63,6 @@ function bounded(value: unknown, name: string, max: number) {
 function tokenKey(env: ConnectionServiceEnv) {
   if (!env.PLAID_ENCRYPTION_KEY) throw new ConnectionServiceError('configuration', 'Plaid token encryption is not configured.', 503, true);
   return env.PLAID_ENCRYPTION_KEY;
-}
-
-function plaidConfig(env: ConnectionServiceEnv) {
-  if (!env.PLAID_CLIENT_ID || !env.PLAID_SECRET) throw new ConnectionServiceError('configuration', 'Plaid credentials are not configured.', 503, true);
-  return { environment: getPlaidEnvironment(env.PLAID_ENV), clientId: env.PLAID_CLIENT_ID, secret: env.PLAID_SECRET };
-}
-
-function isPlaidWebhookUrl(url: URL, ledgerOrigins: string | undefined) {
-  if (url.protocol !== 'https:' || url.pathname !== '/api/webhooks/plaid') return false;
-  if (url.search || url.hash) return false;
-  return !ledgerOrigins || url.origin === new URL(ledgerOrigins.split(',')[0]).origin;
-}
-
-function webhook(env: Pick<ConnectionServiceEnv, 'PLAID_WEBHOOK_URL' | 'LEDGER_APP_ORIGIN'>) {
-  if (!env.PLAID_WEBHOOK_URL) {
-    throw new ConnectionServiceError('configuration', 'The Plaid webhook URL is not configured.', 503, true);
-  }
-  try {
-    const url = new URL(env.PLAID_WEBHOOK_URL);
-    if (!isPlaidWebhookUrl(url, env.LEDGER_APP_ORIGIN)) throw new Error('invalid');
-    return url.toString();
-  } catch {
-    throw new ConnectionServiceError('configuration', 'The Plaid webhook URL is not valid.', 503, true);
-  }
-}
-
-function linkTokenWebhookUrl(env: Pick<ConnectionServiceEnv, 'PLAID_ENV' | 'PLAID_WEBHOOK_URL' | 'LEDGER_APP_ORIGIN'>) {
-  if (env.PLAID_ENV === 'sandbox' && !env.PLAID_WEBHOOK_URL) return undefined;
-  return webhook(env);
-}
-
-export function buildNativePlaidLinkTokenPayload(env: Pick<ConnectionServiceEnv, 'PLAID_CLIENT_USER_ID' | 'PLAID_ENV' | 'PLAID_ANDROID_PACKAGE_NAME' | 'PLAID_ANDROID_REDIRECT_URI' | 'PLAID_WEBHOOK_URL' | 'LEDGER_APP_ORIGIN'>, context: LedgerContext, accessToken?: string) {
-  const webhookUrl = linkTokenWebhookUrl(env);
-  const payload: Record<string, unknown> = {
-    client_name: 'Border Ledger',
-    user: { client_user_id: plaidClientUserId(context,env.PLAID_CLIENT_USER_ID) },
-    products: ['transactions'],
-    transactions: { days_requested: 730 },
-    country_codes: ['CA'],
-    language: 'en',
-    account_filters: {
-      depository: { account_subtypes: ['checking', 'savings'] },
-      credit: { account_subtypes: ['credit card'] },
-    },
-  };
-  if (webhookUrl) payload.webhook = webhookUrl;
-  if (env.PLAID_ANDROID_PACKAGE_NAME) payload.android_package_name = env.PLAID_ANDROID_PACKAGE_NAME;
-  if (env.PLAID_ANDROID_REDIRECT_URI) payload.redirect_uri = env.PLAID_ANDROID_REDIRECT_URI;
-  if (accessToken) payload.access_token = accessToken;
-  return payload;
-}
-
-function accountCurrency(account: NativePlaidAccount): CurrencyCode | null {
-  const value = (account.balances?.iso_currency_code ?? account.balances?.unofficial_currency_code ?? '').toUpperCase();
-  return getCurrencyMeta(value)?.code ?? null;
-}
-
-function accountKind(account: NativePlaidAccount): NativeConnectionAccount['kind'] {
-  if (account.type === 'credit' || account.subtype?.toLowerCase().includes('credit')) return 'credit';
-  if (account.subtype?.toLowerCase().includes('saving')) return 'savings';
-  return 'chequing';
-}
-
-export function selectVerifiedPlaidAccounts(accounts: NativePlaidAccount[], selectedIds: string[]) {
-  return selectPlaidAccounts(accounts, selectedIds);
-}
-
-function normalizeAccounts(accounts: NativePlaidAccount[]) {
-  return accounts.flatMap((account) => {
-    const currency = accountCurrency(account);
-    if (!currency) return [];
-    return [{
-      providerAccountId: account.account_id,
-      name: account.name,
-      mask: account.mask ?? null,
-      subtype: account.subtype ?? null,
-      currency,
-      kind: accountKind(account),
-    } satisfies NativeConnectionAccount];
-  });
 }
 
 function parseJson<T>(value: string, fallback: T): T {
@@ -282,25 +165,6 @@ function pendingCredential(connection:MobileConnectionRow) {
   if(!ciphertext||!iv)throw new ConnectionServiceError('invalid_state','The pending provider credential is unavailable.',409);
   if(!connection.item_id||!providerItemId)throw new ConnectionServiceError('invalid_state','The provider identity is unavailable.',409);
   return {ciphertext,iv,providerItemId};
-}
-
-export function createPlaidProvider(env: ConnectionServiceEnv): PlaidProvider {
-  const call = async <T>(path: string, body: Record<string, unknown>) => {
-    const config = plaidConfig(env);
-    const request = buildPlaidRequest(config.environment, path, { ...body, client_id: config.clientId, secret: config.secret });
-    const response = await fetch(request);
-    let payload: Record<string, unknown> = {};
-    try { payload = await response.json() as Record<string, unknown>; } catch { /* provider error below */ }
-    if (!response.ok) throw new Error(typeof payload.error_message === 'string' ? payload.error_message : `Plaid request failed (${response.status}).`);
-    return payload as T;
-  };
-  return {
-    createLinkToken: (payload) => call('/link/token/create', payload),
-    exchangePublicToken: (publicToken) => call('/item/public_token/exchange', { public_token: publicToken }),
-    getItem: (accessToken) => call('/item/get', { access_token: accessToken }),
-    getAccounts: (accessToken) => call('/accounts/get', { access_token: accessToken }),
-    removeItem: async (accessToken) => { await call('/item/remove', { access_token: accessToken }); },
-  };
 }
 
 export function createConnectionService(env: ConnectionServiceEnv, provider: PlaidProvider = createPlaidProvider(env)) {
