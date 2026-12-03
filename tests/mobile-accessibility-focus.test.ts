@@ -81,6 +81,20 @@ describe('Android dialog focus restoration',()=>{
   act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Custom date range'}).props.onPress());
   act(()=>vi.runAllTimers());expect(nativeFocus).toHaveBeenCalledWith(99);act(()=>tree.unmount());
  });
+ it.each(['Close','Android Back'])('returns focus to Report details after %s',dismissal=>{
+  vi.useFakeTimers();let tree:any;
+  const viewProps={...actions,dark:false,state:{phase:'ready',data:report,message:null},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']};
+  act(()=>{tree=create(React.createElement(OverviewView,viewProps),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Report details'?119:17,scrollTo:()=>{}})});});
+  act(()=>tree.root.findByProps({accessibilityLabel:'Report details'}).props.onPress());
+  const dialog=tree.root.findByType('Modal');
+  act(()=>dialog.props.onShow());
+  expect(focus).toHaveBeenCalledWith(17);
+  act(()=>dismissal==='Close'?tree.root.findByProps({accessibilityLabel:'Close Report details'}).props.onPress():dialog.props.onRequestClose());
+  expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+  act(()=>vi.runAllTimers());
+  expect(nativeFocus).toHaveBeenCalledWith(119);
+  act(()=>tree.unmount());
+ });
  it('returns focus to the nested date field when Android Back closes its calendar',()=>{
   vi.useFakeTimers();let tree:any;
   const viewProps={...actions,dark:false,state:{phase:'ready',data:report,message:null},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']};

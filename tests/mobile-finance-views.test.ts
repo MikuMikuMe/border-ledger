@@ -269,12 +269,13 @@ describe('native financial view fixtures and accessibility',()=>{
   });
   it('renders full-window report totals, signed chart/table alternative and FX coverage',()=>{
     const tree=render(OverviewView,{...actions,dark:true,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
-    expect(text(tree)).toContain('Spending over time');
+    expect(tree.root.findAllByProps({accessibilityLabel:'Daily breakdown'})).not.toHaveLength(0);
     expect(tree.root.findAll((n:any)=>n.props.accessible&&n.props.accessibilityLabel?.includes('confirmed')).length).toBe(0);
     act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Daily breakdown')[0].props.onPress());
     expect(tree.root.findAll((n:any)=>n.props.accessible&&n.props.accessibilityLabel?.includes('confirmed')).length).toBeGreaterThan(0);
     act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report details')[0].props.onPress());
     expect(text(tree)).toContain('purchase_date');expect(text(tree)).toContain('Excluded');
+    act(()=>tree.root.findByType('Modal').props.onRequestClose());
     press(tree,'Choose spending period');
     const week=tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report window: Week')[0];
     expect(week.props.accessibilityRole).toBe('radio');expect(week.props.style.minHeight).toBeGreaterThanOrEqual(48);
@@ -353,20 +354,39 @@ describe('native financial view fixtures and accessibility',()=>{
     act(()=>tree.root.findByProps({accessibilityLabel:'Report filters'}).props.onPress());
     expect(tree.root.findByType('Modal').props.animationType).toBe('none');
   });
-  it('prioritizes spending while keeping report context and refresh accessible',()=>{
-    const tree=render(OverviewView,{...actions,dark:true,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
-    expect(text(tree)).not.toContain('purchase_date');expect(text(tree)).not.toContain('America/Toronto');
+  it('shows one converted hero before the trend and keeps methods in one scrollable dialog',()=>{
+    const complete={...report,reportingCurrency:'CAD',convertedTotals:{confirmedMinorUnits:'1400',provisionalMinorUnits:'0',confirmedCount:3,provisionalCount:0},convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'1400',provisionalMinorUnits:'0'}],fx:{...report.fx,complete:true,unavailableSourceCurrencies:[],chineseBankBand:{eligible:true,currency:'CAD',baseMinorUnits:'400',lowerMinorUnits:'394',upperMinorUnits:'406',percentageBasisPoints:150}}};
+    const tree=render(OverviewView,{...actions,dark:true,state:ready(complete),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
+    const landing=text(tree);
+    expect(landing.indexOf('CAD 14.00')).toBeGreaterThan(landing.indexOf('Choose spending period'));
+    expect(landing.indexOf('CAD 14.00')).toBeLessThan(landing.indexOf('Daily breakdown'));
+    for(const detail of ['purchase_date','America/Toronto','Locked to purchase dates','Converted','Net spending','Chinese bank estimate band','Spending by source currency','Confirmed activity only','17 days']) expect(landing).not.toContain(detail);
+    expect(tree.root.findAllByProps({accessibilityLabel:'CAD 14.00'})).toHaveLength(1);
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Refresh report')).toHaveLength(1);
-    expect(tree.root.findAll((n:any)=>n.type==='Text'&&n.props.accessibilityRole==='header'&&n.children.join('')==='Net spending')).toHaveLength(1);
-    act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report details')[0].props.onPress());
-    expect(text(tree)).toContain('purchase_date');expect(text(tree)).toContain('America/Toronto');
+    const help=tree.root.findByProps({accessibilityLabel:'Report details'});
+    expect(help.props.style.minHeight).toBeGreaterThanOrEqual(48);
+    expect(help.props.style.minWidth).toBeGreaterThanOrEqual(48);
+    act(()=>help.props.onPress());
+    const dialog=tree.root.findByType('Modal');
+    expect(dialog.findByType('ScrollView')).toBeTruthy();
+    for(const detail of ['purchase_date','America/Toronto','Locked to purchase dates','Chinese bank estimate band','CAD 10.00','CNY 20.00','Confirmed activity only']) expect(text(tree)).toContain(detail);
+    press(tree,'Close Report details');
+    expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+    expect(text(tree)).toBe(landing);
+    act(()=>tree.unmount());
   });
-  it('selects a chart day and exposes the highest positive day',()=>{
+  it('shows a chart readout only after a day is selected',()=>{
     const tree=render(OverviewView,{...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
-    expect(text(tree)).toContain('Highest day');
+    expect(text(tree)).not.toContain('Highest day');
+    expect(text(tree)).not.toContain('Selected day');
+    const peak=tree.root.findByProps({accessibilityLabel:'Oct 17, 2026, CAD, 12.00, highest spending day'});
+    expect(peak.props.accessibilityState.selected).toBe(false);
     const day=tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Oct 16, 2026'))[0];
     expect(day.props.accessibilityRole).toBe('button');act(()=>day.props.onPress());
     expect(text(tree)).toContain('Selected day');expect(day.props.accessibilityState.selected).toBe(true);
+    act(()=>peak.props.onPress());
+    expect(day.props.accessibilityState.selected).toBe(false);
+    expect(text(tree)).toContain('Highest day');
   });
   it('repositions the same peak when the reporting window changes',()=>{
     const scrollTo=vi.fn();const props={...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']};
@@ -375,12 +395,17 @@ describe('native financial view fixtures and accessibility',()=>{
     act(()=>tree.update(React.createElement(OverviewView,{...props,state:ready({...report,from:'2026-10-15'})})));
     expect(scrollTo).toHaveBeenLastCalledWith({x:0,animated:false});
   });
-  it('explains unavailable prior reports and does not call a refund-only default a selected day',()=>{
+  it('keeps an unavailable comparison in details and displays a signed refund only on selection',()=>{
     const negative={...report,from:'2026-10-16',to:'2026-10-16',dailyTotals:[report.dailyTotals[1]]};
     const tree=render(OverviewView,{...actions,dark:false,state:ready(negative),previous:{phase:'offline',data:null,message:'Offline'},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
-    expect(text(tree)).toContain('First day');expect(text(tree)).toContain('Previous period unavailable');
+    expect(text(tree)).not.toContain('First day');expect(text(tree)).not.toContain('Previous period unavailable');
     const bar=tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Oct 16, 2026, CAD'))[0];
     expect(bar.props.accessibilityState.selected).toBe(false);
+    act(()=>bar.props.onPress());
+    expect(text(tree)).toContain('Selected day');
+    expect(text(tree)).toContain('-2.00');
+    press(tree,'Report details');
+    expect(text(tree)).toContain('Previous period unavailable');
   });
   it('does not invent zero days when conversion is incomplete',()=>{
     const partial={...report,reportingCurrency:'CAD',convertedTotals:{confirmedMinorUnits:'100',provisionalMinorUnits:'0',confirmedCount:1,provisionalCount:0},convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'100',provisionalMinorUnits:'0'}]};
@@ -388,9 +413,13 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Oct 16, 2026, CAD'))).toHaveLength(0);
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Oct 17, 2026, CAD'))).toHaveLength(1);
   });
-  it('uses a compact source note and states which missing rates were excluded',()=>{
+  it('marks partial spending beside the total and explains missing rates in details',()=>{
     const partial={...report,reportingCurrency:'CAD',convertedTotals:{confirmedMinorUnits:'1500',provisionalMinorUnits:'0',confirmedCount:2,provisionalCount:0},convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'1500',provisionalMinorUnits:'0'}],fx:{...report.fx,unavailableSourceCurrencies:['CNY']}};
     const tree=render(OverviewView,{...actions,dark:false,state:ready(partial),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
+    expect(text(tree)).toContain('Partial conversion');
+    expect(text(tree)).not.toContain('Foreign spending included:');
+    expect(text(tree)).not.toContain('Entries without rates were excluded in CNY.');
+    press(tree,'Report details');
     expect(text(tree)).toContain('Foreign spending included:');
     expect(text(tree)).toContain('Entries without rates were excluded in CNY.');
     expect(text(tree)).not.toContain('Source currency audit');
@@ -410,13 +439,38 @@ describe('native financial view fixtures and accessibility',()=>{
     if(!covered){
       expect(text(tree)).not.toContain('$0.00');
       expect(text(tree)).not.toContain('Foreign spending included');
+      expect(text(tree)).not.toContain('Entries without rates were excluded in CNY.');
+      expect(tree.root.findAllByProps({accessibilityLabel:'Daily breakdown'})).toHaveLength(0);
+      press(tree,'Report details');
+      expect(text(tree)).toContain('Reporting currency: CAD');
       expect(text(tree)).toContain('Entries without rates were excluded in CNY.');
-      expect(text(tree)).toContain('Chart unavailable');
     }
   });
+  it.each([null,'CAD'])('shows empty spending for excluded activity rows (reporting currency: %s)',reportingCurrency=>{
+    const empty={...report,currencyTotals:[{currency:'CAD',confirmedMinorUnits:'0',provisionalMinorUnits:'0',confirmedCount:0,provisionalCount:0}],dailyTotals:[{date:'2026-10-17',currency:'CAD',confirmedMinorUnits:'0',provisionalMinorUnits:'0'}],reportingCurrency,convertedTotals:reportingCurrency?{confirmedMinorUnits:'0',provisionalMinorUnits:'0',confirmedCount:0,provisionalCount:0}:null,fx:{...report.fx,complete:true,unavailableSourceCurrencies:[]}};
+    const tree=render(OverviewView,{...actions,dark:false,state:ready(empty),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
+    expect(text(tree)).toContain('No spending in this period');
+    expect(tree.root.findAllByProps({accessibilityLabel:'CAD 0.00'})).toHaveLength(0);
+    expect(tree.root.findAllByProps({accessibilityLabel:'Daily breakdown'})).toHaveLength(0);
+    expect(tree.root.findByProps({accessibilityLabel:'Choose spending period'})).toBeTruthy();
+  });
+  it('keeps currencies separate and exposes the selected provisional spending lens',()=>{
+    const tree=render(OverviewView,{...actions,dark:false,state:ready({...report,includeProvisional:true}),snapshot:null,lens:{window:'Month',include:true,source:null},currencies:['CAD','CNY']});
+    expect(tree.root.findByProps({accessibilityLabel:'CAD 12.50'})).toBeTruthy();
+    expect(tree.root.findByProps({accessibilityLabel:'CNY 20.00'})).toBeTruthy();
+    expect(text(tree)).toContain('Includes provisional activity');
+    press(tree,'Report details');
+    expect(text(tree)).toContain('All source currencies');
+    expect(text(tree)).toContain('Confirmed CAD 10.00');
+    expect(text(tree)).toContain('Provisional CAD 2.50');
+  });
   it('keeps report filters available when a report cannot load',()=>{
-    const tree=render(OverviewView,{...actions,dark:false,state:{phase:'error',data:null,message:'Unavailable'},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
+    const onRetry=vi.fn();
+    const tree=render(OverviewView,{...actions,onRetry,dark:false,state:{phase:'error',data:null,message:'Unavailable'},snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report filters')).toHaveLength(1);
+    expect(text(tree)).toContain('Unavailable');
+    press(tree,'Refresh report');
+    expect(onRetry).toHaveBeenCalledOnce();
   });
   it('shows a compact reporting-timezone date and one source currency per Activity row',()=>{
     const occurredAt='2026-10-17T02:05:01.234Z';

@@ -34,7 +34,10 @@ function comparisonSettingsMatch(current:Report,previous:Report,include:boolean)
 }
 export function comparableTotals(current:Report,previous:Report,include:boolean,source:string|null) {
   if(!comparisonDatesMatch(current,previous,include,source)||!comparisonSettingsMatch(current,previous,include))return [];
-  const prior=reportView(previous,include,source).totals,currentTotals=reportView(current,include,source).totals;
+  if(current.reportingCurrency&&!current.convertedTotals)return [];
+  const prior=reportView(previous,include,source).totals;
+  if(!prior.length)return [];
+  const currentTotals=reportView(current,include,source).totals;
   const currencies=[...new Set([...currentTotals,...prior].map(value=>value.currency))].sort();
   return currencies.map(currency=>{
     const currentAmount=currentTotals.find(value=>value.currency===currency)?.amount??'0';
@@ -67,10 +70,40 @@ export function formatMoney(value:string,currency:string,currencyDisplay:'symbol
   const meta:CurrencyMeta|undefined=currencies.find(c=>c.code===currency);
   return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay}):`${currency} ${value}`;
 }
+export function formatReportAmount(amount:string,currency:string) {
+  return formatMoney(amount,currency,'code').replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
+}
+
+export function shortDate(value:string|null) {
+  if(!value)return null;
+  const date=new Date(`${value}T12:00:00Z`);
+  return Number.isNaN(date.getTime())?value:new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date);
+}
+export function periodDate(from:string|null,to:string|null) {
+  return from&&from===to?shortDate(from)??from:`${shortDate(from)??'Full history'} – ${shortDate(to)??'today'}`;
+}
+
+export function sourceScope(source:string|null) {
+  return source?`${source} transactions only`:null;
+}
+
 const sum=({confirmed,provisional,include}:{confirmed:string;provisional:string;include:boolean})=>(BigInt(confirmed)+(include?BigInt(provisional):0n)).toString();
 const moneyTotal=({confirmedMinorUnits,provisionalMinorUnits,include}:{confirmedMinorUnits:string;provisionalMinorUnits:string;include:boolean})=>sum({confirmed:confirmedMinorUnits,provisional:provisionalMinorUnits,include});
-function sourceTotals({report,include,source}:{report:Report;include:boolean;source:string|null}){return report.currencyTotals.filter(total=>!source||source===total.currency).map(total=>({currency:total.currency,amount:moneyTotal({...total,include})})).sort((a,b)=>a.currency.localeCompare(b.currency));}
-function dailyTotals({report,source}:{report:Report;source:string|null}){return report.reportingCurrency?report.convertedDailyTotals.map(daily=>({...daily,currency:report.reportingCurrency!})):report.dailyTotals.filter(daily=>!source||source===daily.currency);}
+function hasSourceSpending(total:Report['currencyTotals'][number],include:boolean) {
+  const confirmed=total.confirmedCount>0||BigInt(total.confirmedMinorUnits)!==0n;
+  const provisional=total.provisionalCount>0||BigInt(total.provisionalMinorUnits)!==0n;
+  return confirmed||(include&&provisional);
+}
+function sourceTotals({report,include,source}:{report:Report;include:boolean;source:string|null}) {
+  return report.currencyTotals.filter(total=>(!source||source===total.currency)&&hasSourceSpending(total,include))
+    .map(total=>({currency:total.currency,amount:moneyTotal({...total,include})})).sort((a,b)=>a.currency.localeCompare(b.currency));
+}
+function dailyTotals(report:Report,sourceValues:ReturnType<typeof sourceTotals>) {
+  const target=report.reportingCurrency;
+  if(target)return report.convertedDailyTotals.map(daily=>({...daily,currency:target}));
+  const currencies=new Set(sourceValues.map(total=>total.currency));
+  return report.dailyTotals.filter(daily=>currencies.has(daily.currency));
+}
 function currencyOrder(a:string,b:string){const rank=(currency:string)=>currency==='CAD'?0:currency==='CNY'?1:2;return rank(a)-rank(b)||a.localeCompare(b);}
 function reportLanes({daily,include}:{daily:Report['dailyTotals'];include:boolean}){
   const currencies=[...new Set(daily.map(value=>value.currency))].sort(currencyOrder);
@@ -89,15 +122,31 @@ export function fillReportDays(lane:ReturnType<typeof reportLanes>[number],from:
   })};
 }
 function convertedTotals({report,include}:{report:Report;include:boolean}){const target=report.reportingCurrency;return target&&report.convertedTotals?[{currency:target,amount:moneyTotal({...report.convertedTotals,include})}]:[];}
+function spendingNotice(conversion:ReturnType<typeof reportConversionState>,source:string|null,hasSourceTotals:boolean,hasTotals:boolean) {
+  if(conversion==='unavailable')return {message:'Converted total unavailable',error:true};
+  if(!hasSourceTotals)return {message:source?`No ${source} spending in this period`:'No spending in this period',error:false};
+  if(!hasTotals)return {message:'Spending total unavailable',error:true};
+  if(conversion==='partial')return {message:'Partial conversion',error:true};
+  return null;
+}
 export function reportView(report:Report,include:boolean,source:string|null) {
   const sourceValues=sourceTotals({report,include,source});
-  const unavailable=reportConversionState(report,include)==='unavailable';
+  const conversion=reportConversionState(report,include);
+  const unavailable=conversion==='unavailable';
+  const hasSpending=!unavailable&&sourceValues.length>0;
+  const totals=report.reportingCurrency?(hasSpending?convertedTotals({report,include}):[]):sourceValues;
   return {
-    totals:report.reportingCurrency?(unavailable?[]:convertedTotals({report,include})):sourceValues,
+    totals,
     sourceTotals:sourceValues,
-    lanes:unavailable?[]:reportLanes({daily:dailyTotals({report,source}),include}),
+    lanes:totals.length?reportLanes({daily:dailyTotals(report,sourceValues),include}):[],
     unavailable,
+    notice:spendingNotice(conversion,source,sourceValues.length>0,totals.length>0),
+    activeFilters:totals.length?[sourceScope(source),include&&'Includes provisional activity'].filter(Boolean).join(' · '):'',
   };
+}
+export function reportChartLanes(report:Report,lanes:ReturnType<typeof reportLanes>) {
+  if(report.reportingCurrency&&!report.fx.complete)return lanes;
+  return lanes.map(lane=>fillReportDays(lane,report.from,report.to));
 }
 function matchesFacets(transaction:Transaction,q:Partial<ActivityQuery>){return (!q.currency||transaction.currency===q.currency)&&(!q.category||transaction.category===q.category)&&(!q.status||transaction.status===q.status)&&(!q.source||transaction.sourceLabel===q.source);}
 function searchableValues(transaction:Transaction){return [transaction.merchant,transaction.accountLabel,transaction.status,transaction.sourceLabel,transaction.category,transaction.note];}
