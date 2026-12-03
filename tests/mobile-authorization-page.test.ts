@@ -11,7 +11,11 @@ const REQUEST_ID = '6ba7b810-9dad-41d1-80b4-00c04fd430c8';
 const STATE = 'eW91LXN0YXRlLXRva2VuXzEyMzQ1Njc4OTA';
 const CODE = 'Y29kZS1vbmNlLXRva2VuXzEyMzQ1Njc4OTA';
 const ORIGIN = 'https://pf.example.test';
+const CALLBACK_URL = `${ORIGIN}/android/auth/callback`;
 const EXPIRES_AT = '2026-10-15T12:02:00.000Z';
+const APPROVAL_BODY = { approved: true, code: CODE, callbackUrl: CALLBACK_URL, expiresAt: EXPIRES_AT };
+const CALLBACK_ERROR = 'callback is not valid';
+const RESPONSE_ERROR = 'response was invalid';
 
 describe('mobile Access authorization page', () => {
   let container: HTMLDivElement | null = null;
@@ -60,12 +64,10 @@ describe('mobile Access authorization page', () => {
   });
 
   it('approves the request once and returns to the exact callback with the original state', async () => {
-    const fetchImpl = vi.fn<MobileAuthorizationFetch>().mockResolvedValue(new Response(JSON.stringify({
-      approved: true,
-      code: CODE,
-      callbackUrl: `${ORIGIN}/android/auth/callback`,
-      expiresAt: EXPIRES_AT,
-    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const fetchImpl = vi.fn<MobileAuthorizationFetch>().mockResolvedValue(new Response(JSON.stringify(APPROVAL_BODY), {
+      status: 200,
+      headers: { 'content-type': 'Application/JSON; charset=UTF-8' },
+    }));
     const navigate = vi.fn();
     renderPage({ fetchImpl, navigate });
 
@@ -106,7 +108,7 @@ describe('mobile Access authorization page', () => {
     expect(continueButton.disabled).toBe(true);
     expect(continueButton.getAttribute('aria-busy')).toBe('true');
 
-    resolveApproval(new Response(JSON.stringify({ approved: true, code: CODE, callbackUrl: `${ORIGIN}/android/auth/callback`, expiresAt: EXPIRES_AT }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    resolveApproval(new Response(JSON.stringify(APPROVAL_BODY), { status: 200, headers: { 'content-type': 'application/json' } }));
     await act(async () => {
       await pendingApproval;
     });
@@ -115,12 +117,7 @@ describe('mobile Access authorization page', () => {
   it('can retry after a transient approval response failure', async () => {
     const fetchImpl = vi.fn<MobileAuthorizationFetch>()
       .mockRejectedValueOnce(new Error('temporary network failure'))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        approved: true,
-        code: CODE,
-        callbackUrl: `${ORIGIN}/android/auth/callback`,
-        expiresAt: EXPIRES_AT,
-      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      .mockResolvedValueOnce(new Response(JSON.stringify(APPROVAL_BODY), { status: 200, headers: { 'content-type': 'application/json' } }));
     const navigate = vi.fn();
     renderPage({ fetchImpl, navigate });
 
@@ -145,7 +142,9 @@ describe('mobile Access authorization page', () => {
     const navigate = vi.fn();
     renderPage({ fetchImpl, navigate });
 
-    button('Cancel sign-in').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    act(() => {
+      button('Cancel sign-in').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
 
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledTimes(1);
@@ -156,75 +155,33 @@ describe('mobile Access authorization page', () => {
     expect(callback.searchParams.get('error')).toBe('access_denied');
   });
 
-  it('rejects a callback that is not the configured HTTPS app callback', async () => {
-    const fetchImpl = vi.fn<MobileAuthorizationFetch>().mockResolvedValue(new Response(JSON.stringify({
-      approved: true,
-      code: CODE,
-      callbackUrl: 'https://evil.example/android/auth/callback',
-      expiresAt: EXPIRES_AT,
-    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  it.each([
+    { name: 'a callback with a different origin', body: { callbackUrl: 'https://other.example/android/auth/callback' }, error: CALLBACK_ERROR },
+    { name: 'a callback with HTTP', origin: 'http://pf.example.test', body: { callbackUrl: 'http://pf.example.test/android/auth/callback' }, error: CALLBACK_ERROR },
+    { name: 'a callback with a different path', body: { callbackUrl: `${CALLBACK_URL}/other` }, error: CALLBACK_ERROR },
+    { name: 'a callback with credentials', body: { callbackUrl: 'https://user:pass@pf.example.test/android/auth/callback' }, error: CALLBACK_ERROR },
+    { name: 'a callback with a query', body: { callbackUrl: `${CALLBACK_URL}?extra=value` }, error: CALLBACK_ERROR },
+    { name: 'a callback with an empty fragment', body: { callbackUrl: `${CALLBACK_URL}#` }, error: CALLBACK_ERROR },
+    { name: 'a malformed callback URL', body: { callbackUrl: '/android/auth/callback' }, error: CALLBACK_ERROR },
+    { name: 'an approval without an expiry', body: { expiresAt: undefined }, error: RESPONSE_ERROR },
+    { name: 'an approval with an invalid code', body: { code: 'short' }, error: RESPONSE_ERROR },
+    { name: 'a response with malformed JSON', rawBody: '{', error: RESPONSE_ERROR },
+    { name: 'a response with a non-JSON content type', contentType: 'text/html', error: 'could not be completed' },
+  ])('rejects $name before redirecting', async ({ origin = ORIGIN, body, rawBody, contentType = 'application/json', error }) => {
     const navigate = vi.fn();
-    renderPage({ fetchImpl, navigate });
+    const responseBody = rawBody ?? JSON.stringify({ ...APPROVAL_BODY, ...body });
+    const fetchImpl = vi.fn<MobileAuthorizationFetch>().mockResolvedValue(new Response(responseBody, {
+      status: 200,
+      headers: { 'content-type': contentType },
+    }));
+    renderPage({ origin, fetchImpl, navigate });
 
     await act(async () => {
       button('Continue to app').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(navigate).not.toHaveBeenCalled();
-    expect(container?.querySelector('[role="alert"]')?.textContent).toContain('callback is not valid');
-  });
-
-  it('rejects explicit empty fragments before redirecting', async () => {
-    const navigate = vi.fn();
-    const fetchImpl = vi.fn<MobileAuthorizationFetch>().mockResolvedValue(new Response(JSON.stringify({
-      approved: true,
-      code: CODE,
-      callbackUrl: `${ORIGIN}/android/auth/callback#`,
-      expiresAt: EXPIRES_AT,
-    }), { status: 200, headers: { 'content-type': 'application/json' } }));
-    renderPage({ fetchImpl, navigate });
-
-    await act(async () => {
-      button('Continue to app').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    expect(navigate).not.toHaveBeenCalled();
-    expect(container?.querySelector('[role="alert"]')?.textContent).toContain('callback is not valid');
-  });
-
-  it('rejects an incomplete success schema before redirecting', async () => {
-    const navigate = vi.fn();
-    const fetchImpl = vi.fn<MobileAuthorizationFetch>().mockResolvedValue(new Response(JSON.stringify({
-      approved: true,
-      code: CODE,
-      callbackUrl: `${ORIGIN}/android/auth/callback`,
-    }), { status: 200, headers: { 'content-type': 'application/json' } }));
-    renderPage({ fetchImpl, navigate });
-
-    await act(async () => {
-      button('Continue to app').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    expect(navigate).not.toHaveBeenCalled();
-    expect(container?.querySelector('[role="alert"]')?.textContent).toContain('response was invalid');
-  });
-
-  it('rejects a successful response served with a non-JSON content type', async () => {
-    const navigate = vi.fn();
-    const fetchImpl = vi.fn<MobileAuthorizationFetch>().mockResolvedValue(new Response(JSON.stringify({
-      approved: true,
-      code: CODE,
-      callbackUrl: `${ORIGIN}/android/auth/callback`,
-      expiresAt: EXPIRES_AT,
-    }), { status: 200, headers: { 'content-type': 'text/html' } }));
-    renderPage({ fetchImpl, navigate });
-
-    await act(async () => {
-      button('Continue to app').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    expect(navigate).not.toHaveBeenCalled();
-    expect(container?.querySelector('[role="alert"]')?.textContent).toContain('could not be completed');
+    expect(container?.querySelector('[role="alert"]')?.textContent).toContain(error);
   });
 
   it('shows a useful error when the approval endpoint returns non-JSON failure content', async () => {

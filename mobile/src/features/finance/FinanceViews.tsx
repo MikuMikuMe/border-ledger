@@ -17,36 +17,57 @@ export {Copy,DetailModal};
 type Theme={dark:boolean};
 type ActionVariant='primary'|'danger'|'disclosure'|'selector';
 export function Card({dark,children}:Theme&{children:React.ReactNode}) {const p=palette(dark);return <View style={[styles.card,{backgroundColor:p.surface,borderColor:p.border}]}>{children}</View>;}
-function actionBackground(dark:boolean,radio:boolean,selected?:boolean,variant?:ActionVariant) {
-  const p=palette(dark);
-  if(variant==='disclosure')return 'transparent';
-  if(variant==='selector')return p.surface;
-  if(variant==='primary')return p.accent;
-  if(variant==='danger')return p.danger;
-  if(selected)return p.selected;
-  return radio?p.surface:p.secondary;
+function actionVariants(p:ReturnType<typeof palette>) {
+  return {
+    standard:{style:{},textColor:p.accent,discloses:false},
+    primary:{style:{backgroundColor:p.accent},textColor:p.onAccent,discloses:false},
+    danger:{style:{backgroundColor:p.danger,borderColor:p.error},textColor:p.error,discloses:false},
+    disclosure:{style:{backgroundColor:'transparent',borderWidth:0,paddingHorizontal:0},textColor:p.accent,discloses:true},
+    selector:{style:{backgroundColor:p.surface,borderColor:p.inputBorder,justifyContent:'space-between' as const},textColor:p.accent,discloses:true},
+  };
 }
-function actionTextColor(dark:boolean,variant?:ActionVariant) {
-  if(variant==='primary')return palette(dark).onAccent;
-  return variant==='danger'?palette(dark).error:palette(dark).accent;
+const lightActionVariants=actionVariants(palette(false));
+const darkActionVariants=actionVariants(palette(true));
+
+function actionStyle(p:ReturnType<typeof palette>,radio:boolean,selected:boolean|undefined,disabled:boolean) {
+  return {
+    ...styles.action,
+    ...(radio?styles.radioAction:undefined),
+    borderColor:radio?p.inputBorder:p.accent,
+    backgroundColor:selected?p.selected:radio?p.surface:p.secondary,
+    opacity:disabled?0.6:1,
+  };
 }
-function actionBorderColor(dark:boolean,radio:boolean,variant?:ActionVariant) {
-  if(variant==='danger')return palette(dark).error;
-  if(variant==='selector')return palette(dark).inputBorder;
-  return radio?palette(dark).inputBorder:palette(dark).accent;
+
+function SelectionIndicator({color,selected}:{color:string;selected?:boolean}) {
+  return <View testID="selection-indicator" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.selectionIndicator,{borderColor:color}]}>
+    {selected?<View style={[styles.selectionDot,{backgroundColor:color}]}/>:null}
+  </View>;
 }
-function ActionIndicator({dark,radio,selected,variant,expanded}:{dark:boolean;radio:boolean;selected?:boolean;variant?:ActionVariant;expanded?:boolean}) {
-  const color=palette(dark).accent;
-  if(radio)return <View testID="selection-indicator" accessible={false} importantForAccessibility="no-hide-descendants" style={{width:16,height:16,borderWidth:2,borderRadius:8,borderColor:color,alignItems:'center',justifyContent:'center'}}>{selected?<View style={{width:6,height:6,borderRadius:3,backgroundColor:color}}/>:null}</View>;
-  if(variant==='disclosure'||variant==='selector')return <View testID="disclosure-indicator" accessible={false} importantForAccessibility="no-hide-descendants" style={{width:9,height:9,borderRightWidth:2,borderBottomWidth:2,borderColor:color,transform:[{rotate:expanded?'225deg':'45deg'}],marginLeft:4,marginBottom:expanded?-3:3}}/>;
-  return null;
+
+function DisclosureIndicator({color,expanded}:{color:string;expanded?:boolean}) {
+  return <View testID="disclosure-indicator" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.disclosureIndicator,expanded?styles.expandedIndicator:styles.collapsedIndicator,{borderColor:color}]}/>;
 }
-function actionStyle({dark,radio,selected,variant,disabled}:{dark:boolean;radio:boolean;selected?:boolean;variant?:ActionVariant;disabled:boolean}) {
-  return {...styles.action,flexDirection:'row' as const,alignItems:'center' as const,justifyContent:variant==='selector'?'space-between' as const:'flex-start' as const,gap:radio?6:8,borderWidth:variant==='disclosure'?0:1,paddingHorizontal:variant==='disclosure'?0:radio?10:14,borderColor:actionBorderColor(dark,radio,variant),backgroundColor:actionBackground(dark,radio,selected,variant),opacity:disabled?0.6:1};
-}
-function actionState(disabled:boolean,selected?:boolean,expanded?:boolean){return {disabled,...(selected===undefined?{}:{selected,checked:selected}),...(expanded===undefined?{}:{expanded})};}
+
 export function Action({dark,label,text,value,onPress,onActivate,disabled=false,selected,radio=false,expanded,variant}:Theme&{variant?:ActionVariant;label:string;text?:string;value?:string;onPress():void;onActivate?(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;disabled?:boolean;selected?:boolean;radio?:boolean;expanded?:boolean}) {
-  const p=palette(dark),ref=useRef<React.ComponentRef<typeof View>>(null);return <Pressable ref={ref} accessibilityRole={radio?'radio':'button'} accessibilityLabel={label} accessibilityValue={value?{text:value}:undefined} accessibilityState={actionState(disabled,selected,expanded)} onPress={()=>{onActivate?.(ref);onPress();}} disabled={disabled} android_ripple={{color:p.ripple}} style={actionStyle({dark,radio,selected,variant,disabled})}>{radio?<ActionIndicator dark={dark} radio selected={selected}/>:null}<Text style={[styles.copy,{color:actionTextColor(dark,variant),flexShrink:1}]}>{text??label}</Text><ActionIndicator dark={dark} radio={false} variant={variant} expanded={expanded}/></Pressable>;
+  const p=palette(dark);
+  const ref=useRef<React.ComponentRef<typeof View>>(null);
+  const appearance=(dark?darkActionVariants:lightActionVariants)[variant??'standard'];
+  return <Pressable
+    ref={ref}
+    accessibilityRole={radio?'radio':'button'}
+    accessibilityLabel={label}
+    accessibilityValue={value?{text:value}:undefined}
+    accessibilityState={{disabled,selected,checked:selected,expanded}}
+    onPress={()=>{onActivate?.(ref);onPress();}}
+    disabled={disabled}
+    android_ripple={{color:p.ripple}}
+    style={{...actionStyle(p,radio,selected,disabled),...appearance.style}}
+  >
+    {radio?<SelectionIndicator color={p.accent} selected={selected}/>:null}
+    <Text style={[styles.copy,{color:appearance.textColor,flexShrink:1}]}>{text??label}</Text>
+    {appearance.discloses?<DisclosureIndicator color={p.accent} expanded={expanded}/>:null}
+  </Pressable>;
 }
 export function LedgerRow({dark,label,title,amount,details,accessibilityDetails=details,onPress,onActivate}:Theme&{label:string;title:string;amount?:string;details:string[];accessibilityDetails?:string[];onPress():void;onActivate?(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}) {
   const p=palette(dark);
@@ -91,15 +112,6 @@ function SpendingAmounts({dark,values}:Theme&{values:{currency:string;amount:str
       </View>;
     })}
   </View>;
-}
-function RecurringMoneySummary({dark,summary}:Theme&{summary:RecurringData['summary']}) {
-  if(!summary)return null;
-  const groups=[{label:'Expected monthly',values:summary.monthlyByCurrency},{label:'Expected yearly',values:summary.yearlyByCurrency},{label:'Subscriptions',values:summary.subscriptionByCurrency},{label:'Actual posted cost',values:summary.actualCostByCurrency}].map(group=>({...group,values:group.values.filter(value=>BigInt(value.amountMinor)!==0n)}));
-  const p=palette(dark);
-  return <Card dark={dark}>{groups.map((group,index)=><View key={group.label} style={[styles.moneySummaryRow,index>0&&{borderTopWidth:1,borderColor:p.border}]}>
-    <Text accessibilityRole="header" style={[styles.copy,{color:p.muted}]}>{group.label}</Text>
-    {group.values.length?group.values.map(value=><Text key={value.currency} style={[styles.moneySummaryValue,{color:p.text}]}>{formatMoney(value.amountMinor,value.currency)} {value.currency}</Text>):<Text style={[styles.ledgerMeta,{color:p.muted}]}>No non-zero totals.</Text>}
-  </View>)}</Card>;
 }
 type TrendLane=ReturnType<typeof reportView>['lanes'][number];
 type TrendPoint=TrendLane['points'][number];
@@ -298,6 +310,7 @@ export function ActivityDetail({dark,selected,draft,mutation,onDraft,onSave,onCl
   const p=palette(dark),[categoryCleanupStatus,setCategoryCleanupStatus]=useState('ready' as 'ready'|'refreshing'|'failed');
   const refreshCategoryCleanup=async(cleanup:CategoryCleanup)=>{setCategoryCleanupStatus('refreshing');try{const refreshed=await onCategoryCleanup?.(cleanup);setCategoryCleanupStatus(refreshed===false?'failed':'ready');return refreshed!==false;}catch{setCategoryCleanupStatus('failed');return false;}};
   const blocked=mutation.blocked||categoryCleanupStatus!=='ready';
+  const editAvailable=selected.editRevision!=null&&selected.sourceAmountMinor!=null&&Boolean(selected.accountId);
   const close=()=>{
     if(mutation.status==='saving'||categoryCleanupStatus==='refreshing')return;
     if(draft.category!==(selected.category??'')||draft.note!==(selected.note??'')){
@@ -309,10 +322,14 @@ export function ActivityDetail({dark,selected,draft,mutation,onDraft,onSave,onCl
     <Copy dark={dark}>{selected.merchant??'Merchant unavailable'} · {formatMoney(selected.signedMinorUnits,selected.currency,'code')}</Copy>
     <Copy dark={dark}>{selected.occurredAt} · {selected.status} · {selected.kind}</Copy>
     <Copy dark={dark}>Account: {selected.accountLabel??'unavailable'} · Source: {selected.sourceLabel??'unavailable'} · Revision {selected.revision}</Copy>
-    {onEdit?<Action dark={dark} variant="primary" label="Edit transaction" onPress={onEdit} disabled={blocked||selected.editRevision==null||selected.sourceAmountMinor==null||!selected.accountId}/>:null}
+    {onEdit?<Action dark={dark} variant="primary" label="Edit transaction" onPress={onEdit} disabled={blocked||!editAvailable}/>:null}
     {onDelete?<Action dark={dark} variant="danger" label="Delete transaction" onPress={onDelete} disabled={blocked||selected.editRevision==null}/>:null}
-    {onEdit&&(selected.editRevision==null||selected.sourceAmountMinor==null||!selected.accountId)?<Copy dark={dark}>Refresh Activity and reopen this transaction to edit it.</Copy>:null}
-    {onEdit?<><Copy dark={dark}>Category: {selected.category??'Uncategorized'}</Copy><Copy dark={dark}>Note: {selected.note||'None'}</Copy><MutationStatus dark={dark} mutation={mutation}/></>:<>
+    {onEdit?<>
+      {!editAvailable?<Copy dark={dark}>Refresh Activity and reopen this transaction to edit it.</Copy>:null}
+      <Copy dark={dark}>Category: {selected.category??'Uncategorized'}</Copy>
+      <Copy dark={dark}>Note: {selected.note||'None'}</Copy>
+      <MutationStatus dark={dark} mutation={mutation}/>
+    </>:<>
     <CategoryPicker dark={dark} disabled={blocked} value={draft.category} onChange={category=>onDraft({...draft,category})} onCleanup={refreshCategoryCleanup}/>
     <Copy dark={dark}>Note</Copy><TextInput accessibilityLabel="Note" editable={!blocked} value={draft.note} multiline maxLength={1000} onChangeText={note=>onDraft({...draft,note})} selectionColor={p.accent} style={[styles.input,{color:p.text,borderColor:p.inputBorder}]}/>
     {categoryCleanupStatus==='failed'?<Copy dark={dark} error>Category updated, but the transaction could not be refreshed. Refresh Activity and reopen before saving.</Copy>:null}<MutationStatus dark={dark} mutation={mutation}/><Copy dark={dark}>Changes affect only the category and note.</Copy>
@@ -350,31 +367,105 @@ const mutationMessages:Record<string,string>={
 };
 function mutationMessage(status:string){return mutationMessages[status]??mutationMessages.reconciliation_required;}
 function mutationError(status:string){return status==='revision_conflict'||status==='rejected'||status==='reconciliation_required';}
-export function RecurringView({dark,state,filters,currencies,onRetry,onFilter,onOpen,onLoadMore,selected,onClose,onClassify,mutation}:Theme&{state:LoadState<RecurringData>;filters:{currency?:string|null;classification?:string|null};currencies:string[];onRetry():void;onFilter(value:{currency?:string|null;classification?:string|null}):void;onOpen(id:string):void;onLoadMore():void;selected?:Stream|null;onClose?():void;onClassify?(classification:string):void;mutation?:MutationState}) {
-  const page=state.data?.page,summary=state.data?.summary;
+const recurringClassifications=['unclassified','subscription','bill','other','excluded'];
+
+type RecurringProps=Theme&{state:LoadState<RecurringData>;filters:{currency?:string|null;classification?:string|null};currencies:string[];onRetry():void;onFilter(value:{currency?:string|null;classification?:string|null}):void;onOpen(id:string):void;onLoadMore():void;selected?:Stream|null;onClose?():void;onClassify?(classification:string):void;mutation?:MutationState};
+type RecurringRowProps=Theme&{onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void};
+
+function RecurringMoneySummary({dark,summary}:Theme&{summary:NonNullable<RecurringData['summary']>}) {
+  const groups=[{label:'Expected monthly',values:summary.monthlyByCurrency},{label:'Expected yearly',values:summary.yearlyByCurrency},{label:'Subscriptions',values:summary.subscriptionByCurrency},{label:'Actual posted cost',values:summary.actualCostByCurrency}].map(group=>({...group,values:group.values.filter(value=>BigInt(value.amountMinor)!==0n)}));
+  const p=palette(dark);
+  return <Card dark={dark}>{groups.map((group,index)=><View key={group.label} style={[styles.moneySummaryRow,index>0&&{borderTopWidth:1,borderColor:p.border}]}>
+    <Text accessibilityRole="header" style={[styles.copy,{color:p.muted}]}>{group.label}</Text>
+    {group.values.length?group.values.map(value=><Text key={value.currency} style={[styles.moneySummaryValue,{color:p.text}]}>{formatMoney(value.amountMinor,value.currency)} {value.currency}</Text>):<Text style={[styles.ledgerMeta,{color:p.muted}]}>No non-zero totals.</Text>}
+  </View>)}</Card>;
+}
+
+function RecurringRow({dark,stream,support,onOpen,onActivate}:RecurringRowProps&{stream:Stream;support?:string}) {
+  const merchant=stream.merchantName??'Merchant unavailable';
+  const amount=stream.averageAmountMinor===null?'Unavailable':formatMoney(stream.averageAmountMinor,stream.currency);
+  const details=[
+    `${stream.currency} · ${stream.classification} · ${stream.frequency} · Source ${stream.sourceStatus}`,
+    [`Next expected: ${stream.predictedNextDate??'unavailable'}`,support].filter(Boolean).join(' · '),
+  ];
+  return <LedgerRow dark={dark} label={`Open recurring: ${merchant}`} title={merchant} amount={amount} details={details} onActivate={onActivate} onPress={()=>onOpen(stream.id)}/>;
+}
+
+function RecurringHighlights({summary,...rowProps}:RecurringRowProps&{summary:NonNullable<RecurringData['summary']>}) {
+  return <>
+    <Copy dark={rowProps.dark} heading>Upcoming · next 30 days</Copy>
+    {summary.upcoming.map(({stream,nextExpectedAmountMinor},index)=>{
+      const amount=nextExpectedAmountMinor===null?'amount unavailable':formatMoney(nextExpectedAmountMinor,stream.currency);
+      return <RecurringRow key={`upcoming-${index}`} {...rowProps} stream={stream} support={`Expected ${amount}`}/>;
+    })}
+    {summary.latestPaymentChanges.length?<Copy dark={rowProps.dark} heading>Latest payment changes</Copy>:null}
+    {summary.latestPaymentChanges.map(stream=><RecurringRow key={`change-${stream.id}`} {...rowProps} stream={stream} support="Amount changed"/>)}
+  </>;
+}
+
+function RecurringFilters({dark,filters,currencies,onFilter}:Pick<RecurringProps,'dark'|'filters'|'currencies'|'onFilter'>) {
+  const {currency=null,classification=null}=filters;
+  return <FilterDisclosure dark={dark} modal label="Recurring filters" summary={`${currency??'All currencies'} / ${classification??'All classifications'}`}>
+    <Choices dark={dark} label="Recurring currency" values={currencies} value={currency} onChange={value=>onFilter({...filters,currency:value})}/>
+    <Choices dark={dark} label="Classification" values={recurringClassifications} value={classification} onChange={value=>onFilter({...filters,classification:value})}/>
+  </FilterDisclosure>;
+}
+
+function RecurringSelection({dark,selected,mutation,onClose,onClassify}:Pick<RecurringProps,'dark'|'mutation'|'onClose'|'onClassify'>&{selected:Stream}) {
+  const disabled=(mutation?.blocked??true)||mutation?.status==='revision_conflict';
+  const close=()=>{if(mutation?.status!=='saving')onClose?.();};
+  return <DetailModal dark={dark} title={selected.merchantName??'Merchant unavailable'} onClose={close} dismissOutside compactClose closeLabel="Close recurring selection">
+    <Copy dark={dark}>{selected.currency} · {selected.classification} · Revision {selected.revision}</Copy>
+    <Copy dark={dark}>Classification</Copy>
+    <View style={styles.wrap}>
+      {recurringClassifications.map(classification=><Action key={classification} dark={dark} label={`Classify as ${classification}`} selected={selected.classification===classification} disabled={disabled} onPress={()=>onClassify?.(classification)}/>)}
+    </View>
+    {mutation?<MutationStatus dark={dark} mutation={mutation}/>:null}
+  </DetailModal>;
+}
+
+function recurringStates({page,summary}:RecurringData) {
+  const {state:pageState,items=[]}=page??{};
+  const summaryState=summary?.state;
+  const pageHasResults=pageState==='ready'&&items.length>0;
+  const summaryNeedsNotice=summaryState!=='ready'&&summaryState!==pageState;
+  return [pageHasResults?undefined:pageState,summaryNeedsNotice?summaryState:undefined].filter(state=>state!==undefined);
+}
+
+function RecurringNotices({dark,data}:Theme&{data:RecurringData}) {
+  const sources=[data.page,data.summary].filter(source=>source!=null);
+  const warnings=[...new Set(sources.flatMap(source=>source.coverageWarnings??[]))];
+  const errors=[...new Set(sources.map(source=>source.lastError).filter(Boolean))];
+  return <>
+    {recurringStates(data).map(state=><Copy key={state} dark={dark}>{recurringMessage(state)}</Copy>)}
+    {warnings.map(warning=><Copy key={warning} dark={dark}>{warning}</Copy>)}
+    {errors.map(error=><Copy key={error} dark={dark} error>Source error: {error}</Copy>)}
+  </>;
+}
+
+function RecurringPage({page,loading,onLoadMore,...rowProps}:RecurringRowProps&{page:RecurringData['page'];loading:boolean;onLoadMore():void}) {
+  const {dark}=rowProps;
+  return <>
+    {page.items.map(stream=><RecurringRow key={stream.id} {...rowProps} stream={stream}/>)}
+    {page.checkedAt||page.sourceUpdatedAt?<Copy dark={dark}>Checked {page.checkedAt??'unavailable'} · Source updated {page.sourceUpdatedAt??'unavailable'}</Copy>:null}
+    {page.nextCursor?<Action dark={dark} label="Load more Recurring" disabled={loading} onPress={onLoadMore}/>:null}
+  </>;
+}
+
+export function RecurringView({dark,state,filters,currencies,onRetry,onFilter,onOpen,onLoadMore,selected,onClose,onClassify,mutation}:RecurringProps) {
+  const {data}=state;
+  const page=data?.page,summary=data?.summary;
   const {remember:rememberRecurring}=useAccessibilityReturnFocus(Boolean(selected));
-  const warnings=[...new Set([...(page?.coverageWarnings??[]),...(summary?.coverageWarnings??[])])];
-  const errors=[...new Set([page?.lastError,summary?.lastError].filter(Boolean))];
-  const rows=(s:Stream,key:string,support?:string)=><LedgerRow dark={dark} key={key} label={`Open recurring: ${s.merchantName??'Merchant unavailable'}`} title={s.merchantName??'Merchant unavailable'} amount={s.averageAmountMinor===null?'Unavailable':formatMoney(s.averageAmountMinor,s.currency)} details={[`${s.currency} · ${s.classification} · ${s.frequency} · Source ${s.sourceStatus}`,`Next expected: ${s.predictedNextDate??'unavailable'}${support?` · ${support}`:''}`]} onActivate={rememberRecurring} onPress={()=>onOpen(s.id)}/>;
+  const rowProps={dark,onOpen,onActivate:rememberRecurring};
   return <View style={styles.section}>
     <Copy dark={dark} heading>Detected payments</Copy>
     <Status dark={dark} state={state} onRetry={onRetry} label="Recurring"/>
-    {page&&(page.state!=='ready'||!page.items.length)?<Copy dark={dark}>{recurringMessage(page.state)}</Copy>:null}
-    {summary&&summary.state!=='ready'&&summary.state!==page?.state?<Copy dark={dark}>{recurringMessage(summary.state)}</Copy>:null}
-    {warnings.map(w=><Copy key={w} dark={dark}>{w}</Copy>)}
-    {errors.map(error=><Copy key={error} dark={dark} error>Source error: {error}</Copy>)}
-    <RecurringMoneySummary dark={dark} summary={summary??null}/>
-    <FilterDisclosure dark={dark} modal label="Recurring filters" summary={`${filters.currency??'All currencies'} / ${filters.classification??'All classifications'}`}><Choices dark={dark} label="Recurring currency" values={currencies} value={filters.currency??null} onChange={currency=>onFilter({...filters,currency})}/>
-    <Choices dark={dark} label="Classification" values={['unclassified','subscription','bill','other','excluded']} value={filters.classification??null} onChange={classification=>onFilter({...filters,classification})}/></FilterDisclosure>
-    {summary?<>
-      <Copy dark={dark} heading>Upcoming · next 30 days</Copy>{summary.upcoming.map((u,i)=>rows(u.stream,`upcoming-${i}`,`Expected ${u.nextExpectedAmountMinor===null?'amount unavailable':formatMoney(u.nextExpectedAmountMinor,u.stream.currency)}`))}
-      {summary.latestPaymentChanges.length?<Copy dark={dark} heading>Latest payment changes</Copy>:null}
-      {summary.latestPaymentChanges.map(s=>rows(s,`change-${s.id}`,'Amount changed'))}
-    </>:null}
-    {page?.items.map(s=>rows(s,s.id))}
-    {page?.checkedAt||page?.sourceUpdatedAt?<Copy dark={dark}>Checked {page.checkedAt??'unavailable'} · Source updated {page.sourceUpdatedAt??'unavailable'}</Copy>:null}
-    {page?.nextCursor?<Action dark={dark} label="Load more Recurring" disabled={state.phase==='loading'} onPress={onLoadMore}/>:null}
-    {selected?<DetailModal dark={dark} title={selected.merchantName??'Merchant unavailable'} onClose={()=>{if(mutation?.status!=='saving')onClose?.();}} dismissOutside compactClose closeLabel={'Close recurring selection'}><Copy dark={dark}>{selected.currency} · {selected.classification} · Revision {selected.revision}</Copy><Copy dark={dark}>Classification</Copy><View style={styles.wrap}>{['unclassified','subscription','bill','other','excluded'].map(c=><Action key={c} dark={dark} label={`Classify as ${c}`} selected={selected.classification===c} disabled={(mutation?.blocked??true)||mutation?.status==='revision_conflict'} onPress={()=>onClassify?.(c)}/>)}</View>{mutation?<MutationStatus dark={dark} mutation={mutation}/>:null}</DetailModal>:null}
+    {data?<RecurringNotices dark={dark} data={data}/>:null}
+    {summary?<RecurringMoneySummary dark={dark} summary={summary}/>:null}
+    <RecurringFilters dark={dark} filters={filters} currencies={currencies} onFilter={onFilter}/>
+    {summary?<RecurringHighlights {...rowProps} summary={summary}/>:null}
+    {page?<RecurringPage {...rowProps} page={page} loading={state.phase==='loading'} onLoadMore={onLoadMore}/>:null}
+    {selected?<RecurringSelection dark={dark} selected={selected} mutation={mutation} onClassify={onClassify} onClose={onClose}/>:null}
   </View>;
 }
 const styles=StyleSheet.create({
@@ -416,7 +507,13 @@ const styles=StyleSheet.create({
   copy:copyStyle,
   card:{padding:16,borderWidth:StyleSheet.hairlineWidth,borderRadius:14,gap:8},
   wrap:{flexDirection:'row',flexWrap:'wrap',gap:8},
-  action:{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:14,paddingVertical:10,justifyContent:'center',flexShrink:1},
+  action:{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:14,paddingVertical:10,flexDirection:'row',alignItems:'center',justifyContent:'flex-start',flexShrink:1,gap:8},
+  radioAction:{paddingHorizontal:10,gap:6},
+  selectionIndicator:{width:16,height:16,borderWidth:2,borderRadius:8,alignItems:'center',justifyContent:'center'},
+  selectionDot:{width:6,height:6,borderRadius:3},
+  disclosureIndicator:{width:9,height:9,borderRightWidth:2,borderBottomWidth:2,marginLeft:4},
+  expandedIndicator:{transform:[{rotate:'225deg'}],marginBottom:-3},
+  collapsedIndicator:{transform:[{rotate:'45deg'}],marginBottom:3},
   input:{minHeight:48,borderWidth:1,borderRadius:10,paddingHorizontal:12,paddingVertical:8,fontFamily:'DMSans',fontSize:16},
   chart:{height:100,flexDirection:'row',flexGrow:1},
   chartBaseline:{position:'absolute',left:0,right:0,top:50,borderTopWidth:1},
