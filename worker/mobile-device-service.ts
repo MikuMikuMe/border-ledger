@@ -1,3 +1,4 @@
+import { nonEmptyString, isRecord } from './input-bounds';
 import { assertFinancialAuthority, financialAuthorityGuard, financialAuthorityPredicate, immutableFinancialContext, type FinancialContext } from './financial-authority';
 import { approvedSourceMapping, devicePublicationGuard, sourceConfigStatements } from './device-publication';
 import type { D1Database, D1Statement } from './db-types';
@@ -74,7 +75,7 @@ interface DeviceRow {
 }
 
 function bounded(value: unknown, field: string, max: number) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new MobileDeviceError('invalid_request', `The ${field} is not valid.`);
+  if (!nonEmptyString(value, max)) throw new MobileDeviceError('invalid_request', `The ${field} is not valid.`);
   return value;
 }
 
@@ -83,35 +84,44 @@ function safeRevision(value: unknown) {
   return value as number;
 }
 
+function configArray(value: unknown, max: number, message: string): unknown[] {
+  const valid = Array.isArray(value) && value.length >= 1 && value.length <= max;
+  if (!valid) throw new MobileDeviceError('invalid_request', message);
+  return value;
+}
+
+function configCurrencies(value: unknown) {
+  const currencies = configArray(value, MAX_ALLOWED_CURRENCIES, 'The allowed currencies are not valid.')
+    .map(currency => bounded(currency, 'currency', 12));
+  if (currencies.some(currency => !getCurrencyMeta(currency))) throw new MobileDeviceError('invalid_request', 'The allowed currencies are not registered ISO codes.');
+  if (new Set(currencies).size !== currencies.length) throw new MobileDeviceError('invalid_request', 'Allowed currencies must be unique.');
+  return currencies;
+}
+
+function configHint(value: unknown): InstrumentHint | null {
+  if (value == null) return null;
+  if (!isRecord(value)) throw new MobileDeviceError('invalid_request', 'The instrument hint is not valid.');
+  return { kind: bounded(value.kind, 'instrument hint kind', 64), value: bounded(value.value, 'instrument hint value', 256) };
+}
+
+function configMapping(item: unknown, seen: Set<string>): SourceMappingInput {
+  if (!isRecord(item)) throw new MobileDeviceError('invalid_request', 'A source mapping is not valid.');
+  const sourceProfileId = bounded(item.sourceProfileId, 'source profile', 128);
+  const accountId = bounded(item.accountId, 'account', 128);
+  const allowedCurrencies = configCurrencies(item.allowedCurrencies);
+  const instrumentHint = configHint(item.instrumentHint);
+  const key = `${sourceProfileId}\u0000${accountId}\u0000${instrumentHint?.kind ?? ''}\u0000${instrumentHint?.value ?? ''}`;
+  if (seen.has(key)) throw new MobileDeviceError('invalid_request', 'Source mappings must be unique.');
+  seen.add(key);
+  return { sourceProfileId, accountId, instrumentHint, allowedCurrencies };
+}
+
 function sourceConfig(value: unknown): SourceConfigInput {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MobileDeviceError('invalid_request', 'The source configuration is not valid.');
-  const body = value as Record<string, unknown>;
-  const rawMappings = body.mappings;
-  if (!Array.isArray(rawMappings) || rawMappings.length < 1 || rawMappings.length > MAX_CONFIG_MAPPINGS) throw new MobileDeviceError('invalid_request', 'At least one source mapping is required.');
+  if (!isRecord(value)) throw new MobileDeviceError('invalid_request', 'The source configuration is not valid.');
   const seen = new Set<string>();
-  const mappings = rawMappings.map((raw) => {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MobileDeviceError('invalid_request', 'A source mapping is not valid.');
-    const item = raw as Record<string, unknown>;
-    const sourceProfileId = bounded(item.sourceProfileId, 'source profile', 128);
-    const accountId = bounded(item.accountId, 'account', 128);
-    if (!Array.isArray(item.allowedCurrencies) || item.allowedCurrencies.length < 1 || item.allowedCurrencies.length > MAX_ALLOWED_CURRENCIES) throw new MobileDeviceError('invalid_request', 'The allowed currencies are not valid.');
-    const allowedCurrencies = item.allowedCurrencies.map((currency) => bounded(currency, 'currency', 12));
-    if (allowedCurrencies.some((currency) => !getCurrencyMeta(currency))) throw new MobileDeviceError('invalid_request', 'The allowed currencies are not registered ISO codes.');
-    const currencySet = new Set(allowedCurrencies);
-    if (currencySet.size !== allowedCurrencies.length) throw new MobileDeviceError('invalid_request', 'Allowed currencies must be unique.');
-    const hint = item.instrumentHint;
-    let instrumentHint: InstrumentHint | null = null;
-    if (hint !== undefined && hint !== null) {
-      if (typeof hint !== 'object' || Array.isArray(hint)) throw new MobileDeviceError('invalid_request', 'The instrument hint is not valid.');
-      const hintBody = hint as Record<string, unknown>;
-      instrumentHint = { kind: bounded(hintBody.kind, 'instrument hint kind', 64), value: bounded(hintBody.value, 'instrument hint value', 256) };
-    }
-    const key = `${sourceProfileId}\u0000${accountId}\u0000${instrumentHint?.kind ?? ''}\u0000${instrumentHint?.value ?? ''}`;
-    if (seen.has(key)) throw new MobileDeviceError('invalid_request', 'Source mappings must be unique.');
-    seen.add(key);
-    return { sourceProfileId, accountId, instrumentHint, allowedCurrencies };
-  });
-  return { expectedRevision: safeRevision(body.expectedRevision), mappings };
+  const mappings = configArray(value.mappings, MAX_CONFIG_MAPPINGS, 'At least one source mapping is required.')
+    .map(item => configMapping(item, seen));
+  return { expectedRevision: safeRevision(value.expectedRevision), mappings };
 }
 
 async function readDeviceRow(db: D1Database, context: FinancialContext, deviceId: string) {

@@ -1,3 +1,4 @@
+import { nonEmptyString } from './input-bounds';
 import type { AlertEventRelation, AlertEventState, AlertProjectionProvenanceInput, CurrencyCode, D1Database } from './db-types';
 import { assertFinancialAuthority, financialAuthorityGuard, immutableFinancialContext, type FinancialContext } from './financial-authority';
 import { ledgerScopedIdentifier } from './ledger-identifiers';
@@ -95,8 +96,8 @@ const ALERT_STATES = new Set<AlertEventState>(['provisional', 'non_spending', 'n
 const LINK_RELATIONS = new Set<AlertEventRelation>(['cancels', 'partially_reverses', 'replaces_authorization', 'refund_of', 'confirms', 'possible_duplicate']);
 
 function boundedText(value: string | null | undefined, field: string, max = 2048): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new RangeError(`${field} is not bounded.`);
+  if (value == null) return null;
+  if (!nonEmptyString(value, max)) throw new RangeError(`${field} is not bounded.`);
   return value;
 }
 
@@ -107,7 +108,7 @@ function requiredText(value: string, field: string, max = 2048) {
 }
 
 function safeMinor(value: number | null | undefined, field: string) {
-  if (value === null || value === undefined) return null;
+  if (value == null) return null;
   if (!Number.isSafeInteger(value)) throw new RangeError(`${field} must be a safe integer.`);
   return value;
 }
@@ -122,6 +123,17 @@ function boundedJson(value: string, field: string, max = MAX_ALERT_BATCH_BYTES) 
   return value;
 }
 
+function requireKind<T>(kinds: Set<T>, value: T, label: string) {
+  if (!kinds.has(value)) throw new RangeError(`Unsupported ${label}.`);
+}
+
+function validateEventKinds(event: AlertEventStorageInput) {
+  requireKind(EVENT_TYPES, event.eventType, 'alert event type');
+  requireKind(DIRECTIONS, event.direction, 'alert direction');
+  if (event.primaryMoneyRole != null) requireKind(MONEY_ROLES, event.primaryMoneyRole, 'money role');
+  requireKind(FEE_TREATMENTS, event.feeTreatment, 'fee treatment');
+}
+
 function validateEvent(event: AlertEventStorageInput) {
   requiredText(event.id, 'event id', 256);
   requiredText(event.eventId, 'event identity', 256);
@@ -131,10 +143,7 @@ function validateEvent(event: AlertEventStorageInput) {
   requiredText(event.parserVersion, 'parser version', 128);
   requiredText(event.capturedAt, 'captured at', 64);
   boundedText(event.notificationPostedAt, 'notification posted at', 64);
-  if (!EVENT_TYPES.has(event.eventType)) throw new RangeError('Unsupported alert event type.');
-  if (!DIRECTIONS.has(event.direction)) throw new RangeError('Unsupported alert direction.');
-  if (!MONEY_ROLES.has(event.primaryMoneyRole as MoneyRole) && event.primaryMoneyRole !== null && event.primaryMoneyRole !== undefined) throw new RangeError('Unsupported money role.');
-  if (!FEE_TREATMENTS.has(event.feeTreatment)) throw new RangeError('Unsupported fee treatment.');
+  validateEventKinds(event);
   boundedText(event.instrumentHintKind, 'instrument hint kind', 64);
   boundedText(event.instrumentHintValue, 'instrument hint value', 256);
   boundedText(event.accountId, 'account id', 256);
@@ -270,25 +279,37 @@ export async function appendAlertEventLink(db: D1Database, authority: FinancialC
   await publishStoreStatements(db, context, [statement]);
 }
 
+function plaidIdentity(input: TransactionSourceRecordInput) {
+  const hasTransaction = input.providerTransactionId || input.providerPendingTransactionId;
+  if (!input.providerItemId || !hasTransaction) throw new RangeError('Plaid source records need Item and transaction identity.');
+  return `plaid:${input.providerItemId}:${input.providerTransactionId ?? `pending:${input.providerPendingTransactionId}`}`;
+}
+
+function validRowIndex(index: TransactionSourceRecordInput['rowIndex']) {
+  return typeof index === 'number' && Number.isInteger(index) && index >= 0;
+}
+
+function statementIdentity(input: TransactionSourceRecordInput) {
+  if (input.bankSourceId && input.bankRowId) return `statement:${input.accountId}:${input.bankSourceId}:${input.bankRowId}`;
+  if (input.fileSha256 && validRowIndex(input.rowIndex)) return `statement:${input.accountId}:${input.fileSha256}:${input.rowIndex}`;
+  throw new RangeError('Statement source records need a bank row or file row identity.');
+}
+
+function requiredIdentity(value: string | null | undefined, message: string) {
+  if (!value) throw new RangeError(message);
+  return value;
+}
+
 function sourceIdentity(context: FinancialContext, input: TransactionSourceRecordInput) {
-  if (input.sourceKind === 'plaid') {
-    if (!input.providerItemId || (!input.providerTransactionId && !input.providerPendingTransactionId)) throw new RangeError('Plaid source records need Item and transaction identity.');
-    return `plaid:${input.providerItemId}:${input.providerTransactionId ?? `pending:${input.providerPendingTransactionId}`}`;
+  switch (input.sourceKind) {
+    case 'plaid': return plaidIdentity(input);
+    case 'statement': return statementIdentity(input);
+    case 'alert':
+      return `alert:${context.ledgerId}:${requiredIdentity(input.eventId, 'Alert source records need an event identity.')}`;
+    case 'manual':
+      return `manual:${requiredIdentity(input.manualId, 'Manual source records need a random identity.')}`;
+    default: return `legacy:${input.transactionId}`;
   }
-  if (input.sourceKind === 'statement') {
-    if (input.bankSourceId && input.bankRowId) return `statement:${input.accountId}:${input.bankSourceId}:${input.bankRowId}`;
-    if (input.fileSha256 && Number.isInteger(input.rowIndex) && (input.rowIndex ?? -1) >= 0) return `statement:${input.accountId}:${input.fileSha256}:${input.rowIndex}`;
-    throw new RangeError('Statement source records need a bank row or file row identity.');
-  }
-  if (input.sourceKind === 'alert') {
-    if (!input.eventId) throw new RangeError('Alert source records need an event identity.');
-    return `alert:${context.ledgerId}:${input.eventId}`;
-  }
-  if (input.sourceKind === 'manual') {
-    if (!input.manualId) throw new RangeError('Manual source records need a random identity.');
-    return `manual:${input.manualId}`;
-  }
-  return `legacy:${input.transactionId}`;
 }
 
 export async function appendTransactionSourceRecord(db: D1Database, authority: FinancialContext, input: TransactionSourceRecordInput) {
@@ -373,14 +394,18 @@ async function projectionProvenanceStatements(db: D1Database, context: Financial
   return statements;
 }
 
-function validateLink(input: AlertEventLinkStorageInput) {
-  if (!LINK_RELATIONS.has(input.relation)) throw new RangeError('Unsupported alert link relation.');
-  requiredText(input.id, 'link id', 256);
-  requiredText(input.fromEventId, 'link source event', 256);
+function validateLinkTarget(input: AlertEventLinkStorageInput) {
   const hasEventTarget = Boolean(input.toEventId);
   const hasTransactionTarget = Boolean(input.toTransactionId);
   if (hasEventTarget === hasTransactionTarget) throw new RangeError('Alert links need exactly one target.');
   if (input.toEventId === input.fromEventId) throw new RangeError('Alert event links cannot self-reference.');
+}
+
+function validateLink(input: AlertEventLinkStorageInput) {
+  if (!LINK_RELATIONS.has(input.relation)) throw new RangeError('Unsupported alert link relation.');
+  requiredText(input.id, 'link id', 256);
+  requiredText(input.fromEventId, 'link source event', 256);
+  validateLinkTarget(input);
   if (!Number.isInteger(input.revision) || input.revision < 1) throw new RangeError('Link revision must be positive.');
   safeMinor(input.allocatedAmountMinor, 'allocated amount');
 
@@ -399,5 +424,5 @@ function validateSourceRecord(input: TransactionSourceRecordInput) {
   boundedText(input.fileSha256, 'file hash', 256);
   boundedText(input.eventId, 'source event id', 256);
   boundedText(input.manualId, 'manual source id', 256);
-  if (input.rowIndex !== null && input.rowIndex !== undefined && (!Number.isInteger(input.rowIndex) || input.rowIndex < 0)) throw new RangeError('Source row index is not valid.');
+  if (input.rowIndex != null && !validRowIndex(input.rowIndex)) throw new RangeError('Source row index is not valid.');
 }

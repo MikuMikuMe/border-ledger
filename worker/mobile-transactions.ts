@@ -1,3 +1,4 @@
+import { nonEmptyString, integerInRange } from './input-bounds';
 import type { LedgerContext } from './tenant-context';
 import { decodeCursor, encodeCursor, type TransactionCursor } from './transaction-cursor';
 import { getCurrencyMeta } from '../src/domain/currencies';
@@ -38,7 +39,7 @@ function pageQuery(params: URLSearchParams) {
   if (limitParam !== null) {
     if (!/^\d+$/.test(limitParam)) invalid('The transaction page limit is not valid.');
     limit = Number(limitParam);
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) invalid('The transaction page limit must be between 1 and 100.');
+    if (!integerInRange(limit, 1, MAX_PAGE_LIMIT)) invalid('The transaction page limit must be between 1 and 100.');
   }
   return { limit, cursor: decodeCursor(params.get('cursor')) };
 }
@@ -46,7 +47,7 @@ function pageQuery(params: URLSearchParams) {
 function boundedFilter(params: URLSearchParams, name: string, max: number) {
   const value = params.get(name);
   if (value === null) return null;
-  if (value.length === 0 || value.length > max || [...value].some((character) => character.charCodeAt(0) < 0x20)) invalid(`The ${name} filter is not valid.`);
+  if (!nonEmptyString(value, max) || [...value].some((character) => character.charCodeAt(0) < 0x20)) invalid(`The ${name} filter is not valid.`);
   return value;
 }
 

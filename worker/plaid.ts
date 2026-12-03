@@ -1,6 +1,6 @@
 import { classifyTransaction } from '../src/domain/ledger';
 import { getCurrencyMeta } from '../src/domain/currencies';
-import type { Currency, Transaction, TransactionKind, TransactionStatus } from '../src/domain/types';
+import type { Transaction, TransactionKind, TransactionStatus } from '../src/domain/types';
 
 export type PlaidEnvironment = 'sandbox' | 'development' | 'production';
 
@@ -91,25 +91,23 @@ export function getPlaidEnvironment(value: string | undefined): PlaidEnvironment
   return environment as PlaidEnvironment;
 }
 
-function normalizedCurrency(transaction: PlaidTransaction): Currency | null {
+function transactionCurrency(transaction: PlaidTransaction) {
   const currency = (transaction.iso_currency_code ?? transaction.unofficial_currency_code ?? '').toUpperCase();
-  return getCurrencyMeta(currency)?.code ?? null;
+  return getCurrencyMeta(currency);
 }
 
 function safePart(value: string) {
   return value.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
 }
 
-function categoryFor(transaction: PlaidTransaction) {
-  const primary = transaction.personal_finance_category?.primary?.toUpperCase() ?? '';
-  return categoryLabels[primary] ?? 'Uncategorized';
+function merchantName(transaction: PlaidTransaction) {
+  return transaction.merchant_name?.trim() || transaction.name.trim() || 'Unknown merchant';
 }
 
-function kindFor(transaction: PlaidTransaction, amountMinor: number): TransactionKind {
-  const primary = transaction.personal_finance_category?.primary?.toUpperCase() ?? '';
+function kindFor(transaction: PlaidTransaction, { primary, amountMinor }: { primary: string; amountMinor: number }): TransactionKind {
   if (primary === 'BANK_FEES') return 'fee';
   if (primary === 'INCOME') return 'income';
-  if (primary === 'TRANSFER_IN' || primary === 'TRANSFER_OUT' || primary === 'LOAN_PAYMENTS') return 'transfer';
+  if (['TRANSFER_IN', 'TRANSFER_OUT', 'LOAN_PAYMENTS'].includes(primary)) return 'transfer';
   if (primary.includes('REFUND')) return 'refund';
   return classifyTransaction({
     amountMinor,
@@ -122,35 +120,38 @@ export interface PlaidTransactionBinding {
   itemId?: string;
 }
 
+function providerTransactionIds(transaction: PlaidTransaction) {
+  if (transaction.pending) {
+    return { providerTransactionId: null, providerPendingTransactionId: transaction.transaction_id };
+  }
+  return { providerTransactionId: transaction.transaction_id, providerPendingTransactionId: transaction.pending_transaction_id ?? null };
+}
+
 export function mapPlaidTransaction(transaction: PlaidTransaction, binding: PlaidTransactionBinding): MappedPlaidTransaction | null {
   const { accountId, itemId } = binding;
-  const currency = normalizedCurrency(transaction);
+  const currency = transactionCurrency(transaction);
   if (!currency) return null;
 
   const canonicalId = transaction.pending_transaction_id || transaction.transaction_id;
-  const merchant = transaction.merchant_name?.trim() || transaction.name.trim() || 'Unknown merchant';
-  const minorUnitDigits = getCurrencyMeta(currency)?.minorUnitDigits;
-  if (minorUnitDigits === undefined) return null;
-  const amountMinor = Math.round(transaction.amount * -(10 ** minorUnitDigits));
-  const kind = kindFor(transaction, amountMinor);
+  const primary = transaction.personal_finance_category?.primary?.toUpperCase() ?? '';
+  const amountMinor = Math.round(transaction.amount * -(10 ** currency.minorUnitDigits));
   const status: TransactionStatus = transaction.pending ? 'provisional' : 'confirmed';
 
   return {
     id: `plaid-${safePart(accountId)}-${safePart(canonicalId)}`,
     accountId,
     date: transaction.date,
-    merchant,
+    merchant: merchantName(transaction),
     amountMinor,
-    currency,
-    category: categoryFor(transaction),
-    kind,
+    currency: currency.code,
+    category: categoryLabels[primary] ?? 'Uncategorized',
+    kind: kindFor(transaction, { primary, amountMinor }),
     status,
     source: 'plaid',
     fingerprint: `plaid:${accountId}:${canonicalId}`,
     note: transaction.pending ? 'Pending in Plaid' : undefined,
     plaidItemId: itemId ?? null,
-    providerTransactionId: transaction.pending ? null : transaction.transaction_id,
-    providerPendingTransactionId: transaction.pending ? transaction.transaction_id : transaction.pending_transaction_id ?? null,
+    ...providerTransactionIds(transaction),
   };
 }
 
