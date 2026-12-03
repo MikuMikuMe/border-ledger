@@ -94,7 +94,7 @@ function hasSourceSpending(total:Report['currencyTotals'][number],include:boolea
   const provisional=total.provisionalCount>0||BigInt(total.provisionalMinorUnits)!==0n;
   return confirmed||(include&&provisional);
 }
-function sourceTotals({report,include,source}:{report:Report;include:boolean;source:string|null}) {
+export function sourceTotals({report,include,source}:{report:Report;include:boolean;source:string|null}) {
   return report.currencyTotals.filter(total=>(!source||source===total.currency)&&hasSourceSpending(total,include))
     .map(total=>({currency:total.currency,amount:moneyTotal({...total,include})})).sort((a,b)=>a.currency.localeCompare(b.currency));
 }

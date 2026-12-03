@@ -9,6 +9,7 @@ import com.facebook.react.module.model.ReactModuleInfoProvider
 /** Explicitly registered only in the debug host; production and probe launchers share this native bridge. */
 class NativeServicePackage(private val runtime: NativeServiceRuntime): BaseReactPackage() {
     override fun getModule(name: String, context: ReactApplicationContext): NativeModule? = when(name) {
+        "NativeAppUpdate" -> AppUpdateModule(context)
         "NativeSession" -> SessionModule(context,runtime)
         "NativeLedger" -> LedgerModule(context,runtime)
         "NativeRecurring" -> RecurringModule(context,runtime)
@@ -28,6 +29,7 @@ class NativeServicePackage(private val runtime: NativeServiceRuntime): BaseReact
     }
     override fun getReactModuleInfoProvider() = ReactModuleInfoProvider {
         val modules = mapOf(
+            "NativeAppUpdate" to AppUpdateModule::class.java,
             "NativeSession" to SessionModule::class.java, "NativeLedger" to LedgerModule::class.java,
             "NativeBudget" to BudgetModule::class.java, "NativeWealth" to WealthModule::class.java, "NativeAnalysis" to AnalysisModule::class.java, "NativeRecurring" to RecurringModule::class.java, "NativeReview" to ReviewModule::class.java,
             "NativeAccounts" to AccountsModule::class.java, "NativeCaptureDevices" to CaptureDevicesModule::class.java,

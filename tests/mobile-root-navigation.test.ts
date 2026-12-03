@@ -15,6 +15,8 @@ const native = vi.hoisted(() => ({
 vi.mock('../mobile/node_modules/react-native/index.js', () => ({
   StatusBar: 'StatusBar',
   AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+  Keyboard: { isVisible: () => false, addListener: () => ({ remove() {} }) },
+  StyleSheet: { create: (styles: unknown) => styles },
   AccessibilityInfo: {
     isReduceMotionEnabled: async () => true,
     addEventListener: () => ({ remove() {} }),
@@ -35,6 +37,10 @@ vi.mock('../mobile/src/native/specs/NativeSession', () => ({ default: {
 } }));
 vi.mock('../mobile/src/native/specs/NativePreferences', () => ({ default: {
   getSnapshot: async () => ({ appearanceMode: 'System', filter: 'All', reducedMotion: true }),
+  onChanged: () => ({ remove() {} }),
+} }));
+vi.mock('../mobile/src/native/specs/NativeAppUpdate', () => ({ default: {
+  check: async () => ({ phase: 'disabled', versionCode: '', versionName: '', downloadedBytes: 0, totalBytes: 0, message: '' }),
   onChanged: () => ({ remove() {} }),
 } }));
 

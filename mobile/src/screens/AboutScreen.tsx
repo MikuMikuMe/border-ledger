@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/text';
 import { palette } from '../components/ui/palette';
 import { statusBarStyle } from '@/features/auth/presentationPolicy';
+import { AboutUpdates } from '../features/update/UpdateControls';
 import NativePreferences from '../native/specs/NativePreferences';
 
 export function AboutScreen({ dark = false }: { dark?: boolean }) {
@@ -15,6 +16,7 @@ export function AboutScreen({ dark = false }: { dark?: boolean }) {
       <ScrollView contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Border Ledger</Text>
         <Text style={[styles.version, { color: theme.muted }]}>{`Version ${versionName} (build ${versionCode})`}</Text>
+        <AboutUpdates dark={dark} />
         <Text style={[styles.lead, { color: theme.muted }]}>
           A private workspace for understanding cross-border spending without turning every decision into a dashboard.
         </Text>
