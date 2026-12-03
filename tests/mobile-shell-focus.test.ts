@@ -8,6 +8,7 @@ const device = vi.hoisted(() => ({handlers: [] as Array<() => boolean>}));
 vi.mock('../mobile/node_modules/react-native/index.js', () => ({
   Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView',
   StyleSheet: {create: (value: unknown) => value, hairlineWidth: 1},
+  useWindowDimensions: () => ({width: 411, fontScale: 1}),
   BackHandler: {addEventListener: (_: string, handler: () => boolean) => {
     device.handlers.push(handler);
     return {remove() {device.handlers = device.handlers.filter(value => value !== handler);}};
