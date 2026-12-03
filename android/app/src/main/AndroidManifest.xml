@@ -10,6 +10,7 @@
         android:roundIcon="@drawable/border_ledger_logo"
         android:supportsRtl="true"
         android:theme="@style/Theme.BorderLedger">
+        <receiver android:name=".update.InstallResultReceiver" android:exported="false" />
         <activity
             android:name=".auth.AuthCallbackActivity"
             android:excludeFromRecents="true"
