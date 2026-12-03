@@ -4,7 +4,9 @@ const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');
 const {create,act}=require('react-test-renderer');
 const confirmDiscard=vi.hoisted(()=>vi.fn());
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{},Alert:{alert:confirmDiscard},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+const focusModalHeading=vi.hoisted(()=>vi.fn());
+const focusAndroidView=vi.hoisted(()=>vi.fn());
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeAccessibilityFocus:{focus:focusAndroidView}},Platform:{OS:'android'},Alert:{alert:confirmDiscard},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:focusModalHeading},findNodeHandle:(node:{handle:number}|null)=>node?.handle??null,StyleSheet:{create:(v:unknown)=>v}}));
 // Runtime import keeps RN ambient declarations out of the independent React 18 web typecheck.
 const viewModule='../mobile/src/features/finance/FinanceViews';
 const {OverviewView,ActivityView,RecurringView,Action}=await import(viewModule);
@@ -16,6 +18,7 @@ import {report,transaction,stream,states} from './fixtures/mobile-finance';
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 const render=(Component:unknown,props:unknown)=>{let tree:any;act(()=>{tree=create(React.createElement(Component,props));});return tree;};
 const text=(tree:any)=>JSON.stringify(tree.toJSON());
+const modalText=(tree:any):string[]=>tree.root.findByType('Modal').findAllByType('Text').map((node:any)=>node.children.join(''));
 const ready=(data:unknown)=>({phase:'ready',message:null,data});
 const actions={onRetry:()=>{},onLens:()=>{},onFilter:()=>{},onOpen:()=>{},onLoadMore:()=>{},onClose:()=>{},onSave:()=>{},onDraft:()=>{}};
 const press=(tree:any,accessibilityLabel:string)=>act(()=>tree.root.findByProps({accessibilityLabel}).props.onPress());
@@ -274,7 +277,7 @@ describe('native financial view fixtures and accessibility',()=>{
     act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Daily breakdown')[0].props.onPress());
     expect(tree.root.findAll((n:any)=>n.props.accessible&&n.props.accessibilityLabel?.includes('confirmed')).length).toBeGreaterThan(0);
     act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report details')[0].props.onPress());
-    expect(text(tree)).toContain('purchase_date');expect(text(tree)).toContain('Excluded');
+    expect(text(tree)).toContain('Purchase date');expect(text(tree)).toContain('Excluded from spending');
     act(()=>tree.root.findByType('Modal').props.onRequestClose());
     press(tree,'Choose spending period');
     const week=tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Report window: Week')[0];
@@ -369,11 +372,42 @@ describe('native financial view fixtures and accessibility',()=>{
     act(()=>help.props.onPress());
     const dialog=tree.root.findByType('Modal');
     expect(dialog.findByType('ScrollView')).toBeTruthy();
-    for(const detail of ['purchase_date','America/Toronto','Locked to purchase dates','Chinese bank estimate band','CAD 10.00','CNY 20.00','Confirmed activity only']) expect(text(tree)).toContain(detail);
+    for(const detail of ['Purchase date','Frankfurter daily rates','Chinese bank estimate band','CAD 10.00','CNY 20.00','Confirmed activity only']) expect(text(tree)).toContain(detail);
+    expect(modalText(tree)).toContain('3.94 – 4.06 CAD');
+    expect(modalText(tree)).toContain('Estimate only · 1.5% · actual bank settlement may differ.');
     press(tree,'Close Report details');
     expect(tree.root.findAllByType('Modal')).toHaveLength(0);
     expect(text(tree)).toBe(landing);
     act(()=>tree.unmount());
+  });
+  it.each(['Close','Back'])('focuses the dialog heading and restores the trigger after %s',closeWith=>{
+    vi.useFakeTimers();
+    focusModalHeading.mockClear();
+    focusAndroidView.mockClear();
+    const triggerHandle=101,headingHandle=102;
+    const focusHandles=new Map([['Pressable Report details',triggerHandle],['Text Report details',headingHandle]]);
+    let tree:any;
+    try {
+      const props={...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']};
+      const createNodeMock=({type,props}:{type:string;props:{accessibilityLabel?:string;children?:string}})=>{
+        const handle=focusHandles.get(`${type} ${props.accessibilityLabel??props.children}`);
+        return handle===undefined?null:{handle};
+      };
+      act(()=>{tree=create(React.createElement(OverviewView,props),{createNodeMock});});
+      press(tree,'Report details');
+      const modal=tree.root.findByType('Modal');
+      expect(modal.findByType('ScrollView').findAllByProps({accessibilityLabel:'Close Report details'})).toHaveLength(0);
+      act(()=>modal.props.onShow());
+      expect(focusModalHeading).toHaveBeenCalledExactlyOnceWith(headingHandle);
+      if(closeWith==='Close')press(tree,'Close Report details');
+      else act(()=>modal.props.onRequestClose());
+      expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+      act(()=>vi.runOnlyPendingTimers());
+      expect(focusAndroidView).toHaveBeenCalledExactlyOnceWith(triggerHandle);
+    } finally {
+      if(tree)act(()=>tree.unmount());
+      vi.useRealTimers();
+    }
   });
   it('shows a chart readout only after a day is selected',()=>{
     const tree=render(OverviewView,{...actions,dark:false,state:ready(report),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD']});
@@ -414,24 +448,25 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Oct 17, 2026, CAD'))).toHaveLength(1);
   });
   it('marks partial spending beside the total and explains missing rates in details',()=>{
-    const partial={...report,reportingCurrency:'CAD',convertedTotals:{confirmedMinorUnits:'1500',provisionalMinorUnits:'0',confirmedCount:2,provisionalCount:0},convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'1500',provisionalMinorUnits:'0'}],fx:{...report.fx,unavailableSourceCurrencies:['CNY']}};
+    const partial={...report,reportingCurrency:'CAD',currencyTotals:[...report.currencyTotals,{...report.currencyTotals[0],currency:'USD'}],convertedTotals:{confirmedMinorUnits:'1500',provisionalMinorUnits:'0',confirmedCount:3,provisionalCount:0},convertedDailyTotals:[{date:'2026-10-17',confirmedMinorUnits:'1500',provisionalMinorUnits:'0'}],fx:{...report.fx,unavailableSourceCurrencies:['USD']}};
     const tree=render(OverviewView,{...actions,dark:false,state:ready(partial),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
     expect(text(tree)).toContain('Partial conversion');
     expect(text(tree)).not.toContain('Foreign spending included:');
-    expect(text(tree)).not.toContain('Entries without rates were excluded in CNY.');
+    expect(text(tree)).not.toContain('Entries without rates were excluded in USD.');
     press(tree,'Report details');
     expect(text(tree)).toContain('Foreign spending included:');
-    expect(text(tree)).toContain('Entries without rates were excluded in CNY.');
+    expect(text(tree)).toContain('Entries without rates were excluded in USD.');
+    expect(text(tree)).toContain('Oct 16, 2026 – Oct 17, 2026');
     expect(text(tree)).not.toContain('Source currency audit');
   });
   it.each([false,true])('distinguishes unavailable conversion from covered zero (covered: %s)', (covered)=>{
     const conversion={
       ...report,
-      currencyTotals:covered?[{...report.currencyTotals[1],confirmedMinorUnits:'0'}]:[report.currencyTotals[0]],
+      currencyTotals:[{...report.currencyTotals[0],confirmedMinorUnits:covered?'0':'2000'}],
       reportingCurrency:'CAD',
-      convertedTotals:{confirmedMinorUnits:'0',provisionalMinorUnits:'0',confirmedCount:covered?2:0,provisionalCount:0},
+      convertedTotals:{confirmedMinorUnits:'0',provisionalMinorUnits:'0',confirmedCount:covered?1:0,provisionalCount:0},
       convertedDailyTotals:covered?[{date:'2026-10-17',confirmedMinorUnits:'0',provisionalMinorUnits:'0'}]:[],
-      fx:{...report.fx,complete:covered,unavailableSourceCurrencies:covered?[]:['CNY']},
+      fx:{...report.fx,complete:covered,unavailableSourceCurrencies:covered?[]:['CNY'],earliest:covered?report.fx.earliest:null,latest:covered?report.fx.latest:null},
     };
     const tree=render(OverviewView,{...actions,dark:false,state:ready(conversion),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
     if(covered)expect(tree.root.findAllByProps({accessibilityLabel:'CAD 0.00'}).length).toBeGreaterThan(0);
@@ -442,8 +477,10 @@ describe('native financial view fixtures and accessibility',()=>{
       expect(text(tree)).not.toContain('Entries without rates were excluded in CNY.');
       expect(tree.root.findAllByProps({accessibilityLabel:'Daily breakdown'})).toHaveLength(0);
       press(tree,'Report details');
-      expect(text(tree)).toContain('Reporting currency: CAD');
+      expect(text(tree)).toContain('Reporting currency');
       expect(text(tree)).toContain('Entries without rates were excluded in CNY.');
+      expect(text(tree)).toContain('No effective rate date was recorded.');
+      expect(text(tree)).not.toContain('Frankfurter');
     }
   });
   it.each([null,'CAD'])('shows empty spending for excluded activity rows (reporting currency: %s)',reportingCurrency=>{
@@ -453,6 +490,71 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(tree.root.findAllByProps({accessibilityLabel:'CAD 0.00'})).toHaveLength(0);
     expect(tree.root.findAllByProps({accessibilityLabel:'Daily breakdown'})).toHaveLength(0);
     expect(tree.root.findByProps({accessibilityLabel:'Choose spending period'})).toBeTruthy();
+    press(tree,'Report details');
+    const details=modalText(tree);
+    expect(details).toContain('No spending in this period');
+    expect(details).not.toContain('All spending was already in CAD.');
+    expect(details).not.toContain('No effective rate date was recorded.');
+  });
+  it('uses transaction counts for zero-net CAD spending and skips provider evidence for identity conversion',()=>{
+    const cad={...report.currencyTotals[1],confirmedMinorUnits:'0'};
+    const identity={...report,reportingCurrency:'CAD',currencyTotals:[{...report.currencyTotals[0],confirmedCount:0,confirmedMinorUnits:'0',provisionalCount:1,provisionalMinorUnits:'25'},cad],dailyTotals:[],convertedTotals:cad,fx:{...report.fx,complete:true,unavailableSourceCurrencies:[],earliest:null,latest:null}};
+    const tree=render(OverviewView,{...actions,dark:false,state:ready(identity),snapshot:null,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
+    press(tree,'Report details');
+    const details=modalText(tree);
+    expect(details).toContain('All spending was already in CAD.');
+    expect(details).toContain('CAD 0.00');
+    expect(details).not.toContain('Frankfurter');
+    expect(details).not.toContain('Effective rate date');
+  });
+  it.each([
+    ['2026-10-16','2026-10-16','Effective rate date','Oct 16, 2026'],
+    ['2026-10-16',null,'Earliest known rate date','Oct 16, 2026'],
+    [null,'2026-10-17','Latest known rate date','Oct 17, 2026'],
+    ['2026-02-30','2026-10-17','Latest known rate date','Oct 17, 2026'],
+  ])('renders the known effective date evidence for %s and %s with a CAD source filter', (earliest,latest,label,date)=>{
+    const converted={...report,reportingCurrency:'CAD',convertedTotals:{...report.currencyTotals[1],confirmedCount:3},fx:{...report.fx,complete:true,unavailableSourceCurrencies:[],earliest,latest}};
+    const tree=render(OverviewView,{...actions,dark:false,state:ready(converted),snapshot:null,lens:{window:'Month',include:false,source:'CAD'},currencies:['CAD','CNY']});
+    press(tree,'Report details');
+    const details=modalText(tree);
+    expect(details).toContain('Frankfurter daily rates');
+    expect(details).toContain('Transaction lock dates');
+    expect(details).toContain(label);
+    expect(details.filter((line:string)=>line===date)).toHaveLength(1);
+    expect(details).not.toContain('All spending was already in CAD.');
+  });
+  it('uses the report scope for foreign conversion evidence when the displayed source amounts are filtered',()=>{
+    const converted={...report,reportingCurrency:'CAD',convertedTotals:{...report.currencyTotals[1],confirmedMinorUnits:'1400',confirmedCount:3},fx:{...report.fx,complete:true,unavailableSourceCurrencies:[]}};
+    const tree=render(OverviewView,{...actions,dark:false,state:ready(converted),snapshot:null,lens:{window:'Month',include:false,source:'CNY'},currencies:['CAD','CNY']});
+    press(tree,'Report details');
+    const details=modalText(tree);
+    expect(details).toContain('CNY 20.00');
+    expect(details).not.toContain('CAD 10.00');
+    expect(details).toContain('Foreign spending included: 4.00 CAD. Covered sources: 20.00 CNY.');
+  });
+  it('renders report instants in the reporting zone and makes source coverage and counts readable',()=>{
+    const dated={...report,from:'2026-10-17',asOf:'2026-10-17T00:30:00Z',timeBasis:'accounting_date',excludedCount:1,sourceCoverage:[{source:'lunchflow',count:1},{source:'custom-feed',count:2},{source:'__proto__',count:0},{source:'plaid',count:3}]};
+    const snapshot={snapshotAt:'2026-10-17T01:30:00Z',timeZone:'Asia/Shanghai',accounts:[{}]};
+    const tree=render(OverviewView,{...actions,dark:false,state:ready(dated),snapshot,previous:{phase:'error',message:'Fixture',data:null},lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
+    press(tree,'Report details');
+    const modal=tree.root.findByType('Modal');
+    const details=modalText(tree);
+    expect(details).toContain('Oct 17, 2026');
+    expect(details).toEqual(expect.arrayContaining([expect.stringMatching(/Oct 16, 2026.*8:30\s*PM EDT/),expect.stringMatching(/Oct 16, 2026.*9:30\s*PM EDT/)]));
+    for(const value of ['Accounting date','1 account','Excluded from spending','1 entry','2 entries','Lunch Flow','Plaid','Custom feed','Proto','Previous period unavailable. Refresh the report to try again.']) expect(details).toContain(value);
+    expect(modal.findAllByType('Text').filter((node:any)=>node.props.accessibilityRole==='header').map((node:any)=>node.children.join(''))).toEqual(['Report details','Report scope','Original currencies','Dates and coverage','Source coverage']);
+    expect(details.join(' ')).not.toContain('accounting_date');
+  });
+  it('keeps source amounts visible when date and zone metadata are invalid',()=>{
+    const invalid={...report,asOf:'2026-03-00T00:01:00Z',timeZone:'invalid_zone',timeBasis:'bank_posted_date'};
+    const snapshot={snapshotAt:'2026-10-17T01:30:00Z',accounts:[{},{}]};
+    const tree=render(OverviewView,{...actions,dark:true,state:ready(invalid),snapshot,lens:{window:'Month',include:false,source:null},currencies:['CAD','CNY']});
+    press(tree,'Report details');
+    const details=modalText(tree);
+    for(const value of ['Bank posted date','Unavailable','2 accounts','CAD 10.00','CNY 20.00']) expect(details).toContain(value);
+    expect(details).toContainEqual(expect.stringMatching(/Oct 17, 2026.*1:30\s*AM UTC/));
+    expect(details).not.toContain('invalid_zone');
+    expect(details).not.toContain('Currency conversion');
   });
   it('keeps currencies separate and exposes the selected provisional spending lens',()=>{
     const tree=render(OverviewView,{...actions,dark:false,state:ready({...report,includeProvisional:true}),snapshot:null,lens:{window:'Month',include:true,source:null},currencies:['CAD','CNY']});

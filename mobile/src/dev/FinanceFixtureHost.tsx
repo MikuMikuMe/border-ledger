@@ -6,7 +6,7 @@ import React,{useEffect,useState} from 'react';
 import {ScrollView,StatusBar,Text,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {Action,ActivityView,OverviewView,RecurringView} from '../features/finance/FinanceViews';
-import {report,transaction,stream} from './financeFixtures';
+import {report,reportDetailFixtures,reportDetailSnapshot,transaction,stream} from './financeFixtures';
 import type {ActivityQuery,Lens,Transaction,Stream} from '../features/finance/contracts';
 import type {LoadState} from '../features/finance/model';
 import {ManualEntryForm,type ManualDraft} from '../features/finance/ManualEntryForm';
@@ -29,7 +29,15 @@ function fixturePage(state:string){
   const items=state==='empty'?[]:[stream];
   return {items,nextCursor:items.length?'fixture_page':null,limit:50,state:recurringUnavailableStates.has(state)?state:'ready',checkedAt:'2026-10-17T12:00:00Z',sourceUpdatedAt:'2026-10-16T12:00:00Z',lastError:null,coverageWarnings:['Synthetic limited coverage']};
 }
-function fixtureReport(state:string){return state==='empty'?{...report,currencyTotals:[],dailyTotals:[],reviewCount:0}:report;}
+function overviewFixture(state:string) {
+  const details=reportDetailFixtures.get(state);
+  const fallback=state==='empty'?{...report,currencyTotals:[],dailyTotals:[],reviewCount:0}:report;
+  return {
+    state:fixtureResource(state,details??fallback),
+    snapshot:details?reportDetailSnapshot:null,
+    previous:details?fixtureResource('error',details):undefined,
+  };
+}
 function fixtureTransactions(state:string){return state==='empty'?[]:[transaction];}
 function fixtureActivityMutation(state:string){return {blocked:state==='saving'||state==='unresolved',status:activityMutationStatus[state]??'ready'};}
 function fixtureRecurringData(state:string){
@@ -43,7 +51,7 @@ function ManualFixture({dark,mode='add'}:{dark:boolean;mode?:'add'|'edit'}) {
 function renderFixtureScreen(props:FixtureDataProps){
   const {fixture,lens,onLens,filters,onFilter,selected,onSelect,selectedStream,onSelectStream,draft,onDraft}=props,{dark,state,screen}=fixture;
   switch(screen){
-    case 'overview': return <OverviewView dark={dark} state={fixtureResource(state,fixtureReport(state))} snapshot={null} lens={lens} onLens={onLens} currencies={['CAD','CNY','JPY']} onRetry={()=>{}}/>;
+    case 'overview': return <OverviewView dark={dark} {...overviewFixture(state)} lens={lens} onLens={onLens} currencies={['CAD','CNY','USD','JPY']} onRetry={()=>{}}/>;
     case 'activity': return state==='flow'?<TransactionFlowFixture dark={dark}/>:state==='manual'||state==='edit'?<ManualFixture dark={dark} mode={state==='edit'?'edit':'add'}/>:<ActivityView dark={dark} state={fixtureResource(state,{items:fixtureTransactions(state),nextCursor:'fixture_page',limit:50})} filters={filters} onFilter={onFilter} onRetry={()=>{}} onOpen={()=>onSelect(transaction)} onLoadMore={()=>{}} selected={selected} draft={draft} onDraft={onDraft} mutation={fixtureActivityMutation(state)} onSave={()=>{}} onClose={()=>onSelect(null)}/>;
     case 'recurring': return <RecurringView dark={dark} state={fixtureResource(state,fixtureRecurringData(state))} filters={filters} onFilter={onFilter} currencies={['CAD','CNY','USD','HKD','JPY']} selected={selectedStream} mutation={{blocked:false,status:'ready'}} onClassify={()=>{}} onClose={()=>onSelectStream(null)} onRetry={()=>{}} onOpen={()=>onSelectStream(stream)} onLoadMore={()=>{}}/>;
   }
