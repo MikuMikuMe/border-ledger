@@ -29,6 +29,7 @@ import {
   type OwnerScope,
   type PairVerifierContext,
 } from './mobile-auth';
+import { accountLanguage } from './account-language';
 import { readPreferences, updatePreferences, PreferenceRevisionConflictError } from './preferences-store';
 import { MobileDeviceError, issueCaptureAuthorization, readDevice, readDevices, replaceDeviceSourceConfig, revokeDevice } from './mobile-device-service';
 import {
@@ -711,6 +712,12 @@ async function handlePairingStart({ request, env, config }: MobileRoute) {
   return json(result, { status: 201 });
 }
 
+async function handleAccountLanguage(route: MobileRoute) {
+  const scope = route.request.method === 'GET' ? 'ledger:read' : 'preferences:write';
+  const owner = await ownerForRoute(route, scope);
+  return accountLanguage(route.request, route.env.DB, owner);
+}
+
 async function handlePreferencesRead(route: MobileRoute) {
   const { env } = route;
   const owner = await ownerForRoute(route, 'ledger:read');
@@ -991,6 +998,8 @@ const initialMobileRoutes: ReadonlyMap<string, MobileRouteHandler> = new Map([
   ['POST /api/mobile/v1/auth/logout', handleOwnerLogout],
   ['POST /api/mobile/v1/auth/revocations', handleGrantRevocation],
   ['POST /api/mobile/v1/pairings', handlePairingStart],
+  ['GET /api/mobile/v1/account/language', handleAccountLanguage],
+  ['PATCH /api/mobile/v1/account/language', handleAccountLanguage],
   ['GET /api/mobile/v1/preferences', handlePreferencesRead],
   ['PATCH /api/mobile/v1/preferences', handlePreferencesUpdate],
   ['GET /api/mobile/v1/devices', handleDeviceList],

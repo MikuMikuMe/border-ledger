@@ -10,6 +10,7 @@ import { handleBudgetApi } from './budget-http';
 import { handlePlanApi } from './recurring-plans-http';
 import { handleWealthApi } from './wealth-http';
 import { NATIVE_PROTOCOL } from './client-identity';
+import { accountLanguage } from './account-language';
 import { bindWebResponse, matchesExpectedWebSession, webIdentityHeaders } from './client-identity';
 import { runLunchFlowJob, scheduleLunchFlow } from './lunchflow-jobs';
 import { handleLunchFlowHttp } from './lunchflow-http';
@@ -286,14 +287,14 @@ async function verifiedAccessJwt(request: Request, env: Env) {
   }
 }
 
-async function accessIdentity(request: Request, env: Env): Promise<AccessIdentity | null> {
+async function accessIdentity(request: Request, env: Env): Promise<(AccessIdentity & { expiresAt?: number }) | null> {
   const verified = await verifiedAccessJwt(request, env);
   if (!verified) return null;
   const audience = Array.isArray(verified.payload.aud) ? verified.payload.aud[0] : verified.payload.aud;
   const subject = typeof verified.payload.sub === 'string' ? verified.payload.sub : '';
   if (!subject || typeof audience !== 'string') return null;
   const email = typeof verified.payload.email === 'string' ? verified.payload.email : null;
-  return { subject, issuer: verified.issuer, audience, email };
+  return { subject, issuer: verified.issuer, audience, email, expiresAt: verified.payload.exp };
 }
 
 async function authorizeWebLedger(request: Request, env: Env) {
@@ -301,7 +302,7 @@ async function authorizeWebLedger(request: Request, env: Env) {
   if (!identity) return json({ error: 'Ledger API access is not configured.' }, { status: 401 });
   try {
     const context = await resolveLedgerContext(env.DB, identity);
-    return context;
+    return { context, identity };
   } catch {
     return json({ error: 'Access is not enabled' }, { status: 403 });
   }
@@ -1179,9 +1180,13 @@ async function handleQueueMessage(message: { body: unknown; ack(): void; retry()
   }
 }
 
-async function handleSessionApi(request: Request, env: Env, url: URL, context: LedgerContext): Promise<Response> {
+async function handleSessionApi(request: Request, env: Env, url: URL, context: LedgerContext, web: AccessIdentity & { expiresAt?: number }): Promise<Response> {
     const identity = await webIdentityHeaders(request, context);
     if (!matchesExpectedWebSession(request, identity)) return bindWebResponse(json({ error: 'Your session changed. Sign in again.', code: 'session_changed', retryable: false }, { status: 409 }), identity);
+    if (url.pathname === '/api/account/language') {
+      const response = await accountLanguage(request, env.DB, context, web).catch(errorResponse);
+      return bindWebResponse(response, identity);
+    }
     const response = url.pathname === '/api/session' && request.method === 'GET'
       ? json({ userId: context.userId, ledgerId: context.ledgerId })
       : await handleAuthorizedApiRequest(request, env, url, context);
@@ -1265,9 +1270,9 @@ async function handleApiRequest(request: Request, env: Env, url: URL) {
   if (url.pathname.startsWith('/api/mobile-auth/') || url.pathname.startsWith('/api/device-pairings/')) {
     return (await handleMobileRequest(request, env, await accessIdentity(request, env))) ?? json({ error: 'Not found' }, { status: 404 });
   }
-  const context = await authorizeWebLedger(request, env);
-  if (context instanceof Response) return context;
-  return handleSessionApi(request, env, url, context);
+  const session = await authorizeWebLedger(request, env);
+  if (session instanceof Response) return session;
+  return handleSessionApi(request, env, url, session.context, session.identity);
 }
 
 export default {
@@ -1277,7 +1282,11 @@ export default {
     const isApplicationOrigin = isAllowedApplicationOrigin(request, env.LEDGER_APP_ORIGIN);
     if (!url.pathname.startsWith('/api/')) return handleAssetRequest(request, env, url, isApplicationOrigin);
     if (!isApplicationOrigin) return json({ error: 'Not found' }, { status: 404 });
-    return handleApiRequest(request, env, url);
+    const response = await handleApiRequest(request, env, url);
+    if (url.pathname === '/api/account/language' || url.pathname === '/api/mobile/v1/account/language') {
+      response.headers.set('Cache-Control', 'private, no-store');
+    }
+    return response;
   },
 
   async scheduled(controller: { scheduledTime: number }, env: Env) {
