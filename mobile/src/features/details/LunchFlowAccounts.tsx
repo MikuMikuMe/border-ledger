@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useState} from 'react';
 import {Pressable,StyleSheet,View} from 'react-native';
 import {Action,Card,Copy} from '../finance/FinanceViews';
@@ -15,31 +16,33 @@ function lunchFlowDrafts(value:LunchFlowAccounts):Record<string,LunchFlowDraft>{
   }])) as Record<string,LunchFlowDraft>;
 }
 function LunchFlowAccountCard({dark,account,draft,disabled,onChange}:{dark:boolean;account:LunchFlowAccount;draft:LunchFlowDraft;disabled:boolean;onChange(value:LunchFlowDraft):void}){
+  const {t:translateUi}=useMobileLanguage();
+
   const currencyDisabled=disabled||!draft.selected;
   return <Card
       dark={dark}>
-    <Pressable accessibilityRole="checkbox" accessibilityLabel={`${draft.selected?'Deselect':'Select'} Lunch Flow account ${account.name}`} accessibilityState={{checked:draft.selected,disabled:disabled||(!account.currencies.length&&!draft.selected)}}
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={translateUi("{value1} Lunch Flow account {value2}", {value1: String(draft.selected?'Deselect':'Select'), value2: String(account.name)})} accessibilityState={{checked:draft.selected,disabled:disabled||(!account.currencies.length&&!draft.selected)}}
       disabled={disabled||(!account.currencies.length&&!draft.selected)}
       onPress={()=>onChange({...draft,selected:!draft.selected})} style={styles.choice}>
       <Copy
       dark={dark} heading>{account.name}</Copy><Copy
-      dark={dark}>{account.institution} · {draft.selected?'Selected':'Not selected'} · Provider account {account.providerAccountId}</Copy>
+      dark={dark}>{account.institution} · {draft.selected?translateUi("Selected"):translateUi("Not selected")} {translateUi("· Provider account")} {account.providerAccountId}</Copy>
     </Pressable>
     <Copy
-      dark={dark}>Currency</Copy>
+      dark={dark}>{translateUi("Currency")}</Copy>
     {!account.currencies.length?<Copy
-      dark={dark}>No provider currencies are available for this account.</Copy>:<View style={styles.wrap}>{account.currencies.map(currency=><Action key={currency}
-      dark={dark} label={`Lunch Flow currency ${currency}`} radio selected={draft.currency===currency}
+      dark={dark}>{translateUi("No provider currencies are available for this account.")}</Copy>:<View style={styles.wrap}>{account.currencies.map(currency=><Action key={currency}
+      dark={dark} label={translateUi("Lunch Flow currency {value1}", {value1: String(currency)})} radio selected={draft.currency===currency}
       disabled={currencyDisabled}
       onPress={()=>onChange({...draft,currency})}/>)}</View>}
     <Copy
-      dark={dark}>Kind</Copy><View style={styles.wrap}>{lunchFlowKinds.map(kind=><Action key={kind}
-      dark={dark} label={`Lunch Flow kind ${kind}`} radio selected={draft.kind===kind}
+      dark={dark}>{translateUi("Kind")}</Copy><View style={styles.wrap}>{lunchFlowKinds.map(kind=><Action key={kind}
+      dark={dark} label={translateUi("Lunch Flow kind {value1}", {value1: String(kind)})} radio selected={draft.kind===kind}
       disabled={currencyDisabled}
       onPress={()=>onChange({...draft,kind})}/>)}</View>
     <Copy
-      dark={dark}>Last sync {account.lastSyncedAt??'not synced yet'}</Copy>{account.lastError?<Copy
-      dark={dark} error>Provider status: {account.lastError}</Copy>:null}
+      dark={dark}>{translateUi("Last sync")} {account.lastSyncedAt??translateUi("not synced yet")}</Copy>{account.lastError?<Copy
+      dark={dark} error>{translateUi("Provider status:")} {account.lastError}</Copy>:null}
   </Card>;
 }
 function draftForLunchFlowAccount(account:LunchFlowAccount,drafts:Record<string,LunchFlowDraft>):LunchFlowDraft{
@@ -60,25 +63,27 @@ function hasInvalidLunchFlowSelection(accounts:LunchFlowAccount[],drafts:Record<
   });
 }
 function LunchFlowConfigured({dark,value,drafts,disabled,onChange,onSave,onSync}:{dark:boolean;value:LunchFlowAccounts;drafts:Record<string,LunchFlowDraft>;disabled:boolean;onChange(account:LunchFlowAccount,draft:LunchFlowDraft):void;onSave(selections:LunchFlowSelection[]):void;onSync():void}){
+  const {t:translateUi}=useMobileLanguage();
+
   const selections=lunchFlowSelections(value.accounts,drafts),invalid=hasInvalidLunchFlowSelection(value.accounts,drafts);
   return <>
     <Copy
-      dark={dark}>{selections.length} selected · Provider accounts are discovered from Lunch Flow.</Copy>
+      dark={dark}>{selections.length} {translateUi("selected · Provider accounts are discovered from Lunch Flow.")}</Copy>
     {value.accounts.length?value.accounts.map(account=><LunchFlowAccountCard key={account.providerAccountId}
       dark={dark} account={account} draft={draftForLunchFlowAccount(account,drafts)}
       disabled={disabled}
       onChange={draft=>onChange(account,draft)}/>):<Copy
-      dark={dark}>No Lunch Flow accounts were discovered.</Copy>}
+      dark={dark}>{translateUi("No Lunch Flow accounts were discovered.")}</Copy>}
     <Action
-      dark={dark} label="Save Lunch Flow selection"
+      dark={dark} label={translateUi("Save Lunch Flow selection")}
       disabled={disabled||invalid}
       onPress={()=>onSave(selections)}/>
     <Action
-      dark={dark} label="Refresh Lunch Flow"
+      dark={dark} label={translateUi("Refresh Lunch Flow")}
       disabled={disabled}
       onPress={onSync}/>
     <Copy
-      dark={dark}>Refresh requests are queued. Imported history appears after a completed refresh.</Copy>
+      dark={dark}>{translateUi("Refresh requests are queued. Imported history appears after a completed refresh.")}</Copy>
   </>;
 }
 export function LunchFlowSection({dark,value,connection,actions,disabled,onSave,onSync}:{connection:LunchFlowConnection|undefined;actions:LunchFlowActions;dark:boolean;value:LunchFlowAccounts|undefined;disabled:boolean;onSave(selections:LunchFlowSelection[]):void;onSync():void}){

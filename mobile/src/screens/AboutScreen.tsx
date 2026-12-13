@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../i18n/mobile-language';
 import React from 'react';
 import { ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +9,8 @@ import { AboutUpdates } from '../features/update/UpdateControls';
 import NativePreferences from '../native/specs/NativePreferences';
 
 export function AboutScreen({ dark = false }: { dark?: boolean }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const theme = palette(dark);
   const { versionName, versionCode } = NativePreferences.getConstants();
   return (
@@ -15,16 +18,12 @@ export function AboutScreen({ dark = false }: { dark?: boolean }) {
       <StatusBar barStyle={statusBarStyle('about', dark)} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Border Ledger</Text>
-        <Text style={[styles.version, { color: theme.muted }]}>{`Version ${versionName} (build ${versionCode})`}</Text>
+        <Text style={[styles.version, { color: theme.muted }]}>{translateUi("Version {value1} (build {value2})", {value1: String(versionName), value2: String(versionCode)})}</Text>
         <AboutUpdates dark={dark} />
-        <Text style={[styles.lead, { color: theme.muted }]}>
-          A private workspace for understanding cross-border spending without turning every decision into a dashboard.
-        </Text>
+        <Text style={[styles.lead, { color: theme.muted }]}>{translateUi("A private workspace for understanding cross-border spending without turning every decision into a dashboard.")}</Text>
         <View style={[styles.rule, { backgroundColor: theme.border }]} />
-        <Text accessibilityRole="header" style={[styles.heading, { color: theme.text }]}>Designed around consent</Text>
-        <Text style={[styles.body, { color: theme.muted }]}>
-          Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. Financial data stays locked whenever the owner session is unavailable.
-        </Text>
+        <Text accessibilityRole="header" style={[styles.heading, { color: theme.text }]}>{translateUi("Designed around consent")}</Text>
+        <Text style={[styles.body, { color: theme.muted }]}>{translateUi("Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. Financial data stays locked whenever the owner session is unavailable.")}</Text>
       </ScrollView>
     </SafeAreaView>
   );

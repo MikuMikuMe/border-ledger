@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useState} from 'react';
 import {View} from 'react-native';
 import {Action,Card,Copy} from '../finance/FinanceViews';
@@ -17,23 +18,25 @@ function connectionNotice(connection:Connection) {
 }
 
 export function ConnectionCard({dark,connection,disabled,onConnect,onDisconnect,onActivate}:{dark:boolean;connection:Connection;disabled:boolean;onConnect(reconnect:string|null):void;onDisconnect(connection:Connection):void;onActivate(ref:FocusTarget):void}){
+  const {t:translateUi}=useMobileLanguage();
+
   const [expanded,setExpanded]=useState(false);
   const name=connection.institution??'Bank connection',notice=connectionNotice(connection);
   return <Card dark={dark}>
     <Copy dark={dark} heading>{name}</Copy>
-    <Copy dark={dark}>{connection.lastSyncedAt?`Last synced ${connection.lastSyncedAt.slice(0,10)}`:'No successful sync yet'}</Copy>
+    <Copy dark={dark}>{connection.lastSyncedAt?translateUi("Last synced {value1}", {value1: String(connection.lastSyncedAt.slice(0,10))}):translateUi("No successful sync yet")}</Copy>
     {notice?<Copy dark={dark} error={Boolean(connection.lastError)||connection.state==='failed'}>{notice}</Copy>:null}
-    {connection.cleanupState==='pending'?<Copy dark={dark}>Provider cleanup is pending.</Copy>:null}
-    {connection.cleanupState==='failed'?<Copy dark={dark} error>Provider cleanup needs attention.</Copy>:null}
+    {connection.cleanupState==='pending'?<Copy dark={dark}>{translateUi("Provider cleanup is pending.")}</Copy>:null}
+    {connection.cleanupState==='failed'?<Copy dark={dark} error>{translateUi("Provider cleanup needs attention.")}</Copy>:null}
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-      <Action dark={dark} label={`Reconnect ${connection.institution??'bank'}`} text="Reconnect" disabled={disabled} onPress={()=>onConnect(connection.connectionId)}/>
-      <Action dark={dark} label={`Disconnect ${connection.institution??'bank'}`} text="Disconnect" disabled={disabled} onActivate={onActivate} onPress={()=>onDisconnect(connection)}/>
+      <Action dark={dark} label={translateUi("Reconnect {value1}", {value1: String(connection.institution??'bank')})} text={translateUi("Reconnect")} disabled={disabled} onPress={()=>onConnect(connection.connectionId)}/>
+      <Action dark={dark} label={translateUi("Disconnect {value1}", {value1: String(connection.institution??'bank')})} text={translateUi("Disconnect")} disabled={disabled} onActivate={onActivate} onPress={()=>onDisconnect(connection)}/>
     </View>
-    <Action dark={dark} label={`Connection details for ${name}`} text="Connection details" variant="disclosure" expanded={expanded} onPress={()=>setExpanded(value=>!value)}/>
+    <Action dark={dark} label={translateUi("Connection details for {value1}", {value1: String(name)})} text={translateUi("Connection details")} variant="disclosure" expanded={expanded} onPress={()=>setExpanded(value=>!value)}/>
     {expanded?<View style={{gap:6}}>
-      <Copy dark={dark}>{connection.state} · Last sync {connection.lastSyncedAt??'not synced yet'}</Copy>
-      <Copy dark={dark}>Expires {connection.expiresAt??'unavailable'} · Cleanup: {connection.cleanupState??'none'}</Copy>
-      {connection.lastError?<Copy dark={dark}>Provider status: {connection.lastError}</Copy>:null}
+      <Copy dark={dark}>{connection.state} {translateUi("· Last sync")} {connection.lastSyncedAt??translateUi("not synced yet")}</Copy>
+      <Copy dark={dark}>{translateUi("Expires")} {connection.expiresAt??'unavailable'} {translateUi("· Cleanup:")} {connection.cleanupState??'none'}</Copy>
+      {connection.lastError?<Copy dark={dark}>{translateUi("Provider status:")} {connection.lastError}</Copy>:null}
     </View>:null}
   </Card>;
 }

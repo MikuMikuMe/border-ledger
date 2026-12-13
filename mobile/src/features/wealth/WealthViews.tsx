@@ -1,3 +1,5 @@
+import {systemMessage} from '../../i18n/system-message';
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {useAccessibilityReturnFocus,type FocusTarget} from '../finance/accessibilityFocus';
 import { ReducedMotionContext } from '../auth/presentationPolicy';
@@ -10,8 +12,8 @@ import { palette } from '../../components/ui/palette';
 import { DateField } from '../../components/ui/DatePicker';
 import { formatMoney } from '../finance/model';
 
-const money = (value: number | null | undefined, currency: string) =>
-  value == null || !Number.isSafeInteger(value) ? 'Unavailable' : formatMoney(String(value), currency, 'code').replaceAll('\u00a0', ' ');
+const money = (value: number | null | undefined, currency: string, locale?: string) =>
+  value == null || !Number.isSafeInteger(value) ? 'Unavailable' : formatMoney(String(value), currency, 'code', locale).replaceAll('\u00a0', ' ');
 
 const parseMinor = (value: string, currency: string): number | null => {
   const input = value.trim();
@@ -56,12 +58,12 @@ const instrumentEventKinds = new Set(['opening_position', 'buy', 'sell', 'divide
 const bankLinkEventKinds = new Set(['dividend', 'withholding', 'fee', 'contribution', 'withdrawal']);
 export const newDraftId = (): string => createSecureIdentifier();
 
-function bankTransactionLabel(transaction: WealthBankTransaction): string {
+function bankTransactionLabel(transaction: WealthBankTransaction, locale?: string): string {
   const date = transaction.occurredAt.slice(0, 10);
   const merchant = transaction.merchant?.trim() || transaction.category?.trim() || 'Bank record';
   const account = transaction.accountLabel?.trim() || 'Account unavailable';
   const amount = Number(transaction.signedMinorUnits);
-  return `${date} · ${merchant} · ${account} · ${money(Number.isFinite(amount) ? amount : null, transaction.currency)}`;
+  return `${date} · ${merchant} · ${account} · ${money(Number.isFinite(amount) ? amount : null, transaction.currency, locale)}`;
 }
 
 export function Copy({ dark, children, heading, muted, error, accessibilityLiveRegion }: { dark: boolean; children: React.ReactNode; heading?: boolean; muted?: boolean; error?: boolean; accessibilityLiveRegion?: 'none' | 'polite' | 'assertive' }) {
@@ -86,6 +88,8 @@ function Field({ dark, label, value, onChange, placeholder, multiline = false, s
   return <View style={styles.field}><Text style={[styles.fieldLabel, { color: colors.muted }]}>{label}</Text><TextInput accessibilityLabel={label} value={value} placeholder={placeholder} placeholderTextColor={colors.muted} onChangeText={onChange} secureTextEntry={secure} multiline={multiline} keyboardType={numeric?'numeric':'default'} textAlignVertical={multiline ? 'top' : 'center'} style={[styles.input, { color: colors.text, borderColor: colors.inputBorder, backgroundColor: colors.surface }, multiline && styles.multiline]} /></View>;
 }
 function Status({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors = palette(dark);
   const missingLabel = (item: string) => {
     const parts = item.split(':');
@@ -95,17 +99,19 @@ function Status({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
     return item;
   };
   return <View style={[styles.status, { backgroundColor: colors.surface }]} accessibilityRole="summary">
-    {data.stale ? <Copy dark={dark} muted>Showing the last confirmed Wealth report. Refresh to check again.</Copy> : null}
-    {data.missingData?.length ? <Copy dark={dark}>Known subtotal. Some balances or prices are missing.</Copy> : null}
-    {data.missingData?.map(item => <Copy key={item} dark={dark} muted>Unavailable: {missingLabel(item)}. Add a dated value to complete this view.</Copy>)}
+    {data.stale ? <Copy dark={dark} muted>{translateUi("Showing the last confirmed Wealth report. Refresh to check again.")}</Copy> : null}
+    {data.missingData?.length ? <Copy dark={dark}>{translateUi("Known subtotal. Some balances or prices are missing.")}</Copy> : null}
+    {data.missingData?.map(item => <Copy key={item} dark={dark} muted>{translateUi("Unavailable:")} {missingLabel(item)}{translateUi(". Add a dated value to complete this view.")}</Copy>)}
   </View>;
 }
 
 function HistoryTable({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   const colors = palette(dark);
-  if (data.history.length === 0) return <Copy dark={dark} muted>No dated net worth observations yet. Add a dated balance or price to begin the history.</Copy>;
-  return <View accessibilityRole="list" accessibilityLabel="Net worth history list" style={[styles.table, { borderColor: colors.border }]}>{data.history.map(row => {
-    const values = Object.entries(row.totals).map(([currency, amount]) => money(amount, currency)).join(' · ');
+  if (data.history.length === 0) return <Copy dark={dark} muted>{translateUi("No dated net worth observations yet. Add a dated balance or price to begin the history.")}</Copy>;
+  return <View accessibilityRole="list" accessibilityLabel={translateUi("Net worth history list")} style={[styles.table, { borderColor: colors.border }]}>{data.history.map(row => {
+    const values = Object.entries(row.totals).map(([currency, amount]) => money(amount, currency, locale)).join(' · ');
     const coverage = row.complete ? 'Complete observation' : 'Known subtotal';
     const accessibleValues = values || 'Unavailable';
     return <View accessible accessibilityLabel={`${row.date} · ${coverage} · ${accessibleValues}`} key={row.date} style={[styles.tableRow, { borderBottomColor: colors.border }]}><Text style={[styles.tableKey, { color: colors.text }]}>{row.date}</Text><Text style={[styles.tableValue, { color: colors.text }]}>{accessibleValues}</Text><Text style={[styles.tableValue, { color: row.complete ? colors.muted : colors.error, fontSize: 13, lineHeight: 18 }]}>{coverage}</Text></View>;
@@ -120,6 +126,8 @@ function historyCoverageSummary(rows: ReadonlyArray<{ complete: boolean }>): str
 }
 
 function HistoryChart({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors = palette(dark);
   const currencies = [...new Set(data.history.flatMap(row => Object.keys(row.totals)))].sort();
   if (!currencies.length) return null;
@@ -128,11 +136,11 @@ function HistoryChart({ dark, data }: { dark: boolean; data: WealthWireSnapshot 
     const coverage = historyCoverageSummary(rows);
     const chartLabel = `${currency} net worth history chart · ${coverage}`;
     const values = rows.flatMap(row => row.value === null ? [] : [row.value]);
-    if (!values.length) return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} net worth trend unavailable · {rows.length} dated points · {coverage}</Text></View>;
+    if (!values.length) return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} {translateUi("net worth trend unavailable ·")} {rows.length} {translateUi("dated points ·")} {coverage}</Text></View>;
     const min = Math.min(...values);
     const max = Math.max(...values);
     const range = max - min;
-    return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} net worth trend · {rows.length} dated points · {coverage}</Text>{rows.map(row => <View key={row.date} style={styles.chartRow}><View style={{ width: 118, gap: 2 }}><Text style={[styles.chartDate, { color: colors.muted }]}>{row.date}</Text><Text style={[styles.chartDate, { color: row.complete ? colors.muted : colors.error, fontFamily: 'DMSans', fontSize: 10, lineHeight: 14, width: undefined }]}>{row.complete ? 'Complete' : 'Known subtotal'}</Text></View><View style={[styles.chartTrack, { backgroundColor: row.value === null ? colors.surface : colors.chartTrack }]}>{row.value === null ? <Text style={[styles.chartUnavailable, { color: colors.muted }]}>Unavailable</Text> : <View style={[styles.chartBar, { backgroundColor: colors.accent, width: `${range === 0 ? 100 : Math.max(8, ((row.value - min) / range) * 100)}%` }]}/>}</View></View>)}</View>;
+    return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} {translateUi("net worth trend ·")} {rows.length} {translateUi("dated points ·")} {coverage}</Text>{rows.map(row => <View key={row.date} style={styles.chartRow}><View style={{ width: 118, gap: 2 }}><Text style={[styles.chartDate, { color: colors.muted }]}>{row.date}</Text><Text style={[styles.chartDate, { color: row.complete ? colors.muted : colors.error, fontFamily: 'DMSans', fontSize: 10, lineHeight: 14, width: undefined }]}>{row.complete ? translateUi("Complete") : translateUi("Known subtotal")}</Text></View><View style={[styles.chartTrack, { backgroundColor: row.value === null ? colors.surface : colors.chartTrack }]}>{row.value === null ? <Text style={[styles.chartUnavailable, { color: colors.muted }]}>{translateUi("Unavailable")}</Text> : <View style={[styles.chartBar, { backgroundColor: colors.accent, width: `${range === 0 ? 100 : Math.max(8, ((row.value - min) / range) * 100)}%` }]}/>}</View></View>)}</View>;
   })}</View>;
 }
 
@@ -164,89 +172,111 @@ function fxProvenance(data: WealthWireSnapshot): { text: string; available: bool
   return { text: `${metadata.provider} · ${metadata.baseCurrency} base · effective ${metadata.effectiveDate}${fxDateNote(data, metadata.effectiveDate)} · EUR → CAD ${cadRate}`, available: true };
 }
 
-function fxEstimate(fx: WealthWireSnapshot['fx']): { text: string; available: boolean } {
+function fxEstimate(fx: WealthWireSnapshot['fx'], locale?: string): { text: string; available: boolean } {
   if (!fx || !fx.complete || fx.convertedCadMinor === null) return { text: 'Unavailable', available: false };
-  return { text: money(fx.convertedCadMinor, 'CAD'), available: true };
+  return { text: money(fx.convertedCadMinor, 'CAD', locale), available: true };
 }
 
 function FxSummary({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   const colors = palette(dark);
-  const estimate = fxEstimate(data.fx);
+  const estimate = fxEstimate(data.fx, locale);
   const provenance = fxProvenance(data);
   const estimateLabel = estimate.available ? `CAD estimate ${estimate.text}` : 'CAD estimate unavailable';
   return <View accessibilityRole="summary" accessibilityLabel={`${estimateLabel} · ${provenance.text}`} style={[styles.fxSummary, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-    <Text style={[styles.fxTitle, { color: colors.muted }]}>CAD estimate</Text>
+    <Text style={[styles.fxTitle, { color: colors.muted }]}>{translateUi("CAD estimate")}</Text>
     <Text style={[styles.totalValue, { color: colors.text }]}>{estimate.text}</Text>
     <Text style={[styles.rowMeta, { color: colors.muted }]}>{provenance.text}</Text>
-    {!estimate.available ? <Text style={[styles.rowMeta, { color: colors.muted }]}>Add dated FX coverage before treating this estimate as complete.</Text> : null}
+    {!estimate.available ? <Text style={[styles.rowMeta, { color: colors.muted }]}>{translateUi("Add dated FX coverage before treating this estimate as complete.")}</Text> : null}
   </View>;
 }
 
 export function WealthOverview({ dark, data, onAction }: { dark: boolean; data: WealthWireSnapshot; onAction: (action: string, body?: string) => void }) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   const totals = Object.entries(data.totalByCurrency);
   return <View style={styles.sectionGroup}>
-    <Copy dark={dark} heading>Net worth</Copy>
-    <Copy dark={dark} muted>{data.asOf ? `As of ${data.asOf}` : 'As of unavailable'}</Copy>
+    <Copy dark={dark} heading>{translateUi("Net worth")}</Copy>
+    <Copy dark={dark} muted>{data.asOf ? translateUi("As of {value1}", {value1: String(data.asOf)}) : translateUi("As of unavailable")}</Copy>
     <View accessibilityRole="summary" style={styles.totalStrip}>
-      {totals.length ? totals.map(([currency, amount]) => <Text key={currency} style={[styles.totalValue,{color:palette(dark).text}]}>{money(amount, currency)}</Text>) : <Copy dark={dark} muted>No valued balances yet.</Copy>}
+      {totals.length ? totals.map(([currency, amount]) => <Text key={currency} style={[styles.totalValue,{color:palette(dark).text}]}>{money(amount, currency, locale)}</Text>) : <Copy dark={dark} muted>{translateUi("No valued balances yet.")}</Copy>}
     </View>
     {data.stale || data.missingData?.length ? <Status dark={dark} data={data}/> : null}
     <FxSummary dark={dark} data={data}/>
-    <Copy dark={dark} heading>Net worth history</Copy><HistoryChart dark={dark} data={data}/><HistoryTable dark={dark} data={data}/>
-    <View style={styles.actionRow}><Action dark={dark} label="Add a dated balance or price" onPress={() => onAction('valuation')}/><Action dark={dark} label="Refresh Wealth report" onPress={() => onAction('refresh')}/></View>
+    <Copy dark={dark} heading>{translateUi("Net worth history")}</Copy><HistoryChart dark={dark} data={data}/><HistoryTable dark={dark} data={data}/>
+    <View style={styles.actionRow}><Action dark={dark} label={translateUi("Add a dated balance or price")} onPress={() => onAction('valuation')}/><Action dark={dark} label={translateUi("Refresh Wealth report")} onPress={() => onAction('refresh')}/></View>
   </View>;
 }
 
 function PortfolioRow({ dark, position, onOpen }: { dark: boolean; position: WealthWireSnapshot['positions'][number]; onOpen: () => void }) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   const colors = palette(dark);
   const instrument = `${position.instrument.exchange}:${position.instrument.ticker}`;
-  return <View style={[styles.portfolioRow, { borderBottomColor: colors.border }]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: colors.text }]}>{instrument} · {position.instrument.type} · {position.instrument.currency}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{position.quantity} units · basis {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency) : 'Unknown'}</Text><Text style={[styles.rowMeta, { color: colors.text }]}>{money(position.marketValueMinor, position.instrument.currency)} market value · {position.valuation ? `price ${money(position.valuation.priceMinor, position.instrument.currency)} on ${position.valuation.asOf}` : 'No dated prices'}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>Unrealized gain: {money(position.unrealizedGainMinor, position.instrument.currency)} · realized gain: {money(position.realizedGainMinor, position.instrument.currency)}</Text></View><Action dark={dark} label={`Open ${instrument} ${position.instrument.currency} details`} onPress={onOpen}/></View>;
+  return <View style={[styles.portfolioRow, { borderBottomColor: colors.border }]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: colors.text }]}>{instrument} · {position.instrument.type} · {position.instrument.currency}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{position.quantity} {translateUi("units · basis")} {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency, locale) : translateUi("Unknown")}</Text><Text style={[styles.rowMeta, { color: colors.text }]}>{money(position.marketValueMinor, position.instrument.currency, locale)} {translateUi("market value ·")} {position.valuation ? translateUi("price {value1} on {value2}", {value1: String(money(position.valuation.priceMinor, position.instrument.currency, locale)), value2: String(position.valuation.asOf)}) : translateUi("No dated prices")}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{translateUi("Unrealized gain:")} {money(position.unrealizedGainMinor, position.instrument.currency, locale)} {translateUi("· realized gain:")} {money(position.realizedGainMinor, position.instrument.currency, locale)}</Text></View><Action dark={dark} label={translateUi("Open {value1} {value2} details", {value1: String(instrument), value2: String(position.instrument.currency)})} onPress={onOpen}/></View>;
 }
 
 function InvestmentAccounts({ dark, accounts, onOpen }: { dark: boolean; accounts: WealthWireSnapshot['accounts']; onOpen: (id: string) => void }) {
-  if (!accounts.length) return <Copy dark={dark} muted>No investment accounts yet.</Copy>;
-  return <>{accounts.map(account => <View key={account.id} style={[styles.accountRow,{borderBottomColor:palette(dark).border}]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: palette(dark).text }]}>{account.name}</Text><Text style={[styles.rowMeta, { color: palette(dark).muted }]}>{account.kind} · {account.mode}{account.currency ? ` · ${account.currency}` : ''}</Text></View><Action dark={dark} label={`Open ${account.name}`} onPress={() => onOpen(account.id)}/></View>)}</>;
+  const {t:translateUi}=useMobileLanguage();
+
+  if (!accounts.length) return <Copy dark={dark} muted>{translateUi("No investment accounts yet.")}</Copy>;
+  return <>{accounts.map(account => <View key={account.id} style={[styles.accountRow,{borderBottomColor:palette(dark).border}]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: palette(dark).text }]}>{account.name}</Text><Text style={[styles.rowMeta, { color: palette(dark).muted }]}>{account.kind} · {account.mode}{account.currency ? ` · ${account.currency}` : ''}</Text></View><Action dark={dark} label={translateUi("Open {value1}", {value1: String(account.name)})} onPress={() => onOpen(account.id)}/></View>)}</>;
 }
 
 function InvestmentHoldings({ dark, positions, onOpen }: { dark: boolean; positions: WealthWireSnapshot['positions']; onOpen: (position: WealthWireSnapshot['positions'][number]) => void }) {
-  if (!positions.length) return <Copy dark={dark} muted>No holdings yet. Record an opening position or a buy.</Copy>;
+  const {t:translateUi}=useMobileLanguage();
+
+  if (!positions.length) return <Copy dark={dark} muted>{translateUi("No holdings yet. Record an opening position or a buy.")}</Copy>;
   return <>{positions.map(position => <PortfolioRow dark={dark} key={`${position.accountId}:${position.instrument.exchange}:${position.instrument.ticker}`} position={position} onOpen={() => onOpen(position)}/>)}</>;
 }
 
 function InvestmentCash({ dark, cash }: { dark: boolean; cash: WealthWireSnapshot['cash'] }) {
-  if (!cash.length) return <Copy dark={dark} muted>No cash balances recorded yet.</Copy>;
-  return <>{cash.map(item => <Copy dark={dark} key={`${item.accountId}:${item.currency}`}>{item.currency} {money(item.amountMinor, item.currency)}</Copy>)}</>;
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
+  if (!cash.length) return <Copy dark={dark} muted>{translateUi("No cash balances recorded yet.")}</Copy>;
+  return <>{cash.map(item => <Copy dark={dark} key={`${item.accountId}:${item.currency}`}>{item.currency} {money(item.amountMinor, item.currency, locale)}</Copy>)}</>;
 }
 
 function InvestmentAllocation({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   const colors = palette(dark);
   const rows = data.allocations ?? [];
-  if (!rows.length) return <Copy dark={dark} muted>No allocation is available yet.</Copy>;
-  return <View accessibilityRole="list" accessibilityLabel="Wealth allocation by original currency" style={[styles.table, { borderColor: colors.border }]}>{rows.map((row, index) => {
+  if (!rows.length) return <Copy dark={dark} muted>{translateUi("No allocation is available yet.")}</Copy>;
+  return <View accessibilityRole="list" accessibilityLabel={translateUi("Wealth allocation by original currency")} style={[styles.table, { borderColor: colors.border }]}>{rows.map((row, index) => {
     const account = data.accounts.find(item => item.id === row.accountId)?.name ?? 'Account unavailable';
     const name = row.kind === 'cash' ? 'Cash' : row.kind === 'aggregate' ? 'Aggregate balance' : row.instrument ? `${row.instrument.exchange}:${row.instrument.ticker}` : 'Holding';
     const share = row.available && row.share !== null ? `${(row.share * 100).toFixed(2)}%` : 'Allocation unavailable';
-    const value = `${money(row.valueMinor, row.currency)} · ${share}`;
+    const value = `${money(row.valueMinor, row.currency, locale)} · ${share}`;
     return <View accessible accessibilityLabel={`${row.currency} · ${account} · ${name} · ${value}`} key={`${row.currency}:${row.accountId}:${row.kind}:${name}:${index}`} style={[styles.tableRow, { borderBottomColor: colors.border }]}><Text style={[styles.tableKey, { color: colors.text }]}>{row.currency} · {account} · {name}</Text><Text style={[styles.tableValue, { color: colors.text }]}>{value}</Text></View>;
   })}</View>;
 }
 
 function PositionDetail({ dark, account, position }: { dark: boolean; account: WealthWireSnapshot['accounts'][number] | null; position: WealthWireSnapshot['positions'][number] }) {
-  return <><Copy dark={dark}>Account: {account?.name ?? 'Account unavailable'}</Copy><Copy dark={dark}>Canonical instrument: {position.instrument.exchange} · {position.instrument.ticker} · {position.instrument.type} · {position.instrument.currency}</Copy><Copy dark={dark}>Position: {position.quantity} units · basis {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency) : 'Unknown'}</Copy><Copy dark={dark}>Latest dated price: {position.valuation ? `${money(position.valuation.priceMinor, position.instrument.currency)} on ${position.valuation.asOf}` : 'Unavailable'}</Copy></>;
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
+  return <><Copy dark={dark}>{translateUi("Account:")} {account?.name ?? translateUi("Account unavailable")}</Copy><Copy dark={dark}>{translateUi("Canonical instrument:")} {position.instrument.exchange} · {position.instrument.ticker} · {position.instrument.type} · {position.instrument.currency}</Copy><Copy dark={dark}>{translateUi("Position:")} {position.quantity} {translateUi("units · basis")} {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency, locale) : translateUi("Unknown")}</Copy><Copy dark={dark}>{translateUi("Latest dated price:")} {position.valuation ? translateUi("{value1} on {value2}", {value1: String(money(position.valuation.priceMinor, position.instrument.currency, locale)), value2: String(position.valuation.asOf)}) : translateUi("Unavailable")}</Copy></>;
 }
 
 function AccountDetail({ dark, account, cash, events, valuations }: { dark: boolean; account: WealthWireSnapshot['accounts'][number]; cash: WealthWireSnapshot['cash']; events: WealthEventRow[]; valuations: NonNullable<WealthWireSnapshot['valuations']> }) {
-  return <><Copy dark={dark}>Account: {account.kind} · {account.mode} · {account.currency ?? 'Currency unavailable'}</Copy>{cash.map(item => <Copy dark={dark} key={`${item.accountId}:${item.currency}`}>Cash: {money(item.amountMinor, item.currency)}</Copy>)}<Copy dark={dark} muted>{events.length ? `${events.length} server events in this account.` : 'No server events recorded for this account.'}</Copy>{valuations.length ? <><Copy dark={dark} muted>Dated values</Copy>{valuations.map(value => <Copy dark={dark} key={value.id}>{value.asOf} · {value.instrument ? `${value.instrument.exchange}:${value.instrument.ticker}` : 'Account balance'} · {money(value.priceMinor, value.instrument?.currency ?? account.currency ?? 'Currency unavailable')} · {value.source}</Copy>)}</> : <Copy dark={dark} muted>No dated values recorded for this selection.</Copy>}</>;
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
+  return <><Copy dark={dark}>{translateUi("Account:")} {account.kind} · {account.mode} · {account.currency ?? translateUi("Currency unavailable")}</Copy>{cash.map(item => <Copy dark={dark} key={`${item.accountId}:${item.currency}`}>{translateUi("Cash:")} {money(item.amountMinor, item.currency, locale)}</Copy>)}<Copy dark={dark} muted>{events.length ? translateUi("{value1} server events in this account.", {value1: String(events.length)}) : translateUi("No server events recorded for this account.")}</Copy>{valuations.length ? <><Copy dark={dark} muted>{translateUi("Dated values")}</Copy>{valuations.map(value => <Copy dark={dark} key={value.id}>{value.asOf} · {value.instrument ? `${value.instrument.exchange}:${value.instrument.ticker}` : translateUi("Account balance")} · {money(value.priceMinor, value.instrument?.currency ?? account.currency ?? 'Currency unavailable', locale)} · {value.source}</Copy>)}</> : <Copy dark={dark} muted>{translateUi("No dated values recorded for this selection.")}</Copy>}</>;
 }
 
 function InvestmentDetail({ dark, account, position, cash, events, valuations, loading, error, onRetry, onClose }: { dark: boolean; account: WealthWireSnapshot['accounts'][number] | null; position: WealthWireSnapshot['positions'][number] | null; cash: WealthWireSnapshot['cash']; events: WealthEventRow[]; valuations: NonNullable<WealthWireSnapshot['valuations']>; loading: boolean; error?: string; onRetry?: () => void; onClose: () => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   if (!account && !position) return null;
   const title = position ? `${position.instrument.exchange}:${position.instrument.ticker}` : account?.name;
-  return <View accessibilityRole="summary" accessibilityLiveRegion="polite" style={[styles.detail, { borderColor: palette(dark).border, backgroundColor: palette(dark).surface }]}><Copy dark={dark} heading accessibilityLiveRegion="polite">Selected Wealth detail: {title}</Copy>{loading ? <Copy dark={dark} muted>Loading dated account history…</Copy> : null}{error ? <><Copy dark={dark} error>{error}</Copy>{onRetry ? <Action dark={dark} label="Retry Wealth history" onPress={onRetry}/> : null}</> : null}{position ? <PositionDetail dark={dark} account={account} position={position}/> : null}{account ? <AccountDetail dark={dark} account={account} cash={cash} events={events} valuations={valuations}/> : null}<Action dark={dark} label="Close Wealth detail" onPress={onClose}/></View>;
+  return <View accessibilityRole="summary" accessibilityLiveRegion="polite" style={[styles.detail, { borderColor: palette(dark).border, backgroundColor: palette(dark).surface }]}><Copy dark={dark} heading accessibilityLiveRegion="polite">{translateUi("Selected Wealth detail:")} {title}</Copy>{loading ? <Copy dark={dark} muted>{translateUi("Loading dated account history…")}</Copy> : null}{error ? <><Copy dark={dark} error>{error}</Copy>{onRetry ? <Action dark={dark} label={translateUi("Retry Wealth history")} onPress={onRetry}/> : null}</> : null}{position ? <PositionDetail dark={dark} account={account} position={position}/> : null}{account ? <AccountDetail dark={dark} account={account} cash={cash} events={events} valuations={valuations}/> : null}<Action dark={dark} label={translateUi("Close Wealth detail")} onPress={onClose}/></View>;
 }
 
 function InvestmentList({ dark, data, onOpenAccount, onOpenPosition }: { dark: boolean; data: WealthWireSnapshot; onOpenAccount: (id: string) => void; onOpenPosition: (position: WealthWireSnapshot['positions'][number]) => void }) {
-  return <><Copy dark={dark} heading>Accounts</Copy><InvestmentAccounts dark={dark} accounts={data.accounts} onOpen={onOpenAccount}/><Copy dark={dark} heading>Holdings</Copy><InvestmentHoldings dark={dark} positions={data.positions} onOpen={onOpenPosition}/><Copy dark={dark} heading>Cash across holdings accounts</Copy><InvestmentCash dark={dark} cash={data.cash}/><Copy dark={dark} heading>Allocation by original currency</Copy><InvestmentAllocation dark={dark} data={data}/></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <><Copy dark={dark} heading>{translateUi("Accounts")}</Copy><InvestmentAccounts dark={dark} accounts={data.accounts} onOpen={onOpenAccount}/><Copy dark={dark} heading>{translateUi("Holdings")}</Copy><InvestmentHoldings dark={dark} positions={data.positions} onOpen={onOpenPosition}/><Copy dark={dark} heading>{translateUi("Cash across holdings accounts")}</Copy><InvestmentCash dark={dark} cash={data.cash}/><Copy dark={dark} heading>{translateUi("Allocation by original currency")}</Copy><InvestmentAllocation dark={dark} data={data}/></>;
 }
 
 function uniqueInstruments(positions: WealthWireSnapshot['positions']): CanonicalInstrument[] {
@@ -300,44 +330,56 @@ function investmentDetailView({ detail, detailError, detailLoading, selection, e
 }
 
 export function WealthInvestments({ dark, data, revision = data.revision, events: eventRows, eventsError, bankAccounts = [], bankTransactions = [], csv = data.csv, quote = data.quote, csvSourceOperationId, detail = null, detailError, detailLoading = false, operation, onCsvImport, onCsvRemap, onCsvTemplate, onRetryDetail, onRetryEvents, onCloseDetail, onAction }: { dark: boolean; data: WealthWireSnapshot; revision?: number | null; events?: WealthEventRow[]; eventsError?: string; bankAccounts?: WealthBankAccount[]; bankTransactions?: WealthBankTransaction[]; csv?: WealthWireSnapshot['csv']; quote?: WealthWireSnapshot['quote']; csvSourceOperationId?: string | null; detail?: WealthInvestmentDetail | null; detailError?: string; detailLoading?: boolean; operation?: string; onCsvImport?: () => void; onCsvRemap?: (mapping: WealthCsvMapping) => void; onCsvTemplate?: () => void; onRetryDetail?: () => void; onRetryEvents?: () => void; onCloseDetail?: () => void; onAction: (action: string, body?: string, draftId?: string) => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const events = eventRows ?? data.events ?? [];
   const selection = useInvestmentSelection(data, events, onAction);
   const detailView = investmentDetailView({ detail, detailError, detailLoading, selection, events });
   const instruments = uniqueInstruments(data.positions);
   return <View style={styles.sectionGroup}>
-    <Copy dark={dark} heading>Investments</Copy><Copy dark={dark} muted>Long-only stocks and ETFs. Dated prices and original currencies stay visible.</Copy>
+    <Copy dark={dark} heading>{translateUi("Investments")}</Copy><Copy dark={dark} muted>{translateUi("Long-only stocks and ETFs. Dated prices and original currencies stay visible.")}</Copy>
     <InvestmentDetail dark={dark} account={detailView.account} position={detailView.position} cash={detailView.cash} events={detailView.events} valuations={detailView.valuations} loading={detailLoading} error={detailError} onRetry={onRetryDetail} onClose={() => { selection.close(); onCloseDetail?.(); }}/>
     <InvestmentList dark={dark} data={data} onOpenAccount={selection.openAccount} onOpenPosition={selection.openPosition}/>
-    {eventsError ? <View style={styles.error}><Copy dark={dark} error>Event history could not be loaded. Corrections and reversals need a refreshed server history.</Copy><Action dark={dark} label="Retry event history" onPress={() => onRetryEvents?.()}/></View> : null}
+    {eventsError ? <View style={styles.error}><Copy dark={dark} error>{translateUi("Event history could not be loaded. Corrections and reversals need a refreshed server history.")}</Copy><Action dark={dark} label={translateUi("Retry event history")} onPress={() => onRetryEvents?.()}/></View> : null}
     <InvestmentOperations dark={dark} accounts={data.accounts} instruments={instruments} events={events} bankAccounts={bankAccounts} bankTransactions={bankTransactions} initialAction={operation} csvSourceOperationId={csvSourceOperationId} onCsvImport={onCsvImport} onCsvRemap={onCsvRemap} onCsvTemplate={onCsvTemplate} onAction={onAction} quote={quote} csv={csv} revision={revision}/>
   </View>;
 }
 
 function SearchPicker({dark,title,trigger,searchLabel,options,selected,onSelect}:{dark:boolean;title:string;trigger:string;searchLabel:string;options:{id:string;label:string}[];selected:string|null;onSelect:(id:string)=>void}) {
+  const {t:translateUi}=useMobileLanguage();
+
   const [open,setOpen]=useState(false),[search,setSearch]=useState(''),colors=palette(dark),reducedMotion=useContext(ReducedMotionContext);
   const {remember}=useAccessibilityReturnFocus(open);
   const matching=options.filter(option=>option.label.toLowerCase().includes(search.trim().toLowerCase()));
-  return <><Action dark={dark} label={trigger} text={options.find(option=>option.id===selected)?.label??trigger} onActivate={remember} onPress={()=>setOpen(true)}/>{open?<Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={()=>setOpen(false)}><KeyboardAvoidingView behavior="padding" style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${title}`} onPress={()=>setOpen(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.surface,borderColor:colors.border}]}><Copy dark={dark} heading>{title}</Copy><Field dark={dark} label={searchLabel} value={search} onChange={setSearch}/><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.actionRow}>{matching.slice(0,100).map(option=><Action key={option.id} dark={dark} label={option.label} selected={selected===option.id} onPress={()=>{onSelect(option.id);setOpen(false);}}/>)}{!matching.length?<Copy dark={dark} muted>No matching records.</Copy>:null}{matching.length>100?<Copy dark={dark} muted>Showing the first 100 matches. Search to narrow the list.</Copy>:null}</ScrollView><Action dark={dark} label={`Close ${title.toLowerCase()}`} onPress={()=>setOpen(false)}/></View></KeyboardAvoidingView></Modal>:null}</>;
+  return <><Action dark={dark} label={trigger} text={options.find(option=>option.id===selected)?.label??trigger} onActivate={remember} onPress={()=>setOpen(true)}/>{open?<Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={()=>setOpen(false)}><KeyboardAvoidingView behavior="padding" style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={translateUi("Dismiss {value1}", {value1: String(title)})} onPress={()=>setOpen(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.surface,borderColor:colors.border}]}><Copy dark={dark} heading>{title}</Copy><Field dark={dark} label={searchLabel} value={search} onChange={setSearch}/><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.actionRow}>{matching.slice(0,100).map(option=><Action key={option.id} dark={dark} label={option.label} selected={selected===option.id} onPress={()=>{onSelect(option.id);setOpen(false);}}/>)}{!matching.length?<Copy dark={dark} muted>{translateUi("No matching records.")}</Copy>:null}{matching.length>100?<Copy dark={dark} muted>{translateUi("Showing the first 100 matches. Search to narrow the list.")}</Copy>:null}</ScrollView><Action dark={dark} label={translateUi("Close {value1}", {value1: String(title.toLowerCase())})} onPress={()=>setOpen(false)}/></View></KeyboardAvoidingView></Modal>:null}</>;
 }
 function EventPicker({ dark, events, selected, onSelect }: { dark: boolean; events: WealthEventRow[]; selected: WealthEventRow | null; onSelect: (event: WealthEventRow) => void }) {
-  if (!events.length) return <Copy dark={dark} muted>No existing events are available to select. Refresh after recording an event before correcting or reversing it.</Copy>;
-  return <SearchPicker dark={dark} title="Choose an existing event" trigger="Choose an existing event" searchLabel="Search existing events" options={events.map(event=>({id:event.id,label:`${event.date} · ${event.label ?? event.kind}`}))} selected={selected?.id??null} onSelect={id=>{const event=events.find(item=>item.id===id);if(event)onSelect(event);}}/>;
+  const {t:translateUi}=useMobileLanguage();
+
+  if (!events.length) return <Copy dark={dark} muted>{translateUi("No existing events are available to select. Refresh after recording an event before correcting or reversing it.")}</Copy>;
+  return <SearchPicker dark={dark} title={translateUi("Choose an existing event")} trigger="Choose an existing event" searchLabel="Search existing events" options={events.map(event=>({id:event.id,label:`${event.date} · ${event.label ?? event.kind}`}))} selected={selected?.id??null} onSelect={id=>{const event=events.find(item=>item.id===id);if(event)onSelect(event);}}/>;
 }
 
 function BankTransactionPicker({ dark, transactions, selected, onSelect }: { dark: boolean; transactions: WealthBankTransaction[]; selected: WealthBankTransaction | null; onSelect: (transaction: WealthBankTransaction) => void }) {
-  if (!transactions.length) return <Copy dark={dark} muted>No confirmed bank records are available for linking. Refresh Activity and try again.</Copy>;
-  return <><Copy dark={dark} muted>Link a confirmed Activity record only when it is the same money movement.</Copy><SearchPicker dark={dark} title="Choose an Activity record" trigger="Choose a confirmed Activity record" searchLabel="Search Activity records" options={transactions.map(item=>({id:item.id,label:bankTransactionLabel(item)}))} selected={selected?.id??null} onSelect={id=>{const transaction=transactions.find(item=>item.id===id);if(transaction)onSelect(transaction);}}/></>;
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
+  if (!transactions.length) return <Copy dark={dark} muted>{translateUi("No confirmed bank records are available for linking. Refresh Activity and try again.")}</Copy>;
+  return <><Copy dark={dark} muted>{translateUi("Link a confirmed Activity record only when it is the same money movement.")}</Copy><SearchPicker dark={dark} title={translateUi("Choose an Activity record")} trigger="Choose a confirmed Activity record" searchLabel="Search Activity records" options={transactions.map(item=>({id:item.id,label:bankTransactionLabel(item, locale)}))} selected={selected?.id??null} onSelect={id=>{const transaction=transactions.find(item=>item.id===id);if(transaction)onSelect(transaction);}}/></>;
 }
 
 function AccountPicker({ dark, accounts, selected, onSelect, filter }: { dark: boolean; accounts: WealthWireSnapshot['accounts']; selected: string; onSelect: (id: string) => void; filter?: (account: WealthWireSnapshot['accounts'][number]) => boolean }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const visible = filter ? accounts.filter(filter) : accounts;
-  if (!visible.length) return <Copy dark={dark} muted>Create a compatible Wealth account before recording this event.</Copy>;
-  return <View style={styles.actionRow}>{visible.map(account => <Action key={account.id} dark={dark} label={`Use ${account.name}`} selected={selected === account.id} onPress={() => onSelect(account.id)}/>)}</View>;
+  if (!visible.length) return <Copy dark={dark} muted>{translateUi("Create a compatible Wealth account before recording this event.")}</Copy>;
+  return <View style={styles.actionRow}>{visible.map(account => <Action key={account.id} dark={dark} label={translateUi("Use {value1}", {value1: String(account.name)})} selected={selected === account.id} onPress={() => onSelect(account.id)}/>)}</View>;
 }
 
 function InstrumentFields({ dark, options = [], exchange, ticker, type, currency, setExchange, setTicker, setType, setCurrency }: { dark: boolean; options?: CanonicalInstrument[]; exchange: string; ticker: string; type: 'stock' | 'etf'; currency: string; setExchange: (value: string) => void; setTicker: (value: string) => void; setType: (value: 'stock' | 'etf') => void; setCurrency: (value: string) => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const choose = (instrument: CanonicalInstrument) => { setExchange(instrument.exchange); setTicker(instrument.ticker); setType(instrument.type); setCurrency(instrument.currency); };
-  return <><Copy dark={dark} muted>Select a stored instrument when available; canonical exchange, ticker, type, and currency travel together.</Copy>{options.length ? <View style={styles.actionRow}>{options.map(instrument => <Action key={`${instrument.exchange}:${instrument.ticker}:${instrument.type}:${instrument.currency}`} dark={dark} label={`${instrument.exchange}:${instrument.ticker} · ${instrument.type} · ${instrument.currency}`} selected={instrument.exchange === exchange && instrument.ticker === ticker && instrument.type === type && instrument.currency === currency} onPress={() => choose(instrument)}/>)}</View> : null}<Field dark={dark} label="Exchange" value={exchange} onChange={value => setExchange(value.toUpperCase())}/><Field dark={dark} label="Ticker" value={ticker} onChange={value => setTicker(value.toUpperCase())}/><View style={styles.actionRow}><Action dark={dark} label="Stock" selected={type === 'stock'} onPress={() => setType('stock')}/><Action dark={dark} label="ETF" selected={type === 'etf'} onPress={() => setType('etf')}/></View><Field dark={dark} label="Instrument currency" value={currency} onChange={value => setCurrency(value.toUpperCase())}/></>;
+  return <><Copy dark={dark} muted>{translateUi("Select a stored instrument when available; canonical exchange, ticker, type, and currency travel together.")}</Copy>{options.length ? <View style={styles.actionRow}>{options.map(instrument => <Action key={`${instrument.exchange}:${instrument.ticker}:${instrument.type}:${instrument.currency}`} dark={dark} label={`${instrument.exchange}:${instrument.ticker} · ${instrument.type} · ${instrument.currency}`} selected={instrument.exchange === exchange && instrument.ticker === ticker && instrument.type === type && instrument.currency === currency} onPress={() => choose(instrument)}/>)}</View> : null}<Field dark={dark} label={translateUi("Exchange")} value={exchange} onChange={value => setExchange(value.toUpperCase())}/><Field dark={dark} label={translateUi("Ticker")} value={ticker} onChange={value => setTicker(value.toUpperCase())}/><View style={styles.actionRow}><Action dark={dark} label={translateUi("Stock")} selected={type === 'stock'} onPress={() => setType('stock')}/><Action dark={dark} label="ETF" selected={type === 'etf'} onPress={() => setType('etf')}/></View><Field dark={dark} label={translateUi("Instrument currency")} value={currency} onChange={value => setCurrency(value.toUpperCase())}/></>;
 }
 
 type OperationValues = {
@@ -685,55 +727,75 @@ function eventHint(values:OperationValues,instrument:CanonicalInstrument,account
 }
 
 function AccountKindPicker({ dark, values, setters }: Pick<OperationEditorProps, 'dark' | 'values' | 'setters'>) {
-  return <><Copy dark={dark} heading>Account kind</Copy><View style={styles.actionRow}>{['brokerage', 'manual_asset', 'debt', 'linked_bank'].map(kind => <Action key={kind} dark={dark} label={kind.replace('_', ' ')} selected={values.accountKind === kind} onPress={() => setters.setAccountKind(kind)}/>)}</View></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <><Copy dark={dark} heading>{translateUi("Account kind")}</Copy><View style={styles.actionRow}>{['brokerage', 'manual_asset', 'debt', 'linked_bank'].map(kind => <Action key={kind} dark={dark} label={kind.replace('_', ' ')} selected={values.accountKind === kind} onPress={() => setters.setAccountKind(kind)}/>)}</View></>;
 }
 
 function AccountModePicker({ dark, values, setters }: Pick<OperationEditorProps, 'dark' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const aggregateOnly = values.accountKind !== 'brokerage';
-  return <><Copy dark={dark} heading>How to track value</Copy><View style={styles.actionRow}><Action dark={dark} label="Holdings (securities + cash)" selected={values.accountMode === 'holdings'} disabled={aggregateOnly} onPress={() => setters.setAccountMode('holdings')}/><Action dark={dark} label="Aggregate (one dated value)" selected={values.accountMode === 'aggregate'} onPress={() => setters.setAccountMode('aggregate')}/></View>{aggregateOnly ? <Copy dark={dark} muted>Holdings are available for brokerage accounts.</Copy> : null}</>;
+  return <><Copy dark={dark} heading>{translateUi("How to track value")}</Copy><View style={styles.actionRow}><Action dark={dark} label={translateUi("Holdings (securities + cash)")} selected={values.accountMode === 'holdings'} disabled={aggregateOnly} onPress={() => setters.setAccountMode('holdings')}/><Action dark={dark} label={translateUi("Aggregate (one dated value)")} selected={values.accountMode === 'aggregate'} onPress={() => setters.setAccountMode('aggregate')}/></View>{aggregateOnly ? <Copy dark={dark} muted>{translateUi("Holdings are available for brokerage accounts.")}</Copy> : null}</>;
 }
 
 function AccountLinkPicker({ dark, bankAccounts, values, setters }: Pick<OperationEditorProps, 'dark' | 'bankAccounts' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   if (values.accountKind !== 'linked_bank') return null;
-  return <><Copy dark={dark} muted>Linked bank accounts stay aggregate and use a confirmed Activity account.</Copy>{bankAccounts.length ? <View style={styles.actionRow}>{bankAccounts.map(account => <Action key={account.id} dark={dark} label={`Link ${account.name}${account.institution ? ` · ${account.institution}` : ''}${account.currencies.length ? ` · ${account.currencies.join(', ')}` : ''}`} selected={values.linkedBankAccountId === account.id} onPress={() => { setters.setLinkedBankAccountId(account.id); setters.setCurrency(account.currencies[0] ?? values.currency); }}/>)}</View> : <Copy dark={dark} muted>No Activity accounts are available to link. Refresh Activity and try again.</Copy>}</>;
+  return <><Copy dark={dark} muted>{translateUi("Linked bank accounts stay aggregate and use a confirmed Activity account.")}</Copy>{bankAccounts.length ? <View style={styles.actionRow}>{bankAccounts.map(account => <Action key={account.id} dark={dark} label={translateUi("Link {value1}{value2}{value3}", {value1: String(account.name), value2: String(account.institution ? ` · ${account.institution}` : ''), value3: String(account.currencies.length ? ` · ${account.currencies.join(', ')}` : '')})} selected={values.linkedBankAccountId === account.id} onPress={() => { setters.setLinkedBankAccountId(account.id); setters.setCurrency(account.currencies[0] ?? values.currency); }}/>)}</View> : <Copy dark={dark} muted>{translateUi("No Activity accounts are available to link. Refresh Activity and try again.")}</Copy>}</>;
 }
 
 function OpeningPositionEditor({ dark, instruments, values, setters }: Pick<OperationEditorProps, 'dark' | 'instruments' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const setField = <K extends keyof OpeningPositionValues>(key: K, value: OpeningPositionValues[K]) => setters.setOpeningPosition(current => ({ ...current, [key]: value }));
   const position = values.openingPosition;
-  return <><Copy dark={dark} heading>Opening position (optional)</Copy><InstrumentFields dark={dark} options={instruments} exchange={position.exchange} ticker={position.ticker} type={position.type} currency={position.currency} setExchange={value => setField('exchange', value)} setTicker={value => setField('ticker', value)} setType={value => setField('type', value)} setCurrency={value => setField('currency', value)}/><Field dark={dark} numeric label="Opening quantity" value={position.quantity} onChange={value => setField('quantity', value)}/><Field dark={dark} numeric label="Opening basis (optional, for example 980.00)" value={position.basis} onChange={value => setField('basis', value)}/><Field dark={dark} numeric label="Opening dated price (optional, for example 125.00)" value={position.price} onChange={value => setField('price', value)}/></>;
+  return <><Copy dark={dark} heading>{translateUi("Opening position (optional)")}</Copy><InstrumentFields dark={dark} options={instruments} exchange={position.exchange} ticker={position.ticker} type={position.type} currency={position.currency} setExchange={value => setField('exchange', value)} setTicker={value => setField('ticker', value)} setType={value => setField('type', value)} setCurrency={value => setField('currency', value)}/><Field dark={dark} numeric label={translateUi("Opening quantity")} value={position.quantity} onChange={value => setField('quantity', value)}/><Field dark={dark} numeric label={translateUi("Opening basis (optional, for example 980.00)")} value={position.basis} onChange={value => setField('basis', value)}/><Field dark={dark} numeric label={translateUi("Opening dated price (optional, for example 125.00)")} value={position.price} onChange={value => setField('price', value)}/></>;
 }
 
 function AccountTransitionFields({ dark, instruments, values, setters }: Pick<OperationEditorProps, 'dark' | 'instruments' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const transitioning = isAccountModeTransition(values);
   const holdings = values.accountMode === 'holdings';
-  if (!transitioning && !holdings) return <><Field dark={dark} numeric label="Opening value (optional, for example 1250.00)" value={values.openingAmountMinor} onChange={setters.setOpeningAmountMinor}/><DateField validate dark={dark} label="Opening date (YYYY-MM-DD)" value={values.effectiveDate} onChange={setters.setEffectiveDate}/></>;
-  if (!transitioning) return <Copy dark={dark} muted>After saving the account, record dated opening cash or positions.</Copy>;
-  return <><Copy dark={dark} heading>Change how value is tracked</Copy><Copy dark={dark} muted>{holdings ? 'From the effective date, Wealth uses securities and cash to value this account.' : 'From the effective date, Wealth uses a single dated balance for this account.'}</Copy><DateField validate dark={dark} label="Effective date (YYYY-MM-DD)" value={values.effectiveDate} onChange={setters.setEffectiveDate}/>{holdings ? <><Field dark={dark} numeric label="Opening cash (for example 1250.00)" value={values.openingAmountMinor} onChange={setters.setOpeningAmountMinor}/><OpeningPositionEditor dark={dark} instruments={instruments} values={values} setters={setters}/></> : <Field dark={dark} numeric label="Opening aggregate value (for example 1250.00)" value={values.openingAmountMinor} onChange={setters.setOpeningAmountMinor}/>}</>;
+  if (!transitioning && !holdings) return <><Field dark={dark} numeric label={translateUi("Opening value (optional, for example 1250.00)")} value={values.openingAmountMinor} onChange={setters.setOpeningAmountMinor}/><DateField validate dark={dark} label={translateUi("Opening date (YYYY-MM-DD)")} value={values.effectiveDate} onChange={setters.setEffectiveDate}/></>;
+  if (!transitioning) return <Copy dark={dark} muted>{translateUi("After saving the account, record dated opening cash or positions.")}</Copy>;
+  return <><Copy dark={dark} heading>{translateUi("Change how value is tracked")}</Copy><Copy dark={dark} muted>{holdings ? translateUi("From the effective date, Wealth uses securities and cash to value this account.") : translateUi("From the effective date, Wealth uses a single dated balance for this account.")}</Copy><DateField validate dark={dark} label={translateUi("Effective date (YYYY-MM-DD)")} value={values.effectiveDate} onChange={setters.setEffectiveDate}/>{holdings ? <><Field dark={dark} numeric label={translateUi("Opening cash (for example 1250.00)")} value={values.openingAmountMinor} onChange={setters.setOpeningAmountMinor}/><OpeningPositionEditor dark={dark} instruments={instruments} values={values} setters={setters}/></> : <Field dark={dark} numeric label={translateUi("Opening aggregate value (for example 1250.00)")} value={values.openingAmountMinor} onChange={setters.setOpeningAmountMinor}/>}</>;
 }
 
 function AccountEditor({ dark, accounts, bankAccounts, instruments, values, setters, onExistingAccount }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'bankAccounts' | 'instruments' | 'values' | 'setters' | 'onExistingAccount'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const startNew = () => { setters.setAccountId(''); setters.setAccountIdSuffix(newDraftId()); setters.setAccountName(''); setters.setAccountKind('brokerage'); setters.setAccountMode('holdings'); setters.setLinkedBankAccountId(''); setters.setOpeningAmountMinor(''); setters.setEffectiveDate(''); setters.setOpeningPosition(defaultOpeningPosition()); };
-  return <><Copy dark={dark} heading>Existing account</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.accountId} onSelect={id => onExistingAccount?.(id)}/><Action dark={dark} label="Start a new Wealth account" onPress={startNew}/><Field dark={dark} label="Account name" value={values.accountName} onChange={setters.setAccountName}/><AccountKindPicker dark={dark} values={values} setters={setters}/><AccountModePicker dark={dark} values={values} setters={setters}/><AccountLinkPicker dark={dark} bankAccounts={bankAccounts} values={values} setters={setters}/><Field dark={dark} label="Account currency" value={values.currency} onChange={value => setters.setCurrency(value.toUpperCase())}/><AccountTransitionFields dark={dark} instruments={instruments} values={values} setters={setters}/></>;
+  return <><Copy dark={dark} heading>{translateUi("Existing account")}</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.accountId} onSelect={id => onExistingAccount?.(id)}/><Action dark={dark} label={translateUi("Start a new Wealth account")} onPress={startNew}/><Field dark={dark} label={translateUi("Account name")} value={values.accountName} onChange={setters.setAccountName}/><AccountKindPicker dark={dark} values={values} setters={setters}/><AccountModePicker dark={dark} values={values} setters={setters}/><AccountLinkPicker dark={dark} bankAccounts={bankAccounts} values={values} setters={setters}/><Field dark={dark} label={translateUi("Account currency")} value={values.currency} onChange={value => setters.setCurrency(value.toUpperCase())}/><AccountTransitionFields dark={dark} instruments={instruments} values={values} setters={setters}/></>;
 }
 
 function InstrumentEditor({ dark, values, setters, options = [] }: Pick<OperationEditorProps, 'dark' | 'values' | 'setters'> & { options?: CanonicalInstrument[] }) {
-  return <><Copy dark={dark} heading>Canonical instrument</Copy><InstrumentFields dark={dark} options={options} exchange={values.exchange} ticker={values.ticker} type={values.instrumentType} currency={values.currency} setExchange={setters.setExchange} setTicker={setters.setTicker} setType={setters.setInstrumentType} setCurrency={setters.setCurrency}/></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <><Copy dark={dark} heading>{translateUi("Canonical instrument")}</Copy><InstrumentFields dark={dark} options={options} exchange={values.exchange} ticker={values.ticker} type={values.instrumentType} currency={values.currency} setExchange={setters.setExchange} setTicker={setters.setTicker} setType={setters.setInstrumentType} setCurrency={setters.setCurrency}/></>;
 }
 
 function ValuationEditor({ dark, accounts, instruments, values, setters }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'instruments' | 'values' | 'setters'>) {
-  return <><Copy dark={dark} heading>Dated balance or price</Copy><View style={styles.actionRow}><Action dark={dark} label="Account balance" selected={values.valuationTarget === 'account'} onPress={() => setters.setValuationTarget('account')}/><Action dark={dark} label="Instrument price" selected={values.valuationTarget === 'instrument'} onPress={() => setters.setValuationTarget('instrument')}/></View><Copy dark={dark} heading>Account</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.accountId} onSelect={setters.setAccountId}/>{values.valuationTarget === 'instrument' ? <InstrumentFields dark={dark} options={instruments} exchange={values.exchange} ticker={values.ticker} type={values.instrumentType} currency={values.currency} setExchange={setters.setExchange} setTicker={setters.setTicker} setType={setters.setInstrumentType} setCurrency={setters.setCurrency}/> : <Field dark={dark} label="Account currency" value={values.currency} onChange={value => setters.setCurrency(value.toUpperCase())}/>}<DateField validate dark={dark} label="Dated observation (YYYY-MM-DD)" value={values.date} onChange={setters.setDate}/><Field dark={dark} numeric label={values.valuationTarget === 'account' ? 'Balance (for example 1250.00)' : 'Price (for example 125.00)'} value={values.priceMinor} onChange={setters.setPriceMinor}/></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <><Copy dark={dark} heading>{translateUi("Dated balance or price")}</Copy><View style={styles.actionRow}><Action dark={dark} label={translateUi("Account balance")} selected={values.valuationTarget === 'account'} onPress={() => setters.setValuationTarget('account')}/><Action dark={dark} label={translateUi("Instrument price")} selected={values.valuationTarget === 'instrument'} onPress={() => setters.setValuationTarget('instrument')}/></View><Copy dark={dark} heading>{translateUi("Account")}</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.accountId} onSelect={setters.setAccountId}/>{values.valuationTarget === 'instrument' ? <InstrumentFields dark={dark} options={instruments} exchange={values.exchange} ticker={values.ticker} type={values.instrumentType} currency={values.currency} setExchange={setters.setExchange} setTicker={setters.setTicker} setType={setters.setInstrumentType} setCurrency={setters.setCurrency}/> : <Field dark={dark} label={translateUi("Account currency")} value={values.currency} onChange={value => setters.setCurrency(value.toUpperCase())}/>}<DateField validate dark={dark} label={translateUi("Dated observation (YYYY-MM-DD)")} value={values.date} onChange={setters.setDate}/><Field dark={dark} numeric label={values.valuationTarget === 'account' ? translateUi("Balance (for example 1250.00)") : translateUi("Price (for example 125.00)")} value={values.priceMinor} onChange={setters.setPriceMinor}/></>;
 }
 
 function QuoteEditor({ dark, values, setters, instruments, action }: Pick<OperationEditorProps, 'dark' | 'values' | 'setters' | 'instruments'> & { action: string }) {
-  if (action === 'quote-save') return <Field dark={dark} label="Optional Alpha Vantage quote key (kept in native memory)" value={values.quoteKey} onChange={setters.setQuoteKey} secure/>;
-  return <><Copy dark={dark} heading>Instrument to refresh</Copy><InstrumentEditor dark={dark} options={instruments} values={values} setters={setters}/></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  if (action === 'quote-save') return <Field dark={dark} label={translateUi("Optional Alpha Vantage quote key (kept in native memory)")} value={values.quoteKey} onChange={setters.setQuoteKey} secure/>;
+  return <><Copy dark={dark} heading>{translateUi("Instrument to refresh")}</Copy><InstrumentEditor dark={dark} options={instruments} values={values} setters={setters}/></>;
 }
 
 function CsvPreviewRow({ dark, row, accounts }: { dark: boolean; row: NonNullable<WealthWireSnapshot['csv']['previewRows']>[number]; accounts: WealthWireSnapshot['accounts'] }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const account = row.accountId ? accounts.find(item => item.id === row.accountId)?.name ?? 'Account unavailable' : 'Account not provided';
   const state = row.error ? `Error: ${row.error}` : row.duplicateOf ? `Duplicate of ${row.duplicateOf}` : 'Ready';
-  return <Copy dark={dark} key={row.rowId}>{`Row ${row.rowIndex + 1} · ${row.date ?? 'Date unavailable'} · ${row.kind ?? row.recordType ?? 'unmapped'} · ${account} · ${row.details ?? 'Details unavailable'} · ${state}`}</Copy>;
+  return <Copy dark={dark} key={row.rowId}>{translateUi("Row {value1} · {value2} · {value3} · {value4} · {value5} · {value6}", {value1: String(row.rowIndex + 1), value2: String(row.date ?? 'Date unavailable'), value3: String(row.kind ?? row.recordType ?? 'unmapped'), value4: String(account), value5: String(row.details ?? 'Details unavailable'), value6: String(state)})}</Copy>;
 }
 
 const defaultCanonicalHeaders = [
@@ -743,6 +805,8 @@ const defaultCanonicalHeaders = [
 ];
 
 function CsvHeaderPicker({ dark, canonical, current, sourceHeaders, onChoose, onClose }: { dark: boolean; canonical: string | null; current: string | null | undefined; sourceHeaders: string[]; onChoose: (source: string | null) => void; onClose: () => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const [query, setQuery] = useState('');
   useEffect(() => { if (!canonical) setQuery(''); }, [canonical]);
   if (!canonical) return null;
@@ -751,42 +815,48 @@ function CsvHeaderPicker({ dark, canonical, current, sourceHeaders, onChoose, on
   const headers = current && !matchingHeaders.includes(current) ? [current, ...matchingHeaders] : matchingHeaders;
   const colors = palette(dark);
   return <>
-        <Copy dark={dark} heading>Choose source column</Copy>
+        <Copy dark={dark} heading>{translateUi("Choose source column")}</Copy>
         <Copy dark={dark} muted>{canonical}</Copy>
-        <TextInput accessibilityLabel="Search source columns" value={query} onChangeText={setQuery} placeholder="Search source columns" placeholderTextColor={colors.muted} style={[styles.input, styles.mappingSearch, { color: colors.text, borderColor: colors.inputBorder, backgroundColor: colors.background }]}/>
-        <ScrollView accessibilityRole="list" accessibilityLabel={`Source columns for ${canonical}`} style={styles.mappingOptions} contentContainerStyle={styles.mappingOptionsContent} keyboardShouldPersistTaps="handled">
-          <Action dark={dark} label={`Not mapped for ${canonical}`} selected={!current} onPress={() => onChoose(null)}/>
-          {headers.map(source => <Action key={source} dark={dark} label={`${source} for ${canonical}`} selected={current === source} onPress={() => onChoose(source)}/>) }
-          {!headers.length ? <Copy dark={dark} muted>No source columns match this search.</Copy> : null}
+        <TextInput accessibilityLabel={translateUi("Search source columns")} value={query} onChangeText={setQuery} placeholder={translateUi("Search source columns")} placeholderTextColor={colors.muted} style={[styles.input, styles.mappingSearch, { color: colors.text, borderColor: colors.inputBorder, backgroundColor: colors.background }]}/>
+        <ScrollView accessibilityRole="list" accessibilityLabel={translateUi("Source columns for {value1}", {value1: String(canonical)})} style={styles.mappingOptions} contentContainerStyle={styles.mappingOptionsContent} keyboardShouldPersistTaps="handled">
+          <Action dark={dark} label={translateUi("Not mapped for {value1}", {value1: String(canonical)})} selected={!current} onPress={() => onChoose(null)}/>
+          {headers.map(source => <Action key={source} dark={dark} label={translateUi("{value1} for {value2}", {value1: String(source), value2: String(canonical)})} selected={current === source} onPress={() => onChoose(source)}/>) }
+          {!headers.length ? <Copy dark={dark} muted>{translateUi("No source columns match this search.")}</Copy> : null}
         </ScrollView>
-        <Action dark={dark} label="Close source column picker" onPress={onClose}/>
+        <Action dark={dark} label={translateUi("Close source column picker")} onPress={onClose}/>
   </>;
 }
 
 function CsvMappingDisclosure({ dark, expanded, matchedCount, total, onToggle,onActivate }: { dark: boolean; expanded: boolean; matchedCount: number; total: number; onToggle: () => void; onActivate:(ref:FocusTarget)=>void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors = palette(dark),ref=useRef<React.ComponentRef<typeof View>>(null);
-  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel="Show CSV column mapping" accessibilityState={{ expanded }} onPress={()=>{if(!expanded)onActivate(ref);onToggle();}} android_ripple={{color:colors.ripple}} style={styles.mappingDisclosure}>
-    <View style={styles.mappingDisclosureText}><Copy dark={dark} heading>Column mapping</Copy><Text style={[styles.mappingSummary, { color: colors.muted }]}>{matchedCount} of {total} fields matched · optional</Text></View>
-    <Text style={[styles.mappingDisclosureAction, { color: colors.accent }]}>{expanded ? 'Hide' : 'Show'}</Text>
+  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={translateUi("Show CSV column mapping")} accessibilityState={{ expanded }} onPress={()=>{if(!expanded)onActivate(ref);onToggle();}} android_ripple={{color:colors.ripple}} style={styles.mappingDisclosure}>
+    <View style={styles.mappingDisclosureText}><Copy dark={dark} heading>{translateUi("Column mapping")}</Copy><Text style={[styles.mappingSummary, { color: colors.muted }]}>{matchedCount} {translateUi("of")} {total} {translateUi("fields matched · optional")}</Text></View>
+    <Text style={[styles.mappingDisclosureAction, { color: colors.accent }]}>{expanded ? translateUi("Hide") : translateUi("Show")}</Text>
   </Pressable>;
 }
 
 function CsvMappingRows({ dark, canonicalHeaders, mapping, onSelect }: { dark: boolean; canonicalHeaders: string[]; mapping: WealthCsvMapping; onSelect: (canonical: string) => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors = palette(dark);
   return <>{canonicalHeaders.map(canonical => {
     const current = mapping[canonical] ?? null;
-    return <Pressable key={canonical} accessibilityRole="button" accessibilityLabel={`Choose source column for ${canonical}`} onPress={() => onSelect(canonical)} android_ripple={{color:colors.ripple}} style={[styles.mappingSelector, { borderColor: colors.inputBorder, backgroundColor: colors.background }]}>
+    return <Pressable key={canonical} accessibilityRole="button" accessibilityLabel={translateUi("Choose source column for {value1}", {value1: String(canonical)})} onPress={() => onSelect(canonical)} android_ripple={{color:colors.ripple}} style={[styles.mappingSelector, { borderColor: colors.inputBorder, backgroundColor: colors.background }]}>
       <Text style={[styles.mappingField, { color: colors.muted }]}>{canonical}</Text>
-      <Text style={[styles.mappingCurrent, { color: colors.text }]}>{current ?? 'Not mapped'}</Text>
+      <Text style={[styles.mappingCurrent, { color: colors.text }]}>{current ?? translateUi("Not mapped")}</Text>
     </Pressable>;
   })}</>;
 }
 
 function CsvMappingDetails({ dark, canonicalHeaders, mapping, onSelect, canRemap, onRemap }: { dark: boolean; canonicalHeaders: string[]; mapping: WealthCsvMapping; onSelect: (canonical: string) => void; canRemap: boolean; onRemap?: (mapping: WealthCsvMapping) => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   return <View style={styles.mappingExpanded}>
-    <Copy dark={dark} muted>Use a custom mapping only when the selected file uses different headers. Choose one source column per field, then re-preview.</Copy>
+    <Copy dark={dark} muted>{translateUi("Use a custom mapping only when the selected file uses different headers. Choose one source column per field, then re-preview.")}</Copy>
     <CsvMappingRows dark={dark} canonicalHeaders={canonicalHeaders} mapping={mapping} onSelect={onSelect}/>
-    <Action dark={dark} label="Re-preview mapped CSV" disabled={!canRemap} onPress={() => onRemap?.(mapping)}/>
+    <Action dark={dark} label={translateUi("Re-preview mapped CSV")} disabled={!canRemap} onPress={() => onRemap?.(mapping)}/>
   </View>;
 }
 
@@ -801,10 +871,12 @@ function csvEditorMapping(csv: WealthWireSnapshot['csv'], mapping: WealthCsvMapp
 }
 
 function CsvMappingPanel({dark, activeCanonical, mapping, sourceHeaders, canonicalHeaders, canRemap, choose, closePicker, close, onSelect, onRemap}: {dark:boolean; activeCanonical:string|null; mapping:WealthCsvMapping; sourceHeaders:string[]; canonicalHeaders:string[]; canRemap:boolean; choose:(source:string|null)=>void; closePicker:()=>void; close:()=>void; onSelect:(value:string)=>void; onRemap?:(mapping:WealthCsvMapping)=>void}) {
+  const {t:translateUi}=useMobileLanguage();
+
   const reducedMotion=useContext(ReducedMotionContext),colors=palette(dark);
   return <Modal transparent visible animationType={reducedMotion?'none':'fade'} onRequestClose={activeCanonical?closePicker:close}>
-    <KeyboardAvoidingView behavior="padding" style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss column mapping" onPress={activeCanonical?closePicker:close} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.surface,borderColor:colors.border}]}>
-      {activeCanonical?<CsvHeaderPicker dark={dark} canonical={activeCanonical} current={mapping[activeCanonical]} sourceHeaders={sourceHeaders} onChoose={choose} onClose={closePicker}/>:<><Copy dark={dark} heading>Column mapping</Copy><ScrollView keyboardShouldPersistTaps="handled"><CsvMappingDetails dark={dark} canonicalHeaders={canonicalHeaders} mapping={mapping} onSelect={onSelect} canRemap={canRemap} onRemap={value=>{onRemap?.(value);close();}}/></ScrollView><Action dark={dark} label="Close column mapping" onPress={close}/></>}
+    <KeyboardAvoidingView behavior="padding" style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={translateUi("Dismiss column mapping")} onPress={activeCanonical?closePicker:close} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal,{backgroundColor:colors.surface,borderColor:colors.border}]}>
+      {activeCanonical?<CsvHeaderPicker dark={dark} canonical={activeCanonical} current={mapping[activeCanonical]} sourceHeaders={sourceHeaders} onChoose={choose} onClose={closePicker}/>:<><Copy dark={dark} heading>{translateUi("Column mapping")}</Copy><ScrollView keyboardShouldPersistTaps="handled"><CsvMappingDetails dark={dark} canonicalHeaders={canonicalHeaders} mapping={mapping} onSelect={onSelect} canRemap={canRemap} onRemap={value=>{onRemap?.(value);close();}}/></ScrollView><Action dark={dark} label={translateUi("Close column mapping")} onPress={close}/></>}
     </View></KeyboardAvoidingView>
   </Modal>;
 }
@@ -833,74 +905,97 @@ function csvCountLabel(count: number, singular: string, plural = `${singular}s`)
 }
 
 function CsvPreviewSummary({ dark, csv, onCommit, commitDisabled }: { dark: boolean; csv: WealthWireSnapshot['csv']; onCommit?: () => void; commitDisabled?: boolean }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const errors = csvPreviewErrorCount(csv);
   const duplicates = csvPreviewDuplicateCount(csv);
   const validRows = csv.validRowIds?.length ?? 0;
   const hasPreview = Boolean(csv.previewId && csv.revision !== null && csv.revision !== undefined);
   const colors = palette(dark);
   return <View accessibilityRole="summary" style={[styles.csvSummary, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-    <Copy dark={dark} heading>Preview status</Copy>
-    <Copy dark={dark} muted>{hasPreview ? `${validRows} rows ready to commit · ${csv.rowCount} staged` : 'Choose a Wealth CSV file or preview pasted rows to continue.'}</Copy>
-    {errors ? <Copy dark={dark} error>{csvCountLabel(errors, 'row error')} found. Fix the source or mapping before committing.</Copy> : null}
-    {duplicates ? <Copy dark={dark} muted>{csvCountLabel(duplicates, 'duplicate candidate')} will stay excluded from this commit.</Copy> : null}
-    {onCommit ? <Action dark={dark} label="Commit previewed Wealth CSV" disabled={Boolean(commitDisabled)} onPress={onCommit}/> : null}
+    <Copy dark={dark} heading>{translateUi("Preview status")}</Copy>
+    <Copy dark={dark} muted>{hasPreview ? translateUi("{value1} rows ready to commit · {value2} staged", {value1: String(validRows), value2: String(csv.rowCount)}) : translateUi("Choose a Wealth CSV file or preview pasted rows to continue.")}</Copy>
+    {errors ? <Copy dark={dark} error>{csvCountLabel(errors, 'row error')} {translateUi("found. Fix the source or mapping before committing.")}</Copy> : null}
+    {duplicates ? <Copy dark={dark} muted>{csvCountLabel(duplicates, 'duplicate candidate')} {translateUi("will stay excluded from this commit.")}</Copy> : null}
+    {onCommit ? <Action dark={dark} label={translateUi("Commit previewed Wealth CSV")} disabled={Boolean(commitDisabled)} onPress={onCommit}/> : null}
   </View>;
 }
 
 function CsvEditor({ dark, accounts, csv, csvSourceOperationId, values, setters, onCsvImport, onCsvRemap, onCsvTemplate, action, onSubmit, submitDisabled }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'csv' | 'csvSourceOperationId' | 'values' | 'setters' | 'onCsvImport' | 'onCsvRemap' | 'onCsvTemplate' | 'onSubmit' | 'submitDisabled'> & { action: string }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const [pasteExpanded, setPasteExpanded] = useState(false);
   const mapping = csvEditorMapping(csv, Object.keys(values.csvMapping).length ? values.csvMapping : csv.mapping ?? {});
   const colors = palette(dark);
   return <>
-    <Copy dark={dark} heading>Import from file</Copy>
-    <View style={styles.actionRow}><Action dark={dark} label="Choose Wealth CSV file" disabled={!onCsvImport} onPress={() => onCsvImport?.()}/><Action dark={dark} label="Save Wealth CSV template" disabled={!onCsvTemplate} onPress={() => onCsvTemplate?.()}/></View>
+    <Copy dark={dark} heading>{translateUi("Import from file")}</Copy>
+    <View style={styles.actionRow}><Action dark={dark} label={translateUi("Choose Wealth CSV file")} disabled={!onCsvImport} onPress={() => onCsvImport?.()}/><Action dark={dark} label={translateUi("Save Wealth CSV template")} disabled={!onCsvTemplate} onPress={() => onCsvTemplate?.()}/></View>
     <CsvPreviewSummary dark={dark} csv={csv} onCommit={action === 'csv-commit' ? onSubmit : undefined} commitDisabled={submitDisabled}/>
-    <Pressable accessibilityRole="button" accessibilityLabel="Show paste CSV option" accessibilityState={{ expanded: pasteExpanded }} onPress={() => setPasteExpanded(value => !value)} android_ripple={{color:colors.ripple}} style={styles.csvPasteDisclosure}>
-      <Text style={[styles.mappingDisclosureAction, { color: colors.accent }]}>{pasteExpanded ? 'Hide' : 'Show'} paste CSV</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={translateUi("Show paste CSV option")} accessibilityState={{ expanded: pasteExpanded }} onPress={() => setPasteExpanded(value => !value)} android_ripple={{color:colors.ripple}} style={styles.csvPasteDisclosure}>
+      <Text style={[styles.mappingDisclosureAction, { color: colors.accent }]}>{pasteExpanded ? translateUi("Hide") : translateUi("Show")} {translateUi("paste CSV")}</Text>
     </Pressable>
-    {pasteExpanded ? <Field dark={dark} label="Paste CSV rows" value={values.csvText} onChange={setters.setCsvText} multiline placeholder="record_type,id,source_id,date,kind,account_id,currency,amount_minor"/> : null}
+    {pasteExpanded ? <Field dark={dark} label={translateUi("Paste CSV rows")} value={values.csvText} onChange={setters.setCsvText} multiline placeholder="record_type,id,source_id,date,kind,account_id,currency,amount_minor"/> : null}
     <CsvMappingEditor dark={dark} csv={csv} mapping={mapping} onChange={setters.setCsvMapping} onRemap={onCsvRemap} canRemap={Boolean(csvSourceOperationId && onCsvRemap)}/>
     {csv.previewRows?.slice(0, 25).map(row => <CsvPreviewRow dark={dark} key={row.rowId} row={row} accounts={accounts}/>)}
   </>;
 }
 
 function EventKindPicker({ dark, values, setters }: Pick<OperationEditorProps, 'dark' | 'values' | 'setters'>) {
-  return <><Copy dark={dark} heading>Replacement event type</Copy><View style={styles.actionRow}>{eventKinds.map(kind => <Action key={kind} dark={dark} label={kind.replaceAll('_', ' ')} selected={values.eventKind === kind} onPress={() => setters.setEventKind(kind)}/>)}</View></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <><Copy dark={dark} heading>{translateUi("Replacement event type")}</Copy><View style={styles.actionRow}>{eventKinds.map(kind => <Action key={kind} dark={dark} label={kind.replaceAll('_', ' ')} selected={values.eventKind === kind} onPress={() => setters.setEventKind(kind)}/>)}</View></>;
 }
 
 function EventAccountFields({ dark, accounts, values, setters }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const requiresHoldings = eventRequiresHoldings(values.eventKind);
-  return <><Copy dark={dark} heading>Account</Copy><Copy dark={dark} muted>{requiresHoldings ? 'This event is available only in a holdings account.' : 'Opening cash and cash transfers can use aggregate or holdings accounts.'}</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.accountId} filter={account => !requiresHoldings || account.mode === 'holdings'} onSelect={setters.setAccountId}/><DateField validate dark={dark} label="Event date (YYYY-MM-DD)" value={values.date} onChange={setters.setDate}/></>;
+  return <><Copy dark={dark} heading>{translateUi("Account")}</Copy><Copy dark={dark} muted>{requiresHoldings ? translateUi("This event is available only in a holdings account.") : translateUi("Opening cash and cash transfers can use aggregate or holdings accounts.")}</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.accountId} filter={account => !requiresHoldings || account.mode === 'holdings'} onSelect={setters.setAccountId}/><DateField validate dark={dark} label={translateUi("Event date (YYYY-MM-DD)")} value={values.date} onChange={setters.setDate}/></>;
 }
 
 function EventInstrumentOrCurrency({ dark, instruments, values, setters }: Pick<OperationEditorProps, 'dark' | 'instruments' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const positionTransfer = values.eventKind === 'transfer' && values.transferKind === 'position';
-  return instrumentEventKinds.has(values.eventKind) || positionTransfer ? <InstrumentFields dark={dark} options={instruments} exchange={values.exchange} ticker={values.ticker} type={values.instrumentType} currency={values.currency} setExchange={setters.setExchange} setTicker={setters.setTicker} setType={setters.setInstrumentType} setCurrency={setters.setCurrency}/> : <Field dark={dark} label="Event currency" value={values.currency} onChange={value => setters.setCurrency(value.toUpperCase())}/>;
+  return instrumentEventKinds.has(values.eventKind) || positionTransfer ? <InstrumentFields dark={dark} options={instruments} exchange={values.exchange} ticker={values.ticker} type={values.instrumentType} currency={values.currency} setExchange={setters.setExchange} setTicker={setters.setTicker} setType={setters.setInstrumentType} setCurrency={setters.setCurrency}/> : <Field dark={dark} label={translateUi("Event currency")} value={values.currency} onChange={value => setters.setCurrency(value.toUpperCase())}/>;
 }
 
 function EventValueFields({ dark, values, setters }: Pick<OperationEditorProps, 'dark' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const needsQuantity = ['opening_position', 'buy', 'sell', 'split'].includes(values.eventKind) || (values.eventKind === 'transfer' && values.transferKind === 'position');
   const needsAmount = ['opening_cash', 'buy', 'sell', 'dividend', 'withholding', 'fee', 'contribution', 'withdrawal'].includes(values.eventKind) || (values.eventKind === 'transfer' && values.transferKind === 'cash');
-  return <>{needsQuantity ? <Field dark={dark} numeric label="Quantity" value={values.quantity} onChange={setters.setQuantity}/> : null}{needsAmount ? <Field dark={dark} numeric label="Amount (for example 125.00)" value={values.amountMinor} onChange={setters.setAmountMinor}/> : null}{values.eventKind === 'split' ? <><Field dark={dark} numeric label="Split numerator" value={values.numerator} onChange={setters.setNumerator}/><Field dark={dark} numeric label="Split denominator" value={values.denominator} onChange={setters.setDenominator}/></> : null}</>;
+  return <>{needsQuantity ? <Field dark={dark} numeric label={translateUi("Quantity")} value={values.quantity} onChange={setters.setQuantity}/> : null}{needsAmount ? <Field dark={dark} numeric label={translateUi("Amount (for example 125.00)")} value={values.amountMinor} onChange={setters.setAmountMinor}/> : null}{values.eventKind === 'split' ? <><Field dark={dark} numeric label={translateUi("Split numerator")} value={values.numerator} onChange={setters.setNumerator}/><Field dark={dark} numeric label={translateUi("Split denominator")} value={values.denominator} onChange={setters.setDenominator}/></> : null}</>;
 }
 
 function EventTransferFields({ dark, accounts, values, setters }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'values' | 'setters'>) {
+  const {t:translateUi}=useMobileLanguage();
+
   const source = accountForEvent(accounts, values.accountId);
-  return values.eventKind === 'transfer' ? <><Copy dark={dark} heading>Transfer type</Copy><View style={styles.actionRow}><Action dark={dark} label="Cash transfer" selected={values.transferKind === 'cash'} onPress={() => setters.setTransferKind('cash')}/><Action dark={dark} label="Position transfer" selected={values.transferKind === 'position'} onPress={() => setters.setTransferKind('position')}/></View><Copy dark={dark} heading>Transfer destination</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.toAccountId} filter={account => !source || account.mode === source.mode} onSelect={setters.setToAccountId}/></> : null;
+  return values.eventKind === 'transfer' ? <><Copy dark={dark} heading>{translateUi("Transfer type")}</Copy><View style={styles.actionRow}><Action dark={dark} label={translateUi("Cash transfer")} selected={values.transferKind === 'cash'} onPress={() => setters.setTransferKind('cash')}/><Action dark={dark} label={translateUi("Position transfer")} selected={values.transferKind === 'position'} onPress={() => setters.setTransferKind('position')}/></View><Copy dark={dark} heading>{translateUi("Transfer destination")}</Copy><AccountPicker dark={dark} accounts={accounts} selected={values.toAccountId} filter={account => !source || account.mode === source.mode} onSelect={setters.setToAccountId}/></> : null;
 }
 
 function EventBankLinkFields({ dark, bankTransactions, values, setters, action }: Pick<OperationEditorProps, 'dark' | 'bankTransactions' | 'values' | 'setters'> & { action: 'event' | 'correction' }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const showBankLink = bankLinkEventKinds.has(values.eventKind) || (action === 'correction' && Boolean(values.targetEvent?.linkedBankSourceId));
   if (!showBankLink) return null;
-  return <><Copy dark={dark} heading>Bank record link</Copy>{action === 'correction' && values.targetEvent?.linkedBankSourceId ? <Copy dark={dark} muted>The existing bank link is preserved automatically; choose another confirmed record only if this correction replaces it.</Copy> : null}<BankTransactionPicker dark={dark} transactions={bankTransactions} selected={values.selectedBankTransaction} onSelect={setters.setSelectedBankTransaction}/></>;
+  return <><Copy dark={dark} heading>{translateUi("Bank record link")}</Copy>{action === 'correction' && values.targetEvent?.linkedBankSourceId ? <Copy dark={dark} muted>{translateUi("The existing bank link is preserved automatically; choose another confirmed record only if this correction replaces it.")}</Copy> : null}<BankTransactionPicker dark={dark} transactions={bankTransactions} selected={values.selectedBankTransaction} onSelect={setters.setSelectedBankTransaction}/></>;
 }
 
 function EventEditor({ dark, accounts, instruments, events, bankTransactions, values, setters, action }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'instruments' | 'events' | 'bankTransactions' | 'values' | 'setters'> & { action: 'event' | 'correction' }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const correction = action === 'correction';
-  return <><Copy dark={dark} heading>{correction ? 'Choose the event to correct' : 'Event details'}</Copy>{correction ? <EventPicker dark={dark} events={events} selected={values.targetEvent} onSelect={setters.setTargetEvent}/> : null}<EventKindPicker dark={dark} values={values} setters={setters}/><EventAccountFields dark={dark} accounts={accounts} values={values} setters={setters}/><EventInstrumentOrCurrency dark={dark} instruments={instruments} values={values} setters={setters}/><EventValueFields dark={dark} values={values} setters={setters}/><EventTransferFields dark={dark} accounts={accounts} values={values} setters={setters}/><EventBankLinkFields dark={dark} bankTransactions={bankTransactions} values={values} setters={setters} action={action}/></>;
+  return <><Copy dark={dark} heading>{correction ? translateUi("Choose the event to correct") : translateUi("Event details")}</Copy>{correction ? <EventPicker dark={dark} events={events} selected={values.targetEvent} onSelect={setters.setTargetEvent}/> : null}<EventKindPicker dark={dark} values={values} setters={setters}/><EventAccountFields dark={dark} accounts={accounts} values={values} setters={setters}/><EventInstrumentOrCurrency dark={dark} instruments={instruments} values={values} setters={setters}/><EventValueFields dark={dark} values={values} setters={setters}/><EventTransferFields dark={dark} accounts={accounts} values={values} setters={setters}/><EventBankLinkFields dark={dark} bankTransactions={bankTransactions} values={values} setters={setters} action={action}/></>;
 }
 
 type EditorFactory = (props: OperationEditorProps & { action: string }) => React.ReactNode;
+
+function ReversalEditor(props:OperationEditorProps) {
+  const {t:translateUi}=useMobileLanguage();
+  return <><Copy dark={props.dark} heading>{translateUi('Choose the event to reverse')}</Copy><EventPicker dark={props.dark} events={props.events} selected={props.values.targetEvent} onSelect={props.setters.setTargetEvent}/><DateField validate dark={props.dark} label={translateUi('Reversal date (YYYY-MM-DD)')} value={props.values.date} onChange={props.setters.setDate}/></>;
+}
 
 const operationEditors: Record<string, EditorFactory> = {
   account: props => <AccountEditor {...props}/>,
@@ -913,7 +1008,7 @@ const operationEditors: Record<string, EditorFactory> = {
   'csv-export': props => <CsvEditor {...props}/>,
   event: props => <EventEditor {...props} action="event"/>,
   correction: props => <EventEditor {...props} action="correction"/>,
-  reversal: props => <><Copy dark={props.dark} heading>Choose the event to reverse</Copy><EventPicker dark={props.dark} events={props.events} selected={props.values.targetEvent} onSelect={props.setters.setTargetEvent}/><DateField validate dark={props.dark} label="Reversal date (YYYY-MM-DD)" value={props.values.date} onChange={props.setters.setDate}/></>,
+  reversal: props => <ReversalEditor {...props}/>,
 };
 
 function OperationEditor(props: OperationEditorProps & { action: string }) {
@@ -999,6 +1094,8 @@ function useInvestmentOperationState(initialAction: string, accounts: WealthWire
 }
 
 export function InvestmentOperations({ dark, accounts, revision, instruments, events, bankAccounts = [], bankTransactions = [], initialAction = 'account', csvSourceOperationId, onCsvImport, onCsvRemap, onCsvTemplate, onAction, quote, csv }: InvestmentOperationProps) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors = palette(dark);
   const [choosing, setChoosing] = useState(false);
   const {remember:rememberAction}=useAccessibilityReturnFocus(choosing);
@@ -1009,23 +1106,25 @@ export function InvestmentOperations({ dark, accounts, revision, instruments, ev
   const canSubmit = canSubmitOperation(action, values, csv, instrument, accounts);
   const submit = () => onAction(action, body, draftId);
   return <View style={[styles.editor, { borderTopColor: colors.border }]}>
-    <Copy dark={dark} heading>Manage Wealth</Copy>
-    <Action dark={dark} label="Choose Wealth action" text={`Change action · ${titleForAction[action]}`} onActivate={rememberAction} onPress={() => setChoosing(true)}/>
-    {choosing ? <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => setChoosing(false)}><View style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel="Dismiss action chooser" onPress={()=>setChoosing(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal, { backgroundColor: colors.surface, borderColor: colors.border }]}><Copy dark={dark} heading>Choose an action</Copy><ScrollView contentContainerStyle={styles.actionRow}>{operationGroups.map(group => <View key={group.label} style={styles.actionRow}><Copy dark={dark} heading>{group.label}</Copy>{group.actions.map(value => <Action key={value} dark={dark} label={titleForAction[value]} selected={value === action} onPress={() => { chooseAction(value); setChoosing(false); }}/>)}</View>)}</ScrollView><Action dark={dark} label="Close action chooser" onPress={() => setChoosing(false)}/></View></View></Modal> : null}
+    <Copy dark={dark} heading>{translateUi("Manage Wealth")}</Copy>
+    <Action dark={dark} label={translateUi("Choose Wealth action")} text={translateUi("Change action · {value1}", {value1: systemMessage(translateUi,titleForAction[action])})} onActivate={rememberAction} onPress={() => setChoosing(true)}/>
+    {choosing ? <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => setChoosing(false)}><View style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={translateUi("Dismiss action chooser")} onPress={()=>setChoosing(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal, { backgroundColor: colors.surface, borderColor: colors.border }]}><Copy dark={dark} heading>{translateUi("Choose an action")}</Copy><ScrollView contentContainerStyle={styles.actionRow}>{operationGroups.map(group => <View key={group.label} style={styles.actionRow}><Copy dark={dark} heading>{systemMessage(translateUi,group.label)}</Copy>{group.actions.map(value => <Action key={value} dark={dark} label={systemMessage(translateUi,titleForAction[value])} selected={value === action} onPress={() => { chooseAction(value); setChoosing(false); }}/>)}</View>)}</ScrollView><Action dark={dark} label={translateUi("Close action chooser")} onPress={() => setChoosing(false)}/></View></View></Modal> : null}
     <OperationEditor dark={dark} accounts={accounts} bankAccounts={bankAccounts} revision={revision} instruments={instruments} events={events} bankTransactions={bankTransactions} quote={quote} csv={csv} values={values} setters={setters} onCsvImport={onCsvImport} onCsvRemap={onCsvRemap} onCsvTemplate={onCsvTemplate} csvSourceOperationId={csvSourceOperationId} onExistingAccount={selectAccount} onSubmit={submit} submitDisabled={!canSubmit} action={action}/>
-    {action.startsWith('quote-') ? <><Copy dark={dark} muted>{quote.configured ? `Quote key configured${quote.lastRefreshedAt ? ` · refreshed ${quote.lastRefreshedAt}` : ''}` : 'No quote key configured. Manual dated prices remain available.'}</Copy>{quote.error ? <Copy dark={dark} error>Quote provider: {quote.error}</Copy> : null}</> : null}
+    {action.startsWith('quote-') ? <><Copy dark={dark} muted>{quote.configured ? translateUi("Quote key configured{value1}", {value1: String(quote.lastRefreshedAt ? ` · refreshed ${quote.lastRefreshedAt}` : '')}) : translateUi("No quote key configured. Manual dated prices remain available.")}</Copy>{quote.error ? <Copy dark={dark} error>{translateUi("Quote provider:")} {quote.error}</Copy> : null}</> : null}
     {!canSubmit?<Copy dark={dark} muted>{operationHint(action,values,instrument,accounts,csv)}</Copy>:null}
-    {action === 'csv-commit' ? null : <Action dark={dark} label={titleForAction[action]} disabled={!canSubmit} onPress={submit}/>}
+    {action === 'csv-commit' ? null : <Action dark={dark} label={systemMessage(translateUi,titleForAction[action])} disabled={!canSubmit} onPress={submit}/>}
   </View>;
 }
 
 type WealthCsvStateForEditor = WealthWireSnapshot['csv'];
 
 function PerformanceSummary({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors = palette(dark);
   const byCurrency = Object.entries(data.modifiedDietzByCurrency ?? {});
-  const renderResult = (currency: string, result: WealthWireSnapshot['modifiedDietz'], singular: boolean) => <View key={currency} style={styles.actionRow}><Text style={[styles.performanceValue, { color: colors.text }]}>{result.available && result.value !== null ? `${(result.value * 100).toFixed(2)}%` : 'Performance unavailable'}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{singular ? (result.available ? 'Modified Dietz for the selected dated period' : 'Add complete start/end valuations and dated external flows.') : `${currency} · Modified Dietz for the selected dated period`}</Text></View>;
-  return <View accessibilityRole="summary" style={[styles.performance, { borderColor: colors.border, backgroundColor: colors.surface }]}>{byCurrency.length ? <><Copy dark={dark} heading>Performance by currency</Copy>{byCurrency.map(([currency, result]) => renderResult(currency, result, false))}</> : renderResult('', data.modifiedDietz, true)}</View>;
+  const renderResult = (currency: string, result: WealthWireSnapshot['modifiedDietz'], singular: boolean) => <View key={currency} style={styles.actionRow}><Text style={[styles.performanceValue, { color: colors.text }]}>{result.available && result.value !== null ? `${(result.value * 100).toFixed(2)}%` : translateUi("Performance unavailable")}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{singular ? (result.available ? translateUi("Modified Dietz for the selected dated period") : translateUi("Add complete start/end valuations and dated external flows.")) : translateUi("{value1} · Modified Dietz for the selected dated period", {value1: String(currency)})}</Text></View>;
+  return <View accessibilityRole="summary" style={[styles.performance, { borderColor: colors.border, backgroundColor: colors.surface }]}>{byCurrency.length ? <><Copy dark={dark} heading>{translateUi("Performance by currency")}</Copy>{byCurrency.map(([currency, result]) => renderResult(currency, result, false))}</> : renderResult('', data.modifiedDietz, true)}</View>;
 }
 
 function cashFlowLabel(flow: WealthCashFlowRow): string {
@@ -1038,12 +1137,14 @@ function cashFlowDetails(flow: WealthCashFlowRow): string {
 }
 
 function CashFlowLane({ dark, title, flows }: { dark: boolean; title: string; flows: WealthCashFlowRow[] }) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   const colors = palette(dark);
-  return <View style={[styles.cashFlowLane,{borderColor:colors.border}]} accessibilityRole="list" accessibilityLabel={`${title} list`}>
+  return <View style={[styles.cashFlowLane,{borderColor:colors.border}]} accessibilityRole="list" accessibilityLabel={translateUi("{value1} list", {value1: String(title)})}>
     <Copy dark={dark} heading>{title}</Copy>
     {flows.map(flow => {
       const details = cashFlowDetails(flow);
-      const value = `${money(flow.money.amountMinor, flow.money.currency)} · ${flow.includedInPerformance ? 'included' : 'excluded'} · ${flow.reason}${details ? ` · ${details}` : ''}`;
+      const value = `${money(flow.money.amountMinor, flow.money.currency, locale)} · ${flow.includedInPerformance ? 'included' : 'excluded'} · ${flow.reason}${details ? ` · ${details}` : ''}`;
       return <View accessible accessibilityLabel={`${flow.date} · ${cashFlowLabel(flow)} · ${value}`} key={flow.sourceId} style={[styles.tableRow, { borderBottomColor: colors.border }]}>
         <Text style={[styles.tableKey, { color: colors.text }]}>{flow.date} · {cashFlowLabel(flow)}</Text>
         <Text style={[styles.tableValue, { color: colors.text }]}>{value}</Text>
@@ -1053,16 +1154,20 @@ function CashFlowLane({ dark, title, flows }: { dark: boolean; title: string; fl
 }
 
 function InvestmentCashFlowTotals({ dark, totals }: { dark: boolean; totals: NonNullable<WealthWireSnapshot['investmentCashFlowTotals']> }) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   const colors = palette(dark);
   const entries = Object.entries(totals);
   if (!entries.length) return null;
   return <View accessibilityRole="summary" style={[styles.investmentTotals, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-    <Copy dark={dark} heading>Investment totals</Copy>
-    {entries.map(([currency, value]) => <Text key={currency} style={[styles.rowMeta, { color: colors.text }]}>{currency} · income {money(value.incomeMinor, currency)} · expenses {money(value.expenseMinor, currency)} · fees {money(value.feeMinor, currency)} · net {money(value.netMinor, currency)}</Text>)}
+    <Copy dark={dark} heading>{translateUi("Investment totals")}</Copy>
+    {entries.map(([currency, value]) => <Text key={currency} style={[styles.rowMeta, { color: colors.text }]}>{currency} {translateUi("· income")} {money(value.incomeMinor, currency, locale)} {translateUi("· expenses")} {money(value.expenseMinor, currency, locale)} {translateUi("· fees")} {money(value.feeMinor, currency, locale)} {translateUi("· net")} {money(value.netMinor, currency, locale)}</Text>)}
   </View>;
 }
 
 export function WealthCashFlow({ dark, data, periodStart = '', periodEnd = '', periodError = '', onPeriod, onAction }: { dark: boolean; data: WealthWireSnapshot; periodStart?: string; periodEnd?: string; periodError?: string; onPeriod?: (start: string, end: string) => void; onAction: (action: string, body?: string) => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors = palette(dark);
   const [draftStart, setDraftStart] = useState(periodStart);
   const [draftEnd, setDraftEnd] = useState(periodEnd);
@@ -1072,27 +1177,32 @@ export function WealthCashFlow({ dark, data, periodStart = '', periodEnd = '', p
   const hasCashFlows = householdFlows.length > 0 || investmentFlows.length > 0 || Object.keys(investmentTotals).length > 0;
   useEffect(() => { setDraftStart(periodStart); setDraftEnd(periodEnd); }, [periodStart, periodEnd]);
   return <View style={styles.sectionGroup}>
-    <Copy dark={dark} heading>Cash flow</Copy>
-    <Copy dark={dark} muted>Only explicitly linked external flows affect performance. Ambiguous bank records stay visible and excluded.</Copy>
-    <View style={styles.periodFields}><DateField validate dark={dark} label="Period start (YYYY-MM-DD)" value={draftStart} onChange={setDraftStart}/><DateField validate dark={dark} label="Period end (YYYY-MM-DD)" value={draftEnd} onChange={setDraftEnd}/><Action dark={dark} label="Load selected period" onPress={() => onPeriod?.(draftStart, draftEnd)}/>{periodError ? <Copy dark={dark} error>{periodError}</Copy> : null}</View>
+    <Copy dark={dark} heading>{translateUi("Cash flow")}</Copy>
+    <Copy dark={dark} muted>{translateUi("Only explicitly linked external flows affect performance. Ambiguous bank records stay visible and excluded.")}</Copy>
+    <View style={styles.periodFields}><DateField validate dark={dark} label={translateUi("Period start (YYYY-MM-DD)")} value={draftStart} onChange={setDraftStart}/><DateField validate dark={dark} label={translateUi("Period end (YYYY-MM-DD)")} value={draftEnd} onChange={setDraftEnd}/><Action dark={dark} label={translateUi("Load selected period")} onPress={() => onPeriod?.(draftStart, draftEnd)}/>{periodError ? <Copy dark={dark} error>{periodError}</Copy> : null}</View>
     <PerformanceSummary dark={dark} data={data}/>
-    {householdFlows.length ? <CashFlowLane dark={dark} title="Household cash flow" flows={householdFlows}/> : null}
+    {householdFlows.length ? <CashFlowLane dark={dark} title={translateUi("Household cash flow")} flows={householdFlows}/> : null}
     <InvestmentCashFlowTotals dark={dark} totals={investmentTotals}/>
-    {investmentFlows.length ? <CashFlowLane dark={dark} title="Investment income and expenses" flows={investmentFlows}/> : null}
-    {!hasCashFlows ? <Copy dark={dark} muted>No cash flows recorded yet.</Copy> : null}
-    <View style={styles.actionRow}><Action dark={dark} label="Record contribution or withdrawal" onPress={() => onAction('event')}/><Action dark={dark} label="Refresh cash flow" onPress={() => onAction('refresh')}/></View>
+    {investmentFlows.length ? <CashFlowLane dark={dark} title={translateUi("Investment income and expenses")} flows={investmentFlows}/> : null}
+    {!hasCashFlows ? <Copy dark={dark} muted>{translateUi("No cash flows recorded yet.")}</Copy> : null}
+    <View style={styles.actionRow}><Action dark={dark} label={translateUi("Record contribution or withdrawal")} onPress={() => onAction('event')}/><Action dark={dark} label={translateUi("Refresh cash flow")} onPress={() => onAction('refresh')}/></View>
   </View>;
 }
 
 export function WealthTabs({ dark, selected, onSelect }: { dark: boolean; selected: WealthView; onSelect: (view: WealthView) => void }) {
+  const {t:translateUi}=useMobileLanguage();
   const colors = palette(dark);
-  return <View accessibilityRole="tablist" style={styles.tabs}>{wealthTabs.map(([view, label]) => <Pressable key={view} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: selected === view }} onPress={() => onSelect(view)} android_ripple={{color:colors.ripple}} style={[styles.tab, view === 'investments' && styles.investmentsTab, { borderColor: colors.border, backgroundColor: selected === view ? (dark ? '#244C3D' : '#DEE7DE') : 'transparent' }]}><Text style={[styles.tabText, { color: selected === view ? colors.accent : colors.muted }]}>{label}</Text></Pressable>)}</View>;
+  return <View accessibilityRole="tablist" style={styles.tabs}>{wealthTabs.map(([view, label]) => <Pressable key={view} accessibilityRole="tab" accessibilityLabel={translateUi(label)} accessibilityState={{ selected: selected === view }} onPress={() => onSelect(view)} android_ripple={{color:colors.ripple}} style={[styles.tab, view === 'investments' && styles.investmentsTab, { borderColor: colors.border, backgroundColor: selected === view ? (dark ? '#244C3D' : '#DEE7DE') : 'transparent' }]}><Text style={[styles.tabText, { color: selected === view ? colors.accent : colors.muted }]}>{translateUi(label)}</Text></Pressable>)}</View>;
 }
 
 const wealthTabs = [['overview', 'Overview'], ['investments', 'Investments'], ['cash-flow', 'Cash flow']] as const;
 
-export function WealthLoading({ dark }: { dark: boolean }) { return <View style={styles.loading}><ActivityIndicator accessibilityLabel="Loading Wealth" color={palette(dark).accent}/><Copy dark={dark} muted>Loading your server-calculated Wealth report…</Copy></View>; }
-export function WealthError({ dark, message, onRetry }: { dark: boolean; message: string; onRetry: () => void }) { return <View style={styles.error}><Copy dark={dark} error>{message || 'The Wealth service could not load this view.'}</Copy><Action dark={dark} label="Retry Wealth" onPress={onRetry}/></View>; }
+export function WealthLoading({ dark }: { dark: boolean }) {
+  const {t:translateUi}=useMobileLanguage();
+ return <View style={styles.loading}><ActivityIndicator accessibilityLabel={translateUi("Loading Wealth")} color={palette(dark).accent}/><Copy dark={dark} muted>{translateUi("Loading your server-calculated Wealth report…")}</Copy></View>; }
+export function WealthError({ dark, message, onRetry }: { dark: boolean; message: string; onRetry: () => void }) {
+  const {t:translateUi}=useMobileLanguage();
+ return <View style={styles.error}><Copy dark={dark} error>{message || translateUi("The Wealth service could not load this view.")}</Copy><Action dark={dark} label={translateUi("Retry Wealth")} onPress={onRetry}/></View>; }
 
 const styles = StyleSheet.create({
   fxSummary: { gap: 5, borderWidth: 1, borderRadius: 14, padding: 16 }, fxTitle: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 },

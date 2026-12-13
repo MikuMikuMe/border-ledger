@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import React,{useEffect,useRef,useState} from 'react';
 import {BackHandler,Pressable,TextInput,View} from 'react-native';
@@ -6,15 +7,17 @@ import {Copy} from '../finance/FinanceViews';
 import {formatMoney} from '../finance/model';
 import {getCurrencyMeta} from '../../../../src/domain/currencies';
 export type BudgetWrite=(action:string,build:(id:string)=>unknown)=>void;
-export const budgetMoney=(value:number|null,currency:string)=>value===null?'Unavailable':formatMoney(String(value),currency,'code');
+export const budgetMoney=(value:number|null,currency:string, locale?: string)=>value===null?'Unavailable':formatMoney(String(value),currency,'code', locale);
 export function budgetDecimal(value:number,currency:string) {
  const digits=getCurrencyMeta(currency)?.minorUnitDigits??2,n=BigInt(Math.abs(value)),scale=10n**BigInt(digits);
  return (value<0?'-':'')+(digits?`${n/scale}.${(n%scale).toString().padStart(digits,'0')}`:n.toString());
 }
 export const budgetSpokenMoney=(value:number|null,currency:string)=>value===null?'unavailable':`${currency} ${budgetDecimal(value,currency)}`;
 export function BudgetActivityRow({dark,date,category,kind,sourceCurrency,sourceMinor,activityMinor,currency,rate,rateDate}:{dark:boolean;date:string;category:string;kind?:string;sourceCurrency:string;sourceMinor:number;activityMinor:number|null;currency:string;rate:string|null;rateDate:string|null}) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
  const original=sourceCurrency!==currency||sourceMinor!==activityMinor?` Original ${budgetSpokenMoney(sourceMinor,sourceCurrency)}${sourceCurrency!==currency?`, approximate rate ${rate??'unavailable'}, ${rateDate??'rate date unavailable'}`:''}.`:'';
- return <View accessible accessibilityLabel={`${category}, ${date}, ${budgetSpokenMoney(activityMinor,currency)}.${kind?` ${kind}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{category}</Copy><Copy dark={dark}>{budgetMoney(activityMinor,currency)}</Copy></View><Copy dark={dark}>{date}{kind?` · ${kind}`:''}</Copy>{original?<Copy dark={dark}>Original {budgetMoney(sourceMinor,sourceCurrency)}{sourceCurrency!==currency?` · Approx. rate ${rate??'unavailable'} · ${rateDate??'rate unavailable'}`:''}</Copy>:null}</View>;
+ return <View accessible accessibilityLabel={`${category}, ${date}, ${budgetSpokenMoney(activityMinor,currency)}.${kind?` ${kind}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{category}</Copy><Copy dark={dark}>{budgetMoney(activityMinor,currency, locale)}</Copy></View><Copy dark={dark}>{date}{kind?` · ${kind}`:''}</Copy>{original?<Copy dark={dark}>{translateUi("Original")} {budgetMoney(sourceMinor,sourceCurrency, locale)}{sourceCurrency!==currency?translateUi(" · Approx. rate {value1} · {value2}", {value1: String(rate??'unavailable'), value2: String(rateDate??'rate unavailable')}):''}</Copy>:null}</View>;
 }
 export function BudgetField({dark,label,value,onChange,numeric=false}:{dark:boolean;label:string;value:string;onChange(value:string):void;numeric?:boolean}) {
  const colors=palette(dark);
@@ -32,6 +35,8 @@ export function useBudgetDraft<T extends string>(initial:T) {
  return [value,setValue] as const;
 }
 export function BudgetDisclosure({dark,label,spokenValue,expanded,onPress,onActivate,children}:{dark:boolean;label:string;spokenValue:string;expanded:boolean;onPress():void;onActivate?(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;children:React.ReactNode}) {
+  const {t:translateUi}=useMobileLanguage();
+
  const ref=useRef<React.ComponentRef<typeof View>>(null);
- return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{text:spokenValue}} accessibilityState={{expanded}} onPress={()=>{onActivate?.(ref);onPress();}} style={({pressed})=>({minHeight:48,paddingVertical:12,opacity:pressed?0.65:1})}><View style={{gap:4}}>{children}<Copy dark={dark}>{expanded?'Close editor':'Edit'}</Copy></View></Pressable>;
+ return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{text:spokenValue}} accessibilityState={{expanded}} onPress={()=>{onActivate?.(ref);onPress();}} style={({pressed})=>({minHeight:48,paddingVertical:12,opacity:pressed?0.65:1})}><View style={{gap:4}}>{children}<Copy dark={dark}>{expanded?translateUi("Close editor"):translateUi("Edit")}</Copy></View></Pressable>;
 }

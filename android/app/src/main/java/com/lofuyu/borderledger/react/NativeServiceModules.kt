@@ -442,14 +442,42 @@ class PreferencesModule(context: ReactApplicationContext, private val r: NativeS
         )
     }
 
+    private val network = requireNotNull(context.getSystemService(android.net.ConnectivityManager::class.java))
+    private val networkObserver = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) = emitOnLanguageOnline(true)
+        override fun onLost(lost: android.net.Network) = emitOnLanguageOnline(network.activeNetwork != null)
+    }
+    override fun isLanguageOnline(p: Promise) = s.call(p, false) { network.activeNetwork != null }
+
+    private val language get() = r.container.accountLanguage
+
+    override fun setActiveLanguage(sessionEpoch: String, tag: String, p: Promise) =
+        s.call(p, sessionEpoch.isNotEmpty()) { language.setLocale(sessionEpoch, tag); null }
+
+    override fun getDeviceLocales(p: Promise) = s.call(p, false) { language.deviceLocales() }
+
+    override fun readAccountLanguage(sessionEpoch: String, p: Promise) =
+        s.call(p) { language.read(sessionEpoch) }
+
+    override fun patchAccountLanguage(sessionEpoch: String, languageTag: String, expectedRevision: Double, p: Promise) =
+        s.call(p) { language.patch(sessionEpoch, languageTag, expectedRevision) }
+
+    override fun readLanguageCache(sessionEpoch: String, p: Promise) =
+        s.call(p, sessionEpoch.isNotEmpty()) { language.readCache(sessionEpoch) }
+
+    override fun writeLanguageCache(sessionEpoch: String, value: String, p: Promise) =
+        s.call(p, sessionEpoch.isNotEmpty()) { language.writeCache(sessionEpoch, value); null }
+
     private fun snapshot() = BridgePayloads.display(r.container.deviceDisplayPreferencesStore.read())
 
     override fun initialize() {
         super.initialize()
+        network.registerDefaultNetworkCallback(networkObserver)
         s.observe("preferences") { emitOnChanged(BridgeSupport.map(snapshot())) }
     }
 
     override fun invalidate() {
+        network.unregisterNetworkCallback(networkObserver)
         s.close()
         super.invalidate()
     }

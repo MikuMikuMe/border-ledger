@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useMemo,useReducer,useRef,useState} from 'react';
 import {Pressable,StyleSheet,Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
@@ -24,23 +25,27 @@ async function readDeletedTransactions():Promise<Deleted[]> {
 }
 type Props={dark:boolean;controller:FinanceController;operationId:()=>string};
 export function RecentlyDeleted({dark,controller,operationId}:Props) {
+  const {t:translateUi}=useMobileLanguage();
+
  const [panel,setPanel]=useState<'options'|'deleted'|null>(null);
  const trigger=useRef<React.ComponentRef<typeof View>>(null);
  const {remember}=useAccessibilityReturnFocus(panel!==null);
  const p=palette(dark);
  return <>
-  <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="More options" accessibilityState={{expanded:panel!==null}} onPress={()=>{remember(trigger);setPanel('options');}} android_ripple={{color:p.ripple}} style={styles.trigger}>
+  <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={translateUi("More options")} accessibilityState={{expanded:panel!==null}} onPress={()=>{remember(trigger);setPanel('options');}} android_ripple={{color:p.ripple}} style={styles.trigger}>
    <Text style={[styles.dots,{color:p.accent}]}>⋮</Text>
   </Pressable>
-  {panel&&<DetailModal dark={dark} title={panel==='options'?'Activity options':'Recently deleted'} onClose={()=>setPanel(null)} dismissOutside compactClose>
+  {panel&&<DetailModal dark={dark} title={panel==='options'?translateUi("Activity options"):translateUi("Recently deleted")} onClose={()=>setPanel(null)} dismissOutside compactClose>
    {panel==='options'
-    ? <Action dark={dark} label="Recently deleted" onPress={()=>setPanel('deleted')}/>
+    ? <Action dark={dark} label={translateUi("Recently deleted")} onPress={()=>setPanel('deleted')}/>
     : <DeletedTransactionList dark={dark} controller={controller} operationId={operationId}/>}
   </DetailModal>}
  </>;
 }
 
 function DeletedTransactionList({dark,controller,operationId}:Props) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
  const [,render]=useReducer(count=>count+1,0);
  const list=useMemo(()=>new Resource<Deleted[]>(render),[]);
  useEffect(()=>{
@@ -58,21 +63,21 @@ function DeletedTransactionList({dark,controller,operationId}:Props) {
  const error=phase==='error'?'Could not load deleted transactions.':message;
  const loading=phase==='loading';
  return <View style={styles.list}>
-  <Copy dark={dark}>Transactions can be restored for 365 days.</Copy>
+  <Copy dark={dark}>{translateUi("Transactions can be restored for 365 days.")}</Copy>
   <View accessibilityLiveRegion="polite">
    {error?<Copy dark={dark} error>{error}</Copy>:null}
-   {loading?<Copy dark={dark}>Loading deleted transactions…</Copy>:null}
-   {items?.length===0?<Copy dark={dark}>No recently deleted transactions.</Copy>:null}
+   {loading?<Copy dark={dark}>{translateUi("Loading deleted transactions…")}</Copy>:null}
+   {items?.length===0?<Copy dark={dark}>{translateUi("No recently deleted transactions.")}</Copy>:null}
   </View>
   {items?.map(item=>{
-   const amount=formatMoney(String(item.amountMinor),item.currency,'code');
+   const amount=formatMoney(String(item.amountMinor),item.currency,'code', locale);
    return <View key={item.id} style={styles.row}>
-    <Copy dark={dark}>{item.merchant} · {item.date} · {item.accountName} · {amount} · Deleted {item.deletedAt.slice(0,10)}</Copy>
-    <Action dark={dark} label={`Restore ${item.merchant}, ${item.date}, ${item.accountName}, ${amount}`} text="Restore" disabled={mutation.blocked} onPress={()=>{void restore(item);}}/>
+    <Copy dark={dark}>{item.merchant} · {item.date} · {item.accountName} · {amount} {translateUi("· Deleted")} {item.deletedAt.slice(0,10)}</Copy>
+    <Action dark={dark} label={translateUi("Restore {value1}, {value2}, {value3}, {value4}", {value1: String(item.merchant), value2: String(item.date), value3: String(item.accountName), value4: String(amount)})} text={translateUi("Restore")} disabled={mutation.blocked} onPress={()=>{void restore(item);}}/>
    </View>;
   })}
   <MutationStatus dark={dark} mutation={mutation}/>
-  <Action dark={dark} label="Refresh deleted transactions" disabled={loading||mutation.status==='saving'} onPress={()=>{void load();}}/>
+  <Action dark={dark} label={translateUi("Refresh deleted transactions")} disabled={loading||mutation.status==='saving'} onPress={()=>{void load();}}/>
  </View>;
 }
 

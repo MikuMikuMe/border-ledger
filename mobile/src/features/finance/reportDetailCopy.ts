@@ -25,19 +25,19 @@ export const dateBasisLabel = (value:string) => readableName(value,dateBases,'Un
 export const reportSourceLabel = (value:string) => readableName(value,sourceNames,'Unknown source');
 export const reportRateProvider = (value:string) => readableName(value,providerNames,'');
 
-export function reportPeriodLabel({from,to}:Pick<Report,'from'|'to'>) {
+export function reportPeriodLabel({from,to}:Pick<Report,'from'|'to'>, locale?: string) {
   if (from && !validDateRange(from,from)) return 'Unavailable';
   if (to && !validDateRange(to,to)) return 'Unavailable';
-  return periodDate(from,to);
+  return periodDate(from,to, locale);
 }
 
-function dateOnlyLabel(value:string|null) {
-  return value && validDateRange(value,value) ? shortDate(value) : null;
+function dateOnlyLabel(value:string|null, locale?: string) {
+  return value && validDateRange(value,value) ? shortDate(value, locale) : null;
 }
 
-export function reportRateDateEvidence({earliest,latest}:Report['fx']) {
-  const first = dateOnlyLabel(earliest);
-  const last = dateOnlyLabel(latest);
+export function reportRateDateEvidence({earliest,latest}:Report['fx'], locale?: string) {
+  const first = dateOnlyLabel(earliest, locale);
+  const last = dateOnlyLabel(latest, locale);
   if (first && last) return first === last
     ? {label:'Effective rate date',value:first}
     : {label:'Effective rate dates',value:`${first} – ${last}`};
@@ -46,23 +46,23 @@ export function reportRateDateEvidence({earliest,latest}:Report['fx']) {
   return null;
 }
 
-function timestampFormat(timeZone:string) {
-  return new Intl.DateTimeFormat(undefined,{
+function timestampFormat(timeZone:string, locale?: string) {
+  return new Intl.DateTimeFormat(locale,{
     year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short',timeZone,
   });
 }
 
-export function reportTimestamp(value:string|null,timeZone:string|null) {
+export function reportTimestamp(value:string|null,timeZone:string|null, locale?: string) {
   if (!value) return 'Unavailable';
-  const dateOnly = dateOnlyLabel(value);
+  const dateOnly = dateOnlyLabel(value, locale);
   if (dateOnly) return dateOnly;
   const datePart = value.slice(0,10);
   if (!validDateRange(datePart,datePart) || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)) return 'Unavailable';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Unavailable';
   try {
-    return timestampFormat(timeZone ?? 'UTC').format(date);
+    return timestampFormat(timeZone ?? 'UTC', locale).format(date);
   } catch {
-    return timestampFormat('UTC').format(date);
+    return timestampFormat('UTC', locale).format(date);
   }
 }

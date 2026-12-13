@@ -1,3 +1,5 @@
+import {systemMessage} from '../../i18n/system-message';
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useRef,useState} from 'react';
 import {View} from 'react-native';
 import NativeLedger from '../../native/specs/NativeLedger';
@@ -28,16 +30,18 @@ async function pendingManualOperation() {
   return found;
 }
 function accountName(accounts:Account[],id:string) { const account=accounts.find(item=>item.id===id); return account?[account.institution,account.displayName].filter(Boolean).join(' · '):'Account unavailable'; }
-function bankAmount(match:Match) { return match.bankAmountMinor!==undefined && match.bankCurrency?` · ${formatMoney(String(match.bankAmountMinor),match.bankCurrency)}`:''; }
+function bankAmount(match:Match, locale?: string) { return match.bankAmountMinor!==undefined && match.bankCurrency?` · ${formatMoney(String(match.bankAmountMinor),match.bankCurrency, undefined, locale)}`:''; }
 function MatchList({dark,accounts,matches,blocked,onDecide}:{dark:boolean;accounts:Account[];matches:Match[];blocked:boolean;onDecide(match:Match,decision:'confirmed'|'dismissed'):void}) {
+  const {t:translateUi,language:locale}=useMobileLanguage();
+
   if(!matches.length)return null;
-  return <><Copy dark={dark} heading>Possible duplicates</Copy><Copy dark={dark}>Both entries count until you confirm a duplicate. The bank entry is kept in totals.</Copy>{matches.map(match=><View key={`${match.manualId}:${match.bankId}`} style={{gap:6,marginTop:12}}>
+  return <><Copy dark={dark} heading>{translateUi("Possible duplicates")}</Copy><Copy dark={dark}>{translateUi("Both entries count until you confirm a duplicate. The bank entry is kept in totals.")}</Copy>{matches.map(match=><View key={`${match.manualId}:${match.bankId}`} style={{gap:6,marginTop:12}}>
     <Copy dark={dark}>{accountName(accounts,match.accountId)}</Copy>
-    <Copy dark={dark}>Manual: {match.manualDate} · {match.manualMerchant} · {formatMoney(String(match.amountMinor),match.currency)}</Copy>
-    <Copy dark={dark}>Bank: {match.bankDate} · {match.bankMerchant}{bankAmount(match)} · {matchStatus[match.decision]}</Copy>
-    <Copy dark={dark}>Category: {match.category}{match.note?` · ${match.note}`:''}</Copy>
-    {match.decision!=='confirmed'&&match.decision!=='stale'?<Action dark={dark} label="Confirm duplicate" disabled={blocked} onPress={()=>onDecide(match,'confirmed')}/>:null}
-    {match.decision!=='dismissed'?<Action dark={dark} label={match.decision==='confirmed'?'Undo confirmation':'Not a duplicate'} disabled={blocked} onPress={()=>onDecide(match,'dismissed')}/>:null}
+    <Copy dark={dark}>{translateUi("Manual:")} {match.manualDate} · {match.manualMerchant} · {formatMoney(String(match.amountMinor),match.currency, undefined, locale)}</Copy>
+    <Copy dark={dark}>{translateUi("Bank:")} {match.bankDate} · {match.bankMerchant}{bankAmount(match, locale)} · {matchStatus[match.decision]}</Copy>
+    <Copy dark={dark}>{translateUi("Category:")} {match.category}{match.note?` · ${match.note}`:''}</Copy>
+    {match.decision!=='confirmed'&&match.decision!=='stale'?<Action dark={dark} label={translateUi("Confirm duplicate")} disabled={blocked} onPress={()=>onDecide(match,'confirmed')}/>:null}
+    {match.decision!=='dismissed'?<Action dark={dark} label={match.decision==='confirmed'?translateUi("Undo confirmation"):translateUi("Not a duplicate")} disabled={blocked} onPress={()=>onDecide(match,'dismissed')}/>:null}
   </View>)}</>;
 }
 async function loadManualStatus(setMatches:(matches:Match[])=>void,setPending:(pending:string|null)=>void,setMessage:(message:string)=>void) {
@@ -53,27 +57,33 @@ async function writeManualOperation(action:'create'|'match',body:Record<string,u
     if(controller.mutation.current().status==='completed'){onComplete();await Promise.all([controller.reload(),load()]);setMessage(action==='create'?'Transaction saved.':'Duplicate decision saved.');}
 }
 function ManualStatus({dark,message,pending,matches,accounts,blocked,onRefresh,onResume,onDecide}:{dark:boolean;message:string;pending:string|null;matches:Match[];accounts:Account[];blocked:boolean;onRefresh():void;onResume():void;onDecide(match:Match,decision:'confirmed'|'dismissed'):void}) {
+  const {t:translateUi}=useMobileLanguage();
+
   if(![message,pending,matches.length].some(Boolean))return null;
   return <Card dark={dark}>
-    {message?<Copy dark={dark}>{message}</Copy>:null}
-    {message?<Action dark={dark} label="Refresh manual transaction status" onPress={onRefresh}/>:null}
-    {pending?<Action dark={dark} label="Retry submitted manual change" onPress={onResume}/>:null}
+    {message?<Copy dark={dark}>{systemMessage(translateUi,message)}</Copy>:null}
+    {message?<Action dark={dark} label={translateUi("Refresh manual transaction status")} onPress={onRefresh}/>:null}
+    {pending?<Action dark={dark} label={translateUi("Retry submitted manual change")} onPress={onResume}/>:null}
     <MatchList dark={dark} accounts={accounts} matches={matches} blocked={blocked} onDecide={onDecide}/>
   </Card>;
 }
 type AccountSnapshot=ReturnType<FinanceController['snapshot']['current']>;
 type EntryStatusProps={dark:boolean;snapshot:AccountSnapshot;mutation:MutationState;empty:boolean;request:AddRequest;onRetry():void;onCheck():void};
 function EntryStatusContent({dark,snapshot,mutation,empty,request,onRetry,onCheck}:EntryStatusProps) {
-  if(snapshot.phase==='loading')return <Copy dark={dark}>Loading accounts…</Copy>;
-  if(snapshot.phase!=='ready'||snapshot.data===null)return <><Copy dark={dark}>Accounts are unavailable. Refresh and try again.</Copy>
-    <Action dark={dark} label="Refresh accounts" onPress={onRetry}/></>;
-  if(empty)return <><Copy dark={dark}>Add an account before recording a transaction.</Copy>
-    <Action dark={dark} label="Open Accounts" onPress={request.onAccounts}/></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  if(snapshot.phase==='loading')return <Copy dark={dark}>{translateUi("Loading accounts…")}</Copy>;
+  if(snapshot.phase!=='ready'||snapshot.data===null)return <><Copy dark={dark}>{translateUi("Accounts are unavailable. Refresh and try again.")}</Copy>
+    <Action dark={dark} label={translateUi("Refresh accounts")} onPress={onRetry}/></>;
+  if(empty)return <><Copy dark={dark}>{translateUi("Add an account before recording a transaction.")}</Copy>
+    <Action dark={dark} label={translateUi("Open Accounts")} onPress={request.onAccounts}/></>;
   return <><MutationStatus dark={dark} mutation={mutation}/>
-    {mutation.status!=='checking'?<Action dark={dark} label="Check pending changes" onPress={onCheck}/>:null}</>;
+    {mutation.status!=='checking'?<Action dark={dark} label={translateUi("Check pending changes")} onPress={onCheck}/>:null}</>;
 }
 function EntryStatus(props:EntryStatusProps) {
-  return <DetailModal dark={props.dark} title="Add transaction" onClose={props.request.onClose} dismissOutside compactClose closeLabel="Close">
+  const {t:translateUi}=useMobileLanguage();
+
+  return <DetailModal dark={props.dark} title={translateUi("Add transaction")} onClose={props.request.onClose} dismissOutside compactClose closeLabel="Close">
     <EntryStatusContent {...props}/>
   </DetailModal>;
 }

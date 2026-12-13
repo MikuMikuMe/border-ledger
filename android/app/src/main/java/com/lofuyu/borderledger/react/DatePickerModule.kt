@@ -20,7 +20,9 @@ class DatePickerModule(private val context: ReactApplicationContext) : ReactCont
                 return@runOnUiThread
             }
             val date = runCatching { LocalDate.parse(value) }.getOrElse { LocalDate.now() }
-            val dialog = DatePickerDialog(activity, { _, year, month, day ->
+            val app = activity.application as com.lofuyu.borderledger.BorderLedgerApplication
+            val dialogContext = app.container.accountLanguage.localizedContext(activity)
+            val dialog = DatePickerDialog(dialogContext, { _, year, month, day ->
                 promise.resolve(LocalDate.of(year, month + 1, day).toString())
             }, date.year, date.monthValue - 1, date.dayOfMonth)
             dialog.setOnCancelListener { promise.resolve(null) }

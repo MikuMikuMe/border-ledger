@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../i18n/mobile-language';
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { palette } from '../components/ui/palette';
@@ -212,6 +213,8 @@ function writeWealthAction({ action, body, draftId, runtime }: WealthRuntimeActi
 }
 
 export function WealthScreen({ dark, service, isFocused = true }: Props) {
+  const {t:translateUi}=useMobileLanguage();
+
   const [, render] = useReducer((value: number) => value + 1, 0);
   const ports = useMemo(() => portsFor(service), [service]);
   const controller = useMemo(() => new WealthController(ports, render), [ports]);
@@ -445,8 +448,8 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
       {selected === 'overview' ? <WealthOverview dark={dark} data={data} onAction={onAction}/> : null}
       {selected === 'investments' ? <WealthInvestments dark={dark} data={data} revision={data.revision} events={investmentEvents ?? data.events} eventsError={investmentEventsError} bankAccounts={bankAccounts} bankTransactions={bankTransactions} quote={quoteSettings ?? data.quote} csv={csvPreview ?? data.csv} csvSourceOperationId={csvSourceOperationId} detail={investmentDetail} detailError={detailError} detailLoading={detailLoading} operation={investmentOperation} onCsvImport={detailService.startCsvImport ? startCsvImport : undefined} onCsvRemap={detailService.startCsvRemap ? remapCsv : undefined} onCsvTemplate={detailService.startCsvTemplate ? saveCsvTemplate : undefined} onRetryDetail={() => { if (detailBody) loadInvestmentDetail({ body: detailBody }); }} onRetryEvents={refreshInvestmentEvents} onCloseDetail={closeInvestmentDetail} onAction={onAction}/> : null}
       {selected === 'cash-flow' ? <WealthCashFlow dark={dark} data={data} periodStart={periodStart} periodEnd={periodEnd} periodError={periodError} onPeriod={choosePeriod} onAction={onAction}/> : null}
-      {writeError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.mutation, { color: colors.error }]}>Wealth save could not be applied: {writeError}</Text> : null}
-      {mutation.status !== 'ready' && mutation.status !== 'checking' ? <Text accessibilityLiveRegion="polite" style={[styles.mutation, { color: mutation.status === 'completed' ? colors.accent : colors.error }]}>{mutation.status === 'saving' ? 'Saving Wealth change…' : mutation.status === 'completed' ? 'Saved. Refreshing server-calculated Wealth…' : `Wealth action ${mutation.status.replaceAll('_', ' ')}. Review the current report before retrying.`}</Text> : null}
+      {writeError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.mutation, { color: colors.error }]}>{translateUi("Wealth save could not be applied:")} {writeError}</Text> : null}
+      {mutation.status !== 'ready' && mutation.status !== 'checking' ? <Text accessibilityLiveRegion="polite" style={[styles.mutation, { color: mutation.status === 'completed' ? colors.accent : colors.error }]}>{mutation.status === 'saving' ? translateUi("Saving Wealth change…") : mutation.status === 'completed' ? translateUi("Saved. Refreshing server-calculated Wealth…") : translateUi("Wealth action {value1}. Review the current report before retrying.", {value1: String(mutation.status.replaceAll('_', ' '))})}</Text> : null}
     </> : null}
   </View>;
 }

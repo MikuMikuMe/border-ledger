@@ -1,3 +1,5 @@
+import {systemMessage} from '../../i18n/system-message';
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Keyboard } from 'react-native';
 import { DetailModal } from '../../components/ui/DetailModal';
@@ -78,6 +80,7 @@ export function AppUpdateCenter({ dark, active, sensitive, about, children }: Pr
 }
 
 function UpdateDialog({ dark, title, update, dismiss }: { dark: boolean; title: string; update: ReturnType<typeof useAppUpdate>; dismiss(): void }) {
+  const {t:translateUi}=useMobileLanguage();
   const available = update.snapshot?.phase === 'available';
   function close() {
     if (update.working) return;
@@ -85,7 +88,7 @@ function UpdateDialog({ dark, title, update, dismiss }: { dark: boolean; title: 
     dismiss();
   }
   return (
-    <DetailModal dark={dark} title={title} onClose={close} compactClose={!available}>
+    <DetailModal dark={dark} title={systemMessage(translateUi,title)} onClose={close} compactClose={!available}>
       <UpdateRelease dark={dark} update={update} />
     </DetailModal>
   );

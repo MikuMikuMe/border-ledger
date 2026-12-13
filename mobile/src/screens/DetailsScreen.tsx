@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../i18n/mobile-language';
 import React,{useEffect,useMemo,useReducer,useRef,useState} from 'react';
 import {AppState,View} from 'react-native';
 import NativeRecurring from '../native/specs/NativeRecurring';
@@ -93,6 +94,8 @@ function DetailsDestination({dark,destination,controller,selected,draft,setDraft
   return <RecurringPanel dark={dark} controller={controller} recurringId={recurringId??null} onCloseRecurring={onCloseRecurring}/>;
 }
 export function DetailsScreen({dark,destination,recurringId,onCloseRecurring}: {dark:boolean;destination:Destination;recurringId?:string|null;onCloseRecurring?():void}){
+  const {t:translateUi}=useMobileLanguage();
+
   const [,render]=useReducer(n=>n+1,0),controller=useMemo(()=>new DetailsController(ports,render),[]);
   const [selected,setSelected]=useState<Alert|null>(null),[draft,setDraft]=useState({category:'',note:''});
   const currentDestination=useRef(destination);currentDestination.current=destination;
@@ -105,6 +108,6 @@ export function DetailsScreen({dark,destination,recurringId,onCloseRecurring}: {
   const mutation=controller.mutation.current();
   return <View>
     <DetailsDestination dark={dark} destination={destination} controller={controller} selected={selected} draft={draft} setDraft={setDraft} setSelected={setSelected} finishReview={finishReview} recurringId={recurringId} onCloseRecurring={onCloseRecurring}/>
-    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label="Refresh submitted operation status" onPress={()=>{void controller.recover();}}/>:null}
+    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label={translateUi("Refresh submitted operation status")} onPress={()=>{void controller.recover();}}/>:null}
   </View>;
 }

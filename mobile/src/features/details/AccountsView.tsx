@@ -1,3 +1,5 @@
+import {systemMessage} from '../../i18n/system-message';
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useState} from 'react';
 import {Pressable,StyleSheet,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
@@ -32,48 +34,64 @@ function linkMessage(link:LinkSnapshot|undefined){
 }
 
 function ConnectionCards({dark,data,disabled,onConnect,onDisconnect,onActivate}:{dark:boolean;data:AccountsData;disabled:boolean;onConnect(reconnect:string|null):void;onDisconnect(connection:Connection):void;onActivate:FocusRecorder}){
-  if(!data.connections.length)return <Copy dark={dark}>No active bank connections are available.</Copy>;
+  const {t:translateUi}=useMobileLanguage();
+
+  if(!data.connections.length)return <Copy dark={dark}>{translateUi("No active bank connections are available.")}</Copy>;
   return <>{data.connections.map(connection=><ConnectionCard key={connection.connectionId} dark={dark} connection={connection} disabled={disabled} onConnect={onConnect} onDisconnect={onDisconnect} onActivate={onActivate}/>)}</>;
 }
 
 function AccountCards({dark,data,onSelect,onActivate}:{dark:boolean;data:AccountsData;onSelect(account:Account):void;onActivate:FocusRecorder}){
-  return <>{!data.page.accounts.length?<Copy dark={dark}>No selected accounts are available.</Copy>:null}{data.page.accounts.map(account=><LedgerRow key={account.providerAccountId} dark={dark} label={`Open account ${account.name}`} title={account.name} details={[`${account.currency} · ${account.kind} · ${account.mask?`••${account.mask}`:'mask unavailable'}`]} onActivate={onActivate} onPress={()=>onSelect(account)}/>)}</>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <>{!data.page.accounts.length?<Copy dark={dark}>{translateUi("No selected accounts are available.")}</Copy>:null}{data.page.accounts.map(account=><LedgerRow key={account.providerAccountId} dark={dark} label={translateUi("Open account {value1}", {value1: String(account.name)})} title={account.name} details={[`${account.currency} · ${account.kind} · ${account.mask?`••${account.mask}`:'mask unavailable'}`]} onActivate={onActivate} onPress={()=>onSelect(account)}/>)}</>;
 }
 
 function PendingAccountChooser({dark,link,disabled,selected,setSelected,onSelect,onCancel}:{dark:boolean;link:LinkSnapshot;disabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onSelect(ids:string[]):void;onCancel():void}){
-  return <><Copy dark={dark} heading>Choose accounts</Copy>{link.accounts.map(account=>{const checked=selected.includes(account.providerAccountId);return <Pressable key={account.providerAccountId} accessibilityRole="checkbox" accessibilityLabel={`Select account ${account.name}, ${account.currency}, ending ${account.mask??'unavailable'}`} accessibilityState={{checked,disabled}} disabled={disabled} onPress={()=>setSelected(ids=>checked?ids.filter(id=>id!==account.providerAccountId):[...ids,account.providerAccountId])} style={[styles.choice,{borderColor:palette(dark).inputBorder,backgroundColor:checked?palette(dark).selected:undefined}]}><Copy dark={dark}>{account.name} · {account.kind} · {account.currency} · {account.mask?`••${account.mask}`:'mask unavailable'} · {checked?'Selected':'Select'}</Copy></Pressable>;})}<Action dark={dark} label="Confirm selected accounts" disabled={disabled||!selected.length} onPress={()=>onSelect(selected)}/><Action dark={dark} label="Cancel pending connection" disabled={disabled} onPress={onCancel}/></>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <><Copy dark={dark} heading>{translateUi("Choose accounts")}</Copy>{link.accounts.map(account=>{const checked=selected.includes(account.providerAccountId);return <Pressable key={account.providerAccountId} accessibilityRole="checkbox" accessibilityLabel={translateUi("Select account {value1}, {value2}, ending {value3}", {value1: String(account.name), value2: String(account.currency), value3: String(account.mask??'unavailable')})} accessibilityState={{checked,disabled}} disabled={disabled} onPress={()=>setSelected(ids=>checked?ids.filter(id=>id!==account.providerAccountId):[...ids,account.providerAccountId])} style={[styles.choice,{borderColor:palette(dark).inputBorder,backgroundColor:checked?palette(dark).selected:undefined}]}><Copy dark={dark}>{account.name} · {account.kind} · {account.currency} · {account.mask?`••${account.mask}`:translateUi("mask unavailable")} · {checked?translateUi("Selected"):translateUi("Select")}</Copy></Pressable>;})}<Action dark={dark} label={translateUi("Confirm selected accounts")} disabled={disabled||!selected.length} onPress={()=>onSelect(selected)}/><Action dark={dark} label={translateUi("Cancel pending connection")} disabled={disabled} onPress={onCancel}/></>;
 }
 
 function AccountModals({dark,state,account,disconnect,disabled,onCloseAccount,onConfirmDisconnect,onCloseDisconnect}:{dark:boolean;state:LoadState<AccountsData>;account:Account|null;disconnect:Connection|null;disabled:boolean;onCloseAccount():void;onConfirmDisconnect():void;onCloseDisconnect():void}){
-  return <>{account&&state.phase!=='locked'?<DetailModal dark={dark} title="Account detail" onClose={onCloseAccount} dismissOutside compactClose closeLabel="Close account detail"><Copy dark={dark} heading>{account.name}</Copy><Copy dark={dark}>Currency: {account.currency}</Copy><Copy dark={dark}>Kind: {account.kind} · Subtype: {account.subtype??'unavailable'}</Copy><Copy dark={dark}>Mask: {account.mask?`••${account.mask}`:'unavailable'}</Copy><Copy dark={dark}>Provider account: {account.providerAccountId}</Copy></DetailModal>:null}{disconnect&&state.phase!=='locked'?<DetailModal dark={dark} title="Confirm disconnect" onClose={onCloseDisconnect}><Copy dark={dark}>Disconnect {disconnect.institution??'this bank'}? The provider connection will be removed. Cleanup may remain pending.</Copy><Action dark={dark} label="Confirm disconnect" disabled={disabled} onPress={onConfirmDisconnect}/><Action dark={dark} label="Keep connection" onPress={onCloseDisconnect}/></DetailModal>:null}</>;
+  const {t:translateUi}=useMobileLanguage();
+
+  return <>{account&&state.phase!=='locked'?<DetailModal dark={dark} title={translateUi("Account detail")} onClose={onCloseAccount} dismissOutside compactClose closeLabel="Close account detail"><Copy dark={dark} heading>{account.name}</Copy><Copy dark={dark}>{translateUi("Currency:")} {account.currency}</Copy><Copy dark={dark}>{translateUi("Kind:")} {account.kind} {translateUi("· Subtype:")} {account.subtype??'unavailable'}</Copy><Copy dark={dark}>{translateUi("Mask:")} {account.mask?`••${account.mask}`:'unavailable'}</Copy><Copy dark={dark}>{translateUi("Provider account:")} {account.providerAccountId}</Copy></DetailModal>:null}{disconnect&&state.phase!=='locked'?<DetailModal dark={dark} title={translateUi("Confirm disconnect")} onClose={onCloseDisconnect}><Copy dark={dark}>{translateUi("Disconnect")} {disconnect.institution??translateUi("this bank")}{translateUi("? The provider connection will be removed. Cleanup may remain pending.")}</Copy><Action dark={dark} label={translateUi("Confirm disconnect")} disabled={disabled} onPress={onConfirmDisconnect}/><Action dark={dark} label={translateUi("Keep connection")} onPress={onCloseDisconnect}/></DetailModal>:null}</>;
 }
 
 function AccountPagination({dark,data,state,onLoadMore}:{dark:boolean;data:AccountsData;state:LoadState<AccountsData>;onLoadMore():void}){
-  return data.page.nextCursor?<Action dark={dark} label="Load more accounts" disabled={state.phase==='loading'} onPress={onLoadMore}/>:null;
+  const {t:translateUi}=useMobileLanguage();
+
+  return data.page.nextCursor?<Action dark={dark} label={translateUi("Load more accounts")} disabled={state.phase==='loading'} onPress={onLoadMore}/>:null;
 }
 
 function ConnectionFlow({dark,link,disabled,selected,setSelected,onSelect,onCancel,onConnect}:{dark:boolean;link:LinkSnapshot|undefined;disabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onSelect(ids:string[]):void;onCancel():void;onConnect(reconnect:string|null):void}){
+  const {t:translateUi}=useMobileLanguage();
+
   if(link?.state==='pending'&&link)return <PendingAccountChooser dark={dark} link={link} disabled={disabled} selected={selected} setSelected={setSelected} onSelect={onSelect} onCancel={onCancel}/>;
-  return <Action dark={dark} label="Start bank connection" disabled={disabled||link?.state==='loading'||link?.state==='linking'} onPress={()=>onConnect(null)}/>;
+  return <Action dark={dark} label={translateUi("Start bank connection")} disabled={disabled||link?.state==='loading'||link?.state==='linking'} onPress={()=>onConnect(null)}/>;
 }
 
 function AccountsDataSection({lunchFlowActions,dark,state,data,link,disabled,lunchFlowDisabled,selected,setSelected,onLoadMore,onConnect,onSelect,onCancel,onSync,onDisconnect,onDisconnectActivate,onOpenAccount,onAccountActivate,onLunchFlowSelection,onLunchFlowSync}:{lunchFlowActions:LunchFlowActions;dark:boolean;state:LoadState<AccountsData>;data:AccountsData;link:LinkSnapshot|undefined;disabled:boolean;lunchFlowDisabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onLoadMore():void;onConnect(reconnect:string|null):void;onSelect(ids:string[]):void;onCancel():void;onSync():void;onDisconnect(connection:Connection):void;onDisconnectActivate:FocusRecorder;onOpenAccount(account:Account):void;onAccountActivate:FocusRecorder;onLunchFlowSelection(selections:LunchFlowSelection[]):void;onLunchFlowSync():void}){
+  const {t:translateUi}=useMobileLanguage();
+
   const connectionDisabled=disabled||link?.state==='pending'||link?.state==='loading'||link?.state==='linking';
   return <>
     <AccountCards dark={dark} data={data} onSelect={onOpenAccount} onActivate={onAccountActivate}/>
     <AccountPagination dark={dark} data={data} state={state} onLoadMore={onLoadMore}/>
-    <Copy dark={dark} heading>Bank connections</Copy>
+    <Copy dark={dark} heading>{translateUi("Bank connections")}</Copy>
     <ConnectionCards dark={dark} data={data} disabled={connectionDisabled} onConnect={onConnect} onDisconnect={onDisconnect} onActivate={onDisconnectActivate}/>
-    <Action dark={dark} label="Request bank sync" disabled={disabled} onPress={onSync}/>
-    <Copy dark={dark}>Sync requests can queue. Last sync updates after the bank reports success.</Copy>
+    <Action dark={dark} label={translateUi("Request bank sync")} disabled={disabled} onPress={onSync}/>
+    <Copy dark={dark}>{translateUi("Sync requests can queue. Last sync updates after the bank reports success.")}</Copy>
     <ConnectionFlow dark={dark} link={link} disabled={disabled} selected={selected} setSelected={setSelected} onSelect={onSelect} onCancel={onCancel} onConnect={onConnect}/>
     <LunchFlowSection dark={dark} value={data.lunchFlow} connection={data.lunchFlowConnection} actions={lunchFlowActions} disabled={lunchFlowDisabled} onSave={onLunchFlowSelection} onSync={onLunchFlowSync}/>
   </>;
 }
 
 function AccountsBody({lunchFlowActions,dark,state,data,link,disabled,lunchFlowDisabled,selected,setSelected,message,onRetry,onCancelConnect,onLoadMore,onConnect,onSelect,onCancel,onSync,onDisconnect,onDisconnectActivate,onOpenAccount,onAccountActivate,onLunchFlowSelection,onLunchFlowSync}:{lunchFlowActions:LunchFlowActions;dark:boolean;state:LoadState<AccountsData>;data:AccountsData|null;link:LinkSnapshot|undefined;disabled:boolean;lunchFlowDisabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;message:string;onRetry():void;onCancelConnect():void;onLoadMore():void;onConnect(reconnect:string|null):void;onSelect(ids:string[]):void;onCancel():void;onSync():void;onDisconnect(connection:Connection):void;onDisconnectActivate:FocusRecorder;onOpenAccount(account:Account):void;onAccountActivate:FocusRecorder;onLunchFlowSelection(selections:LunchFlowSelection[]):void;onLunchFlowSync():void}){
+  const {t:translateUi}=useMobileLanguage();
+
   const canCancel=link?.state==='linking'&&!!link.canCancel;
-  return <><Status dark={dark} state={state} onRetry={onRetry} label="bank status"/>{message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{message}</Copy></View>:null}{canCancel?<View><Copy dark={dark}>Authorization has not opened yet. You can safely cancel this handoff.</Copy><Action dark={dark} label="Cancel bank authorization" disabled={state.phase!=='ready'} onPress={onCancelConnect}/></View>:null}{data?<AccountsDataSection lunchFlowActions={lunchFlowActions} dark={dark} state={state} data={data} link={link} disabled={disabled} lunchFlowDisabled={lunchFlowDisabled} selected={selected} setSelected={setSelected} onLoadMore={onLoadMore} onConnect={onConnect} onSelect={onSelect} onCancel={onCancel} onSync={onSync} onDisconnect={onDisconnect} onDisconnectActivate={onDisconnectActivate} onOpenAccount={onOpenAccount} onAccountActivate={onAccountActivate} onLunchFlowSelection={onLunchFlowSelection} onLunchFlowSync={onLunchFlowSync}/>:null}</>;
+  return <><Status dark={dark} state={state} onRetry={onRetry} label={translateUi("bank status")}/>{message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{systemMessage(translateUi,message)}</Copy></View>:null}{canCancel?<View><Copy dark={dark}>{translateUi("Authorization has not opened yet. You can safely cancel this handoff.")}</Copy><Action dark={dark} label={translateUi("Cancel bank authorization")} disabled={state.phase!=='ready'} onPress={onCancelConnect}/></View>:null}{data?<AccountsDataSection lunchFlowActions={lunchFlowActions} dark={dark} state={state} data={data} link={link} disabled={disabled} lunchFlowDisabled={lunchFlowDisabled} selected={selected} setSelected={setSelected} onLoadMore={onLoadMore} onConnect={onConnect} onSelect={onSelect} onCancel={onCancel} onSync={onSync} onDisconnect={onDisconnect} onDisconnectActivate={onDisconnectActivate} onOpenAccount={onOpenAccount} onAccountActivate={onAccountActivate} onLunchFlowSelection={onLunchFlowSelection} onLunchFlowSync={onLunchFlowSync}/>:null}</>;
 }
 
 function useAccountInteractions(state:LoadState<AccountsData>,onDisconnect:(id:string)=>void){

@@ -1,3 +1,5 @@
+import {systemMessage} from '../../i18n/system-message';
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React, { createContext, useContext, useEffect } from 'react';
 import { AccessibilityInfo, StyleSheet, View } from 'react-native';
 import { Copy } from '../../components/ui/FinanceCopy';
@@ -32,21 +34,23 @@ export function releasePresentation(update: UpdateFlow) {
 }
 
 function DownloadProgress({ dark, downloaded, total }: { dark: boolean; downloaded: number; total: number }) {
+  const {t:translateUi,language}=useMobileLanguage();
+
   const p = palette(dark);
   const percent = total > 0 ? Math.floor(Math.min(Math.max(downloaded, 0) / total, 1) * 100) : 0;
   const milestone = Math.floor(percent / 25) * 25;
 
   useEffect(() => {
-    if (milestone > 0) AccessibilityInfo.announceForAccessibility(`Update download ${milestone}% complete`);
-  }, [milestone]);
+    if (milestone > 0) AccessibilityInfo.announceForAccessibility(translateUi('Update download {value1}% complete', {value1: milestone.toLocaleString(language)}));
+  }, [milestone, language, translateUi]);
 
-  const bytes = `${downloaded.toLocaleString()} of ${total.toLocaleString()} bytes`;
+  const bytes = translateUi('{value1} of {value2} bytes', {value1: downloaded.toLocaleString(language), value2: total.toLocaleString(language)});
   return (
-    <View accessible accessibilityRole="progressbar" accessibilityLabel={`Update download, ${bytes}`} accessibilityValue={{ min: 0, max: 100, now: percent }} style={styles.progress}>
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={translateUi("Update download, {value1}", {value1: String(bytes)})} accessibilityValue={{ min: 0, max: 100, now: percent }} style={styles.progress}>
       <View style={[styles.track, { backgroundColor: p.chartTrack }]}>
-        <View style={[styles.fill, { backgroundColor: p.accent, width: `${percent}%` }]} />
+        <View style={[styles.fill, { backgroundColor: p.accent, width: `${percent.toLocaleString(language)}%` }]} />
       </View>
-      <Copy dark={dark} muted>{`${bytes} · ${percent}%`}</Copy>
+      <Copy dark={dark} muted>{`${bytes} · ${percent.toLocaleString(language)}%`}</Copy>
     </View>
   );
 }
@@ -64,7 +68,8 @@ function checkResult(update: UpdateFlow) {
 }
 
 function UpdateMessage({ dark, message, error }: { dark: boolean; message?: string; error: boolean }) {
-  return message ? <View accessibilityLiveRegion="polite"><Copy dark={dark} error={error}>{message}</Copy></View> : null;
+  const {t:translateUi}=useMobileLanguage();
+  return message ? <View accessibilityLiveRegion="polite"><Copy dark={dark} error={error}>{systemMessage(translateUi,message)}</Copy></View> : null;
 }
 
 function CheckStatus({ dark, update }: { dark: boolean; update: UpdateFlow }) {
@@ -77,20 +82,23 @@ function CheckStatus({ dark, update }: { dark: boolean; update: UpdateFlow }) {
 }
 
 function UpdateButtons({ dark, update, actions, disabled = false }: { dark: boolean; update: UpdateFlow; actions: readonly UpdateAction[]; disabled?: boolean }) {
+  const {t:translateUi}=useMobileLanguage();
   return actions.map(action => (
-    <Action key={action.command} dark={dark} label={action.label} variant={action.primary ? 'primary' : undefined}
+    <Action key={action.command} dark={dark} label={systemMessage(translateUi,action.label)} variant={action.primary ? 'primary' : undefined}
       disabled={disabled || update.working !== null} onPress={() => { void update.run(action.command); }} />
   ));
 }
 
 export function UpdateRelease({ dark, update, inline = false }: { dark: boolean; update: UpdateFlow; inline?: boolean }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const release = releasePresentation(update);
   const snapshot = update.snapshot;
   if (!release || !snapshot) return null;
   const message = update.failure || snapshot.message || release.description;
   return <>
-    {inline ? <Copy dark={dark}>{release.title}</Copy> : null}
-    <Copy dark={dark}>{`Version ${snapshot.versionName}`}</Copy>
+    {inline ? <Copy dark={dark}>{systemMessage(translateUi,release.title)}</Copy> : null}
+    <Copy dark={dark}>{translateUi("Version {value1}", {value1: String(snapshot.versionName)})}</Copy>
     <UpdateDownloadInfo dark={dark} snapshot={snapshot} />
     <UpdateMessage dark={dark} message={message} error={snapshot.phase === 'error' || Boolean(update.failure)} />
     <UpdateButtons dark={dark} update={update} actions={release.actions} />
@@ -98,18 +106,22 @@ export function UpdateRelease({ dark, update, inline = false }: { dark: boolean;
 }
 
 function UpdateDownloadInfo({ dark, snapshot }: { dark: boolean; snapshot: NonNullable<UpdateFlow['snapshot']> }) {
+  const {t:translateUi,language}=useMobileLanguage();
+
   if (snapshot.phase === 'downloading') return <DownloadProgress dark={dark} downloaded={snapshot.downloadedBytes} total={snapshot.totalBytes} />;
   if (snapshot.phase !== 'available') return null;
-  const size = (snapshot.totalBytes / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 });
-  return <Copy dark={dark} muted>{`${size} MB download. Android will ask you to confirm installation.`}</Copy>;
+  const size = (snapshot.totalBytes / 1_000_000).toLocaleString(language, { maximumFractionDigits: 1 });
+  return <Copy dark={dark} muted>{translateUi("{value1} MB download. Android will ask you to confirm installation.", {value1: String(size)})}</Copy>;
 }
 
 export function AboutUpdates({ dark }: { dark: boolean }) {
+  const {t:translateUi}=useMobileLanguage();
+
   const update = useContext(AppUpdateContext);
   if (!update?.snapshot || update.snapshot.phase === 'disabled') return null;
   return (
     <View style={styles.about}>
-      <Copy dark={dark} heading>App updates</Copy>
+      <Copy dark={dark} heading>{translateUi("App updates")}</Copy>
       {releasePresentation(update) ? <UpdateRelease dark={dark} update={update} inline /> : <CheckStatus dark={dark} update={update} />}
     </View>
   );

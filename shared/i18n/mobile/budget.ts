@@ -14,7 +14,7 @@ export default {
   "Add a plan to compare it with this month’s actual": ["Add a plan to compare it with this month’s actual", "增加一个计划,以与本月的实际比较", "增加一個計劃,以與本月的實際比較", "今月の実物と比較する計画を追加します。", "Ajouter un plan pour le comparer avec ce mois", "Añadir un plan para compararlo con la realidad de este mes"],
   "After category balances and future assignments.": ["After category balances and future assignments.", "类别余额和今后任务之后。", "類別餘額和今後任務之後。", "カテゴリの残高と将来の課題の後。", "Après les soldes de catégorie et les affectations futures.", "Después de los saldos de la categoría y las asignaciones futuras."],
   "Allow": ["Allow", "允许", "允許", "許可する", "Permettre", "Permiso"],
-  "Allow AI analysis?": ["Allow AI analysis?", "允许AI分析吗?", "允許AI分析嗎?", "AIの分析を許可しますか?", "Permettre l'analyse AI?", "¿Permitir el análisis AI?"],
+  "Allow AI analysis?": ["Allow AI analysis?", "允许AI分析吗?", "允許AI分析嗎?", "AIの分析を許可しますか?", "Autoriser l'analyse par IA ?", "¿Permitir el análisis con IA?"],
   "Allow transaction details": ["Allow transaction details", "允许交易细节", "允許交易細節", "トランザクションの詳細情報を許可する", "Autoriser les détails de la transaction", "Permitir detalles de transacción"],
   "Amount to assign": ["Amount to assign", "转让金额", "轉讓金額", "割り当てる金額", "Montant à attribuer", "Cuantía a la asignación"],
   "Amount to move": ["Amount to move", "搬迁金额", "搬遷金額", "移動量", "Montant à déplacer", "Monto para moverse"],

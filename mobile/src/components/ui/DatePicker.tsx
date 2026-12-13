@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useRef,useState} from 'react';
 import {Pressable,StyleSheet,Text,TextInput,View,type StyleProp,type ViewStyle} from 'react-native';
 import {validDateRange} from '../../../../src/domain/reporting';
@@ -8,11 +9,18 @@ import {palette} from './palette';
 type Theme={dark:boolean};
 const firstDate=new Date('0001-01-01T00:00:00Z');
 const lastMonth=new Date('9999-12-01T00:00:00Z');
-const weekdayNames=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const dateFormat=new Intl.DateTimeFormat('en',{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
-const weekdayFormat=new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'});
-const monthFormat=new Intl.DateTimeFormat('en',{month:'long',timeZone:'UTC'});
-const monthNames=Array.from({length:12},(_,i)=>monthFormat.format(new Date(Date.UTC(2000,i,1))));
+function useCalendarFormats() {
+  const {language}=useMobileLanguage();
+  return React.useMemo(()=>{
+    const dateFormat=new Intl.DateTimeFormat(language,{dateStyle:'long',timeZone:'UTC'});
+    const weekdayFormat=new Intl.DateTimeFormat(language,{weekday:'short',timeZone:'UTC'});
+    const monthFormat=new Intl.DateTimeFormat(language,{month:'long',timeZone:'UTC'});
+    const monthYearFormat=new Intl.DateTimeFormat(language,{month:'long',year:'numeric',timeZone:'UTC'});
+    const weekdayNames=Array.from({length:7},(_,day)=>weekdayFormat.format(new Date(Date.UTC(2023,0,1+day))));
+    const monthNames=Array.from({length:12},(_,month)=>monthFormat.format(new Date(Date.UTC(2000,month,1))));
+    return {dateFormat,weekdayFormat,monthYearFormat,weekdayNames,monthNames};
+  },[language]);
+}
 function parseDate(value:string) {
   return validDateRange(value,value)?new Date(`${value}T00:00:00Z`):null;
 }
@@ -32,10 +40,12 @@ function localToday() {
 }
 type ButtonProps=Theme&{label:string;text?:string;accessibilityValue?:{text:string};onPress():void;disabled?:boolean;selected?:boolean;style?:StyleProp<ViewStyle>;primary?:boolean;today?:boolean;expanded?:boolean;buttonRef?:FocusTarget};
 function CalendarButton({dark,label,text,accessibilityValue,onPress,disabled=false,selected,style,primary,today,expanded,buttonRef}:ButtonProps) {
+  const {t:translateUi}=useMobileLanguage();
+
   const colors=palette(dark);
   const role=selected===undefined?'button':'radio';
   const backgroundColor=primary?colors.accent:selected?colors.selected:colors.surface;
-  return <Pressable ref={buttonRef} accessibilityRole={role} accessibilityLabel={label} accessibilityHint={today?'Today':undefined} accessibilityValue={accessibilityValue} accessibilityState={{checked:selected,disabled,expanded}}
+  return <Pressable ref={buttonRef} accessibilityRole={role} accessibilityLabel={label} accessibilityHint={today?translateUi("Today"):undefined} accessibilityValue={accessibilityValue} accessibilityState={{checked:selected,disabled,expanded}}
     disabled={disabled} onPress={onPress} android_ripple={{color:colors.ripple}}
     style={[styles.button,{backgroundColor,borderColor:today?colors.accent:'transparent',opacity:disabled?0.48:1},style]}>
     <Text style={[styles.controlText,{color:primary?colors.onAccent:colors.accent}]}>{text??label}</Text>
@@ -43,15 +53,16 @@ function CalendarButton({dark,label,text,accessibilityValue,onPress,disabled=fal
 }
 type ChoiceProps=Theme&{month:Date;minimum:Date;selected:Date|null;choose(date:Date):void};
 function MonthChoices({dark,month,minimum,selected,choose}:ChoiceProps) {
-  const year=month.getUTCFullYear();
+  const {monthNames,monthYearFormat}=useCalendarFormats();
   const selectedMonth=selected===null?null:startOfMonth(selected);
   return <View accessibilityRole="radiogroup" style={styles.monthChoices}>{monthNames.map((name,index)=>{
     const date=startOfMonth(month,{month:index});
-    return <CalendarButton key={date.getTime()} dark={dark} label={`${name} ${year}`} text={name} style={styles.monthChoice}
+    return <CalendarButton key={date.getTime()} dark={dark} label={monthYearFormat.format(date)} text={name} style={styles.monthChoice}
       selected={date.getTime()===selectedMonth?.getTime()} disabled={date<minimum} onPress={()=>choose(date)}/>;
   })}</View>;
 }
 function DayChoices({dark,month,minimum,selected,choose}:ChoiceProps) {
+  const {weekdayNames,weekdayFormat,dateFormat}=useCalendarFormats();
   const [width,setWidth]=useState(344);
   const cellWidth=Math.floor(width/7),calendar=cellWidth>=44;
   const today=localToday().getTime(),colors=palette(dark);
@@ -72,16 +83,18 @@ function DayChoices({dark,month,minimum,selected,choose}:ChoiceProps) {
   </View>;
 }
 function YearChoice({dark,year,firstYear,onChoose}:Theme&{year:number;firstYear:number;onChoose(year:number):void}) {
+  const {t:translateUi}=useMobileLanguage();
+
   const [value,setValue]=useState(String(year));
   const colors=palette(dark),target=Number(value);
   const valid=/^\d{1,4}$/.test(value)&&target>=firstYear;
   const choose=()=>{if(valid)onChoose(target);};
   return <View style={styles.yearChoice}>
-    <Text style={[styles.fieldLabel,{color:colors.text}]}>Year</Text>
-    <TextInput accessibilityLabel="Calendar year" value={value} onChangeText={setValue} onSubmitEditing={choose}
+    <Text style={[styles.fieldLabel,{color:colors.text}]}>{translateUi("Year")}</Text>
+    <TextInput accessibilityLabel={translateUi("Calendar year")} value={value} onChangeText={setValue} onSubmitEditing={choose}
       keyboardType="number-pad" returnKeyType="done" maxLength={4} selectTextOnFocus autoFocus selectionColor={colors.accent}
       style={[styles.input,{color:colors.text,borderColor:colors.inputBorder,backgroundColor:colors.surface}]}/>
-    <CalendarButton dark={dark} label="Go to year" disabled={!valid} onPress={choose} primary/>
+    <CalendarButton dark={dark} label={translateUi("Go to year")} disabled={!valid} onPress={choose} primary/>
   </View>;
 }
 const calendarSteps={
@@ -89,20 +102,23 @@ const calendarSteps={
   year:{months:12,position:(date:Date)=>date.getUTCFullYear()},
 };
 function CalendarNavigation({dark,month,minimum,showMonths,onMonth,onChooseMonth,onChooseYear}:Theme&{month:Date;minimum:Date;showMonths:boolean;onMonth(month:Date):void;onChooseMonth():void;onChooseYear():void}) {
-  const unit=showMonths?'year':'month';
-  const {months,position}=calendarSteps[unit];
+  const {t:translateUi}=useMobileLanguage();
+
+  const {monthNames}=useCalendarFormats();
+  const unit=translateUi(showMonths?"Year":"Month").toLowerCase();
+  const {months,position}=calendarSteps[showMonths?'year':'month'];
   const index=month.getUTCMonth();
   const displayedMonth=monthNames[index],displayedYear=String(month.getUTCFullYear());
   const previous=startOfMonth(month,{month:index-months});
   const next=startOfMonth(month,{month:index+months});
   return <View style={styles.navigation}>
-    <CalendarButton dark={dark} label={`Previous ${unit}`} text="‹" disabled={position(month)<=position(minimum)}
+    <CalendarButton dark={dark} label={translateUi("Previous {value1}", {value1: unit})} text="‹" disabled={position(month)<=position(minimum)}
       onPress={()=>onMonth(atLeast(previous,minimum))}/>
     <View style={styles.periodControls}>
-      {!showMonths?<CalendarButton dark={dark} label="Choose month" text={displayedMonth} accessibilityValue={{text:displayedMonth}} onPress={onChooseMonth}/>:null}
-      <CalendarButton dark={dark} label="Choose year" text={displayedYear} accessibilityValue={{text:displayedYear}} onPress={onChooseYear}/>
+      {!showMonths?<CalendarButton dark={dark} label={translateUi("Choose month")} text={displayedMonth} accessibilityValue={{text:displayedMonth}} onPress={onChooseMonth}/>:null}
+      <CalendarButton dark={dark} label={translateUi("Choose year")} text={displayedYear} accessibilityValue={{text:displayedYear}} onPress={onChooseYear}/>
     </View>
-    <CalendarButton dark={dark} label={`Next ${unit}`} text="›" disabled={position(month)>=position(lastMonth)} onPress={()=>onMonth(next)}/>
+    <CalendarButton dark={dark} label={translateUi("Next {value1}", {value1: unit})} text="›" disabled={position(month)>=position(lastMonth)} onPress={()=>onMonth(next)}/>
   </View>;
 }
 
@@ -144,11 +160,14 @@ function typedDateError({value,validate,blurred}:Pick<FieldProps,'value'|'valida
 }
 
 export function DateField({dark,label,title,value,minimum,monthOnly,disabled,error,validate,onChange}:FieldProps) {
+  const {t:translateUi}=useMobileLanguage();
+
   const [open,setOpen]=useState(false),[blurred,setBlurred]=useState(false);
   const colors=palette(dark),{remember}=useAccessibilityReturnFocus(open);
   const trigger=useRef<React.ComponentRef<typeof View>>(null);
-  const pickerTitle=title??`Choose ${label.replace(/ \((?:optional )?YYYY-MM-DD\)$/,'')}`;
-  const message=error??typedDateError({value,validate,blurred});
+  const pickerTitle=title??translateUi('Choose {value1}',{value1:label.replace(/\s*[(（](?:optional )?YYYY-MM-DD[)）]$/,'')});
+  const validation=typedDateError({value,validate,blurred});
+  const message=error??(validation?translateUi(validation):'');
   return <View style={styles.field}>
     <Text style={[styles.fieldLabel,{color:colors.text}]}>{label}</Text>
     <View style={styles.fieldRow}>
@@ -156,7 +175,7 @@ export function DateField({dark,label,title,value,minimum,monthOnly,disabled,err
         onBlur={()=>setBlurred(true)} autoCapitalize="none" autoCorrect={false}
         placeholder={monthOnly?'YYYY-MM':'YYYY-MM-DD'} placeholderTextColor={colors.muted} selectionColor={colors.accent}
         style={[styles.input,styles.dateInput,{color:colors.text,borderColor:message?colors.error:colors.inputBorder,backgroundColor:colors.surface}]}/>
-      <CalendarButton dark={dark} label={pickerTitle} text="Calendar" expanded={open} disabled={disabled} buttonRef={trigger} onPress={()=>{remember(trigger);setOpen(true);}}
+      <CalendarButton dark={dark} label={pickerTitle} text={translateUi("Calendar")} expanded={open} disabled={disabled} buttonRef={trigger} onPress={()=>{remember(trigger);setOpen(true);}}
         style={{borderColor:colors.inputBorder}}/>
     </View>
     {message?<Text accessibilityLiveRegion="polite" style={[styles.fieldLabel,{color:colors.error}]}>{message}</Text>:null}

@@ -138,6 +138,11 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            // Optional disposable instrumentation build. Every owner service remains on loopback.
+            providers.gradleProperty("accountLanguageQaPort").orNull?.let { port ->
+                require(port.toInt() in 1024..65535)
+                buildConfigField("String", "MOBILE_API_ORIGIN", "\"https://127.0.0.1:${port.toInt()}\"")
+            }
             applicationIdSuffix = providers.gradleProperty("borderLedgerDebugApplicationIdSuffix").orElse(".probe").get()
             val localDebugKeystore = providers.gradleProperty("borderLedgerDebugKeystore").orNull
             if (localDebugKeystore != null) {

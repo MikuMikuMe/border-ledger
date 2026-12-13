@@ -59,28 +59,28 @@ function groupInteger({value,separator,primary,secondary}:{value:string;separato
   while(whole.length>size){chunks.unshift(whole.slice(-size));whole=whole.slice(0,-size);size=secondary;}
   chunks.unshift(whole);return chunks.join(separator);
 }
-function formatExactMoney({value,currency,digits,currencyDisplay}:{value:string;currency:string;digits:number;currencyDisplay:'symbol'|'code'}){
-  const formatter=new Intl.NumberFormat(currency==='CAD'||currency==='CNY'?undefined:'zh-CN',{style:'currency',currency,currencyDisplay,minimumFractionDigits:digits,maximumFractionDigits:digits});
+function formatExactMoney({value,currency,digits,currencyDisplay,locale}:{value:string;currency:string;digits:number;locale?:string;currencyDisplay:'symbol'|'code'}){
+  const formatter=new Intl.NumberFormat(locale,{style:'currency',currency,currencyDisplay,minimumFractionDigits:digits,maximumFractionDigits:digits});
   const amount=exactAmount({value,digits}),shape=grouping(formatter),localized=localDigits(formatter);
   const whole=localizeDigits({value:groupInteger({value:amount.integer.toString(),separator:shape.separator,primary:shape.primary,secondary:shape.secondary}),digits:localized});
   const fraction=localizeDigits({value:amount.fraction,digits:localized});
   return formatter.formatToParts(amount.negative?-1:1).map(part=>part.type==='fraction'?fraction:part.type==='integer'?whole:part.value).join('');
 }
-export function formatMoney(value:string,currency:string,currencyDisplay:'symbol'|'code'='symbol'):string {
+export function formatMoney(value:string,currency:string,currencyDisplay:'symbol'|'code'='symbol', locale?: string):string {
   const meta:CurrencyMeta|undefined=currencies.find(c=>c.code===currency);
-  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay}):`${currency} ${value}`;
+  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay,locale}):`${currency} ${value}`;
 }
-export function formatReportAmount(amount:string,currency:string) {
-  return formatMoney(amount,currency,'code').replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
+export function formatReportAmount(amount:string,currency:string, locale?: string) {
+  return formatMoney(amount,currency,'code', locale).replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
 }
 
-export function shortDate(value:string|null) {
+export function shortDate(value:string|null, locale?: string) {
   if(!value)return null;
   const date=new Date(`${value}T12:00:00Z`);
-  return Number.isNaN(date.getTime())?value:new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date);
+  return Number.isNaN(date.getTime())?value:new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date);
 }
-export function periodDate(from:string|null,to:string|null) {
-  return from&&from===to?shortDate(from)??from:`${shortDate(from)??'Full history'} – ${shortDate(to)??'today'}`;
+export function periodDate(from:string|null,to:string|null, locale?: string) {
+  return from&&from===to?shortDate(from, locale)??from:`${shortDate(from, locale)??'Full history'} – ${shortDate(to, locale)??'today'}`;
 }
 
 export function sourceScope(source:string|null) {

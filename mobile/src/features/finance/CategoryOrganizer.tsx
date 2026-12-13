@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useRef,useState} from 'react';
 import {ScrollView,Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
@@ -186,22 +187,26 @@ function useCategoryDrag(props:Props) {
 type RowLayout=(event:{nativeEvent:{layout:{y:number;height:number}}})=>void;
 
 function TopLevelDrop({dark,highlighted,onLayout}:{dark:boolean;highlighted:boolean;onLayout:RowLayout}) {
+  const {t:translateUi}=useMobileLanguage();
+
  const colors=palette(dark);
- return <View onLayout={onLayout} accessibilityLabel="Top level drop target" style={{
+ return <View onLayout={onLayout} accessibilityLabel={translateUi("Top level drop target")} style={{
   minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,justifyContent:'center',
   borderColor:highlighted?colors.accent:colors.inputBorder,backgroundColor:colors.surface,
  }}>
   <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}>
-   <Text style={{color:colors.text}}>Top level</Text>
-   {highlighted?<Text accessibilityLiveRegion="polite" style={{color:colors.accent}}>Release to move here</Text>:null}
+   <Text style={{color:colors.text}}>{translateUi("Top level")}</Text>
+   {highlighted?<Text accessibilityLiveRegion="polite" style={{color:colors.accent}}>{translateUi("Release to move here")}</Text>:null}
   </View>
  </View>;
 }
 
 export function CategoryOrganizer(props:Props) {
+  const {t:translateUi}=useMobileLanguage();
+
  const {scroll,layout,pan,dragging,highlight,register}=useCategoryDrag(props);
  return <GestureRoot style={{flex:1}}><GestureDetector gesture={pan}>
-  <View accessibilityLabel="Category organizer" style={{maxHeight:420}}>
+  <View accessibilityLabel={translateUi("Category organizer")} style={{maxHeight:420}}>
    <ScrollView ref={scroll} scrollEnabled={!dragging} nestedScrollEnabled keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
     onLayout={event=>{layout.height=event.nativeEvent.layout.height;layout.width=event.nativeEvent.layout.width;}}
     onContentSizeChange={(_width,height)=>{layout.contentHeight=height;}}
