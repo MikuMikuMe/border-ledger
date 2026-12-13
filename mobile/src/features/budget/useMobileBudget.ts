@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import {decodeBudgetView,decodeCopyPreview,decodeRolloverPreview} from './decodeBudget';
 import {useCallback,useEffect,useMemo,useReducer,useRef,useState} from 'react';
 import {AppState} from 'react-native';
@@ -25,6 +26,8 @@ function decodeSettings(value:string):{currency:string;preferredMode:BudgetMode;
  return {currency:data.settings.currency,preferredMode:budgetMode(data.settings.preferredMode),revision:budgetRevision(data.settings.revision)};
 }
 export function useMobileBudget(service:BudgetService=nativeBudgetService) {
+  const {t:translateUi}=useMobileLanguage();
+
  const [,render]=useReducer(n=>n+1,0),gate=useMemo(()=>new MutationGate(render),[]),request=useRef(0),previewRequest=useRef(0),monthTouched=useRef(false);
  const [month,setMonth]=useState(()=>monthIn('America/Toronto')),[draftMonth,setDraftMonth]=useState(month),[currency,setCurrency]=useState('CAD'),[mode,setMode]=useState<BudgetMode>('envelope'),[view,setView]=useState<ReturnType<typeof decodeBudgetView>|null>(null),[configured,setConfigured]=useState<boolean|null>(null),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(true);
  const [monthError,setMonthError]=useState<string|null>(null);
@@ -33,7 +36,7 @@ export function useMobileBudget(service:BudgetService=nativeBudgetService) {
  const load=useCallback(async()=>{
   const id=++request.current;previewRequest.current++;setLoading(true);setCopyPreview(null);setRolloverPreview(null);setPreviewLoading(false);
   try {const settings=decodeSettings(await service.readSettings());const next=settings?decodeBudgetView(await service.readModeView(month,settings.preferredMode)):null;if(id!==request.current)return;setConfigured(Boolean(settings));setView(next);if(settings){setCurrency(settings.currency);setMode(settings.preferredMode);}setError(null);}
-  catch{if(id===request.current){setView(null);setError('Could not load your budget. Refresh and try again.');}}
+  catch{if(id===request.current){setView(null);setError(translateUi("Could not load your budget. Refresh and try again."));}}
   finally{if(id===request.current)setLoading(false);}
  },[month,service]);
  useEffect(()=>{void NativePreferences.readReporting().then(p=>{if(!monthTouched.current){const value=monthIn(p.reportingTimezone);setMonth(value);setDraftMonth(value);}}).catch(()=>undefined);},[]);
@@ -43,14 +46,14 @@ export function useMobileBudget(service:BudgetService=nativeBudgetService) {
  const shiftMonth=(delta:-1|1)=>{const [year,part]=month.split('-').map(Number),index=year*12+part-1+delta,nextYear=Math.floor(index/12);if(nextYear<1||nextYear>9999)return;chooseMonth(`${String(nextYear).padStart(4,'0')}-${String(index%12+1).padStart(2,'0')}`);};
  const write=(action:string,build:(id:string)=>unknown)=>{
   if(gate.current().blocked)return;const id=operationId();let body:string;
-  try{body=JSON.stringify(build(id));}catch{setError('Check the amount and details, then try again.');return;}
+  try{body=JSON.stringify(build(id));}catch{setError(translateUi("Check the amount and details, then try again."));return;}
   request.current++;previewRequest.current++;setError(null);
   void gate.submit(id,()=>service.startWrite(id,action,body),service.queryOperation).then(()=>{const status=gate.current().status;if(status==='canceled'||status==='failed_local'){setCopyPreview(null);setRolloverPreview(null);}return refreshWriteResult(status,load,setError);});
  };
  const preview=async(kind:'copy'|'rollover',read:()=>Promise<string>)=>{
   const id=++previewRequest.current;setPreviewLoading(true);setError(null);setCopyPreview(null);setRolloverPreview(null);
   try{const value=await read();if(id!==previewRequest.current)return;if(kind==='copy')setCopyPreview(decodeCopyPreview(value));else setRolloverPreview(decodeRolloverPreview(value));}
-  catch{if(id===previewRequest.current)setError('Could not preview this change. Refresh and try again.');}
+  catch{if(id===previewRequest.current)setError(translateUi("Could not preview this change. Refresh and try again."));}
   finally{if(id===previewRequest.current)setPreviewLoading(false);}
  };
  const selectMode=(next:BudgetMode)=>{if(next===mode||!view)return;write('mode',id=>({mode:next,expectedRevision:view.settings.revision??0,operationId:id}));};

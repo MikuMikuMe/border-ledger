@@ -1,8 +1,9 @@
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useWebLanguage } from '../i18n/web-language';
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
-  type CalendarBounds, type CalendarKind, type CalendarValue, calendarBounds, calendarDayLabel, calendarMonth, calendarParts, calendarValue, calendarWeekDay, calendarWeeks,
-  clampCalendarValue, localCalendarDate, monthNames, readCalendarValue, shiftCalendarDays, shiftCalendarMonths, weekDays,
+  type CalendarBounds, type CalendarKind, type CalendarValue, calendarBounds, calendarLabels, calendarMonth, calendarParts, calendarValue, calendarWeekDay, calendarWeeks,
+  clampCalendarValue, localCalendarDate, readCalendarValue, shiftCalendarDays, shiftCalendarMonths,
   withinCalendarBounds,
 } from './calendar';
 
@@ -19,6 +20,7 @@ type PickerProps = {
 };
 
 type GridProps = CalendarBounds & {
+  labels: ReturnType<typeof calendarLabels>;
   cursor: CalendarValue;
   value: string;
   today: CalendarValue;
@@ -66,27 +68,29 @@ function CalendarOption({ date, label, children, grid }: { date: CalendarValue; 
 
 function CalendarDays({ grid }: { grid: GridProps }) {
   const { year, month } = calendarParts(grid.cursor);
-  return <table className="calendar-grid" aria-label={`${monthNames[month - 1]} ${year}`} onKeyDown={grid.onKeyDown}>
-    <thead><tr>{weekDays.map((day) => <th scope="col" key={day} abbr={day}>{day.slice(0, 2)}</th>)}</tr></thead>
+  return <table className="calendar-grid" aria-label={grid.labels.month(year, month)} onKeyDown={grid.onKeyDown}>
+    <thead><tr>{grid.labels.weekdays.map((day) => <th scope="col" key={day.long} abbr={day.long}>{day.short}</th>)}</tr></thead>
     <tbody>{calendarWeeks({ year, month }).map((week, index) => <tr key={index}>{week.map((day, weekday) => {
       if (day === null) return <td key={weekday} />;
       const date = calendarValue({ year, month, day });
-      const label = calendarDayLabel({ year, month, day });
+      const label = grid.labels.day({ year, month, day });
       return <td key={weekday}><CalendarOption date={date} label={label} grid={grid}>{day}</CalendarOption></td>;
     })}</tr>)}</tbody>
   </table>;
 }
 
 function CalendarMonths({ grid }: { grid: GridProps }) {
+  const { t } = useWebLanguage();
   const { year } = calendarParts(grid.cursor);
-  return <div className="calendar-months" role="group" aria-label={`Months of ${year}`} onKeyDown={grid.onKeyDown}>
-    {monthNames.map((name, index) => <CalendarOption key={name} date={calendarValue({ year, month: index + 1 })} label={`${name} ${year}`} grid={grid}>{name.slice(0, 3)}</CalendarOption>)}
+  return <div className="calendar-months" role="group" aria-label={t('Months of {year}', { year })} onKeyDown={grid.onKeyDown}>
+    {grid.labels.months.map((name, index) => <CalendarOption key={index} date={calendarValue({ year, month: index + 1 })} label={grid.labels.month(year, index + 1)} grid={grid}>{name.short}</CalendarOption>)}
   </div>;
 }
 
-type CalendarControlsProps = CalendarBounds & { kind: CalendarKind; cursor: CalendarValue; onMove(months: number): void };
+type CalendarControlsProps = CalendarBounds & { kind: CalendarKind; cursor: CalendarValue; labels: GridProps['labels']; onMove(months: number): void };
 
 function CalendarYear({ year, min, max, onMove }: { year: number; min: number; max: number; onMove(months: number): void }) {
+  const { t } = useWebLanguage();
   const [draft, setDraft] = useState<string | null>(null);
 
   function commit(input: HTMLInputElement) {
@@ -94,7 +98,7 @@ function CalendarYear({ year, min, max, onMove }: { year: number; min: number; m
     setDraft(null);
   }
 
-  return <label>Year<input type="number" inputMode="numeric" min={min} max={max} value={draft ?? year}
+  return <label>{t("Year")}<input type="number" inputMode="numeric" min={min} max={max} value={draft ?? year}
     onChange={(event) => setDraft(event.currentTarget.value)} onBlur={(event) => commit(event.currentTarget)}
     onKeyDown={(event) => {
       if (event.key !== 'Enter') return;
@@ -103,9 +107,10 @@ function CalendarYear({ year, min, max, onMove }: { year: number; min: number; m
     }} /></label>;
 }
 
-function CalendarControls({ cursor, kind, min, max, onMove }: CalendarControlsProps) {
+function CalendarControls({ cursor, kind, min, max, labels, onMove }: CalendarControlsProps) {
+  const { t } = useWebLanguage();
   const { year, month } = calendarParts(cursor);
-  const { length, step, unit, className } = periodControls[kind];
+  const { length, step, className } = periodControls[kind];
   const position = cursor.slice(0, length);
   const minPeriod = min.slice(0, length);
   const maxPeriod = max.slice(0, length);
@@ -113,12 +118,12 @@ function CalendarControls({ cursor, kind, min, max, onMove }: CalendarControlsPr
   const minYear = calendarParts(min).year;
   const maxYear = calendarParts(max).year;
   return <div className={className}>
-    <button type="button" className="calendar-control-button" aria-label={`Previous ${unit}`} disabled={position <= minPeriod} onClick={() => onMove(-step)}><ChevronLeft size={18} aria-hidden="true" /></button>
-    {kind === 'date' && <label>Month<select value={month} onChange={(event) => onMove(Number(event.currentTarget.value) - month)}>
-      {monthNames.map((name, index) => <option key={name} value={index + 1} disabled={!withinCalendarBounds(calendarValue({ year, month: index + 1 }), monthBounds)}>{name}</option>)}
+    <button type="button" className="calendar-control-button" aria-label={t(kind === 'date' ? 'Previous month' : 'Previous year')} disabled={position <= minPeriod} onClick={() => onMove(-step)}><ChevronLeft size={18} aria-hidden="true" /></button>
+    {kind === 'date' && <label>{t("Month")}<select value={month} onChange={(event) => onMove(Number(event.currentTarget.value) - month)}>
+      {labels.months.map((name, index) => <option key={index} value={index + 1} disabled={!withinCalendarBounds(calendarValue({ year, month: index + 1 }), monthBounds)}>{name.long}</option>)}
     </select></label>}
     <CalendarYear year={year} min={minYear} max={maxYear} onMove={onMove} />
-    <button type="button" className="calendar-control-button" aria-label={`Next ${unit}`} disabled={position >= maxPeriod} onClick={() => onMove(step)}><ChevronRight size={18} aria-hidden="true" /></button>
+    <button type="button" className="calendar-control-button" aria-label={t(kind === 'date' ? 'Next month' : 'Next year')} disabled={position >= maxPeriod} onClick={() => onMove(step)}><ChevronRight size={18} aria-hidden="true" /></button>
   </div>;
 }
 
@@ -144,6 +149,8 @@ function useCalendarModal(anchor: PickerProps['anchor'], onClose: () => void) {
 }
 
 export function DatePickerDialog({ id, name, kind, value, min, max, anchor, onClose, onSelect }: PickerProps) {
+  const { t, language } = useWebLanguage();
+  const labels = useMemo(() => calendarLabels(language), [language]);
   const { dialog, dismiss } = useCalendarModal(anchor, onClose);
   const focusCursor = useRef(false);
   const today = localCalendarDate(kind);
@@ -164,7 +171,7 @@ export function DatePickerDialog({ id, name, kind, value, min, max, anchor, onCl
   }
 
   const grid: GridProps = {
-    ...bounds, cursor, today, value,
+    ...bounds, cursor, today, value, labels,
     onSelect: (date) => { dismiss(); onSelect(date); },
     onKeyDown: (event) => {
       const next = calendarMove(event, kind);
@@ -176,12 +183,12 @@ export function DatePickerDialog({ id, name, kind, value, min, max, anchor, onCl
 
   return <dialog ref={dialog} id={id} className="date-picker" aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); event.stopPropagation(); dismiss(); }}>
     <h2 id={`${id}-title`}>{name}</h2>
-    <CalendarControls {...bounds} cursor={cursor} kind={kind} onMove={(months) => move(shiftCalendarMonths(cursor, months, kind))} />
-    <p className="calendar-announcement" aria-live="polite">{monthNames[calendarParts(cursor).month - 1]} {calendarParts(cursor).year}</p>
+    <CalendarControls labels={labels} {...bounds} cursor={cursor} kind={kind} onMove={(months) => move(shiftCalendarMonths(cursor, months, kind))} />
+    <p className="calendar-announcement" aria-live="polite">{labels.month(calendarParts(cursor).year, calendarParts(cursor).month)}</p>
     {kind === 'date' ? <CalendarDays grid={grid} /> : <CalendarMonths grid={grid} />}
     <div className="calendar-actions">
-      <button className="calendar-control-button" type="button" disabled={!withinCalendarBounds(today, bounds)} onClick={() => move(today, true)}>{periodControls[kind].today}</button>
-      <button className="calendar-control-button" type="button" onClick={dismiss}>Cancel</button>
+      <button className="calendar-control-button" type="button" disabled={!withinCalendarBounds(today, bounds)} onClick={() => move(today, true)}>{t(periodControls[kind].today)}</button>
+      <button className="calendar-control-button" type="button" onClick={dismiss}>{t("Cancel")}</button>
     </div>
   </dialog>;
 }

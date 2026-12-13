@@ -1,3 +1,4 @@
+import { translatorFor, type Locale } from '../shared/i18n';
 import type { ChartRange } from './components/ChartRangePicker';
 import { getCurrencyMeta, type CurrencyCode } from './domain/currencies';
 import { reportConversionState } from './domain/reporting';
@@ -93,10 +94,22 @@ export function chartDataForRange(range: ChartRange, report: OverviewReport, inc
   return [{ day: selectedWindow.end.slice(0, 7).replace('-', ' '), totals: sumChartEntries(days) }];
 }
 
-export function chartPeriodLabel(range: ChartRange, selectedWindow: ReportWindow) {
-  if (selectedWindow.key === 'custom') return 'CUSTOM RANGE';
-  const month = new Intl.DateTimeFormat('en-CA', { month: 'short' }).format(new Date(`${selectedWindow.end}T12:00:00Z`)).toUpperCase();
-  if (range === 'weekly') return `W1 — W2 ${month}`;
-  if (range === 'monthly') return `${month} ${selectedWindow.end.slice(0, 4)}`;
-  return `${selectedWindow.start.slice(5)} — ${selectedWindow.end.slice(5)}`;
+function chartDate(value: string, locale: string, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...options }).format(new Date(`${value}T12:00:00Z`));
+}
+
+export function chartEntryLabel(day: string, range: ChartRange, language: Locale) {
+  const t = translatorFor('web', language);
+  if (range === 'weekly') return t('W{week}', { week: day.slice(1) });
+  if (range === 'monthly') return chartDate(day.replace(' ', '-') + '-01', language, { year: 'numeric', month: 'short' });
+  return day.length === 10 ? chartDate(day, language, { month: 'numeric', day: 'numeric' }) : day;
+}
+
+export function chartPeriodLabel(range: ChartRange, selectedWindow: ReportWindow, language: Locale = 'en') {
+  const t = translatorFor('web', language);
+  if (selectedWindow.key === 'custom') return t('Custom range').toLocaleUpperCase(language);
+  const month = chartDate(selectedWindow.end, language, { month: 'short' }).toLocaleUpperCase(language);
+  if (range === 'weekly') return t('W1 — W2 {month}', { month });
+  if (range === 'monthly') return chartDate(selectedWindow.end, language, { month: 'short', year: 'numeric' }).toLocaleUpperCase(language);
+  return [selectedWindow.start, selectedWindow.end].map(day => chartDate(day, language, { month: 'numeric', day: 'numeric' })).join(' · ');
 }

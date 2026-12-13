@@ -1,7 +1,15 @@
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
 export class LedgerApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly code = 'request_failed', public readonly retryable = false) { super(message); }
+  readonly retryable: boolean;
+  readonly details?: unknown;
+
+  constructor(public readonly status: number, message: string, public readonly code = 'request_failed',
+    options: boolean | { retryable: boolean; details: unknown } = false) {
+    super(message);
+    this.retryable = typeof options === 'boolean' ? options : options.retryable;
+    this.details = typeof options === 'boolean' ? undefined : options.details;
+  }
 }
 export type LedgerIdentity = Readonly<{ userId: string; ledgerId: string; session: string }>;
 export type LedgerApi = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -24,7 +32,9 @@ function sameIdentity(first: LedgerIdentity | null, second: LedgerIdentity | nul
 async function payload(response: Response): Promise<unknown> { try { return await response.json(); } catch { return null; } }
 function apiFailure(response: Response, value: unknown): LedgerApiError {
   const body = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-  return new LedgerApiError(response.status, typeof body.error === 'string' ? body.error : 'The ledger could not complete that request.', typeof body.code === 'string' ? body.code : undefined, body.retryable === true);
+  const message = typeof body.error === 'string' ? body.error : 'The ledger could not complete that request.';
+  const code = typeof body.code === 'string' ? body.code : undefined;
+  return new LedgerApiError(response.status, message, code, { retryable: body.retryable === true, details: value });
 }
 
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : 'Sign in again.'; }

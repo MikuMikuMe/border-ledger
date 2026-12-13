@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React from 'react';
 import {StyleSheet,Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
@@ -30,29 +31,33 @@ function CategoryChange({row,theme}:{row:Spending['changes'][number];theme:Theme
 }
 
 function CurrencySpending({line,theme}:{line:Spending;theme:Theme}) {
+  const {t:translateUi}=useMobileLanguage();
+
   return <View style={styles.currency}>
-    <Text accessibilityRole="header" style={[styles.label,{color:theme.text}]}>{line.currency} spending</Text>
+    <Text accessibilityRole="header" style={[styles.label,{color:theme.text}]}>{line.currency} {translateUi("spending")}</Text>
     <View style={styles.periodTotals}>
-      <PeriodAmount label="This period" amount={line.current} theme={theme}/>
+      <PeriodAmount label={translateUi("This period")} amount={line.current} theme={theme}/>
       {line.previous===null
-        ? <Text style={[styles.caption,styles.noBaseline,{color:theme.muted}]}>No spending recorded last period</Text>
-        : <PeriodAmount label="Previous period" amount={line.previous} theme={theme}/>}
+        ? <Text style={[styles.caption,styles.noBaseline,{color:theme.muted}]}>{translateUi("No spending recorded last period")}</Text>
+        : <PeriodAmount label={translateUi("Previous period")} amount={line.previous} theme={theme}/>}
     </View>
     {line.changes.map(row=><CategoryChange key={row.category} row={row} theme={theme}/>)}
   </View>;
 }
 
 export function SpendingChanges({dark,preview}:{dark:boolean;preview:AnalysisPeriod|null}) {
+  const {t:translateUi}=useMobileLanguage();
+
   if(!preview?.comparison) return null;
   const {comparison,from,to}=preview;
   const theme=palette(dark);
   const summaries=spendingComparisonText(comparison);
   return <View style={styles.report}>
     <View style={styles.reportHeading}>
-      <Text accessibilityRole="header" style={[styles.title,{color:theme.text}]}>Spending changes</Text>
-      <Text style={[styles.caption,{color:theme.muted}]}>{analysisPeriodLabel(from,to)} vs {analysisPeriodLabel(comparison.from,comparison.to)}</Text>
+      <Text accessibilityRole="header" style={[styles.title,{color:theme.text}]}>{translateUi("Spending changes")}</Text>
+      <Text style={[styles.caption,{color:theme.muted}]}>{analysisPeriodLabel(from,to)} {translateUi("vs")} {analysisPeriodLabel(comparison.from,comparison.to)}</Text>
     </View>
-    {summaries.length===0 && <Text style={[styles.caption,{color:theme.muted}]}>No confirmed spending in these periods.</Text>}
+    {summaries.length===0 && <Text style={[styles.caption,{color:theme.muted}]}>{translateUi("No confirmed spending in these periods.")}</Text>}
     {summaries.map(line=><CurrencySpending key={line.currency} line={line} theme={theme}/>)}
   </View>;
 }
@@ -67,13 +72,15 @@ function Observation({block,color}:{block:AnalysisBlock;color:string}) {
 }
 
 export function AnalysisResult({dark,answer}:{dark:boolean;answer:string}) {
+  const {t:translateUi}=useMobileLanguage();
+
   const theme=palette(dark);
   return <View accessibilityLiveRegion="polite" style={[styles.section,{borderTopColor:theme.border}]}>
-    <Text accessibilityRole="header" style={[styles.title,{color:theme.text}]}>AI observations</Text>
+    <Text accessibilityRole="header" style={[styles.title,{color:theme.text}]}>{translateUi("AI observations")}</Text>
     <View style={styles.observations}>
       {analysisBlocks(answer).map((block,index)=><Observation key={index} block={block} color={theme.text}/>)}
     </View>
-    <Text style={[styles.caption,{color:theme.muted}]}>These observations are advisory.</Text>
+    <Text style={[styles.caption,{color:theme.muted}]}>{translateUi("These observations are advisory.")}</Text>
   </View>;
 }
 

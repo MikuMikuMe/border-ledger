@@ -1,6 +1,7 @@
+import {MobileLanguageProvider, useMobileLanguage} from './i18n/mobile-language';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, StatusBar, useColorScheme } from 'react-native';
-import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
+import { AccessibilityInfo, AppState, StatusBar, Text, useColorScheme } from 'react-native';
+import { DarkTheme, DefaultTheme, NavigationContainer, useTheme, type Theme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Uniwind } from 'uniwind';
@@ -92,6 +93,11 @@ type RootScreenProps = {
   onSignOut(): Promise<void>;
 };
 
+function AboutTitle() {
+  const {t} = useMobileLanguage();
+  return <Text style={{color:useTheme().colors.text,fontFamily:'DMSans',fontWeight:'600',fontSize:20}}>{t('About')}</Text>;
+}
+
 function renderLoginScreens({ snapshot, dark, active, systemReducedMotion, onSignIn, onAppearance }: RootScreenProps) {
   return (
     <>
@@ -107,7 +113,7 @@ function renderLoginScreens({ snapshot, dark, active, systemReducedMotion, onSig
           />
         )}
       </Stack.Screen>
-      <Stack.Screen name="About" options={{ title: 'About' }}>{() => <AboutScreen dark={dark} />}</Stack.Screen>
+      <Stack.Screen name="About" options={{ headerTitle: AboutTitle }}>{() => <AboutScreen dark={dark} />}</Stack.Screen>
     </>
   );
 }
@@ -125,7 +131,7 @@ function renderShellScreens({ snapshot, dark, onSignOut }: RootScreenProps) {
           />
         )}
       </Stack.Screen>
-      <Stack.Screen name="About" options={{ title: 'About' }}>{() => <AboutScreen dark={dark} />}</Stack.Screen>
+      <Stack.Screen name="About" options={{ headerTitle: AboutTitle }}>{() => <AboutScreen dark={dark} />}</Stack.Screen>
     </>
   );
 }
@@ -135,19 +141,11 @@ function renderRootScreens(props: RootScreenProps & { route: MobileAppSnapshot['
   return renderShellScreens(props);
 }
 
-function MobileRoot() {
+function useMobileSession() {
   const coordinator = useMemo(() => new SessionCoordinator(sessionPort, preferencesPort), []);
   const [snapshot, setSnapshot] = useState<MobileAppSnapshot>(coordinator.current());
   const [active, setActive] = useState(AppState.currentState === 'active');
-  const [systemReducedMotion, setSystemReducedMotion] = useState(true);
-  const [about, setAbout] = useState(false);
   const previousState = useRef(AppState.currentState);
-  const systemScheme = useColorScheme();
-
-  useEffect(() => {
-    const motion = watchSystemReducedMotion(AccessibilityInfo, setSystemReducedMotion);
-    return () => motion.remove();
-  }, []);
 
   useEffect(() => {
     const subscription = coordinator.listen(setSnapshot);
@@ -161,6 +159,27 @@ function MobileRoot() {
     return () => { appState.remove(); subscription.remove(); coordinator.dispose(); };
   }, [coordinator]);
 
+  return { coordinator, snapshot, active };
+}
+
+function languageSession({ route, session }: MobileAppSnapshot, active: boolean) {
+  return {
+    epoch: route === 'shell' ? session.sessionEpoch ?? null : null,
+    active: active && session.state !== 'refreshing',
+  };
+}
+
+function MobileRoot() {
+  const { coordinator, snapshot, active } = useMobileSession();
+  const [systemReducedMotion, setSystemReducedMotion] = useState(true);
+  const [about, setAbout] = useState(false);
+  const systemScheme = useColorScheme();
+
+  useEffect(() => {
+    const motion = watchSystemReducedMotion(AccessibilityInfo, setSystemReducedMotion);
+    return () => motion.remove();
+  }, []);
+
   useEffect(() => {
     const theme = uniwindTheme[snapshot.display.appearanceMode];
     Uniwind.setTheme(theme);
@@ -173,33 +192,35 @@ function MobileRoot() {
 
   return (
     <>
-      <StatusBar barStyle={statusBarStyle(route === 'login' ? 'login' : 'shell', dark)} />
-      <ReducedMotionContext.Provider value={snapshot.display.reducedMotion || systemReducedMotion}>
-        <AppUpdateCenter dark={dark} active={active} sensitive={sensitive} about={about}>
-          <NavigationContainer theme={navTheme} onStateChange={state => setAbout(state?.routes[state.index]?.name === 'About')}>
-            <Stack.Navigator
-              key={`${route}:${snapshot.session.sessionEpoch ?? "locked"}`}
-              screenOptions={{
-                headerShadowVisible: false,
-                headerStyle: { backgroundColor: navTheme.colors.background },
-                headerTintColor: navTheme.colors.text,
-                headerTitleStyle: { fontFamily: 'DMSans', fontWeight: '600' },
-              }}
-            >
-              {renderRootScreens({
-                route,
-                snapshot,
-                dark,
-                active,
-                systemReducedMotion,
-                onSignIn: (staySignedIn) => coordinator.beginLogin(staySignedIn),
-                onAppearance: (mode) => coordinator.setAppearance(mode),
-                onSignOut: () => coordinator.signOut(),
-              })}
-            </Stack.Navigator>
-          </NavigationContainer>
-        </AppUpdateCenter>
-      </ReducedMotionContext.Provider>
+      <StatusBar barStyle={statusBarStyle(route, dark)} />
+      <MobileLanguageProvider bridge={NativePreferences} {...languageSession(snapshot, active)}>
+        <ReducedMotionContext.Provider value={snapshot.display.reducedMotion || systemReducedMotion}>
+          <AppUpdateCenter dark={dark} active={active} sensitive={sensitive} about={about}>
+            <NavigationContainer theme={navTheme} onStateChange={state => setAbout(state?.routes[state.index]?.name === 'About')}>
+              <Stack.Navigator
+                key={`${route}:${snapshot.session.sessionEpoch ?? "locked"}`}
+                screenOptions={{
+                  headerShadowVisible: false,
+                  headerStyle: { backgroundColor: navTheme.colors.background },
+                  headerTintColor: navTheme.colors.text,
+                  headerTitleStyle: { fontFamily: 'DMSans', fontWeight: '600' },
+                }}
+              >
+                {renderRootScreens({
+                  route,
+                  snapshot,
+                  dark,
+                  active,
+                  systemReducedMotion,
+                  onSignIn: (staySignedIn) => coordinator.beginLogin(staySignedIn),
+                  onAppearance: (mode) => coordinator.setAppearance(mode),
+                  onSignOut: () => coordinator.signOut(),
+                })}
+              </Stack.Navigator>
+            </NavigationContainer>
+          </AppUpdateCenter>
+        </ReducedMotionContext.Provider>
+      </MobileLanguageProvider>
     </>
   );
 }

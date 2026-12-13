@@ -1,0 +1,665 @@
+{
+  "android/app/src/main/AndroidManifest.xml": {
+    "Border Ledger": 1
+  },
+  "android/app/src/main/java/com/lofuyu/borderledger/react/AppUpdateModule.kt": {
+    "Could not complete the update request.": 1
+  },
+  "android/app/src/main/java/com/lofuyu/borderledger/react/BridgeSupport.kt": {
+    "Lunch Flow changed or is unavailable. Check connection status before choosing the action again.": 1,
+    "Owner authorization is required.": 1,
+    "Refresh before saving.": 1,
+    "Refresh native service state before continuing.": 1,
+    "The native operation was interrupted. Query its operation ID before continuing.": 1,
+    "The native service could not complete the request. Reconcile submitted operations before continuing.": 1,
+    "The provider rate limit was reached. Wait and try again.": 1,
+    "The provider rejected the API key. Replace it and try again.": 1,
+    "The request is not valid.": 1,
+    "The server rejected this request. Refresh the data and review before trying again.": 2,
+    "The service is offline.": 1,
+    "Update Border Ledger and sign in again.": 1,
+    "Wealth access changed. Sign in again to continue.": 1
+  },
+  "android/app/src/main/java/com/lofuyu/borderledger/react/DatePickerModule.kt": {
+    "Date picker is unavailable.": 1
+  },
+  "android/app/src/main/java/com/lofuyu/borderledger/react/ReceiptScannerModule.kt": {
+    "Could not read the receipt.": 1,
+    "Receipt scan interrupted.": 1,
+    "Receipt scanner is unavailable.": 2
+  },
+  "index.html": {
+    "A private cross-border spending ledger for CAD and CNY accounts.": 1,
+    "Border Ledger": 1
+  },
+  "mobile/src/components/ui/DatePicker.tsx": {
+    "YYYY-MM": 1,
+    "YYYY-MM-DD": 1
+  },
+  "mobile/src/features/budget/BudgetContent.tsx": {
+    "unavailable": 1
+  },
+  "mobile/src/features/budget/RolloverEditor.tsx": {
+    "Carry all balances": 1,
+    "Carry positive balances only": 1,
+    "Reset next month to zero": 1
+  },
+  "mobile/src/features/budget/useMobileBudget.ts": {
+    "Budget changed. Review the refreshed amounts and preview again before saving.": 1,
+    "The change was rejected. Check the details and try again.": 1
+  },
+  "mobile/src/features/details/AccountsView.tsx": {
+    "unavailable": 2
+  },
+  "mobile/src/features/details/ConnectionCard.tsx": {
+    "none": 1,
+    "unavailable": 1
+  },
+  "mobile/src/features/details/DetailsViews.tsx": {
+    "unavailable": 6
+  },
+  "mobile/src/features/details/LunchFlowAccounts.tsx": {
+    "Lunch Flow": 1
+  },
+  "mobile/src/features/details/ReviewTechnicalDetails.tsx": {
+    "unavailable": 3,
+    "unsupported": 1
+  },
+  "mobile/src/features/finance/CategoryTreeManager.tsx": {
+    "Category created.": 1,
+    "Category moved.": 1,
+    "Category removed.": 1,
+    "Category restored.": 1,
+    "Choose a different category location.": 1
+  },
+  "mobile/src/features/finance/FinanceViews.tsx": {
+    "unavailable": 4
+  },
+  "mobile/src/features/finance/ManualTransactions.tsx": {
+    "Could not check submitted manual changes.": 1,
+    "Could not check the submitted change. Try again when connected.": 1,
+    "Could not load possible duplicates.": 1,
+    "Duplicate decision saved.": 1,
+    "Submitted change saved.": 1,
+    "The submitted change still needs review.": 1,
+    "Transaction saved.": 1
+  },
+  "mobile/src/features/finance/PlanPanel.tsx": {
+    "Enter a valid amount greater than zero.": 1
+  },
+  "mobile/src/features/finance/ReceiptOcrSettings.tsx": {
+    "Could not remove OCR settings.": 1,
+    "Could not save OCR settings. Check the provider details.": 1,
+    "OCR settings removed.": 1,
+    "OCR settings saved.": 1
+  },
+  "mobile/src/features/finance/ReceiptScan.tsx": {
+    "AI interpretation was unavailable. Your local suggestions are still here.": 1,
+    "Could not read the image. Try a receipt photo under 3.75 MB.": 1,
+    "Could not read this receipt. Try again or enter the details manually.": 1,
+    "Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.": 1,
+    "Provider analysis was unavailable. You can use local scanning or enter the details manually.": 1
+  },
+  "mobile/src/features/finance/TransactionEditor.tsx": {
+    "Category changes could not be refreshed. Refresh before saving.": 1,
+    "This transaction changed elsewhere. Refresh to review the latest values.": 1,
+    "Transaction unavailable. Close and refresh Activity to find the latest record.": 1
+  },
+  "mobile/src/features/finance/model.ts": {
+    "Converted total unavailable": 1,
+    "No spending in this period": 1,
+    "No {…} spending in this period": 1,
+    "Partial conversion": 1,
+    "Renew your owner session to continue.": 2,
+    "Spending total unavailable": 1,
+    "The native service could not load this view. Try again.": 1,
+    "Unavailable offline. Showing cached results where available; refresh when online.": 1
+  },
+  "mobile/src/features/finance/reportDetailCopy.ts": {
+    "Earliest known rate date": 1,
+    "Effective rate date": 1,
+    "Effective rate dates": 1,
+    "Latest known rate date": 1
+  },
+  "mobile/src/features/tools/ToolsViews.tsx": {
+    "Android": 1,
+    "connected": 1,
+    "disconnected": 1,
+    "none": 3,
+    "required": 1,
+    "row": 2,
+    "rows": 2
+  },
+  "mobile/src/features/update/UpdateControls.tsx": {
+    "Allow installs from Border Ledger in Android settings, then return here.": 1,
+    "Border Ledger is up to date.": 1,
+    "Cancel download": 1,
+    "Check for updates": 1,
+    "Checking for updates…": 1,
+    "Confirm the update in Android.": 1,
+    "Could not download the update. Check your connection and try again.": 1,
+    "Download update": 1,
+    "Downloading update": 1,
+    "Installation permission": 1,
+    "Installing update": 1,
+    "Later": 1,
+    "Open Android settings": 1,
+    "Open installer": 1,
+    "Open the Android installer and confirm the update.": 1,
+    "Retry download": 1,
+    "Retry update check": 1,
+    "Update available": 1,
+    "Update interrupted": 1,
+    "Update ready": 1
+  },
+  "mobile/src/features/wealth/WealthViews.tsx": {
+    "Accounts and holdings": 1,
+    "CSV files": 1,
+    "ETF": 1,
+    "Prices": 1,
+    "Transactions": 1,
+    "record_type,id,source_id,date,kind,account_id,currency,amount_minor": 1
+  },
+  "mobile/src/screens/AboutScreen.tsx": {
+    "Border Ledger": 1
+  },
+  "mobile/src/screens/LoginScreen.tsx": {
+    "Border Ledger": 1
+  },
+  "src/App.tsx": {
+    "AI analysis": 1,
+    "Accounts & settings": 1,
+    "America/Toronto": 1,
+    "Asia/Shanghai": 1,
+    "Budget": 1,
+    "CAD": 1,
+    "CNY": 1,
+    "Custom": 1,
+    "Import & review": 1,
+    "LM": 1,
+    "Lunch Flow": 1,
+    "Overview": 1,
+    "Plaid": 1,
+    "Recurring payments": 1,
+    "This month": 1,
+    "This week": 1,
+    "Today": 1,
+    "Transactions": 1,
+    "Wealth": 1
+  },
+  "src/MobileAuthorizationPage.tsx": {
+    "Border Ledger": 1,
+    "This authorization request could not be completed. Try again.": 1
+  },
+  "src/components/AnalysisPanel.tsx": {
+    "Anthropic": 1,
+    "DeepSeek": 1,
+    "OpenAI": 1,
+    "The request could not be completed. Check the settings and try again.": 1
+  },
+  "src/components/ManualTransactions.tsx": {
+    "A previous save is unresolved. Retry this same entry to check safely.": 1,
+    "Category updated, but Activity could not be refreshed. Refresh before editing an affected transaction.": 1,
+    "Confirm the receipt currency before saving.": 1,
+    "Could not load possible duplicates.": 1,
+    "Could not restore the previous manual entry.": 1,
+    "Could not update the match. Refresh and try again.": 1,
+    "Duplicate confirmed.": 1,
+    "Match dismissed.": 1,
+    "Save status is unknown. Retry this same entry to check safely.": 1,
+    "Transaction saved, but refresh failed. Refresh to see the latest activity.": 1,
+    "Transaction saved.": 1
+  },
+  "src/components/ReceiptOcrSettings.tsx": {
+    "Anthropic": 1,
+    "Could not remove OCR settings.": 1,
+    "Could not save OCR settings. Check the provider details.": 1,
+    "Custom OCR endpoints are no longer supported. Enter your key and save to use the official provider.": 1,
+    "Microsoft Document Intelligence": 1,
+    "OCR settings are unavailable.": 1,
+    "OCR settings removed.": 1,
+    "OCR settings saved.": 1,
+    "OpenAI": 1
+  },
+  "src/components/ReceiptScan.tsx": {
+    "AI interpretation was unavailable. Your local suggestions are still here.": 1,
+    "Choose a JPEG or PNG under 3.75 MB for provider analysis.": 1,
+    "Choose an image smaller than 10 MB.": 1,
+    "Could not read this receipt. Try another image or enter the details manually.": 1,
+    "Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.": 1,
+    "Provider analysis was unavailable. Your local suggestions are still here.": 1
+  },
+  "src/components/TransactionDetail.tsx": {
+    "Category updated, but refresh failed. Refresh Activity before continuing.": 1,
+    "Category updated. Close and reopen this transaction after refresh.": 1,
+    "Save status is unknown. Refresh Activity before trying again.": 1,
+    "This transaction changed elsewhere. Close and refresh before trying again.": 1,
+    "Transaction saved, but refresh failed. Refresh Activity before continuing.": 1
+  },
+  "src/components/useCategoryPicker.ts": {
+    "Could not create category. Refresh and try again.": 1
+  },
+  "src/components/useCategorySnapshot.ts": {
+    "Could not load categories.": 1
+  },
+  "src/components/wealth/WealthAccountForm.tsx": {
+    "CAD": 2,
+    "CNY": 2,
+    "SHOP": 1,
+    "USD": 2,
+    "dated price": 1,
+    "opening basis": 1
+  },
+  "src/components/wealth/WealthBankLinkField.tsx": {
+    "Activity records could not be loaded.": 1
+  },
+  "src/components/wealth/WealthCashFlowDetails.tsx": {
+    "The original bank record could not be loaded.": 1,
+    "The original bank record is no longer available.": 1
+  },
+  "src/components/wealth/WealthEventForm.tsx": {
+    "AMEX": 1,
+    "ARCA": 1,
+    "BATS": 1,
+    "CAD": 1,
+    "CSE": 1,
+    "NASDAQ": 1,
+    "NEO": 1,
+    "NYSE": 1,
+    "NYSE ARCA": 1,
+    "SHOP": 1,
+    "TSX": 1,
+    "TSXV": 1,
+    "USD": 1
+  },
+  "src/components/wealth/WealthValuationForm.tsx": {
+    "CAD": 1,
+    "CNY": 1,
+    "SHOP": 1,
+    "TSX or NYSE ARCA": 1,
+    "USD": 1
+  },
+  "src/components/wealth/WealthView.tsx": {
+    "Canonical wealth CSV exported.": 1,
+    "Choose a start date on or before the end date.": 1
+  },
+  "src/components/wealth/wealth-utils.ts": {
+    "Dated observations are complete for the current report.": 1,
+    "No dated observations are available yet.": 1,
+    "Some connected balances or provider prices are older than the report date.": 1,
+    "{…} dated value{…} still need review.": 1
+  },
+  "src/domain/reporting.ts": {
+    "This month": 1,
+    "This week": 1,
+    "Today": 1
+  },
+  "src/lunchflow.tsx": {
+    "Chequing": 1,
+    "Credit": 1,
+    "LF": 1,
+    "Lunch Flow": 1,
+    "Lunch Flow has no selected accounts to refresh. Existing history remains in the ledger.": 1,
+    "Lunch Flow sync completed. Refreshing the ledger…": 1,
+    "Lunch Flow sync is still pending. The page keeps last-known data; use Refresh to check again.": 1,
+    "Savings": 1,
+    "· Lunch Flow": 1
+  },
+  "worker/ai-analysis.ts": {
+    "Budget analysis must cover one month": 1,
+    "Configure this provider first": 1,
+    "Confirm sharing with this provider before sending": 1,
+    "Confirm the analysis before sending": 1,
+    "Detailed transaction sharing is disabled": 1,
+    "Invalid analysis mode": 1,
+    "Invalid provider": 1,
+    "Preferred currency changed; review the request again": 1,
+    "Provider settings changed; review the request again": 1
+  },
+  "worker/ai-conversion.ts": {
+    "Analysis amount exceeds safe range": 1
+  },
+  "worker/ai-crypto.ts": {
+    "Invalid provider credential": 1
+  },
+  "worker/ai-endpoint-host.ts": {
+    "Invalid provider endpoint": 6
+  },
+  "worker/ai-endpoint.ts": {
+    "Invalid provider endpoint": 5,
+    "Provider endpoint is not approved by the server": 2
+  },
+  "worker/ai-http.ts": {
+    "Invalid request body": 3
+  },
+  "worker/ai-merchants.ts": {
+    "Analysis amount exceeds safe range": 1
+  },
+  "worker/ai-provider.ts": {
+    "Invalid analysis request": 1
+  },
+  "worker/ai-secret-scrub.ts": {
+    "Invalid provider endpoint encoding": 2
+  },
+  "worker/ai-spending-comparison.ts": {
+    "Analysis amount exceeds safe range": 1
+  },
+  "worker/ai-store.ts": {
+    "Invalid provider": 1,
+    "Invalid provider credential": 1,
+    "Invalid provider model": 1,
+    "Invalid sharing setting": 1,
+    "Keep the provider key out of the endpoint": 1,
+    "Provider revision required": 1,
+    "Provider settings changed; review the request again": 1
+  },
+  "worker/ai-summary.ts": {
+    "Analysis amount exceeds safe range": 1,
+    "Analysis period must be no longer than one year": 1,
+    "Invalid analysis period": 2,
+    "Invalid detail level": 1,
+    "Too many transactions for analysis": 1
+  },
+  "worker/alert-identifiers.ts": {
+    "Alert event is not available in this ledger.": 1
+  },
+  "worker/alert-store.ts": {
+    "Alert batch exceeds 128 KiB.": 1,
+    "Alert event links cannot self-reference.": 1,
+    "Alert links need exactly one target.": 1,
+    "Link revision must be positive.": 1,
+    "Plaid source records need Item and transaction identity.": 1,
+    "Projection revision must be positive.": 1,
+    "Provenance source is not available in this ledger.": 1,
+    "Source record account must match its transaction.": 1,
+    "Source row index is not valid.": 1,
+    "Statement source records need a bank row or file row identity.": 1,
+    "Storage event ID must equal the immutable event identity.": 1,
+    "Unsupported alert link relation.": 1,
+    "Unsupported alert projection state.": 1
+  },
+  "worker/annotation-store.ts": {
+    "Annotation revision must be positive.": 1
+  },
+  "worker/budget-activity-convert.ts": {
+    "Invalid transaction amount": 1
+  },
+  "worker/budget-activity.ts": {
+    "Invalid budget currency": 1,
+    "Invalid date range": 3,
+    "Too many budget transactions": 1
+  },
+  "worker/budget-history.ts": {
+    "Budget amount exceeds safe range": 1
+  },
+  "worker/budget-http-read.ts": {
+    "Set a budget currency first": 1
+  },
+  "worker/budget-http.ts": {
+    "Invalid request body": 3
+  },
+  "worker/budget-inputs.ts": {
+    "Invalid amount": 1,
+    "Invalid currency": 1,
+    "Invalid text": 2
+  },
+  "worker/budget-planning-store.ts": {
+    "Copy must use the previous month": 1,
+    "Invalid budget mode": 1,
+    "Invalid budget month": 1,
+    "Invalid budget revision": 1,
+    "Invalid operation id": 1,
+    "Invalid rollover policy": 1,
+    "Invalid tracking plan": 1,
+    "Rollover precedes budget start": 1,
+    "Set a budget currency first": 1
+  },
+  "worker/budget-planning-view.ts": {
+    "Rollover precedes budget start": 2,
+    "Set a budget currency first": 1
+  },
+  "worker/budget-store.ts": {
+    "Assignment precedes the budget start": 1,
+    "Invalid allocation": 1,
+    "Invalid budget currency": 1,
+    "Invalid budget month": 1,
+    "Invalid budget start month": 1,
+    "Invalid category": 1
+  },
+  "worker/budget-transfer-store.ts": {
+    "Choose different categories": 1,
+    "Invalid operation id": 2,
+    "Invalid transfer amount": 1,
+    "Transfer precedes the budget start": 1
+  },
+  "worker/budget-view.ts": {
+    "Budget amount exceeds safe range": 1,
+    "Invalid budget month": 2,
+    "Set a budget currency first": 1
+  },
+  "worker/category-http.ts": {
+    "Invalid category move": 1,
+    "Invalid category parent": 1,
+    "Invalid category tree version": 1,
+    "Invalid cleanup source": 1,
+    "Invalid cleanup target": 1,
+    "Invalid cleanup version": 1,
+    "Invalid request body": 1
+  },
+  "worker/category-management.ts": {
+    "Cannot merge into a descendant category": 1,
+    "Cannot merge into an archived category": 1,
+    "Category already exists": 3,
+    "Category not found": 3,
+    "Choose a different category": 1,
+    "Confirm branch archive to archive active children": 1,
+    "Invalid category": 2,
+    "This category cannot be restored on its own. Restore its parent first if it was removed with a branch.": 1
+  },
+  "worker/category-store.ts": {
+    "Category already exists": 2,
+    "Category not found": 1,
+    "Invalid category": 2,
+    "Invalid category move": 1,
+    "Invalid category name": 2,
+    "Invalid category parent": 1,
+    "Invalid category tree version": 1
+  },
+  "worker/device-store.ts": {
+    "Capture credential generation must be positive.": 1,
+    "Capture credentials cannot exceed 90 days.": 1,
+    "Source profile configuration is not bounded.": 1
+  },
+  "worker/fx-rates.ts": {
+    "The requested FX date is not valid.": 1
+  },
+  "worker/import-store.ts": {
+    "An import commit must select between 1 and 500 rows.": 1,
+    "Import chunk exceeds 128 KiB.": 1,
+    "Import chunk rows exceed the preview row count.": 1,
+    "Import files are limited to 10 MiB.": 1,
+    "Import row count does not match the chunk.": 1
+  },
+  "worker/index.ts": {
+    "A Plaid itemId is required.": 1,
+    "A same-origin request is required.": 1,
+    "Access is not enabled": 1,
+    "Choose at least one registered currency account.": 1,
+    "Invalid Plaid webhook.": 1,
+    "Ledger API access is not configured.": 1,
+    "Not found": 5,
+    "One or more selected accounts are no longer available from Plaid.": 1,
+    "Plaid connection not found.": 3,
+    "Plaid is not fully configured on the Worker yet.": 1,
+    "Plaid rejected the request. Check the connection and try again.": 1,
+    "Recurring stream id is not valid.": 2,
+    "Recurring stream not found.": 2,
+    "The currency filter is not valid.": 1,
+    "The expectedRevision is not valid.": 1,
+    "The ledger could not complete that request.": 1,
+    "The reporting currency is not valid.": 1,
+    "The request body is not valid.": 2,
+    "The request body is too large.": 1,
+    "The request body must be valid JSON.": 1,
+    "The transaction date range is not valid.": 1,
+    "The transaction id is not valid.": 1,
+    "Your session changed. Sign in again.": 1,
+    "itemId must be a string.": 1,
+    "scope must be transactions, recurring, or all.": 1
+  },
+  "worker/ledger-reports.ts": {
+    "The report category is not valid.": 1,
+    "The report timezone is not supported.": 1
+  },
+  "worker/lunchflow-balance-store.ts": {
+    "Invalid balance": 2,
+    "Invalid balance revision": 2,
+    "Invalid balance time": 1
+  },
+  "worker/manual-transaction-input.ts": {
+    "Amount must be greater than zero.": 1,
+    "Invalid date.": 3,
+    "Invalid match decision.": 1,
+    "Invalid match offset.": 2,
+    "Invalid match revision.": 1,
+    "Invalid request ID.": 1,
+    "Invalid transaction type.": 1,
+    "Invalid transaction.": 2,
+    "Invalid transfer direction.": 1
+  },
+  "worker/manual-transactions.ts": {
+    "Account or currency is not available.": 1
+  },
+  "worker/owner-session-store.ts": {
+    "Replay records must use the 60 second TTL.": 1,
+    "Session generations must be positive.": 1
+  },
+  "worker/preferences-store.ts": {
+    "Preference revision is not valid.": 1,
+    "Preferred currency is not bounded.": 1,
+    "Preferred currency is not registered.": 1,
+    "Reporting timezone is not bounded.": 1,
+    "Reporting timezone is not recognized.": 1,
+    "Week start is not valid.": 1
+  },
+  "worker/receipt-ai.ts": {
+    "Invalid receipt analysis": 3,
+    "Invalid receipt request": 1,
+    "Provider settings changed; review the request again": 3
+  },
+  "worker/receipt-azure-url.ts": {
+    "Invalid Microsoft endpoint": 4
+  },
+  "worker/receipt-azure.ts": {
+    "Invalid receipt image": 1
+  },
+  "worker/receipt-ocr-image.ts": {
+    "Invalid receipt image": 5
+  },
+  "worker/receipt-ocr-run.ts": {
+    "Confirm receipt sharing first": 1,
+    "Invalid receipt text": 1,
+    "Microsoft OCR settings changed; review again": 1,
+    "OCR settings changed; review again": 3
+  },
+  "worker/receipt-ocr-settings.ts": {
+    "Invalid Microsoft OCR configuration": 1,
+    "Invalid OCR key": 2,
+    "Invalid OCR model": 3,
+    "Invalid OCR provider": 1,
+    "Keep the OCR key out of other settings": 1,
+    "Microsoft OCR is not configured": 1
+  },
+  "worker/receipt-vision.ts": {
+    "Invalid OCR configuration": 1,
+    "Invalid receipt image": 1
+  },
+  "worker/reconciliation-review-state.ts": {
+    "A review cannot target both an alert event and a transaction.": 1,
+    "A review link needs an event and positive revision.": 2,
+    "A review needs a target alert event or statement transaction.": 1,
+    "Review evidence is invalid.": 1,
+    "Unsupported review relation.": 1
+  },
+  "worker/reconciliation-store.ts": {
+    "Every statement row must use the selected account and statement source.": 1,
+    "Statement row kind is not supported.": 1,
+    "Statement rows repeat a source identity.": 1,
+    "The import operation was reused for a different statement.": 1,
+    "statement amount must be a safe integer.": 1,
+    "statement date is not a real date.": 1,
+    "statement date must be YYYY-MM-DD.": 1
+  },
+  "worker/recurring-plan-projection.ts": {
+    "Invalid projection dates": 1,
+    "Invalid projection range": 1
+  },
+  "worker/recurring-plan-validation.ts": {
+    "Invalid account": 1,
+    "Invalid amount": 1,
+    "Invalid currency": 1,
+    "Invalid frequency": 1,
+    "Invalid merchant or direction": 1,
+    "Invalid plan dates": 2,
+    "Invalid recurring plan": 1
+  },
+  "worker/recurring-plans-http.ts": {
+    "Invalid request body": 3,
+    "Not found": 1,
+    "from and to are required": 1
+  },
+  "worker/recurring-plans.ts": {
+    "Invalid account or currency": 1,
+    "Invalid enabled state": 1,
+    "Invalid operation id": 1,
+    "Invalid revision": 1,
+    "Recurring plan limit reached": 1
+  },
+  "worker/statement-source.ts": {
+    "Bank row ID is too long.": 1,
+    "Bank source ID is too long.": 1,
+    "Bank source and row IDs must be supplied together.": 1,
+    "Statement file hash must be a SHA-256 hex digest.": 1,
+    "Statement row index is not valid.": 1
+  },
+  "worker/transaction-cursor.ts": {
+    "The transaction cursor is not valid.": 1
+  },
+  "worker/transaction-overrides.ts": {
+    "Invalid annotation revision.": 1,
+    "Invalid cleanup time.": 1,
+    "Invalid transaction ID.": 1,
+    "Invalid transaction operation.": 1,
+    "Invalid transaction revision.": 1
+  },
+  "worker/validation.ts": {
+    "A Plaid public token is required.": 1,
+    "Choose at least one Plaid account before connecting.": 1,
+    "Choose at least one unique Plaid account.": 1,
+    "The recurring account filter is not valid.": 1,
+    "The recurring classification filter is not valid.": 1,
+    "The recurring classification is not valid.": 1,
+    "The recurring currency filter is not valid.": 1,
+    "The recurring cursor is not valid.": 1,
+    "The recurring page limit is not valid.": 1,
+    "The recurring page limit must be between 1 and 100.": 1,
+    "The recurring summary date range is not valid.": 1,
+    "The selected Plaid accounts are not valid.": 1,
+    "The today date is not valid.": 1
+  },
+  "worker/wealth-http-routes.ts": {
+    "Not found": 1
+  },
+  "worker/wealth-quotes.ts": {
+    "A wealth account is required for quote publication": 1,
+    "Invalid wealth credential binding": 1,
+    "Invalid wealth provider credential": 1,
+    "The cached quote is not valid for publication": 1,
+    "The investment instrument is not valid": 1,
+    "The investment instrument is unsupported": 4,
+    "The provider symbol is not valid": 1,
+    "The quote clock is not valid": 1,
+    "The quote instrument key is not valid": 1,
+    "The wealth quote provider is unsupported": 2
+  }
+}

@@ -1,3 +1,5 @@
+import { systemMessage, translatePlural } from '../../shared/i18n';
+import { useWebLanguage } from '../i18n/web-language';
 import { ArrowUpRight, UploadCloud, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { LedgerApi } from '../domain/api';
@@ -15,26 +17,34 @@ async function sha256File(file: File) {
 
 type ImportPreview = ReturnType<typeof parseStatementCsv> & { filename: string; fileSha256: string | null };
 
+function statementIssue(t: ReturnType<typeof useWebLanguage>['t'], error: string) {
+  const row = /^Row (\d+): (.+)$/.exec(error);
+  return row ? t('Row {row}: {reason}', { row: row[1], reason: systemMessage(t, row[2]) }) : systemMessage(t, error);
+}
+
 function ImportPreviewPanel({ preview, saving, onClear, onCommit }: { preview: ImportPreview; saving: boolean; onClear: () => void; onCommit: () => void }) {
+  const { t, language } = useWebLanguage();
   const rowCount = preview.transactions.length;
   const issueCount = preview.errors.length;
-  const rowLabel = rowCount === 1 ? 'row' : 'rows';
   return <section className="panel table-panel statement-preview" aria-labelledby="statement-preview-title">
     <div className="table-heading">
       <div className="section-heading">
-        <h2 id="statement-preview-title">Statement preview</h2>
-        <button type="button" className="quiet-button" disabled={saving} onClick={onClear}>Clear preview <X size={14} /></button>
+        <h2 id="statement-preview-title">{t("Statement preview")}</h2>
+        <button type="button" className="quiet-button" disabled={saving} onClick={onClear}>{t("Clear preview")} <X size={14} /></button>
       </div>
       <p className="statement-filename">{preview.filename}</p>
       <p role="status">
-        {issueCount ? `${rowCount} valid ${rowLabel} · ${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to fix` : `${rowCount} ${rowLabel} ready`}
+        {issueCount ? [
+          translatePlural(language, { one: '{count} valid row', other: '{count} valid rows' }, rowCount),
+          translatePlural(language, { one: '{count} issue to fix', other: '{count} issues to fix' }, issueCount),
+        ].join(' · ') : translatePlural(language, { one: '{count} row ready', other: '{count} rows ready' }, rowCount)}
       </p>
       {issueCount ? <div className="statement-issues">
-        <p>Correct the CSV and choose it again.</p>
-        <ul>{preview.errors.map((error) => <li key={error}>{error}</li>)}</ul>
+        <p>{t("Correct the CSV and choose it again.")}</p>
+        <ul>{preview.errors.map((error) => <li key={error}>{statementIssue(t, error)}</li>)}</ul>
       </div> : rowCount ? <button type="button" className="primary-button" onClick={onCommit} disabled={saving}>
-        {saving ? 'Saving…' : `Commit ${rowCount} ${rowLabel}`} <ArrowUpRight size={15} />
-      </button> : <p>The CSV has no transactions. Choose a statement with data rows.</p>}
+        {saving ? t("Saving…") : translatePlural(language, { one: 'Commit {count} row', other: 'Commit {count} rows' }, rowCount)} <ArrowUpRight size={15} />
+      </button> : <p>{t("The CSV has no transactions. Choose a statement with data rows.")}</p>}
     </div>
     {rowCount ? <TransactionTable transactions={preview.transactions} compact /> : null}
   </section>;
@@ -49,6 +59,7 @@ export function ImportsView({ accounts, reviewTransactions, api, notice, onChang
   onImport(transactions: Transaction[], errors: string[], fileSha256: string | null, filename: string): Promise<boolean>;
   onClearNotice(): void;
 }) {
+  const { t } = useWebLanguage();
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -62,7 +73,7 @@ export function ImportsView({ accounts, reviewTransactions, api, notice, onChang
   const compareStatement = (accountId: string, closeDetail: () => boolean) => {
     const switchAccount = accountId !== account?.id;
     const clearsPreview = switchAccount && preview;
-    if (clearsPreview && !window.confirm('Clear the current statement preview and switch accounts?')) return;
+    if (clearsPreview && !window.confirm(t('Clear the current statement preview and switch accounts?'))) return;
     if (!closeDetail()) return;
     if (switchAccount) {
       setSelectedAccount(accountId);
@@ -101,16 +112,16 @@ export function ImportsView({ accounts, reviewTransactions, api, notice, onChang
   };
 
   return <>
-    <h1 className="compact-page-title">Import &amp; review</h1>
-    {notice ? <div className="notice-banner statement-notice" role="status"><span>{notice}</span><button type="button" className="icon-button" onClick={onClearNotice} aria-label="Dismiss import notice"><X size={16} /></button></div> : null}
+    <h1 className="compact-page-title">{t("Import & review")}</h1>
+    {notice ? <div className="notice-banner statement-notice" role="status"><span>{systemMessage(t, notice)}</span><button type="button" className="icon-button" onClick={onClearNotice} aria-label={t("Dismiss import notice")}><X size={16} /></button></div> : null}
     <div className="review-desk">
       <LedgerReview transactions={reviewTransactions} onOpen={setSelectedTransaction} />
       <section className="import-panel" id="statement-import" tabIndex={-1}>
-        <h2>Import a statement</h2>
+        <h2>{t("Import a statement")}</h2>
         <label className="account-select">
-          <span>Import into</span>
+          <span>{t("Import into")}</span>
           <select value={account?.id ?? ''} disabled={fileInputDisabled} onChange={(event) => { setSelectedAccount(event.target.value); setPreview(null); onClearNotice(); }}>
-            {!account ? <option value="">No accounts available</option> : null}
+            {!account ? <option value="">{t("No accounts available")}</option> : null}
             {accounts.map((item) => <option key={item.id} value={item.id}>{item.institution} · {item.name} · {item.currency}</option>)}
           </select>
         </label>
@@ -119,14 +130,14 @@ export function ImportsView({ accounts, reviewTransactions, api, notice, onChang
           onDragLeave={() => setDragActive(false)}
           onDrop={(event) => { event.preventDefault(); setDragActive(false); const file = event.dataTransfer.files[0]; if (file) void loadFile(file); }}
         >
-          <input ref={statementInput} type="file" accept=".csv,text/csv" aria-label="Statement CSV" aria-describedby="statement-format" disabled={fileInputDisabled}
+          <input ref={statementInput} type="file" accept=".csv,text/csv" aria-label={t("Statement CSV")} aria-describedby="statement-format" disabled={fileInputDisabled}
             onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadFile(file); }} />
           <UploadCloud size={20} aria-hidden="true" />
-          <strong>Choose a statement CSV</strong>
-          <span>or drop it here</span>
+          <strong>{t("Choose a statement CSV")}</strong>
+          <span>{t("or drop it here")}</span>
         </label>
-        <p id="statement-format" className="import-format">UTF-8 CSV up to 10 MiB. Include Date, Description and Amount. Currency defaults to the selected account when the column is omitted.</p>
-        {phase === 'reading' ? <p role="status">Reading statement…</p> : null}
+        <p id="statement-format" className="import-format">{t("UTF-8 CSV up to 10 MiB. Include Date, Description and Amount. Currency defaults to the selected account when the column is omitted.")}</p>
+        {phase === 'reading' ? <p role="status">{t("Reading statement…")}</p> : null}
       </section>
     </div>
     {preview ? <ImportPreviewPanel preview={preview} saving={phase === 'saving'} onClear={() => { setPreview(null); onClearNotice(); }} onCommit={() => { void commitPreview(); }} /> : null}

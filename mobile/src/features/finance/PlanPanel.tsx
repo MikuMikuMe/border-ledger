@@ -1,3 +1,5 @@
+import {systemMessage} from '../../i18n/system-message';
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
 import React,{useCallback,useEffect,useState} from 'react';
 import {View} from 'react-native';
@@ -17,17 +19,21 @@ function amountText(minor:string,currency:string) {const digits=getCurrencyMeta(
 function newDraft(accounts:Account[],today:string):Draft{return {accountId:accounts[0]?.id??'',currency:accounts[0]?.currencies[0]??'CAD',merchant:'',direction:'expense',amount:'',frequency:'monthly',startDate:today,endDate:null,enabled:true};}
 function fromPlan(plan:Plan):Draft{return {...plan,amount:amountText(plan.amountMinor,plan.currency)};}
 function PlanFeedback({dark,error,gate}:{dark:boolean;error:string|null;gate:MutationGate}) {
+  const {t:translateUi}=useMobileLanguage();
+
   return <>
-    {error?<View accessibilityRole="alert"><Copy dark={dark} error>{error}</Copy></View>:null}
+    {error?<View accessibilityRole="alert"><Copy dark={dark} error>{systemMessage(translateUi,error)}</Copy></View>:null}
     <MutationStatus dark={dark} mutation={gate.current()}/>
-    {gate.current().status==='rejected'?<Copy dark={dark}>Check the plan details. If you signed in before this feature was added, sign in again to enable plan management.</Copy>:null}
+    {gate.current().status==='rejected'?<Copy dark={dark}>{translateUi("Check the plan details. If you signed in before this feature was added, sign in again to enable plan management.")}</Copy>:null}
   </>;
 }
 export function PlanPanel({dark,accounts,timeZone,gate,operationId}:{dark:boolean;accounts:Account[];timeZone:string;gate:MutationGate;operationId():string}) {
+  const {t:translateUi}=useMobileLanguage();
+
   const [plans,setPlans]=useState<Plan[]>([]),[occurrences,setOccurrences]=useState<PlanOccurrence[]>([]),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(false);
   const [draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState<Plan|null>(null);
   const {remember}=useAccessibilityReturnFocus(Boolean(draft));
-  const today=todayIn(timeZone),load=useCallback(async()=>{setLoading(true);setError(null);try{const [p,o]=await Promise.all([NativeRecurring.readPlans(),NativeRecurring.readPlanOccurrences({startDate:shift(today,-30),endDate:shift(today,30)})]);setPlans(p);setOccurrences(o);}catch{setError('Could not load recurring plans. Refresh to try again.');}finally{setLoading(false);}},[today]);
+  const today=todayIn(timeZone),load=useCallback(async()=>{setLoading(true);setError(null);try{const [p,o]=await Promise.all([NativeRecurring.readPlans(),NativeRecurring.readPlanOccurrences({startDate:shift(today,-30),endDate:shift(today,30)})]);setPlans(p);setOccurrences(o);}catch{setError(translateUi("Could not load recurring plans. Refresh to try again."));}finally{setLoading(false);}},[today]);
   useEffect(()=>{void load();},[load]);
   async function save(value:Draft,existing:Plan|null) {
     if(gate.current().blocked)return;

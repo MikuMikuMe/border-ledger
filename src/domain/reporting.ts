@@ -25,8 +25,8 @@ function weekDay(date: string) {
   return new Date(`${date}T12:00:00.000Z`).getUTCDay();
 }
 
-export function formatReportingDay(date: string, timezone: ReportingTimezone = 'America/Toronto') {
-  return new Intl.DateTimeFormat('en-CA', {
+export function formatReportingDay(date: string, timezone: ReportingTimezone = 'America/Toronto', locale = 'en-CA') {
+  return new Intl.DateTimeFormat(locale, {
     weekday: 'long',
     day: 'numeric',
     month: 'long',

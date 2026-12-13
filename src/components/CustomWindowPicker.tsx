@@ -1,3 +1,4 @@
+import { useWebLanguage } from '../i18n/web-language';
 import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { DateField } from './DateField';
 import { ChevronDown } from 'lucide-react';
@@ -12,6 +13,8 @@ type WindowPickerProps = {
 };
 
 export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply }: WindowPickerProps) {
+  const { t } = useWebLanguage();
+  const periodName = (window: ReportWindow) => t(({today: 'Today', week: 'This week', month: 'This month', custom: 'Custom'} as const)[window.key]);
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -34,25 +37,26 @@ export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply 
     trigger.current?.focus();
   }
 
-  return <div className="window-picker" role="group" aria-label="Reporting window">
-    <button ref={trigger} type="button" className="period-trigger" aria-label={`Reporting period: ${selectedWindow.label}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={showPicker}>
-      {selectedWindow.label}<ChevronDown size={16} aria-hidden="true" />
+  return <div className="window-picker" role="group" aria-label={t("Reporting window")}>
+    <button ref={trigger} type="button" className="period-trigger" aria-label={t('Reporting period: {period}', {period: periodName(selectedWindow)})} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={showPicker}>
+      {periodName(selectedWindow)}<ChevronDown size={16} aria-hidden="true" />
     </button>
     <dialog ref={dialog} id={id} className="period-dialog" aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); closePicker(); }}>
-      <h2 id={`${id}-title`}>{editing ? 'Custom period' : 'Reporting period'}</h2>
+      <h2 id={`${id}-title`}>{editing ? t('Custom period') : t('Reporting period')}</h2>
       {editing ? <CustomPeriodForm selectedWindow={selectedWindow} onCancel={closePicker} onApply={(start, end) => {
         closePicker();
         onApply(start, end);
       }} /> : <div className="period-options">
-        {windows.map((window) => <button key={window.key} type="button" aria-pressed={selectedWindow.key === window.key} onClick={() => { closePicker(); onPreset(window.key); }}>{window.label}</button>)}
-        <button type="button" aria-pressed={selectedWindow.key === 'custom'} onClick={() => setEditing(true)}>Custom</button>
-        <button type="button" className="period-cancel" onClick={closePicker}>Cancel</button>
+        {windows.map((window) => <button key={window.key} type="button" aria-pressed={selectedWindow.key === window.key} onClick={() => { closePicker(); onPreset(window.key); }}>{periodName(window)}</button>)}
+        <button type="button" aria-pressed={selectedWindow.key === 'custom'} onClick={() => setEditing(true)}>{t("Custom")}</button>
+        <button type="button" className="period-cancel" onClick={closePicker}>{t("Cancel")}</button>
       </div>}
     </dialog>
   </div>;
 }
 
 function CustomPeriodForm({ selectedWindow, onApply, onCancel }: Pick<WindowPickerProps, 'selectedWindow' | 'onApply'> & { onCancel(): void }) {
+  const { t } = useWebLanguage();
   const startInput = useRef<HTMLInputElement>(null);
   const [start, setStart] = useState(selectedWindow.start);
   const [end, setEnd] = useState(selectedWindow.end);
@@ -64,16 +68,17 @@ function CustomPeriodForm({ selectedWindow, onApply, onCancel }: Pick<WindowPick
     event.preventDefault();
     if (valid) onApply(start, end);
   }}>
-    <DateField label="Start date" ref={startInput} value={start} onValueChange={setStart} required />
-    <DateField label="End date" value={end} onValueChange={setEnd} required />
-    {!valid && <p role="alert">Enter valid dates with the start on or before the end.</p>}
-    <div className="period-actions"><button type="button" className="outline-button" onClick={onCancel}>Cancel</button><button type="submit" className="primary-button" disabled={!valid}>Apply range</button></div>
+    <DateField label={t('Start date')} ref={startInput} value={start} onValueChange={setStart} required />
+    <DateField label={t('End date')} value={end} onValueChange={setEnd} required />
+    {!valid && <p role="alert">{t("Enter valid dates with the start on or before the end.")}</p>}
+    <div className="period-actions"><button type="button" className="outline-button" onClick={onCancel}>{t("Cancel")}</button><button type="submit" className="primary-button" disabled={!valid}>{t("Apply range")}</button></div>
   </form>;
 }
 
 
 export function CustomChartNote({window, range}: {window: ReportWindow; range: 'daily' | 'weekly' | 'monthly'}) {
+  const { t } = useWebLanguage();
   if (window.key !== 'custom') return null;
   const note = range === 'daily' ? 'Daily chart shows up to the latest 12 dates with activity in this range.' : range === 'weekly' ? 'Bars split recorded activity dates into two groups.' : 'The bar shows the total for the selected range.';
-  return <p className="report-chart-note">{note}</p>;
+  return <p className="report-chart-note">{t(note)}</p>;
 }

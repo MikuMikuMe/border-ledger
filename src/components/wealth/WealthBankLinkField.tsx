@@ -1,6 +1,8 @@
+import { useWebFormats, type WebFormats } from '../../i18n/web-formats';
+import { useWebLanguage } from '../../i18n/web-language';
 import { useEffect, useState } from 'react';
 import type { LedgerApi } from '../../domain/api';
-import { formatWealthMoney, isRecord } from './wealth-utils';
+import { isRecord } from './wealth-utils';
 
 export interface WealthLinkedAccountOption {
   id: string;
@@ -85,11 +87,13 @@ function transactionOptions(value: unknown, linkedAccounts: readonly WealthLinke
   return value.transactions.flatMap((entry) => { const option = transactionOption(entry, linkedAccounts); return option ? [option] : []; });
 }
 
-function optionLabel(option: BankTransactionOption): string {
-  return `${option.date} · ${option.merchant} · ${option.accountName} · ${formatWealthMoney(option.amountMinor, option.currency)}`;
+function optionLabel(formats: WebFormats, option: BankTransactionOption): string {
+  return `${option.date} · ${option.merchant} · ${option.accountName} · ${formats.formatWealthMoney(option.amountMinor, option.currency)}`;
 }
 
 export function WealthBankLinkField({ api, linkedAccounts, value, onChange }: { api: LedgerApi; linkedAccounts: readonly WealthLinkedAccountOption[]; value: string; onChange(value: string): void }) {
+  const formats = useWebFormats();
+  const { t } = useWebLanguage();
   const [options, setOptions] = useState<BankTransactionOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -105,11 +109,11 @@ export function WealthBankLinkField({ api, linkedAccounts, value, onChange }: { 
     return () => { cancelled = true; };
   }, [api, linkedAccounts]);
 
-  return <label className="wealth-form-wide">Already recorded in Activity?
+  return <label className="wealth-form-wide">{t("Already recorded in Activity?")}
     <select value={value} onChange={(event) => onChange(event.target.value)} disabled={loading}>
-      <option value="">No linked Activity record</option>
-      {options.map((option) => <option key={option.id} value={option.id}>{optionLabel(option)}</option>)}
+      <option value="">{t("No linked Activity record")}</option>
+      {options.map((option) => <option key={option.id} value={option.id}>{optionLabel(formats, option)}</option>)}
     </select>
-    <small>{error ?? (loading ? 'Loading confirmed Activity records…' : 'Choose a confirmed record only when this event is the same money movement.')}</small>
+    <small>{error ? t("Activity records could not be loaded.") : (loading ? t("Loading confirmed Activity records…") : t("Choose a confirmed record only when this event is the same money movement."))}</small>
   </label>;
 }

@@ -1,3 +1,4 @@
+import { useWebLanguage } from '../i18n/web-language';
 import { type ComponentPropsWithRef, type KeyboardEvent, useId, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { DatePickerDialog } from './DatePickerDialog';
@@ -34,6 +35,7 @@ function useDatePickerTrigger() {
 }
 
 export function DateField({ label, type = 'date', value, onValueChange, className = '', ...inputProps }: DateFieldProps) {
+  const { t } = useWebLanguage();
   const id = useId();
   const { anchor, openPicker, closePicker } = useDatePickerTrigger();
   const name = inputProps['aria-label'] ?? label;
@@ -47,7 +49,7 @@ export function DateField({ label, type = 'date', value, onValueChange, classNam
         openPicker(event.currentTarget);
       }
     }} /></label>
-    <button type="button" className="date-trigger" aria-label={`Choose ${name}`} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined} disabled={!canOpen} onClick={(event) => openPicker(event.currentTarget)}>
+    <button type="button" className="date-trigger" aria-label={t('Choose {name}', { name })} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined} disabled={!canOpen} onClick={(event) => openPicker(event.currentTarget)}>
       <CalendarDays size={18} aria-hidden="true" />
     </button>
     {anchor && <DatePickerDialog id={id} name={name} kind={type} value={value} min={inputProps.min} max={inputProps.max} anchor={anchor} onClose={closePicker} onSelect={onValueChange} />}

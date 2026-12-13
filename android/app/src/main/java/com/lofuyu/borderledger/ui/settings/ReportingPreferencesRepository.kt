@@ -123,10 +123,11 @@ class HttpWorkerReportingPreferencesRepository(
     }
 }
 
-private class UrlConnectionPreferencesTransport : PreferencesHttpTransport {
+internal class UrlConnectionPreferencesTransport : PreferencesHttpTransport {
     override suspend fun execute(request: MobileRequest): PreferencesHttpResponse = withContext(Dispatchers.IO) {
         val connection = try {
             (URL(request.url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = request.method
                 connectTimeout = TIMEOUT_MILLIS
                 readTimeout = TIMEOUT_MILLIS
@@ -141,7 +142,7 @@ private class UrlConnectionPreferencesTransport : PreferencesHttpTransport {
         try {
             request.body?.let { connection.outputStream.use { output -> output.write(it) } }
             val status = connection.responseCode
-            val stream = if (status in 200..499) connection.inputStream else connection.errorStream
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             PreferencesHttpResponse(status, stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty())
         } finally {
             connection.disconnect()

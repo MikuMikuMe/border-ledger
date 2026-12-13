@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notification_capture_service">Border Ledger の通知取得</string>
+</resources>

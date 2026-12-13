@@ -174,6 +174,9 @@ class AppContainer(
             ownerCredentials = ownerSessionManager,
         ),
     )
+    internal val accountLanguage = com.lofuyu.borderledger.ui.settings.AccountLanguagePreferences(
+        appContext, BuildConfig.MOBILE_API_ORIGIN, BuildConfig.MOBILE_ENVIRONMENT, ownerSessionManager,
+    )
     val reportingPreferencesRepository: ReportingPreferencesRepository = HttpWorkerReportingPreferencesRepository(
         origin = BuildConfig.MOBILE_API_ORIGIN,
         environment = BuildConfig.MOBILE_ENVIRONMENT,

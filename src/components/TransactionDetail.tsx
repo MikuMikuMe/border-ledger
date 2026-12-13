@@ -1,10 +1,13 @@
+import { systemMessage } from '../../shared/i18n';
+import { useWebFormats } from '../i18n/web-formats';
+import { useWebLanguage } from '../i18n/web-language';
 import {CategoryPicker} from './CategoryPicker';
 import {useEffect,useRef,useState,type FormEvent,type MouseEvent} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {LedgerApiError} from '../domain/api';
-import {formatOriginalAmount} from '../domain/format';
+
 import type {Account, Transaction, TransactionSourceTime} from '../domain/types';
-import {StateBadge, transactionSourceLabel} from './TransactionTable';
+import {StateBadge, transactionKinds, transactionSourceLabel} from './TransactionTable';
 import './transaction-records.css';
 
 type Props={
@@ -21,9 +24,9 @@ function saveFailure(error:unknown,saved:boolean){
   if(error.status===409)return {locked:true,message:'This transaction changed elsewhere. Close and refresh before trying again.'};
   return {locked:false,message:error.message};
 }
-function canCloseAnnotation(busy:boolean,dirty:boolean,saved:boolean) {
+function canCloseAnnotation(busy:boolean,dirty:boolean,saved:boolean,t:ReturnType<typeof useWebLanguage>["t"]) {
   if(busy)return false;
-  return !dirty||saved||window.confirm('Discard your unsaved category and note changes?');
+  return !dirty||saved||window.confirm(t('Discard your unsaved category and note changes?'));
 }
 
 function writeAnnotation(api:LedgerApi,id:string,{expectedRevision,category,note}:{expectedRevision:number;category:string;note:string}) {
@@ -34,11 +37,12 @@ function writeAnnotation(api:LedgerApi,id:string,{expectedRevision,category,note
 }
 
 function useAnnotationEditor({transaction,api,onChanged,onClose}:Props){
+  const { t } = useWebLanguage();
   const [category,setCategory]=useState(transaction.category),[note,setNote]=useState(transaction.note??'');
   const [busy,setBusy]=useState(false),[locked,setLocked]=useState(false),[savedState,setSavedState]=useState(false),[message,setMessage]=useState('');
   const dirty=category!==transaction.category||note!==(transaction.note??'');
   const close=()=>{
-    if(!canCloseAnnotation(busy,dirty,savedState))return false;
+    if(!canCloseAnnotation(busy,dirty,savedState,t))return false;
     onClose();
     return true;
   };
@@ -64,22 +68,24 @@ function clickedOutside(event:MouseEvent<HTMLDialogElement>){
   const distanceInsideDialog=Math.min(clientX-left,right-clientX,clientY-top,bottom-clientY);
   return distanceInsideDialog<0;
 }
-function sourceTimeFact(source?:TransactionSourceTime) {
-  if(!source)return {label:'Source time',value:'Date only'};
+function sourceTimeFact(t:ReturnType<typeof useWebLanguage>["t"],source?:TransactionSourceTime) {
+  if(!source)return {label:t('Source time'),value:t('Date only')};
   const value=[source.time,source.zone].filter(Boolean).join(' · ');
-  if(source.kind==='notification')return {label:'Notification posted',value};
-  return {label:source.precision==='date'?'Bank-reported date':'Bank-reported time',value};
+  if(source.kind==='notification')return {label:t('Notification posted'),value};
+  return {label:t(source.precision==='date'?'Bank-reported date':'Bank-reported time'),value};
 }
 
 function TransactionFacts({transaction,account}:Pick<Props,'transaction'|'account'>) {
-  const {label,value}=sourceTimeFact(transaction.sourceTime);
+  const { t } = useWebLanguage();
+  const { formatDate } = useWebFormats();
+  const {label,value}=sourceTimeFact(t,transaction.sourceTime);
   return <dl className="transaction-detail-facts">
-    <div><dt>Accounting date</dt><dd><time dateTime={transaction.date}>{transaction.date}</time></dd></div>
-    <div><dt>Source</dt><dd>{transactionSourceLabel(transaction.source)}</dd></div>
+    <div><dt>{t("Accounting date")}</dt><dd><time dateTime={transaction.date}>{formatDate(transaction.date,{year:"numeric"})}</time></dd></div>
+    <div><dt>{t("Source")}</dt><dd>{transactionSourceLabel(transaction.source,t)}</dd></div>
     <div><dt>{label}</dt><dd>{value}</dd></div>
-    {account && <div><dt>Account</dt><dd>{account.name} · {account.currency}</dd></div>}
-    <div><dt>State</dt><dd><StateBadge status={transaction.status} /></dd></div>
-    <div><dt>Type</dt><dd className="transaction-detail-kind">{transaction.kind}</dd></div>
+    {account && <div><dt>{t("Account")}</dt><dd>{account.name} · {account.currency}</dd></div>}
+    <div><dt>{t("State")}</dt><dd><StateBadge status={transaction.status} /></dd></div>
+    <div><dt>{t("Type")}</dt><dd className="transaction-detail-kind">{t(transactionKinds[transaction.kind])}</dd></div>
   </dl>;
 }
 
@@ -88,18 +94,21 @@ function TransactionAnnotationForm({editor,revision,api}:{
   revision:number|undefined;
   api:LedgerApi;
 }) {
+  const { t } = useWebLanguage();
   const readOnly=editor.busy||editor.locked;
   const disabled=readOnly||!editor.category.trim()||revision===undefined;
   const messages=[editor.message, revision===undefined ? 'Editing is unavailable. Refresh Activity and try again.' : ''].filter(Boolean);
   return <form onSubmit={event=>{void editor.save(event);}} className="transaction-detail-form">
     <CategoryPicker api={api} value={editor.category} disabled={readOnly} onChange={editor.setCategory} onCleanup={editor.cleanup}/>
-    <label>Note<textarea aria-label="Note" maxLength={1000} readOnly={readOnly} value={editor.note} onChange={event=>editor.setNote(event.target.value)}/></label>
-    {messages.map(message=><p key={message} role="alert">{message}</p>)}
-    <button type="submit" className="primary-button" disabled={disabled}>Save annotation</button>
+    <label>{t("Note")}<textarea aria-label={t("Note")} maxLength={1000} readOnly={readOnly} value={editor.note} onChange={event=>editor.setNote(event.target.value)}/></label>
+    {messages.map(message=><p key={message} role="alert">{systemMessage(t, message)}</p>)}
+    <button type="submit" className="primary-button" disabled={disabled}>{t("Save annotation")}</button>
   </form>;
 }
 
 export function TransactionDetail(props:Props){
+  const { formatOriginalAmount } = useWebFormats();
+  const { t } = useWebLanguage();
   const {transaction,account,onCompareStatement}=props,dialog=useRef<HTMLDialogElement>(null);
   const editor=useAnnotationEditor({...props,onClose:()=>{
     dialog.current?.close();
@@ -112,12 +121,12 @@ export function TransactionDetail(props:Props){
     return ()=>node.close();
   },[]);
   return <dialog ref={dialog} className="transaction-detail" aria-labelledby="transaction-detail-title" onCancel={event=>{event.preventDefault();editor.close();}} onClick={event=>{if(clickedOutside(event))editor.close();}}>
-    <div className="transaction-detail-header"><h2 id="transaction-detail-title">{transaction.merchant}</h2><button type="button" className="text-button" onClick={editor.close} disabled={editor.busy}>Close</button></div>
+    <div className="transaction-detail-header"><h2 id="transaction-detail-title">{transaction.merchant}</h2><button type="button" className="text-button" onClick={editor.close} disabled={editor.busy}>{t("Close")}</button></div>
     <p className="detail-amount"><bdi>{formatOriginalAmount(transaction.amountMinor, transaction.currency)}</bdi></p>
     <TransactionFacts transaction={transaction} account={account} />
     {onCompareStatement && <div className="transaction-reconciliation">
-      <button type="button" className="outline-button" onClick={()=>onCompareStatement(editor.close)} disabled={editor.busy}>Compare with a statement</button>
-      <p>Review the statement preview before saving any rows.</p>
+      <button type="button" className="outline-button" onClick={()=>onCompareStatement(editor.close)} disabled={editor.busy}>{t("Compare with a statement")}</button>
+      <p>{t("Review the statement preview before saving any rows.")}</p>
     </div>}
     <TransactionAnnotationForm editor={editor} revision={transaction.annotationRevision} api={props.api} />
   </dialog>;

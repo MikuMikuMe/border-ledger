@@ -1,3 +1,5 @@
+import type { WealthTranslate } from './wealth-messages';
+import { useWebLanguage } from '../../i18n/web-language';
 import { useEffect, useState } from 'react';
 import type { LedgerApi } from '../../domain/api';
 import type { WealthAccount } from '../../domain/wealth-types';
@@ -27,31 +29,32 @@ function useCorrectionEvents(api: LedgerApi, accounts: readonly WealthAccount[])
   return { events, loading };
 }
 
-function controlLabel(controlKind: WealthCorrectionFieldsProps['controlKind']): string {
-  return controlKind === 'correction' ? 'Original event to replace' : 'Event to reverse';
+function controlLabel(t: WealthTranslate, controlKind: WealthCorrectionFieldsProps['controlKind']): string {
+  return controlKind === 'correction' ? t("Original event to replace") : t("Event to reverse");
 }
 
-function controlHelp(controlKind: WealthCorrectionFieldsProps['controlKind'], selected: ReversibleEventOption | undefined): string | null {
+function controlHelp(t: WealthTranslate, controlKind: WealthCorrectionFieldsProps['controlKind'], selected: ReversibleEventOption | undefined): string | null {
   if (!selected) return null;
   return controlKind === 'correction'
-    ? 'This keeps the original record in history and writes a typed replacement. Choose a new Activity link only if the money movement changed.'
-    : `This creates a dated reversal for ${selected.label}. The original record stays in the audit history.`;
+    ? t("This keeps the original record in history and writes a typed replacement. Choose a new Activity link only if the money movement changed.")
+    : t("This creates a dated reversal for {record}. The original record stays in the audit history.", {record: selected.label});
 }
 
-function emptyHelp(controlKind: WealthCorrectionFieldsProps['controlKind']): string {
-  return controlKind === 'correction' ? 'No replaceable events were found in this ledger.' : 'No reversible events were found in this ledger.';
+function emptyHelp(t: WealthTranslate, controlKind: WealthCorrectionFieldsProps['controlKind']): string {
+  return controlKind === 'correction' ? t("No replaceable events were found in this ledger.") : t("No reversible events were found in this ledger.");
 }
 
 function CorrectionEventSelector({ events, loading, controlKind, targetSourceId, onTargetSourceChange }: Pick<WealthCorrectionFieldsProps, 'controlKind' | 'targetSourceId' | 'onTargetSourceChange'> & { events: readonly ReversibleEventOption[]; loading: boolean }) {
+  const { t } = useWebLanguage();
   const selected = events.find((event) => event.sourceId === targetSourceId);
   const onChange = (value: string) => onTargetSourceChange(value, events.find((item) => item.sourceId === value));
-  return <label>{controlLabel(controlKind)}
+  return <label>{controlLabel(t, controlKind)}
     <select value={targetSourceId} onChange={(event) => onChange(event.target.value)} disabled={loading}>
-      <option value="">{loading ? 'Loading recorded events…' : 'Choose a recorded event'}</option>
+      <option value="">{loading ? t("Loading recorded events…") : t("Choose a recorded event")}</option>
       {events.map((item) => <option key={item.sourceId} value={item.sourceId}>{item.label}</option>)}
     </select>
-    {controlHelp(controlKind, selected) ? <small>{controlHelp(controlKind, selected)}</small> : null}
-    {!loading && events.length === 0 ? <small>{emptyHelp(controlKind)}</small> : null}
+    {controlHelp(t, controlKind, selected) ? <small>{controlHelp(t, controlKind, selected)}</small> : null}
+    {!loading && events.length === 0 ? <small>{emptyHelp(t, controlKind)}</small> : null}
   </label>;
 }
 

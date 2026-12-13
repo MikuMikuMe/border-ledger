@@ -1,3 +1,5 @@
+import { localizedWealthMessage } from './wealth-messages';
+import { useWebLanguage } from '../../i18n/web-language';
 import { createContext, useContext, useState, type ChangeEvent, type FormEvent } from 'react';
 import { DateField } from '../DateField';
 import { CircleAlert, X } from 'lucide-react';
@@ -46,20 +48,23 @@ function emptyOpeningPosition(currency = 'CAD'): OpeningPositionDraft {
 const supportedExchanges = ['TSX', 'TSXV', 'NEO', 'CSE', 'NYSE', 'NASDAQ', 'AMEX', 'ARCA', 'NYSE ARCA', 'BATS'];
 
 function AccountKindField() {
+  const { t } = useWebLanguage();
   const { values, actions, linkedAccounts } = useAccountFormContext();
   const onChange = (event: ChangeEvent<HTMLSelectElement>) => {
     const kind = event.currentTarget.value as WealthAccount['kind'];
     actions.update({ kind, ...(kind === 'brokerage' ? {} : { mode: 'aggregate' }) });
   };
-  return <label>Kind<select value={values.kind} onChange={onChange}><option value="manual_asset">Manual asset</option><option value="debt">Debt</option><option value="brokerage">Brokerage</option>{linkedAccounts.length ? <option value="linked_bank">Linked bank balance</option> : null}</select></label>;
+  return <label>{t("Kind")}<select value={values.kind} onChange={onChange}><option value="manual_asset">{t("Manual asset")}</option><option value="debt">{t("Debt")}</option><option value="brokerage">{t("Brokerage")}</option>{linkedAccounts.length ? <option value="linked_bank">{t("Linked bank balance")}</option> : null}</select></label>;
 }
 
 function AccountRepresentationField() {
+  const { t } = useWebLanguage();
   const { values, actions } = useAccountFormContext();
-  return <label>Representation<select value={values.mode} disabled={values.kind !== 'brokerage'} onChange={(event) => actions.update({ mode: event.currentTarget.value as WealthAccount['mode'] })}><option value="aggregate">Aggregate value</option><option value="holdings">Holdings + cash</option></select></label>;
+  return <label>{t("Representation")}<select value={values.mode} disabled={values.kind !== 'brokerage'} onChange={(event) => actions.update({ mode: event.currentTarget.value as WealthAccount['mode'] })}><option value="aggregate">{t("Aggregate value")}</option><option value="holdings">{t("Holdings + cash")}</option></select></label>;
 }
 
 function LinkedBankField() {
+  const { t } = useWebLanguage();
   const { values, actions, linkedAccounts } = useAccountFormContext();
   if (values.kind !== 'linked_bank') return null;
   const onChange = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -67,19 +72,21 @@ function LinkedBankField() {
     const selected = linkedAccounts.find((account) => account.id === linkedBankAccountId);
     actions.update({ linkedBankAccountId, ...(selected?.currency ? { currency: selected.currency } : {}) });
   };
-  return <label>Existing bank account<select value={values.linkedBankAccountId} onChange={onChange}><option value="">Choose account</option>{linkedAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.currency ? ` · ${account.currency}` : ''}</option>)}</select></label>;
+  return <label>{t("Existing bank account")}<select value={values.linkedBankAccountId} onChange={onChange}><option value="">{t("Choose account")}</option>{linkedAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.currency ? ` · ${account.currency}` : ''}</option>)}</select></label>;
 }
 
 function AggregateValueField() {
+  const { t } = useWebLanguage();
   const { values, actions } = useAccountFormContext();
   if (values.mode !== 'aggregate' || values.kind === 'linked_bank') return null;
-  return <label>Opening value<input inputMode="decimal" value={values.value} onChange={(event) => actions.update({ value: event.currentTarget.value })} placeholder="0.00" /></label>;
+  return <label>{t("Opening value")}<input inputMode="decimal" value={values.value} onChange={(event) => actions.update({ value: event.currentTarget.value })} placeholder="0.00" /></label>;
 }
 
 function OpeningPositionFields() {
+  const { t } = useWebLanguage();
   const { values, actions } = useAccountFormContext();
   const update = (change: Partial<OpeningPositionDraft>) => actions.update((current) => ({ openingPosition: { ...current.openingPosition, ...change } }));
-  return <fieldset className="wealth-form-wide"><legend>Opening position (optional)</legend><p className="wealth-empty-copy">Enter a security only when it is part of the dated transition. Leave all fields blank to use opening cash instead.</p><div className="wealth-form-grid"><label>Exchange<input list="wealth-opening-exchanges" value={values.openingPosition.exchange} onChange={(event) => update({ exchange: event.currentTarget.value })} /><datalist id="wealth-opening-exchanges">{supportedExchanges.map((exchange) => <option key={exchange} value={exchange} />)}</datalist></label><label>Ticker<input value={values.openingPosition.ticker} onChange={(event) => update({ ticker: event.currentTarget.value })} placeholder="SHOP" /></label><label>Instrument type<select value={values.openingPosition.instrumentType} onChange={(event) => update({ instrumentType: event.currentTarget.value as CanonicalInstrument['type'] })}><option value="stock">Stock</option><option value="etf">ETF</option></select></label><label>Position currency<select value={values.openingPosition.currency} onChange={(event) => update({ currency: event.currentTarget.value })}><option>CAD</option><option>USD</option><option>CNY</option></select></label><label>Opening quantity<input inputMode="decimal" value={values.openingPosition.quantity} onChange={(event) => update({ quantity: event.currentTarget.value })} placeholder="0" /></label><label>Opening basis (optional)<input inputMode="decimal" value={values.openingPosition.basis} onChange={(event) => update({ basis: event.currentTarget.value })} placeholder="0.00" /></label><label>Dated price (optional)<input inputMode="decimal" value={values.openingPosition.price} onChange={(event) => update({ price: event.currentTarget.value })} placeholder="0.00" /></label></div></fieldset>;
+  return <fieldset className="wealth-form-wide"><legend>{t("Opening position (optional)")}</legend><p className="wealth-empty-copy">{t("Enter a security only when it is part of the dated transition. Leave all fields blank to use opening cash instead.")}</p><div className="wealth-form-grid"><label>{t("Exchange")}<input list="wealth-opening-exchanges" value={values.openingPosition.exchange} onChange={(event) => update({ exchange: event.currentTarget.value })} /><datalist id="wealth-opening-exchanges">{supportedExchanges.map((exchange) => <option key={exchange} value={exchange} />)}</datalist></label><label>{t("Ticker")}<input value={values.openingPosition.ticker} onChange={(event) => update({ ticker: event.currentTarget.value })} placeholder="SHOP" /></label><label>{t("Instrument type")}<select value={values.openingPosition.instrumentType} onChange={(event) => update({ instrumentType: event.currentTarget.value as CanonicalInstrument['type'] })}><option value="stock">{t("Stock")}</option><option value="etf">{t("ETF")}</option></select></label><label>{t("Position currency")}<select value={values.openingPosition.currency} onChange={(event) => update({ currency: event.currentTarget.value })}><option>CAD</option><option>USD</option><option>CNY</option></select></label><label>{t("Opening quantity")}<input inputMode="decimal" value={values.openingPosition.quantity} onChange={(event) => update({ quantity: event.currentTarget.value })} placeholder="0" /></label><label>{t("Opening basis (optional)")}<input inputMode="decimal" value={values.openingPosition.basis} onChange={(event) => update({ basis: event.currentTarget.value })} placeholder="0.00" /></label><label>{t("Dated price (optional)")}<input inputMode="decimal" value={values.openingPosition.price} onChange={(event) => update({ price: event.currentTarget.value })} placeholder="0.00" /></label></div></fieldset>;
 }
 
 function TransitionFields() {
@@ -88,20 +95,23 @@ function TransitionFields() {
 }
 
 function EffectiveDateField() {
+  const { t } = useWebLanguage();
   const { values, actions } = useAccountFormContext();
   const update = (event: FormEvent<HTMLInputElement>) => actions.update({ date: event.currentTarget.value });
-  return <DateField label="Effective date" value={values.date} onValueChange={(date) => actions.update({ date })} onInput={update} />;
+  return <DateField label={t("Effective date")} value={values.date} onValueChange={(date) => actions.update({ date })} onInput={update} />;
 }
 
 function OpeningCashField({ show, optional }: { show: boolean; optional: boolean }) {
+  const { t } = useWebLanguage();
   const { values, actions } = useAccountFormContext();
   if (!show) return null;
-  return <label className="wealth-form-wide">Opening cash for holdings<input inputMode="decimal" value={values.openingCash} onChange={(event) => actions.update({ openingCash: event.currentTarget.value })} placeholder="0.00" /><small>{optional ? 'Optional when an opening position is entered; the server records the transition atomically.' : 'Seeds this brokerage with a dated opening cash event.'}</small></label>;
+  return <label className="wealth-form-wide">{t("Opening cash for holdings")}<input inputMode="decimal" value={values.openingCash} onChange={(event) => actions.update({ openingCash: event.currentTarget.value })} placeholder="0.00" /><small>{optional ? t("Optional when an opening position is entered; the server records the transition atomically.") : t("Seeds this brokerage with a dated opening cash event.")}</small></label>;
 }
 
 function AccountFields() {
+  const { t } = useWebLanguage();
   const { values, actions } = useAccountFormContext();
-  return <div className="wealth-form-grid"><label>Account name<input name="account-name" value={values.name} onChange={(event) => actions.update({ name: event.currentTarget.value })} autoComplete="off" /></label><AccountKindField /><AccountRepresentationField /><label>Currency<select value={values.currency} onChange={(event) => actions.update({ currency: event.currentTarget.value })}><option>CAD</option><option>USD</option><option>CNY</option></select></label><LinkedBankField /><EffectiveDateField /><AggregateValueField /><TransitionFields /></div>;
+  return <div className="wealth-form-grid"><label>{t("Account name")}<input name="account-name" value={values.name} onChange={(event) => actions.update({ name: event.currentTarget.value })} autoComplete="off" /></label><AccountKindField /><AccountRepresentationField /><label>{t("Currency")}<select value={values.currency} onChange={(event) => actions.update({ currency: event.currentTarget.value })}><option>CAD</option><option>USD</option><option>CNY</option></select></label><LinkedBankField /><EffectiveDateField /><AggregateValueField /><TransitionFields /></div>;
 }
 
 interface SaveAccountInput {
@@ -178,15 +188,18 @@ function accountValidationError(input: AccountValidationInput): string | null {
 }
 
 function AccountFormHeading({ account, onCancel }: { account?: WealthAccountView; onCancel: () => void }) {
-  return <div className="wealth-form-heading"><div><h3 id="wealth-account-form-title">{account ? 'Edit account' : 'Add account'}</h3><p>Use aggregate mode for a single dated value, or holdings mode when events and cash will be tracked separately.</p>{account?.mode === 'aggregate' ? <small>Changing to holdings creates one dated transition with opening cash or an opening position. Choose a date after the existing history.</small> : null}{account?.mode === 'holdings' ? <small>Changing to aggregate creates one dated transition with an opening value. Choose a date after the existing history.</small> : null}</div><button type="button" className="icon-button" onClick={onCancel} aria-label="Close account form"><X size={16} /></button></div>;
+  const { t } = useWebLanguage();
+  return <div className="wealth-form-heading"><div><h3 id="wealth-account-form-title">{account ? t("Edit account") : t("Add account")}</h3><p>{t("Use aggregate mode for a single dated value, or holdings mode when events and cash will be tracked separately.")}</p>{account?.mode === 'aggregate' ? <small>{t("Changing to holdings creates one dated transition with opening cash or an opening position. Choose a date after the existing history.")}</small> : null}{account?.mode === 'holdings' ? <small>{t("Changing to aggregate creates one dated transition with an opening value. Choose a date after the existing history.")}</small> : null}</div><button type="button" className="icon-button" onClick={onCancel} aria-label={t("Close account form")}><X size={16} /></button></div>;
 }
 
 function AccountFormActions({ busy, onCancel }: { busy: boolean; onCancel: () => void }) {
-  return <div className="wealth-form-actions"><button type="button" className="quiet-button" onClick={onCancel} disabled={busy}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save account'}</button></div>;
+  const { t } = useWebLanguage();
+  return <div className="wealth-form-actions"><button type="button" className="quiet-button" onClick={onCancel} disabled={busy}>{t("Cancel")}</button><button type="submit" className="primary-button" disabled={busy}>{busy ? t("Saving…") : t("Save account")}</button></div>;
 }
 
 function AccountFormError({ message }: { message: string | null }) {
-  return message ? <p className="wealth-form-error" role="alert"><CircleAlert size={15} />{message}</p> : null;
+  const { t } = useWebLanguage();
+  return message ? <p className="wealth-form-error" role="alert"><CircleAlert size={15} />{localizedWealthMessage(t, message)}</p> : null;
 }
 
 interface AccountSubmitInput {

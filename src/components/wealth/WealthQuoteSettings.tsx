@@ -1,3 +1,5 @@
+import { localizedWealthMessage } from './wealth-messages';
+import { useWebLanguage } from '../../i18n/web-language';
 import { useEffect, useState } from 'react';
 import { KeyRound, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
@@ -48,6 +50,7 @@ async function refreshQuote(api: LedgerApi, selected: WealthQuoteInstrumentOptio
 }
 
 export function WealthQuoteSettings({ api, instruments = [], onNotice, onRefresh }: { api: LedgerApi; instruments?: readonly WealthQuoteInstrumentOption[]; onNotice(message: string): void; onRefresh?: () => Promise<void> }) {
+  const { t } = useWebLanguage();
   const [secret, setSecret] = useState('');
   const [configured, setConfigured] = useState(false);
   const [selectedKey, setSelectedKey] = useState('');
@@ -117,12 +120,12 @@ export function WealthQuoteSettings({ api, instruments = [], onNotice, onRefresh
   };
 
   return <section className="wealth-quote-panel" aria-labelledby="wealth-quotes-title">
-    <div className="wealth-section-heading"><div><h3 id="wealth-quotes-title">Optional price refresh</h3><p>Alpha Vantage is optional. The credential is saved per ledger and is never displayed back here.</p></div><KeyRound size={18} aria-hidden="true" /></div>
+    <div className="wealth-section-heading"><div><h3 id="wealth-quotes-title">{t("Optional price refresh")}</h3><p>{t("Alpha Vantage is optional. The credential is saved per ledger and is never displayed back here.")}</p></div><KeyRound size={18} aria-hidden="true" /></div>
     <div className="wealth-quote-form">
-      <label>Provider credential<input name="quote-secret" type="password" autoComplete="new-password" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder="Enter only when changing it" /></label>
-      <label>Instrument to refresh<select value={selected ? quoteInstrumentKey(selected) : ''} onChange={(event) => setSelectedKey(event.target.value)} disabled={!instruments.length}><option value="">{instruments.length ? 'Choose a holding' : 'No brokerage holdings yet'}</option>{instruments.map((option) => <option key={quoteInstrumentKey(option)} value={quoteInstrumentKey(option)}>{quoteInstrumentLabel(option)}</option>)}</select></label>
-      <div className="wealth-quote-status" role="status">{configured ? 'Credential configured' : 'No quote credential configured'} · manual dated prices remain available. <span>{refreshStatus}</span></div>
-      <div className="wealth-form-actions"><button type="button" className="quiet-button" onClick={() => { void removeSecret(); }} disabled={busy || !configured}>Remove credential</button><button type="button" className="outline-button" onClick={() => { void refreshSelectedQuote(); }} disabled={busy || !selected}><RefreshCw size={15} /> Refresh dated quote</button><button type="button" className="primary-button" onClick={() => { void saveSecret(); }} disabled={busy}><ShieldCheck size={15} /> Save credential</button></div>
+      <label>{t("Provider credential")}<input name="quote-secret" type="password" autoComplete="new-password" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder={t("Enter only when changing it")} /></label>
+      <label>{t("Instrument to refresh")}<select value={selected ? quoteInstrumentKey(selected) : ''} onChange={(event) => setSelectedKey(event.target.value)} disabled={!instruments.length}><option value="">{instruments.length ? t("Choose a holding") : t("No brokerage holdings yet")}</option>{instruments.map((option) => <option key={quoteInstrumentKey(option)} value={quoteInstrumentKey(option)}>{quoteInstrumentLabel(option)}</option>)}</select></label>
+      <div className="wealth-quote-status" role="status">{configured ? t("Credential configured") : t("No quote credential configured")} {t("· manual dated prices remain available.")} <span>{localizedWealthMessage(t, refreshStatus)}</span></div>
+      <div className="wealth-form-actions"><button type="button" className="quiet-button" onClick={() => { void removeSecret(); }} disabled={busy || !configured}>{t("Remove credential")}</button><button type="button" className="outline-button" onClick={() => { void refreshSelectedQuote(); }} disabled={busy || !selected}><RefreshCw size={15} /> {t("Refresh dated quote")}</button><button type="button" className="primary-button" onClick={() => { void saveSecret(); }} disabled={busy}><ShieldCheck size={15} /> {t("Save credential")}</button></div>
     </div>
   </section>;
 }

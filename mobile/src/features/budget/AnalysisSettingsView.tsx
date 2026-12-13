@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React from 'react';
 import {Switch,TextInput,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
@@ -12,16 +13,18 @@ export function AnalysisInput({dark,label,value,onChange,secure=false}:{dark:boo
 }
 interface Props {expanded:boolean;dark:boolean;settings:AnalysisSettings|null;provider:Provider;endpoint:string;model:string;credential:string;busy:boolean;onProvider(value:Provider):void;onModel(value:string):void;onCredential(value:string):void;onSave():void;onRemove(provider:Provider):void;onSharing(enabled:boolean):void}
 export function AnalysisSettingsView(props:Props) {
+  const {t:translateUi}=useMobileLanguage();
+
   const {expanded,dark,settings,provider,endpoint,model,credential,busy,onProvider,onModel,onCredential,onSave,onRemove,onSharing}=props;
   if(!expanded)return null;
-  return <View style={{gap:10}}><Copy dark={dark}>Provider: {provider}</Copy><Action dark={dark} label="Use OpenAI" onPress={()=>onProvider('openai')}/><Action dark={dark} label="Use Anthropic" onPress={()=>onProvider('anthropic')}/><Action dark={dark} label="Use DeepSeek" onPress={()=>onProvider('deepseek')}/><Copy dark={dark}>Official endpoint: {endpoint}</Copy><AnalysisInput dark={dark} label="Model" value={model} onChange={onModel}/><AnalysisInput dark={dark} label="API key" value={credential} onChange={onCredential} secure/><Action dark={dark} label="Save or replace key" variant="primary" disabled={busy||!credential||!model} onPress={onSave}/>
-    {settings?.configurations.map(item=><View key={item.provider}><Copy dark={dark}>{item.provider} · {item.model}</Copy><Action dark={dark} label={`Remove ${item.provider} key`} disabled={busy} onPress={()=>onRemove(item.provider)}/></View>)}
+  return <View style={{gap:10}}><Copy dark={dark}>{translateUi("Provider:")} {provider}</Copy><Action dark={dark} label={translateUi("Use OpenAI")} onPress={()=>onProvider('openai')}/><Action dark={dark} label={translateUi("Use Anthropic")} onPress={()=>onProvider('anthropic')}/><Action dark={dark} label={translateUi("Use DeepSeek")} onPress={()=>onProvider('deepseek')}/><Copy dark={dark}>{translateUi("Official endpoint:")} {endpoint}</Copy><AnalysisInput dark={dark} label={translateUi("Model")} value={model} onChange={onModel}/><AnalysisInput dark={dark} label={translateUi("API key")} value={credential} onChange={onCredential} secure/><Action dark={dark} label={translateUi("Save or replace key")} variant="primary" disabled={busy||!credential||!model} onPress={onSave}/>
+    {settings?.configurations.map(item=><View key={item.provider}><Copy dark={dark}>{item.provider} · {item.model}</Copy><Action dark={dark} label={translateUi("Remove {value1} key", {value1: String(item.provider)})} disabled={busy} onPress={()=>onRemove(item.provider)}/></View>)}
     <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
       <View style={{flex:1,gap:4}}>
-        <Copy dark={dark}>Allow transaction details</Copy>
+        <Copy dark={dark}>{translateUi("Allow transaction details")}</Copy>
         <Copy dark={dark}>{sharingHint}</Copy>
       </View>
-      <Switch accessibilityLabel="Allow transaction details" accessibilityHint={sharingHint} value={settings?.detailedTransactions??false} disabled={busy||!settings} onValueChange={onSharing}/>
+      <Switch accessibilityLabel={translateUi("Allow transaction details")} accessibilityHint={sharingHint} value={settings?.detailedTransactions??false} disabled={busy||!settings} onValueChange={onSharing}/>
     </View>
     <Copy dark={dark}>{transactionDetailFields}</Copy>
   </View>;

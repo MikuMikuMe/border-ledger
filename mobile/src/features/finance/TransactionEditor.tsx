@@ -1,3 +1,4 @@
+import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useState} from 'react';
 import {Alert} from 'react-native';
 import NativeLedger from '../../native/specs/NativeLedger';
@@ -8,8 +9,8 @@ import type {MutationState,Transaction} from './contracts';
 import type {FinanceController} from './FinanceController';
 import type {CategoryCleanup} from './CategoryPicker';
 
-function confirmRefresh({controller,current,onLatest,onFailure}:{controller:FinanceController;current:Transaction;onLatest(value:Transaction):void;onFailure():void}) {
- Alert.alert('Refresh transaction?','Your unsaved changes will be discarded.',[{text:'Keep editing',style:'cancel'},{text:'Refresh',onPress:async()=>{try{const latest=await controller.refreshTransaction(current.id);if(latest)onLatest(latest);else onFailure();}catch{onFailure();}}}]);
+function confirmRefresh(translateUi:ReturnType<typeof useMobileLanguage>['t'],{controller,current,onLatest,onFailure}:{controller:FinanceController;current:Transaction;onLatest(value:Transaction):void;onFailure():void}) {
+ Alert.alert(translateUi('Refresh transaction?'),translateUi('Your unsaved changes will be discarded.'),[{text:translateUi('Keep editing'),style:'cancel'},{text:translateUi('Refresh'),onPress:async()=>{try{const latest=await controller.refreshTransaction(current.id);if(latest)onLatest(latest);else onFailure();}catch{onFailure();}}}]);
 }
 function editorMutation(state:MutationState,blocked:boolean,conflict:boolean):MutationState {
  return {...state,blocked:state.blocked||blocked||conflict,status:state.status==='revision_conflict'&&!conflict?'ready':state.status};
@@ -21,6 +22,7 @@ function editorRecovery({pending,conflict,failed,cleanup,refresh}:{pending:Categ
 }
 type Props={dark:boolean;transaction:Transaction;controller:FinanceController;operationId:()=>string;onClose():void;onCategoryCleanup(cleanup:CategoryCleanup):Promise<boolean>};
 export function TransactionEditor({dark,transaction,controller,operationId,onClose,onCategoryCleanup}:Props) {
+ const {t:translateUi}=useMobileLanguage();
  const [draft,setDraft]=useState<ManualDraft>(()=>transactionDraft(transaction));
  const [current,setCurrent]=useState(transaction),[conflict,setConflict]=useState(false),[refreshFailed,setRefreshFailed]=useState(false),[formVersion,setFormVersion]=useState(0);
  useEffect(()=>setCurrent(transaction),[transaction]);
@@ -34,7 +36,7 @@ export function TransactionEditor({dark,transaction,controller,operationId,onClo
   else if(controller.mutation.current().status==='revision_conflict')setConflict(true);
  };
  const cleanup=async(value:CategoryCleanup)=>{setPendingCleanup(value);try{const result=await onCategoryCleanup(value);if(result)setPendingCleanup(null);return result;}catch{return false;}};
- const refresh=()=>confirmRefresh({controller,current,onFailure:()=>setRefreshFailed(true),onLatest:latest=>{setCurrent(latest);setDraft(transactionDraft(latest));setFormVersion(value=>value+1);setRefreshFailed(false);setConflict(false);}});
+ const refresh=()=>confirmRefresh(translateUi,{controller,current,onFailure:()=>setRefreshFailed(true),onLatest:latest=>{setCurrent(latest);setDraft(transactionDraft(latest));setFormVersion(value=>value+1);setRefreshFailed(false);setConflict(false);}});
  const state=controller.mutation.current();
  const mutation=editorMutation(state,Boolean(pendingCleanup),conflict);
  const recovery=editorRecovery({pending:pendingCleanup,conflict,failed:refreshFailed,cleanup,refresh});

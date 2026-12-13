@@ -4,11 +4,9 @@ export type CalendarBounds = { min: CalendarValue; max: CalendarValue };
 type CivilDay = { year: number; month: number; day: number };
 type CivilPeriod = Omit<CivilDay, 'day'> & { day?: number };
 
-export const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-export const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const limits = { date: ['0001-01-01', '9999-12-31'], month: ['0001-01', '9999-12'] } as const;
 const patterns = { date: /^\d{4}-\d{2}-\d{2}$/, month: /^\d{4}-\d{2}$/ };
-const dayFormat = new Intl.DateTimeFormat('en-CA', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
 
 export function readCalendarValue(kind: CalendarKind, value: string | number | undefined): CalendarValue | undefined {
   if (typeof value === 'string' && patterns[kind].test(value)) return value as CalendarValue;
@@ -55,8 +53,24 @@ function civilDate({ year, month, day }: CivilDay) {
   return date;
 }
 
-export function calendarDayLabel(day: CivilDay) {
-  return dayFormat.format(civilDate(day));
+export function calendarLabels(locale: string) {
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...options });
+  const monthLong = format({ month: 'long' }), monthShort = format({ month: 'short' });
+  const weekdayLong = format({ weekday: 'long' }), weekdayShort = format({ weekday: 'short' });
+  const longDay = format({ weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  const monthYear = format({ month: 'long', year: 'numeric' });
+  return {
+    months: Array.from({ length: 12 }, (_, i) => {
+      const date = civilDate({ year: 2023, month: i + 1, day: 1 });
+      return { long: monthLong.format(date), short: monthShort.format(date) };
+    }),
+    weekdays: Array.from({ length: 7 }, (_, i) => {
+      const date = civilDate({ year: 2023, month: 1, day: i + 1 }); // 1 January 2023 was Sunday.
+      return { long: weekdayLong.format(date), short: weekdayShort.format(date) };
+    }),
+    day: (day: CivilDay) => longDay.format(civilDate(day)),
+    month: (year: number, month: number) => monthYear.format(civilDate({ year, month, day: 1 })),
+  };
 }
 
 export function calendarWeekDay(value: CalendarValue) {
