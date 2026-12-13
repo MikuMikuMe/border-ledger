@@ -33,7 +33,7 @@ async function openBrowser(id) {
   cleanup.push(()=>rm(profile,{recursive:true,force:true,maxRetries:4}))
   const browser=await engine.connectPipe({
     browserPath:engine.detectBrowsers().find(b=>b.installed).binary,
-    browserArgs:['--headless','--no-first-run','--window-size=1280,900','--user-data-dir='+profile],
+    browserArgs:['--headless','--no-first-run','--disable-gpu','--renderer-process-limit=1','--window-size=1280,900','--user-data-dir='+profile],
     storageRoot:profile,
   })
   cleanup.push(()=>browser.close())
@@ -131,8 +131,11 @@ async function verifyAndroid(web) {
   assert(/^emulator-\d+$/.test(serial), 'Set ANDROID_SERIAL to the disposable emulator')
   const pkg = 'com.lofuyu.borderledger.languageqa'
   const adb = (...args) => promisify(execFile)(process.env.ADB || 'adb', ['-s',serial,...args],
-    {encoding:'buffer',maxBuffer:12*1024*1024,timeout:args.includes('instrument')?180000:15000})
-    .then(result=>result.stdout,()=>{throw new Error('Emulator command failed: '+args[0])})
+    {encoding:'buffer',maxBuffer:12*1024*1024,timeout:args.includes('instrument')?240000:30000})
+    .then(result=>result.stdout,error=>{
+      const method = args.includes('instrument') ? 'instrument' : args.slice(0,2).join(' ')
+      throw new Error('Emulator command failed: '+method+' ('+(error.code ?? error.signal)+')')
+    })
   const shell = async (...args) => (await adb('shell',...args)).toString().trim()
   assert.match(await shell('pm','path',pkg),/^package:/)
   const port = 'tcp:'+new URL(server.url).port
@@ -209,7 +212,10 @@ async function verifyAndroid(web) {
       await checkSecond()
       report.completed.push('two foreground clients')
     } finally {
-      await shell('run-as',pkg,'touch','cache/qa-language-stop')
+      await shell('run-as',pkg,'touch','cache/qa-language-stop').catch(async () => {
+        await delay(500)
+        await shell('run-as',pkg,'touch','cache/qa-language-stop')
+      })
       await verifyRun()
     }
   }
