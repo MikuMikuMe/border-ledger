@@ -172,7 +172,7 @@ function PeriodComparison({dark,current,previous,lens}:Theme&{current:Report;pre
 
   const values=comparableTotals(current,previous,lens.include,lens.source),p=palette(dark);
   if(!values.length)return null;
-  return <View style={[styles.comparison,{borderColor:p.border}]}><Text accessibilityRole="header" style={[styles.laneTitle,{color:p.text}]}>{translateUi("Previous period")}</Text><Text style={[styles.reportNote,{color:p.muted}]}>{periodDate(previous.from,previous.to, locale)}</Text>{values.map(value=>{const delta=BigInt(value.difference);return <Text key={value.currency} style={[styles.copy,{color:p.text}]}>{value.currency} · {formatReportAmount(value.previous,value.currency, locale)} · {delta===0n?translateUi("No change"):`${formatReportAmount((delta<0n?-delta:delta).toString(),value.currency, locale)} ${delta>0n?'more':'less'}`}</Text>;})}</View>;
+  return <View style={[styles.comparison,{borderColor:p.border}]}><Text accessibilityRole="header" style={[styles.laneTitle,{color:p.text}]}>{translateUi("Previous period")}</Text><Text style={[styles.reportNote,{color:p.muted}]}>{periodDate(previous.from,previous.to, locale)}</Text>{values.map(value=>{const delta=BigInt(value.difference);return <Text key={value.currency} style={[styles.copy,{color:p.text}]}>{value.currency} · {formatReportAmount(value.previous,value.currency, locale)} · {delta===0n?translateUi("No change"):translateUi(delta>0n?'{amount} more':'{amount} less',{amount:formatReportAmount((delta<0n?-delta:delta).toString(),value.currency, locale)})}</Text>;})}</View>;
 }
 const periodLabels={Today:'Today',Week:'This week',Month:'This month',Custom:'Custom range'} as const;
 type ReportRange={start:string;end:string};
@@ -224,7 +224,7 @@ function ReportPeriodPicker({dark,report,lens,onLens}:Theme&{report:Report|null;
     <Action dark={dark} variant="disclosure" label={translateUi("Choose spending period")} text={period} value={period} expanded={open} onActivate={remember} onPress={()=>setOpen(true)}/>
     {open?<DetailModal dark={dark} sheet title={range?translateUi("Custom date range"):translateUi("Choose reporting period")} onClose={close} dismissOutside compactClose>
       {range?<CustomRangeFields dark={dark} range={range} onChange={setRange} onApply={()=>apply(range)}/>:
-        (Object.keys(periodLabels) as Lens['window'][]).map(window=><Action key={window} dark={dark} label={translateUi("Report window: {value1}", {value1: String(window)})} text={translateUi(periodLabels[window])} selected={window===lens.window} radio onPress={()=>choose(window)}/>)}
+        (Object.keys(periodLabels) as Lens['window'][]).map(window=><Action key={window} dark={dark} label={translateUi("Report window: {value1}", {value1: translateUi(window)})} text={translateUi(periodLabels[window])} selected={window===lens.window} radio onPress={()=>choose(window)}/>)}
     </DetailModal>:null}
   </>;
 }

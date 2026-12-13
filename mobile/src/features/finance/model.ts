@@ -1,3 +1,4 @@
+import {matchLocale, translatorFor} from '../../../../shared/i18n';
 import type {ActivityQuery,Report,ReportQuery,Transaction,Reporting,Operation} from './contracts';
 import currencies from '../../../../contracts/currencies.json';
 import {reportConversionState} from '../../../../src/domain/reporting';
@@ -80,7 +81,8 @@ export function shortDate(value:string|null, locale?: string) {
   return Number.isNaN(date.getTime())?value:new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date);
 }
 export function periodDate(from:string|null,to:string|null, locale?: string) {
-  return from&&from===to?shortDate(from, locale)??from:`${shortDate(from, locale)??'Full history'} – ${shortDate(to, locale)??'today'}`;
+  const t = translatorFor('mobile', matchLocale([locale ?? 'en']));
+  return from&&from===to?shortDate(from, locale)??from:`${shortDate(from, locale)??t('Full history')} – ${shortDate(to, locale)??t('today')}`;
 }
 
 export function sourceScope(source:string|null) {

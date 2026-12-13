@@ -1,3 +1,4 @@
+import {translatePlural, systemMessage} from '../../../../shared/i18n';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useRef,useState} from 'react';
 import {Pressable,StyleSheet,Text,View} from 'react-native';
@@ -6,7 +7,7 @@ import {DetailModal} from '../../components/ui/DetailModal';
 import {palette} from '../../components/ui/palette';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
 import type {Lens,Report,Snapshot} from './contracts';
-import {formatReportAmount,sourceScope,sourceTotals,type LoadState,type reportView} from './model';
+import {formatReportAmount,sourceTotals,type LoadState,type reportView} from './model';
 import {dateBasisLabel,reportPeriodLabel,reportRateDateEvidence,reportRateProvider,reportSourceLabel,reportTimestamp} from './reportDetailCopy';
 
 type Theme={dark:boolean};
@@ -25,8 +26,8 @@ export function ReportDetails({dark,report,view,lens,snapshot,previous}:ReportPr
       <View style={styles.groups}>
         <View style={styles.subsections}>
           <ReportSection dark={dark} title={translateUi("Report scope")}>
-            <DetailRow dark={dark} label={translateUi("Period")} value={reportPeriodLabel(report, locale)}/>
-            <Copy dark={dark} muted>{sourceScope(lens.source)??translateUi("All source currencies")}</Copy>
+            <DetailRow dark={dark} label={translateUi("Period")} value={systemMessage(translateUi,reportPeriodLabel(report, locale))}/>
+            <Copy dark={dark} muted>{lens.source?translateUi('{value1} transactions only',{value1:lens.source}):translateUi("All source currencies")}</Copy>
             <Copy dark={dark} muted>{lens.include?translateUi("Includes provisional activity"):translateUi("Confirmed activity only")}</Copy>
           </ReportSection>
           <OriginalCurrencyDetails dark={dark} report={report} view={view} lens={lens}/>
@@ -42,7 +43,6 @@ export function ReportDetails({dark,report,view,lens,snapshot,previous}:ReportPr
   </>;
 }
 
-const countLabel = (count:number,singular:string,plural:string) => `${count} ${count===1?singular:plural}`;
 const amountLabel = (amount:string,currency:string, locale?: string) => `${currency} ${formatReportAmount(amount,currency, locale)}`;
 
 function ReportSection({dark,title,children}:Theme&{title:string;children:React.ReactNode}) {
@@ -66,25 +66,25 @@ function ReportAmount({dark,children}:Theme&{children:React.ReactNode}) {
 function ReportCoverage({dark,report,snapshot,previous}:Theme&{report:Report;snapshot:Snapshot|null;previous?:LoadState<Report>}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
-  const coverage=report.sourceCoverage.map(({source,count})=>({source,label:reportSourceLabel(source),count}))
+  const coverage=report.sourceCoverage.map(({source,count})=>({source,label:systemMessage(translateUi,reportSourceLabel(source)),count}))
     .sort((a,b)=>a.label.localeCompare(b.label));
   const timeZone=report.timeZone??snapshot?.timeZone??null;
   const previousUnavailable=previous&&['offline','error','locked'].includes(previous.phase);
   return <View style={styles.subsections}>
     <ReportSection dark={dark} title={translateUi("Dates and coverage")}>
-      <DetailRow dark={dark} label={translateUi("Date basis")} value={dateBasisLabel(report.timeBasis)}/>
-      <DetailRow dark={dark} label={translateUi("As of")} value={reportTimestamp(report.asOf,timeZone, locale)}/>
+      <DetailRow dark={dark} label={translateUi("Date basis")} value={systemMessage(translateUi,dateBasisLabel(report.timeBasis))}/>
+      <DetailRow dark={dark} label={translateUi("As of")} value={systemMessage(translateUi,reportTimestamp(report.asOf,timeZone, locale))}/>
       {snapshot?<>
-        <DetailRow dark={dark} label={translateUi("Snapshot")} value={reportTimestamp(snapshot.snapshotAt,timeZone, locale)}/>
-        <DetailRow dark={dark} label={translateUi("Accounts in snapshot")} value={countLabel(snapshot.accounts.length,'account','accounts')}/>
+        <DetailRow dark={dark} label={translateUi("Snapshot")} value={systemMessage(translateUi,reportTimestamp(snapshot.snapshotAt,timeZone, locale))}/>
+        <DetailRow dark={dark} label={translateUi("Accounts in snapshot")} value={translatePlural(locale,{one:'{count} account',other:'{count} accounts'},snapshot.accounts.length)}/>
       </>:null}
-      <DetailRow dark={dark} label={translateUi("Excluded from spending")} value={countLabel(report.excludedCount,'entry','entries')}/>
+      <DetailRow dark={dark} label={translateUi("Excluded from spending")} value={translatePlural(locale,{one:'{count} entry',other:'{count} entries'},report.excludedCount)}/>
       <Copy dark={dark} muted>{translateUi("Server snapshot only. Unsent capture records are not included.")}</Copy>
       <Copy dark={dark} muted>{translateUi("Account coverage may differ between periods.")}</Copy>
       {previousUnavailable?<Copy dark={dark}>{translateUi("Previous period unavailable. Refresh the report to try again.")}</Copy>:null}
     </ReportSection>
     <ReportSection dark={dark} title={translateUi("Source coverage")}>
-      {coverage.length?coverage.map(({source,label,count})=><DetailRow key={source} dark={dark} label={label} value={countLabel(count,'entry','entries')}/>):<Copy dark={dark}>{translateUi("No source activity in this period.")}</Copy>}
+      {coverage.length?coverage.map(({source,label,count})=><DetailRow key={source} dark={dark} label={label} value={translatePlural(locale,{one:'{count} entry',other:'{count} entries'},count)}/>):<Copy dark={dark}>{translateUi("No source activity in this period.")}</Copy>}
     </ReportSection>
   </View>;
 }
@@ -149,8 +149,8 @@ function RateEvidence({dark,fx}:Theme&{fx:Report['fx']}) {
   return <>
     <DetailRow dark={dark} label={translateUi("Transaction lock dates")} value={fx.lockedDateCount}/>
     {dates?<>
-      <DetailRow dark={dark} {...dates}/>
-      {provider?<DetailRow dark={dark} label={translateUi("Rate source")} value={`${provider} daily rates`}/>:null}
+      <DetailRow dark={dark} label={systemMessage(translateUi,dates.label)} value={dates.value}/>
+      {provider?<DetailRow dark={dark} label={translateUi("Rate source")} value={translateUi('{value1} daily rates',{value1:provider})}/>:null}
       <Copy dark={dark} muted>{translateUi("Rates are locked to purchase dates.")}</Copy>
     </>:<Copy dark={dark}>{translateUi("No effective rate date was recorded.")}</Copy>}
   </>;
@@ -183,7 +183,7 @@ function SourceNote({dark,report,view,lens}:ReportPresentation) {
   const nativeTotal=reportTotals.find(value=>value.currency===target)?.amount??'0';
   const foreignContribution=(BigInt(converted.amount)-BigInt(nativeTotal)).toString();
   return <Copy dark={dark} muted>
-    {translateUi("Foreign spending included: {value1} {value2}.{value3}", {value1: String(formatReportAmount(foreignContribution,target, locale)), value2: String(target), value3: String(sourceText?` Covered sources: ${sourceText}.`:'')})}
+    {translateUi("Foreign spending included: {value1} {value2}.{value3}", {value1: String(formatReportAmount(foreignContribution,target, locale)), value2: String(target), value3: String(sourceText?translateUi(' Covered sources: {value1}.',{value1:sourceText}):'')})}
   </Copy>;
 }
 
