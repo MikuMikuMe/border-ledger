@@ -1,6 +1,7 @@
 package com.lofuyu.borderledger.ui.settings
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.view.ContextThemeWrapper
@@ -48,6 +49,11 @@ internal class AccountLanguagePreferences(
     private fun cacheKey(binding: SessionBinding?): String = if (binding == null) "signed-out" else
         org.json.JSONArray(listOf(api.canonicalOrigin, api.environment, binding.identity.userId)).toString()
 
+    private fun commit(current: SessionBinding?, edit: SharedPreferences.Editor) {
+        check(edit.commit())
+        verify(current)
+    }
+
     fun readCache(epoch: String): String? {
         val current = binding(epoch)
         return prefs.getString(cacheKey(current), null).also { verify(current) }
@@ -56,47 +62,62 @@ internal class AccountLanguagePreferences(
     fun writeCache(epoch: String, value: String) {
         require(value.length <= 8192)
         val current = binding(epoch)
-        check(prefs.edit().putString(cacheKey(current), value).commit())
-        verify(current)
+        commit(current, prefs.edit().putString(cacheKey(current), value))
     }
 
     fun setLocale(epoch: String, language: String) {
         require(language in supported)
         val current = binding(epoch)
-        check(prefs.edit().putString("locale:" + cacheKey(current), language).commit())
-        verify(current)
+        commit(current, prefs.edit().putString("locale:" + cacheKey(current), language))
+    }
+
+    private companion object {
+        val supported = listOf("en", "zh-Hans", "zh-Hant", "ja", "fr", "es").associateWith(Locale::forLanguageTag)
+    }
+
+    private fun storedLocale(current: SessionBinding?): Locale? {
+        val tag = prefs.getString("locale:" + cacheKey(current), null) ?: return null
+        return supported[tag]
     }
 
     fun localizedContext(base: Context): Context {
         val current = owner.currentBinding()
-        val language = prefs.getString("locale:" + cacheKey(current), null) ?: return base
-        if (language !in supported || owner.currentBinding() != current) return base
-        val configuration = Configuration().apply { setLocale(Locale.forLanguageTag(language)) }
-        return ContextThemeWrapper(base, base.theme).apply { applyOverrideConfiguration(configuration) }
+        val locale = storedLocale(current) ?: return base
+        if (owner.currentBinding() != current) return base
+        return withLocale(base, locale)
     }
 
-    private companion object { val supported = setOf("en", "zh-Hans", "zh-Hant", "ja", "fr", "es") }
+    private fun withLocale(base: Context, locale: Locale): Context {
+        val configuration = Configuration().apply { setLocale(locale) }
+        return ContextThemeWrapper(base, base.theme).apply { applyOverrideConfiguration(configuration) }
+    }
 
     suspend fun read(epoch: String) = exchange(requireNotNull(binding(epoch)), null)
 
     suspend fun patch(epoch: String, language: String, revision: Double): Map<String, Any?> {
-        require(language in supported)
+        val locale = requireNotNull(supported[language])
         require(revision in 0.0..9007199254740991.0 && revision == revision.toLong().toDouble())
-        val change = JSONObject().put("language", language).put("expectedRevision", revision.toLong())
-        return exchange(requireNotNull(binding(epoch)), change)
+        return exchange(requireNotNull(binding(epoch)), change(locale, revision.toLong()))
     }
+
+    private fun change(locale: Locale, revision: Long) = JSONObject()
+        .put("language", locale.toLanguageTag())
+        .put("expectedRevision", revision)
 
     private suspend fun exchange(expected: SessionBinding, body: JSONObject?): Map<String, Any?> {
         check(coroutineContext[OwnerWork]?.binding == expected)
-        val request = MobileRequest(if (body == null) "GET" else "PATCH", "${api.canonicalOrigin}/api/mobile/v1/account/language",
-            headers = mapOf("Content-Type" to "application/json"), body = body?.toString()?.toByteArray(Charsets.UTF_8))
-        val response = try {
-            transport.execute(auth.intercept(request))
-        } catch (_: IOException) {
-            throw TransportFailure.Offline
-        }
+        val response = execute(request(body))
         verify(expected)
         return decode(response)
+    }
+
+    private fun request(body: JSONObject?) = MobileRequest(if (body == null) "GET" else "PATCH", "${api.canonicalOrigin}/api/mobile/v1/account/language",
+            headers = mapOf("Content-Type" to "application/json"), body = body?.toString()?.toByteArray(Charsets.UTF_8))
+
+    private suspend fun execute(request: MobileRequest) = try {
+        transport.execute(auth.intercept(request))
+    } catch (_: IOException) {
+        throw TransportFailure.Offline
     }
 
     private fun decode(response: PreferencesHttpResponse): Map<String, Any?> {

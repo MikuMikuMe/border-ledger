@@ -1,3 +1,4 @@
+import type {Locale} from '../../../../shared/i18n/locales';
 import {validDateRange} from '../../../../src/domain/reporting';
 import type {Report} from './contracts';
 import {periodDate,shortDate} from './model';
@@ -25,17 +26,17 @@ export const dateBasisLabel = (value:string) => readableName(value,dateBases,'Un
 export const reportSourceLabel = (value:string) => readableName(value,sourceNames,'Unknown source');
 export const reportRateProvider = (value:string) => readableName(value,providerNames,'');
 
-export function reportPeriodLabel({from,to}:Pick<Report,'from'|'to'>, locale?: string) {
+export function reportPeriodLabel({from,to}:Pick<Report,'from'|'to'>, locale?: Locale) {
   if (from && !validDateRange(from,from)) return 'Unavailable';
   if (to && !validDateRange(to,to)) return 'Unavailable';
   return periodDate(from,to, locale);
 }
 
-function dateOnlyLabel(value:string|null, locale?: string) {
+function dateOnlyLabel(value:string|null, locale?: Locale) {
   return value && validDateRange(value,value) ? shortDate(value, locale) : null;
 }
 
-export function reportRateDateEvidence({earliest,latest}:Report['fx'], locale?: string) {
+export function reportRateDateEvidence({earliest,latest}:Report['fx'], locale?: Locale) {
   const first = dateOnlyLabel(earliest, locale);
   const last = dateOnlyLabel(latest, locale);
   if (first && last) return first === last
@@ -46,13 +47,13 @@ export function reportRateDateEvidence({earliest,latest}:Report['fx'], locale?: 
   return null;
 }
 
-function timestampFormat(timeZone:NonNullable<Report['timeZone']>, locale?: string) {
+function timestampFormat(timeZone:NonNullable<Report['timeZone']>, locale?: Locale) {
   return new Intl.DateTimeFormat(locale,{
     year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short',timeZone,
   });
 }
 
-export function reportTimestamp(value:Report['asOf'],timeZone:Report['timeZone'], locale?: string) {
+export function reportTimestamp(value:Report['asOf'],timeZone:Report['timeZone'], locale?: Locale) {
   if (!value) return 'Unavailable';
   const dateOnly = dateOnlyLabel(value, locale);
   if (dateOnly) return dateOnly;
