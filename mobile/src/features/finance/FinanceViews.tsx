@@ -102,11 +102,12 @@ function FilterDisclosure({dark,label,summary,children,modal=false}:Theme&{label
 export function Status({dark,state,onRetry,label}:Theme&{state:LoadState<unknown>;onRetry():void;label:string}) {
   const {t:translateUi}=useMobileLanguage();
 
-  if(state.phase==='ready'&&!state.message)return <Pressable accessibilityRole="button" accessibilityLabel={translateUi("Refresh {value1}", {value1: String(label)})} accessibilityState={{disabled:false}} disabled={false} onPress={onRetry} android_ripple={{color:palette(dark).ripple}} style={styles.quietRefresh}><Text style={[styles.disclosureLabel,{color:palette(dark).accent}]}>{translateUi("Refresh")} {label}</Text></Pressable>;
+  const refresh = translateUi("Refresh {value1}", {value1: label});
+  if(state.phase==='ready'&&!state.message)return <Pressable accessibilityRole="button" accessibilityLabel={refresh} accessibilityState={{disabled:false}} disabled={false} onPress={onRetry} android_ripple={{color:palette(dark).ripple}} style={styles.quietRefresh}><Text key={refresh} style={[styles.disclosureLabel,{color:palette(dark).accent}]}>{refresh}</Text></Pressable>;
   return <View style={styles.status} accessibilityLiveRegion="polite" accessibilityRole={state.message?'alert':undefined}>
     {state.phase==='loading'?<><ActivityIndicator accessibilityLabel={translateUi("Loading {value1}", {value1: String(label)})} color={palette(dark).accent}/><Copy dark={dark}>{translateUi("Loading")} {label}…</Copy></>:null}
     {state.message?<Copy dark={dark} error>{systemMessage(translateUi,state.message)}</Copy>:null}
-    <Action dark={dark} label={translateUi("Refresh {value1}", {value1: String(label)})} onPress={onRetry} disabled={state.phase==='loading'}/>
+    <Action dark={dark} label={refresh} onPress={onRetry} disabled={state.phase==='loading'}/>
   </View>;
 }
 function SpendingAmounts({dark,values}:Theme&{values:{currency:string;amount:string}[]}) {
@@ -521,7 +522,7 @@ export function RecurringView({dark,state,filters,currencies,onRetry,onFilter,on
 const styles=StyleSheet.create({
   moneySummaryRow:{paddingVertical:12,gap:4},
   moneySummaryValue:{fontFamily:'DMSans',fontSize:18,lineHeight:25,fontWeight:'600',fontVariant:['tabular-nums']},
-  quietRefresh:{minHeight:48,alignSelf:'flex-start',justifyContent:'center',paddingVertical:8},
+  quietRefresh:{maxWidth:'100%',minHeight:48,alignSelf:'flex-start',justifyContent:'center',paddingVertical:8},
   status:{gap:12,marginVertical:8},
   activity:{gap:4},
   activityToolbar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8},
