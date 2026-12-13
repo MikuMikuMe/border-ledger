@@ -200,7 +200,10 @@ async function verifyAndroid(web) {
     }
     try {
       const ready = Date.now()+60000
-      while ((await shell('run-as',pkg,'ls','cache')).split(/\s+/).indexOf('qa-language-ready')<0) {
+      // Android creates the app cache lazily on the first launch after installation.
+      while (true) {
+        const files = await shell('run-as',pkg,'ls','cache').catch(() => '')
+        if (files.split(/\s+/).includes('qa-language-ready')) break
         assert(Date.now()<ready,'Android fixture did not start')
         await delay(400)
       }

@@ -522,7 +522,7 @@ export function RecurringView({dark,state,filters,currencies,onRetry,onFilter,on
 const styles=StyleSheet.create({
   moneySummaryRow:{paddingVertical:12,gap:4},
   moneySummaryValue:{fontFamily:'DMSans',fontSize:18,lineHeight:25,fontWeight:'600',fontVariant:['tabular-nums']},
-  quietRefresh:{maxWidth:'100%',minHeight:48,alignSelf:'flex-start',justifyContent:'center',paddingVertical:8},
+  quietRefresh:{width:'100%',minHeight:48,alignSelf:'stretch',justifyContent:'center',paddingVertical:8},
   status:{gap:12,marginVertical:8},
   activity:{gap:4},
   activityToolbar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8},
