@@ -18,13 +18,14 @@ import java.io.IOException
 
 internal class AccountLanguagePreferences(
     context: Context,
-    private val origin: String,
-    private val environment: String,
+    origin: String,
+    environment: String,
     private val owner: OwnerCredentialProvider,
     private val transport: PreferencesHttpTransport = UrlConnectionPreferencesTransport(),
 ) {
     private val prefs = context.getSharedPreferences("account_language", Context.MODE_PRIVATE)
-    private val auth = OwnerAuthInterceptor(owner, ApiEnvironment(origin, environment))
+    private val api = ApiEnvironment(origin, environment)
+    private val auth = OwnerAuthInterceptor(owner, api)
 
     fun deviceLocales(): List<String> {
         val locales = Resources.getSystem().configuration.locales
@@ -39,27 +40,31 @@ internal class AccountLanguagePreferences(
         return active
     }
 
+    private fun verify(expected: SessionBinding?) {
+        if (owner.currentBinding() != expected) throw TransportFailure.Unauthorized
+    }
+
     // A caller supplies only its expected session epoch. The key always comes from native authority.
     private fun cacheKey(binding: SessionBinding?): String = if (binding == null) "signed-out" else
-        org.json.JSONArray(listOf(origin, environment, binding.identity.userId)).toString()
+        org.json.JSONArray(listOf(api.canonicalOrigin, api.environment, binding.identity.userId)).toString()
 
     fun readCache(epoch: String): String? {
         val current = binding(epoch)
-        return prefs.getString(cacheKey(current), null).also { binding(epoch) }
+        return prefs.getString(cacheKey(current), null).also { verify(current) }
     }
 
     fun writeCache(epoch: String, value: String) {
         require(value.length <= 8192)
         val current = binding(epoch)
         check(prefs.edit().putString(cacheKey(current), value).commit())
-        binding(epoch)
+        verify(current)
     }
 
     fun setLocale(epoch: String, language: String) {
         require(language in supported)
         val current = binding(epoch)
         check(prefs.edit().putString("locale:" + cacheKey(current), language).commit())
-        binding(epoch)
+        verify(current)
     }
 
     fun localizedContext(base: Context): Context {
@@ -72,25 +77,29 @@ internal class AccountLanguagePreferences(
 
     private companion object { val supported = setOf("en", "zh-Hans", "zh-Hant", "ja", "fr", "es") }
 
-    suspend fun read(epoch: String) = exchange(epoch, null)
+    suspend fun read(epoch: String) = exchange(requireNotNull(binding(epoch)), null)
 
     suspend fun patch(epoch: String, language: String, revision: Double): Map<String, Any?> {
         require(language in supported)
         require(revision in 0.0..9007199254740991.0 && revision == revision.toLong().toDouble())
-        return exchange(epoch, JSONObject().put("language", language).put("expectedRevision", revision.toLong()))
+        val change = JSONObject().put("language", language).put("expectedRevision", revision.toLong())
+        return exchange(requireNotNull(binding(epoch)), change)
     }
 
-    private suspend fun exchange(epoch: String, body: JSONObject?): Map<String, Any?> {
-        val expected = requireNotNull(binding(epoch))
+    private suspend fun exchange(expected: SessionBinding, body: JSONObject?): Map<String, Any?> {
         check(coroutineContext[OwnerWork]?.binding == expected)
-        val request = MobileRequest(if (body == null) "GET" else "PATCH", "$origin/api/mobile/v1/account/language",
+        val request = MobileRequest(if (body == null) "GET" else "PATCH", "${api.canonicalOrigin}/api/mobile/v1/account/language",
             headers = mapOf("Content-Type" to "application/json"), body = body?.toString()?.toByteArray(Charsets.UTF_8))
         val response = try {
             transport.execute(auth.intercept(request))
         } catch (_: IOException) {
             throw TransportFailure.Offline
         }
-        binding(epoch)
+        verify(expected)
+        return decode(response)
+    }
+
+    private fun decode(response: PreferencesHttpResponse): Map<String, Any?> {
         val pair = if (response.statusCode == 200 || response.statusCode == 409) JSONObject(response.body) else null
         return mapOf("status" to response.statusCode,
             "language" to pair?.takeUnless { it.isNull("language") }?.getString("language"),
