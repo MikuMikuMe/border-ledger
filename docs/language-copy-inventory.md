@@ -38,3 +38,18 @@ The JSON groups English keys by feature catalog and records matching literal loc
 | Native provider dialog or operating-system permission prompt | Externally owned. Localize the app’s own rationale and action before the handoff. |
 
 Translation coverage, rendered coverage and source-data preservation are separate checks. A valid six-cell row proves key shape and placeholder agreement. A source location or a passing no-new-copy test alone does not establish that all states of a screen are localized.
+
+## Local integration checks
+
+Use Node 24 from the repository root. These checks start a loopback Worker fixture on port 18197, generate two disposable identities and use a new in-memory database. Keep the evidence directory separate for each run. It contains screenshots, UI dumps and a JSON report written only after all assertions pass.
+
+```sh
+node scripts/qa-account-language.mjs --web --evidence .omo/evidence/account-language/web
+node scripts/qa-account-language.mjs --android --evidence .omo/evidence/account-language/android
+node scripts/qa-account-language.mjs --both --evidence .omo/evidence/account-language/both
+```
+
+- Web runs use Chromium and the omowright module. Set OMOWRIGHT_MODULE to its local entry point if it is installed outside the project. Two isolated browser profiles exercise settings, failed writes, conflicts and a session change with a pending edit.
+- For Android, use a disposable emulator with ANDROID_SERIAL set and adb on PATH or supplied via ADB. Install the debug and debugAndroidTest APKs built with Gradle properties `-PborderLedgerDebugApplicationIdSuffix=.languageqa -PaccountLanguageQaPort=18197`. Use a fresh QA installation with no owner session. The Android check exercises native HTTP and a stale revision through instrumentation.
+- For both clients, start Metro in mobile on port 8081 and reverse that port on the selected emulator. Disable touch exploration during automated coordinate taps. Keep the screen unlocked. The interactive instrumentation opens Settings with a synthetic owner. It routes only the account-language endpoint to the local fixture. The timing checks require Japanese selected on the emulator and Spanish selected in the browser to reach the other foreground UI within 30 seconds.
+- Review layout, enlarged text, accessibility focus and the contents of each language separately. Financial digests cover accounts, transactions and ledger preferences. They do not compare exported files.
