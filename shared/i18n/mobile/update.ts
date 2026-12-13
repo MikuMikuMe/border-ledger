@@ -17,7 +17,7 @@ export default {
   "Downloading update": ["Downloading update", "正在下载更新", "正在下載更新", "アップデートのダウンロード", "Téléchargement de la mise à jour", "Actualización de descarga"],
   "Installation permission": ["Installation permission", "安装权限", "安裝許可權", "インストール権限", "Autorisation d'installation", "Permiso de instalación"],
   "Installing update": ["Installing update", "安装更新", "安裝更新", "アップデートのインストール", "Installation de la mise à jour", "Instalación de actualización"],
-  "Later": ["Later", "回头见", "回頭見", "あとは、", "Plus tard", "Más tarde"],
+  "Later": ["Later", "稍后", "稍後", "後で", "Plus tard", "Más tarde"],
   "Open Android settings": ["Open Android settings", "打开 Android 设置", "開啟 Android 設定", "開いた Android 設定", "Ouvrir les paramètres Android", "Configuración abierta Android"],
   "Open installer": ["Open installer", "打开安装器", "開啟安裝器", "インストーラを開く", "Ouvrir l'installateur", "Instalador abierto"],
   "Open the Android installer and confirm the update.": ["Open the Android installer and confirm the update.", "打开Android安装器确认更新.", "開啟Android安裝器確認更新.", "Androidインストーラを開き、更新を確認します。", "Ouvrez l'installateur Android et validez la mise à jour.", "Abra el instalador Android y confirme la actualización."],
