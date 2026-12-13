@@ -54,6 +54,16 @@ function slots(template: string): string {
   return [...new Set(Array.from(template.matchAll(placeholder), match => match[1]))].sort().join(",")
 }
 
+function validateRow(key: string, row: readonly string[], issues: string[]): void {
+  const expectedSlots = slots(key)
+  if (row.length !== localeTags.length || row[0] !== key) issues.push(`Invalid English source or row length for "${key}"`)
+  for (const [index, tag] of localeTags.entries()) {
+    const value = row[index]
+    if (!value?.trim()) issues.push(`Missing ${tag} translation for "${key}"`)
+    else if (/[{}]/.test(value.replace(placeholder, "")) || expectedSlots !== slots(value)) issues.push(`Mismatched ${tag} placeholders for "${key}"`)
+  }
+}
+
 /** Validate translator inputs against the source inventory without falling back to English. */
 export function validateCatalog(rows: Readonly<Record<string, readonly string[]>>, expectedKeys: readonly string[]): string[] {
   const issues: string[] = []
@@ -62,14 +72,7 @@ export function validateCatalog(rows: Readonly<Record<string, readonly string[]>
       issues.push(`Missing key "${key}"`)
       continue
     }
-    const expectedSlots = slots(key)
-    const row = rows[key]
-    if (row.length !== localeTags.length || row[0] !== key) issues.push(`Invalid English source or row length for "${key}"`)
-    for (const [index, tag] of localeTags.entries()) {
-      const value = row[index]
-      if (!value?.trim()) issues.push(`Missing ${tag} translation for "${key}"`)
-      else if (/[{}]/.test(value.replace(placeholder, "")) || expectedSlots !== slots(value)) issues.push(`Mismatched ${tag} placeholders for "${key}"`)
-    }
+    validateRow(key, rows[key], issues)
   }
   return issues
 }

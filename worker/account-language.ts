@@ -9,10 +9,15 @@ interface Change { language: Locale; expectedRevision: number }
 interface Pair { language: Locale | null; revision: number }
 interface Predicate { sql: string; bindings: unknown[] }
 
+function validRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
 function validChange(input: unknown): input is Change {
-  if (!input || typeof input !== 'object' || Object.keys(input).length !== 2) return false;
-  return 'language' in input && isLocale(input.language) && 'expectedRevision' in input &&
-    typeof input.expectedRevision === 'number' && Number.isSafeInteger(input.expectedRevision) && input.expectedRevision >= 0;
+  if (input === null || typeof input !== 'object') return false;
+  if (Object.keys(input).length !== 2) return false;
+  if (!('language' in input) || !isLocale(input.language)) return false;
+  return 'expectedRevision' in input && validRevision(input.expectedRevision);
 }
 
 function requestAuthority(context: FinancialContext, writing: boolean, web?: WebIdentity): Predicate {

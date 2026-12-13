@@ -16,7 +16,8 @@ function revision(value: unknown): value is number {
 
 export function parseAccount(value: unknown): LanguageValue {
   const row = record(value);
-  if (!row || !revision(row.revision) || !(row.language === null || isLocale(row.language))) throw new TypeError('Invalid account language');
+  if (!row || !revision(row.revision)) throw new TypeError('Invalid account language');
+  if (row.language !== null && !isLocale(row.language)) throw new TypeError('Invalid account language');
   return { language: row.language, revision: row.revision };
 }
 
@@ -41,6 +42,17 @@ function boundApi(user: string) {
   return ledgerSession.bind();
 }
 
+const writeAccount: LanguagePorts['write'] = async (user, edit, signal) => {
+  try {
+    const value = await boundApi(user)(endpoint, { method: 'PATCH', signal, body: JSON.stringify(edit) });
+    return { kind: 'saved', value: parseAccount(value) };
+  } catch (error) {
+    if (!(error instanceof LedgerApiError)) throw error;
+    if (error.status !== 409 || error.code === 'session_changed') throw error;
+    return { kind: 'conflict', value: parseAccount(error.details) };
+  }
+};
+
 export function browserLanguagePorts(): LanguagePorts {
   const stored = readStored(deviceKey);
   return {
@@ -49,14 +61,6 @@ export function browserLanguagePorts(): LanguagePorts {
     loadAccount,
     saveAccount: (user, value) => localStorage.setItem(accountKey(user), JSON.stringify(value)),
     read: async (user, signal) => parseAccount(await boundApi(user)(endpoint, { signal })),
-    write: async (user, edit, signal) => {
-      try {
-        const value = await boundApi(user)(endpoint, { method: 'PATCH', signal, body: JSON.stringify(edit) });
-        return { kind: 'saved', value: parseAccount(value) };
-      } catch (error) {
-        if (!(error instanceof LedgerApiError) || error.status !== 409 || error.code === 'session_changed') throw error;
-        return { kind: 'conflict', value: parseAccount(error.details) };
-      }
-    },
+    write: writeAccount,
   };
 }

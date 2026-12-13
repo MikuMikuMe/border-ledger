@@ -1180,7 +1180,10 @@ async function handleQueueMessage(message: { body: unknown; ack(): void; retry()
   }
 }
 
-async function handleSessionApi(request: Request, env: Env, url: URL, context: LedgerContext, web: AccessIdentity & { expiresAt?: number }): Promise<Response> {
+type WebSession = { context: LedgerContext; identity: AccessIdentity & { expiresAt?: number } };
+
+async function handleSessionApi(request: Request, env: Env, url: URL, session: WebSession): Promise<Response> {
+    const { context, identity: web } = session;
     const identity = await webIdentityHeaders(request, context);
     if (!matchesExpectedWebSession(request, identity)) return bindWebResponse(json({ error: 'Your session changed. Sign in again.', code: 'session_changed', retryable: false }, { status: 409 }), identity);
     if (url.pathname === '/api/account/language') {
@@ -1272,7 +1275,7 @@ async function handleApiRequest(request: Request, env: Env, url: URL) {
   }
   const session = await authorizeWebLedger(request, env);
   if (session instanceof Response) return session;
-  return handleSessionApi(request, env, url, session.context, session.identity);
+  return handleSessionApi(request, env, url, session);
 }
 
 export default {

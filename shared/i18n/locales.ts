@@ -24,14 +24,18 @@ function localeParts(tag: string) {
   }
 }
 
+function chineseLocale(script?: string, region?: string): Locale | undefined {
+  if (script === "Hans") return "zh-Hans"
+  if (script === "Hant") return "zh-Hant"
+  if (script) return undefined
+  return ["TW", "HK", "MO"].includes(region ?? "") ? "zh-Hant" : "zh-Hans"
+}
+
 function supported(tag: string): Locale | undefined {
   try {
     const { language, region, script } = localeParts(tag)
-    if (language !== "zh") return isLocale(language) ? language : undefined
-    if (script === "Hans") return "zh-Hans"
-    if (script === "Hant") return "zh-Hant"
-    if (script) return undefined
-    return region === "TW" || region === "HK" || region === "MO" ? "zh-Hant" : "zh-Hans"
+    if (language === "zh") return chineseLocale(script, region)
+    return isLocale(language) ? language : undefined
   } catch (error) {
     if (error instanceof RangeError) return undefined
     throw error
