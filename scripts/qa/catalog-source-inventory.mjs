@@ -13,13 +13,17 @@ function* files(directory) {
   }
 }
 
+function* children(node) {
+  for (const child of Object.values(node)) {
+    if (Array.isArray(child)) yield* child;
+    else yield child;
+  }
+}
+
 function walkAst(node, visit) {
   if (!node?.type) return;
   visit(node);
-  for (const child of Object.values(node)) {
-    if (Array.isArray(child)) child.forEach(value => walkAst(value, visit));
-    else walkAst(child, visit);
-  }
+  for (const child of children(node)) walkAst(child, visit);
 }
 
 function catalogProperty(node, feature) {
@@ -67,15 +71,22 @@ function translationKey(node) {
   if (key?.type === 'Literal') return key.value;
 }
 
+function sourceLines(source) {
+  const starts = [0];
+  for (const match of source.matchAll(/\n/g)) starts.push(match.index + 1);
+  return starts;
+}
+
+function recordCall(node, file) {
+  const key = translationKey(node);
+  if (typeof key === 'string' && !byKey.has(key)) unresolvedCalls.push({ file, key });
+}
+
 function inspectSource(file, source) {
-  const lineStarts = [0];
-  for (let i = 0; i < source.length; i++) {
-    if (source[i] === '\n') lineStarts.push(i + 1);
-  }
+  const lineStarts = sourceLines(source);
   const tree = parseAst(source, { lang: file.endsWith('tsx') ? 'tsx' : 'ts' }, file);
   walkAst(tree, node => {
-    const key = translationKey(node);
-    if (typeof key === 'string' && !byKey.has(key)) unresolvedCalls.push({ file, key });
+    recordCall(node, file);
     if (typeof node.value === 'string' && byKey.has(node.value)) {
       record(node.value, file, lineNumber(lineStarts, node.start));
     }

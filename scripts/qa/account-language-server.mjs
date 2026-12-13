@@ -10,7 +10,7 @@ const issuer = 'https://access.example.com'
 const audience = 'tenant-route-audience'
 const token = () => randomBytes(24).toString('hex')
 
-function mobileCredentials(req, res, id, secret, tokens) {
+function mobileCredentials(req, res, id, {secret, tokens}) {
   if (req.headers['x-qa-run'] !== secret || !tokens.has(id)) return res.writeHead(403).end()
   res.writeHead(200, {'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({
     userId:id, ledgerId:id === 'owner' ? 'personal' : 'second-ledger', accessToken:tokens.get(id),
@@ -83,14 +83,14 @@ export async function startLanguageFixture(port = 18197) {
   let disconnected = false
   const host = '127.0.0.1:'+port
   const origin = 'http://'+host
-  const context = {cookies, claims, origin, routeOrigin, callRoute, env, events}
+  const context = {secret, tokens, cookies, claims, origin, routeOrigin, callRoute, env, events}
   const server = createServer(async (req, res) => {
     try {
       if (req.headers.host !== host) return res.writeHead(403).end()
       const url = new URL(req.url, origin)
       if (url.pathname.startsWith('/__qa/mobile/')) {
         const id = url.pathname.slice('/__qa/mobile/'.length)
-        return mobileCredentials(req, res, id, secret, tokens)
+        return mobileCredentials(req, res, id, context)
       }
       if (url.pathname === '/__qa/sign-in') return signIn(res, url, cookies)
       if (!url.pathname.startsWith('/api/')) return vite.middlewares(req, res)
