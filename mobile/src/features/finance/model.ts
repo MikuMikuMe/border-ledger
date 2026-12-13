@@ -46,8 +46,13 @@ export function comparableTotals(current:Report,previous:Report,include:boolean,
     return {currency,previous:previousAmount,difference:(BigInt(currentAmount)-BigInt(previousAmount)).toString()};
   });
 }
-type CurrencyMeta=typeof currencies[number];
-function exactAmount({value,digits}:{value:string;digits:number}){const amount=BigInt(value),negative=amount<0n,absolute=negative?-amount:amount,scale=10n**BigInt(digits);return {negative,integer:absolute/scale,fraction:(absolute%scale).toString().padStart(digits,'0')};}
+function exactAmount({value,digits}:{value:string;digits:number}) {
+  const amount=BigInt(value);
+  const negative=amount<0n;
+  const absolute=(negative?-amount:amount).toString().padStart(digits+1,'0');
+  const split=absolute.length-digits;
+  return {negative,integer:absolute.slice(0,split),fraction:absolute.slice(split)};
+}
 function grouping(formatter:Intl.NumberFormat){
   const parts=formatter.formatToParts(1234567890123),groups=parts.filter(p=>p.type==='integer');
   return {separator:parts.find(p=>p.type==='group')?.value,primary:groups.at(-1)?.value.length??3,secondary:groups.at(-2)?.value.length??groups.at(-1)?.value.length??3};
@@ -55,20 +60,48 @@ function grouping(formatter:Intl.NumberFormat){
 function localDigits(formatter:Intl.NumberFormat){return Array.from({length:10},(_,n)=>formatter.formatToParts(n).find(p=>p.type==='integer')!.value);}
 function localizeDigits({value,digits}:{value:string;digits:string[]}){return value.replace(/\d/g,d=>digits[Number(d)]);}
 function groupInteger({value,separator,primary,secondary}:{value:string;separator:string|undefined;primary:number;secondary:number}){
-  if(!separator)return value;
+  if(!separator || value.length<=primary)return value;
   const chunks:string[]=[];let size=primary;let whole=value;
   while(whole.length>size){chunks.unshift(whole.slice(-size));whole=whole.slice(0,-size);size=secondary;}
   chunks.unshift(whole);return chunks.join(separator);
 }
-function formatExactMoney({value,currency,digits,currencyDisplay,locale}:{value:string;currency:string;digits:number;locale?:string;currencyDisplay:'symbol'|'code'}){
+// Only reusable locale rules live here, never account values or rendered balances.
+function moneyPattern(locale:string|undefined,currency:string,currencyDisplay:'symbol'|'code',digits:number) {
   const formatter=new Intl.NumberFormat(locale,{style:'currency',currency,currencyDisplay,minimumFractionDigits:digits,maximumFractionDigits:digits});
-  const amount=exactAmount({value,digits}),shape=grouping(formatter),localized=localDigits(formatter);
-  const whole=localizeDigits({value:groupInteger({value:amount.integer.toString(),separator:shape.separator,primary:shape.primary,secondary:shape.secondary}),digits:localized});
-  const fraction=localizeDigits({value:amount.fraction,digits:localized});
-  return formatter.formatToParts(amount.negative?-1:1).map(part=>part.type==='fraction'?fraction:part.type==='integer'?whole:part.value).join('');
+  const numbers=localDigits(formatter);
+  return {
+    shape:grouping(formatter),
+    digits:numbers.join('')==='0123456789' ? null : numbers,
+    positive:formatter.formatToParts(1),
+    negative:formatter.formatToParts(-1),
+  };
+}
+const moneyPatterns=new Map<string,ReturnType<typeof moneyPattern>>();
+const currencyByCode=new Map(currencies.map(meta=>[meta.code,meta] as const));
+
+function formatExactMoney({value,currency,digits,currencyDisplay,locale}:{value:string;currency:string;digits:number;locale?:string;currencyDisplay:'symbol'|'code'}){
+  const key=locale+':'+currency+':'+currencyDisplay;
+  let pattern=locale ? moneyPatterns.get(key) : undefined;
+  if (!pattern) {
+    pattern=moneyPattern(locale,currency,currencyDisplay,digits);
+    if (locale) {
+      if (moneyPatterns.size>=64) moneyPatterns.clear();
+      moneyPatterns.set(key,pattern);
+    }
+  }
+  const amount=exactAmount({value,digits});
+  const grouped=groupInteger({value:amount.integer,...pattern.shape});
+  const whole=pattern.digits?localizeDigits({value:grouped,digits:pattern.digits}):grouped;
+  const fraction=pattern.digits?localizeDigits({value:amount.fraction,digits:pattern.digits}):amount.fraction;
+  const parts=amount.negative?pattern.negative:pattern.positive;
+  let result='';
+  for (const part of parts) {
+    result+=part.type==='fraction'?fraction:part.type==='integer'?whole:part.value;
+  }
+  return result;
 }
 export function formatMoney(value:string,currency:string,currencyDisplay:'symbol'|'code'='symbol', locale?: string):string {
-  const meta:CurrencyMeta|undefined=currencies.find(c=>c.code===currency);
+  const meta=currencyByCode.get(currency);
   return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay,locale}):`${currency} ${value}`;
 }
 export function formatReportAmount(amount:string,currency:string, locale?: string) {
