@@ -73,3 +73,13 @@ export function validateCatalog(rows: Readonly<Record<string, readonly string[]>
   }
   return issues
 }
+
+type PlainKey = Exclude<MessageKey, `${string}{${string}`>;
+function isPlainKey(value: string): value is PlainKey {
+  return !value.includes('{') && isMessageKey(value);
+}
+
+/** Only call for app-owned status or diagnostic messages. Financial and user data are displayed verbatim. */
+export function systemMessage(t: ReturnType<typeof translatorFor>, message: string): string {
+  return isPlainKey(message) ? t(message) : message;
+}
