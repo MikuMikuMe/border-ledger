@@ -46,13 +46,13 @@ export function reportRateDateEvidence({earliest,latest}:Report['fx'], locale?: 
   return null;
 }
 
-function timestampFormat(timeZone:string, locale?: string) {
+function timestampFormat(timeZone:NonNullable<Report['timeZone']>, locale?: string) {
   return new Intl.DateTimeFormat(locale,{
     year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short',timeZone,
   });
 }
 
-export function reportTimestamp(value:string|null,timeZone:string|null, locale?: string) {
+export function reportTimestamp(value:Report['asOf'],timeZone:Report['timeZone'], locale?: string) {
   if (!value) return 'Unavailable';
   const dateOnly = dateOnlyLabel(value, locale);
   if (dateOnly) return dateOnly;

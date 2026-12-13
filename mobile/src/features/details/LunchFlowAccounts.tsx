@@ -15,14 +15,22 @@ function lunchFlowDrafts(value:LunchFlowAccounts):Record<string,LunchFlowDraft>{
     kind:account.kind??'chequing',
   }])) as Record<string,LunchFlowDraft>;
 }
+function LunchFlowSyncStatus({dark,account}:{dark:boolean;account:LunchFlowAccount}){
+  const {t:translateUi}=useMobileLanguage();
+  return <>
+    <Copy dark={dark}>{translateUi("Last sync")} {account.lastSyncedAt??translateUi("not synced yet")}</Copy>
+    {account.lastError?<Copy dark={dark} error>{translateUi("Provider status:")} {account.lastError}</Copy>:null}
+  </>;
+}
 function LunchFlowAccountCard({dark,account,draft,disabled,onChange}:{dark:boolean;account:LunchFlowAccount;draft:LunchFlowDraft;disabled:boolean;onChange(value:LunchFlowDraft):void}){
   const {t:translateUi}=useMobileLanguage();
 
+  const selectionDisabled=disabled||(!account.currencies.length&&!draft.selected);
   const currencyDisabled=disabled||!draft.selected;
   return <Card
       dark={dark}>
-    <Pressable accessibilityRole="checkbox" accessibilityLabel={translateUi("{value1} Lunch Flow account {value2}", {value1: String(draft.selected?'Deselect':'Select'), value2: String(account.name)})} accessibilityState={{checked:draft.selected,disabled:disabled||(!account.currencies.length&&!draft.selected)}}
-      disabled={disabled||(!account.currencies.length&&!draft.selected)}
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={translateUi("{value1} Lunch Flow account {value2}", {value1: String(draft.selected?'Deselect':'Select'), value2: String(account.name)})} accessibilityState={{checked:draft.selected,disabled:selectionDisabled}}
+      disabled={selectionDisabled}
       onPress={()=>onChange({...draft,selected:!draft.selected})} style={styles.choice}>
       <Copy
       dark={dark} heading>{account.name}</Copy><Copy
@@ -40,9 +48,7 @@ function LunchFlowAccountCard({dark,account,draft,disabled,onChange}:{dark:boole
       dark={dark} label={translateUi("Lunch Flow kind {value1}", {value1: String(kind)})} radio selected={draft.kind===kind}
       disabled={currencyDisabled}
       onPress={()=>onChange({...draft,kind})}/>)}</View>
-    <Copy
-      dark={dark}>{translateUi("Last sync")} {account.lastSyncedAt??translateUi("not synced yet")}</Copy>{account.lastError?<Copy
-      dark={dark} error>{translateUi("Provider status:")} {account.lastError}</Copy>:null}
+    <LunchFlowSyncStatus dark={dark} account={account}/>
   </Card>;
 }
 function draftForLunchFlowAccount(account:LunchFlowAccount,drafts:Record<string,LunchFlowDraft>):LunchFlowDraft{

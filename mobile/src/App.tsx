@@ -141,19 +141,11 @@ function renderRootScreens(props: RootScreenProps & { route: MobileAppSnapshot['
   return renderShellScreens(props);
 }
 
-function MobileRoot() {
+function useMobileSession() {
   const coordinator = useMemo(() => new SessionCoordinator(sessionPort, preferencesPort), []);
   const [snapshot, setSnapshot] = useState<MobileAppSnapshot>(coordinator.current());
   const [active, setActive] = useState(AppState.currentState === 'active');
-  const [systemReducedMotion, setSystemReducedMotion] = useState(true);
-  const [about, setAbout] = useState(false);
   const previousState = useRef(AppState.currentState);
-  const systemScheme = useColorScheme();
-
-  useEffect(() => {
-    const motion = watchSystemReducedMotion(AccessibilityInfo, setSystemReducedMotion);
-    return () => motion.remove();
-  }, []);
 
   useEffect(() => {
     const subscription = coordinator.listen(setSnapshot);
@@ -167,6 +159,27 @@ function MobileRoot() {
     return () => { appState.remove(); subscription.remove(); coordinator.dispose(); };
   }, [coordinator]);
 
+  return { coordinator, snapshot, active };
+}
+
+function languageSession({ route, session }: MobileAppSnapshot, active: boolean) {
+  return {
+    epoch: route === 'shell' ? session.sessionEpoch ?? null : null,
+    active: active && session.state !== 'refreshing',
+  };
+}
+
+function MobileRoot() {
+  const { coordinator, snapshot, active } = useMobileSession();
+  const [systemReducedMotion, setSystemReducedMotion] = useState(true);
+  const [about, setAbout] = useState(false);
+  const systemScheme = useColorScheme();
+
+  useEffect(() => {
+    const motion = watchSystemReducedMotion(AccessibilityInfo, setSystemReducedMotion);
+    return () => motion.remove();
+  }, []);
+
   useEffect(() => {
     const theme = uniwindTheme[snapshot.display.appearanceMode];
     Uniwind.setTheme(theme);
@@ -179,8 +192,8 @@ function MobileRoot() {
 
   return (
     <>
-      <StatusBar barStyle={statusBarStyle(route === 'login' ? 'login' : 'shell', dark)} />
-      <MobileLanguageProvider bridge={NativePreferences} epoch={route === 'shell' ? snapshot.session.sessionEpoch ?? null : null} active={active && snapshot.session.state !== 'refreshing'}>
+      <StatusBar barStyle={statusBarStyle(route, dark)} />
+      <MobileLanguageProvider bridge={NativePreferences} {...languageSession(snapshot, active)}>
         <ReducedMotionContext.Provider value={snapshot.display.reducedMotion || systemReducedMotion}>
           <AppUpdateCenter dark={dark} active={active} sensitive={sensitive} about={about}>
             <NavigationContainer theme={navTheme} onStateChange={state => setAbout(state?.routes[state.index]?.name === 'About')}>

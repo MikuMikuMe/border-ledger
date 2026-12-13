@@ -1,12 +1,13 @@
 import {isLocale, matchLocale, type Locale} from '../../../shared/i18n/locales';
-import {LanguageSync, type LanguageCache, type LanguageValue} from '../../../shared/i18n/sync';
-import type {Spec} from '../native/specs/NativePreferences';
+import {LanguageSync, type LanguageCache, type LanguageValue, type LanguageWrite} from '../../../shared/i18n/sync';
+import type {AccountLanguageResponse, Spec} from '../native/specs/NativePreferences';
 
 type Bridge = Pick<Spec, 'getDeviceLocales' | 'writeLanguageCache' | 'readLanguageCache' | 'readAccountLanguage' | 'patchAccountLanguage'>;
 const validRevision = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 function pair(v: {language: unknown; revision: unknown}): LanguageValue {
-  if ((!isLocale(v.language) && v.language !== null) || !validRevision(v.revision)) throw Error('Invalid account language response');
+  if (v.language !== null && !isLocale(v.language)) throw Error('Invalid account language response');
+  if (!validRevision(v.revision)) throw Error('Invalid account language response');
   return {language: v.language, revision: v.revision};
 }
 
@@ -21,6 +22,11 @@ function cached(raw: string | null): LanguageCache | null {
   } catch {
     return null;
   }
+}
+
+function languageWrite(result: AccountLanguageResponse): LanguageWrite {
+  if (result.status !== 200 && result.status !== 409) throw Error('Account language write failed');
+  return {kind: result.status === 409 ? 'conflict' : 'saved', value: pair(result)};
 }
 
 // The controller token is the native session epoch. Native storage independently keys by user.
@@ -40,8 +46,7 @@ export async function androidLanguage(bridge: Bridge) {
     write: async (epoch, edit, signal) => {
       if (signal.aborted) throw Error('Inactive language session');
       const result = await bridge.patchAccountLanguage(epoch, edit.language, edit.expectedRevision);
-      if (result.status !== 200 && result.status !== 409) throw Error('Account language write failed');
-      return {kind: result.status === 409 ? 'conflict' : 'saved', value: pair(result)};
+      return languageWrite(result);
     },
   });
 }
