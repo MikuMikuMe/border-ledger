@@ -40,7 +40,7 @@
 ::selection { background: var(--action); color: var(--on-action); }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--canvas); }
+body { margin: 0; min-height: 100vh; background: var(--canvas); }
 button, input, select { font: inherit; }
 button { color: inherit; }
 :where(a, button, input, select, summary, textarea, [tabindex]):focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }

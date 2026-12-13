@@ -1,5 +1,7 @@
+import { useWebFormats } from '../i18n/web-formats';
+import { useWebLanguage } from '../i18n/web-language';
 import { ArrowUpRight, ChevronRight } from 'lucide-react';
-import { formatDate, formatOriginalAmount } from '../domain/format';
+
 import type { Transaction } from '../domain/types';
 import { StateBadge, transactionSourceLabel } from './TransactionTable';
 import './transaction-records.css';
@@ -17,6 +19,7 @@ function groupByDate(transactions: Transaction[]) {
 }
 
 function ActivityRow({ transaction, onOpen }: { transaction: Transaction; onOpen: Props['onOpen'] }) {
+  const { formatOriginalAmount } = useWebFormats();
   return <tr className="activity-record" onClick={(event) => {
     event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
     onOpen(transaction);
@@ -33,11 +36,13 @@ function ActivityRow({ transaction, onOpen }: { transaction: Transaction; onOpen
 }
 
 export function ActivityRecords({ transactions, onOpen }: Props) {
-  return <section className="activity-records" aria-label="Ledger transactions">
+  const { formatDate } = useWebFormats();
+  const { t } = useWebLanguage();
+  return <section className="activity-records" aria-label={t("Ledger transactions")}>
     <p className="activity-record-count" role="status">{transactions.length} {transactions.length === 1 ? 'record' : 'records'}</p>
-    {transactions.length === 0 ? <div className="activity-record-empty"><strong>No records match that filter.</strong><p>Try a wider search or clear a filter.</p></div> : (
+    {transactions.length === 0 ? <div className="activity-record-empty"><strong>{t("No records match that filter.")}</strong><p>{t("Try a wider search or clear a filter.")}</p></div> : (
       <table className="activity-record-table">
-        <thead><tr><th scope="col">Merchant</th><th scope="col">Amount</th></tr></thead>
+        <thead><tr><th scope="col">{t("Merchant")}</th><th scope="col">{t("Amount")}</th></tr></thead>
         {groupByDate(transactions).map(([date, records]) => <tbody key={date}>
           <tr className="activity-date"><th scope="rowgroup" colSpan={2}><time dateTime={date}>{formatDate(date, { year: 'numeric', weekday: 'short' })}</time></th></tr>
           {records.map((transaction) => <ActivityRow key={transaction.id} transaction={transaction} onOpen={onOpen} />)}
@@ -52,10 +57,12 @@ export function reviewCountLabel(count: number) {
 }
 
 export function LedgerReview({ transactions, onOpen }: Props) {
+  const { formatOriginalAmount } = useWebFormats();
+  const { t } = useWebLanguage();
   return <section className="ledger-review" aria-labelledby="ledger-review-title">
     <div className="ledger-review-heading">
-      <h2 id="ledger-review-title">Ledger review</h2>
-      <a className="text-button" href="#statement-import">Import a statement <ArrowUpRight aria-hidden="true" size={15} /></a>
+      <h2 id="ledger-review-title">{t("Ledger review")}</h2>
+      <a className="text-button" href="#statement-import">{t("Import a statement")} <ArrowUpRight aria-hidden="true" size={15} /></a>
     </div>
     <p className="ledger-review-count">{reviewCountLabel(transactions.length)}</p>
     {transactions.length > 0 ? <ul className="ledger-review-list">

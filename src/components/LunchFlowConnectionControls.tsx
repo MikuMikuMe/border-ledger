@@ -1,3 +1,4 @@
+import { useWebLanguage } from '../i18n/web-language';
 import {useEffect,useState} from 'react';
 import {useConnectionAction} from './lunchflow-connection-hooks';
 export {useLunchFlowConnection} from './lunchflow-connection-hooks';
@@ -11,14 +12,16 @@ function authorizationTarget(value:string):string {
   return url.href;
 }
 function ConnectionButtons({value,busy,refresh,authorize,confirm}:{value:LunchFlowConnection|null;busy:boolean;refresh():Promise<void>;authorize():void;confirm(value:LunchFlowConnection):void}){
+  const { t } = useWebLanguage();
   return <div className="lunchflow-actions">
-    <button className="outline-button" type="button" disabled={busy} onClick={()=>{void refresh();}}>Check connection status</button>
-    {canAuthorizeConnection(value)?<button className="primary-button" type="button" disabled={busy} onClick={authorize}>{value?.reconnectRequired?'Reconnect Lunch Flow':'Connect Lunch Flow'}</button>:null}
-    {canRemoveConnection(value)?<button className="outline-button" type="button" disabled={busy} onClick={()=>{if(value)confirm(value);}}>{value?.retryable?'Retry access removal':'Disconnect Lunch Flow'}</button>:null}
+    <button className="outline-button" type="button" disabled={busy} onClick={()=>{void refresh();}}>{t("Check connection status")}</button>
+    {canAuthorizeConnection(value)?<button className="primary-button" type="button" disabled={busy} onClick={authorize}>{value?.reconnectRequired?t("Reconnect Lunch Flow"):t("Connect Lunch Flow")}</button>:null}
+    {canRemoveConnection(value)?<button className="outline-button" type="button" disabled={busy} onClick={()=>{if(value)confirm(value);}}>{value?.retryable?'Retry access removal':t("Disconnect Lunch Flow")}</button>:null}
   </div>;
 }
 function DisconnectConfirmation({value,busy,cancel,confirm}:{value:LunchFlowConnection;busy:boolean;cancel():void;confirm():void}){
-  return <div className="lunchflow-state"><div><p>{disconnectExplanation(value)}</p><div className="lunchflow-actions"><button className="outline-button" type="button" disabled={busy} onClick={cancel}>Keep connection</button><button className="primary-button" type="button" disabled={busy} onClick={confirm}>{busy?'Removing access…':'Confirm disconnect'}</button></div></div></div>;
+  const { t } = useWebLanguage();
+  return <div className="lunchflow-state"><div><p>{disconnectExplanation(value)}</p><div className="lunchflow-actions"><button className="outline-button" type="button" disabled={busy} onClick={cancel}>{t("Keep connection")}</button><button className="primary-button" type="button" disabled={busy} onClick={confirm}>{busy?'Removing access…':t("Confirm disconnect")}</button></div></div></div>;
 }
 async function authorizeConnection(api:LedgerApi,captured:LunchFlowConnection,mounted:{current:boolean}) {
   const result=await api<{authorizationUrl:string;connectionId:string}>('/api/lunchflow/oauth/start',{method:'POST'});

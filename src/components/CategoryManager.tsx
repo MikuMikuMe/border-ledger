@@ -1,3 +1,4 @@
+import { useWebLanguage } from '../i18n/web-language';
 import {useCallback,useId,useMemo,useRef,useState} from 'react';
 import type {FormEvent,KeyboardEvent,MouseEvent,PointerEvent as ReactPointerEvent,TouchEvent} from 'react';
 import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,MoreHorizontal,Move,RotateCcw,Trash2} from 'lucide-react';
@@ -18,13 +19,14 @@ function errorCopy(error:unknown,fallback:string) { return isConflict(error)?'Ca
 function pathLabel(row:CategoryRow) { return row.path.join(' / '); }
 
 function ActionMenu({row,onAction}:{row:CategoryRow;onAction:(kind:CategoryAction)=>void}) {
+  const { t } = useWebLanguage();
  return <div className="category-action-menu" role="menu" aria-label={`Actions for ${row.category.name}`}>
-  <button type="button" role="menuitem" onClick={()=>onAction('add')}>Add subcategory</button>
-  <button type="button" role="menuitem" onClick={()=>onAction('up')}><ArrowUp size={15} aria-hidden="true" />Move up</button>
-  <button type="button" role="menuitem" onClick={()=>onAction('down')}><ArrowDown size={15} aria-hidden="true" />Move down</button>
-  <button type="button" role="menuitem" onClick={()=>onAction('move')}><Move size={15} aria-hidden="true" />Move to…</button>
-  <button type="button" role="menuitem" onClick={()=>onAction('rename')}>Rename or merge…</button>
-  <button type="button" role="menuitem" className="category-danger-action" onClick={()=>onAction('remove')}><Trash2 size={15} aria-hidden="true" />Remove category</button>
+  <button type="button" role="menuitem" onClick={()=>onAction('add')}>{t("Add subcategory")}</button>
+  <button type="button" role="menuitem" onClick={()=>onAction('up')}><ArrowUp size={15} aria-hidden="true" />{t("Move up")}</button>
+  <button type="button" role="menuitem" onClick={()=>onAction('down')}><ArrowDown size={15} aria-hidden="true" />{t("Move down")}</button>
+  <button type="button" role="menuitem" onClick={()=>onAction('move')}><Move size={15} aria-hidden="true" />{t("Move to…")}</button>
+  <button type="button" role="menuitem" onClick={()=>onAction('rename')}>{t("Rename or merge…")}</button>
+  <button type="button" role="menuitem" className="category-danger-action" onClick={()=>onAction('remove')}><Trash2 size={15} aria-hidden="true" />{t("Remove category")}</button>
  </div>;
 }
 function CategoryTreeToggle({row,expanded,onToggle}:{row:CategoryRow;expanded:boolean;onToggle():void}) {
@@ -34,26 +36,28 @@ function CategoryTreeToggle({row,expanded,onToggle}:{row:CategoryRow;expanded:bo
 }
 
 function NewCategoryForm({parent,onSubmit,onCancel,busy}:{parent:string|null;onSubmit(name:string,parent:string|null):Promise<void>;onCancel():void;busy:boolean}) {
+  const { t } = useWebLanguage();
  const [name,setName]=useState('');
  const id=useId();
  const submit=async(event:FormEvent)=>{event.preventDefault();const value=name.trim();if(value)await onSubmit(value,parent);};
  return <form className="category-inline-form" onSubmit={event=>{void submit(event);}}>
-  <label htmlFor={id}>New category name<input id={id} aria-label="New category name" maxLength={80} value={name} disabled={busy} onChange={event=>setName(event.target.value)} autoFocus /></label>
+  <label htmlFor={id}>{t("New category name")}<input id={id} aria-label={t("New category name")} maxLength={80} value={name} disabled={busy} onChange={event=>setName(event.target.value)} autoFocus /></label>
   <p className="category-form-hint">{parent?`Nested under ${parent}.`:'Added at the top level.'}</p>
-  <div className="category-form-actions"><button type="submit" disabled={busy||!name.trim()}>Create category</button><button type="button" className="quiet-button" disabled={busy} onClick={onCancel}>Cancel</button></div>
+  <div className="category-form-actions"><button type="submit" disabled={busy||!name.trim()}>{t("Create category")}</button><button type="button" className="quiet-button" disabled={busy} onClick={onCancel}>{t("Cancel")}</button></div>
  </form>;
 }
 
 function MoveForm({rows,name,onMove,onCancel,busy}:{rows:CategoryRow[];name:string;onMove(destination:{parent:string|null;before:string|null}):Promise<void>;onCancel():void;busy:boolean}) {
+  const { t } = useWebLanguage();
  const [target,setTarget]=useState('');
  const [placement,setPlacement]=useState<'inside'|'before'|'after'>('inside');
  const candidates=rows.filter(row=>!row.path.includes(name));
  const destination=categoryDestination(rows,name,target||null,target?placement:'inside');
  const submit=async(event:FormEvent)=>{event.preventDefault();if(destination)await onMove(destination);};
  return <form className="category-inline-form category-move-form" onSubmit={event=>{void submit(event);}}>
-  <label>Move to<select className="category-destination" value={target} disabled={busy} onChange={event=>setTarget(event.target.value)}><option value="">Top level</option>{candidates.map(row=><option key={row.category.name} value={row.category.name}>{pathLabel(row)}</option>)}</select></label>
-  {target?<label>Place<select value={placement} disabled={busy} onChange={event=>setPlacement(event.target.value as typeof placement)}><option value="inside">Inside this category</option><option value="before">Before this category</option><option value="after">After this category</option></select></label>:null}
-  <div className="category-form-actions"><button type="submit" disabled={busy||!destination}>Move category</button><button type="button" className="quiet-button" disabled={busy} onClick={onCancel}>Cancel</button></div>
+  <label>{t("Move to")}<select className="category-destination" value={target} disabled={busy} onChange={event=>setTarget(event.target.value)}><option value="">{t("Top level")}</option>{candidates.map(row=><option key={row.category.name} value={row.category.name}>{pathLabel(row)}</option>)}</select></label>
+  {target?<label>{t("Place")}<select value={placement} disabled={busy} onChange={event=>setPlacement(event.target.value as typeof placement)}><option value="inside">{t("Inside this category")}</option><option value="before">{t("Before this category")}</option><option value="after">{t("After this category")}</option></select></label>:null}
+  <div className="category-form-actions"><button type="submit" disabled={busy||!destination}>{t("Move category")}</button><button type="button" className="quiet-button" disabled={busy} onClick={onCancel}>{t("Cancel")}</button></div>
  </form>;
 }
 
@@ -69,6 +73,7 @@ function CategoryTreeRow({row,expanded,menuOpen,dragging,dropPlacement,dropInval
 }
 
 export function CategoryManager({api,categories,treeVersion:providedTreeVersion,onChanged}:CategoryManagerProps) {
+  const { t } = useWebLanguage();
  const {provided,snapshot,loading,error,setError,load}=useCategorySnapshot(api,categories,providedTreeVersion);
  const [message,setMessage]=useState('');
  const [expanded,setExpanded]=useState<Set<string>>(new Set()),[menu,setMenu]=useState<string|null>(null),[panel,setPanel]=useState<ActionPanel|null>(null);
@@ -152,33 +157,33 @@ export function CategoryManager({api,categories,treeVersion:providedTreeVersion,
  const budget=preview?Object.values(preview.budget).reduce((sum,count)=>sum+count,0):0;
  const mergeLabel=legacySource?rows.find(row=>row.category.name===legacySource)?.path.join(' / ')??legacySource:'Choose a category';
 
- if(loading)return <section className="category-manager" aria-label="Manage categories"><p role="status">Loading categories…</p></section>;
- if(error&&!snapshot)return <section className="category-manager" aria-label="Manage categories"><div role="alert"><p>{error}</p><button type="button" className="outline-button" onClick={()=>{void load();}}>Retry</button></div></section>;
+ if(loading)return <section className="category-manager" aria-label={t("Manage categories")}><p role="status">{t("Loading categories…")}</p></section>;
+ if(error&&!snapshot)return <section className="category-manager" aria-label={t("Manage categories")}><div role="alert"><p>{error}</p><button type="button" className="outline-button" onClick={()=>{void load();}}>{t("Retry")}</button></div></section>;
 
- return <section className="category-manager" aria-label="Manage categories">
-  <div className="category-manager-heading"><div><h2>Categories</h2><p>Keep related spending together. Hold a row to drag it; the row menu has every action.</p></div><button type="button" className="outline-button" disabled={busy} onClick={()=>{setPanel({kind:'add',name:null});setMenu(null);}}>New category</button></div>
+ return <section className="category-manager" aria-label={t("Manage categories")}>
+  <div className="category-manager-heading"><div><h2>{t("Categories")}</h2><p>{t("Keep related spending together. Hold a row to drag it; the row menu has every action.")}</p></div><button type="button" className="outline-button" disabled={busy} onClick={()=>{setPanel({kind:'add',name:null});setMenu(null);}}>{t("New category")}</button></div>
   {panel?.kind==='add'&&panel.name===null?<NewCategoryForm parent={null} onSubmit={create} onCancel={()=>setPanel(null)} busy={busy}/>:null}
-  {activeCategories.length===0?<div className="category-empty-state"><strong>No categories yet.</strong><span>Create a top-level category to start organizing your ledger.</span></div>:<div ref={tree} className="category-tree" role="tree" onClickCapture={clickCapture} aria-label="Active categories">
+  {activeCategories.length===0?<div className="category-empty-state"><strong>{t("No categories yet.")}</strong><span>{t("Create a top-level category to start organizing your ledger.")}</span></div>:<div ref={tree} className="category-tree" role="tree" onClickCapture={clickCapture} aria-label={t("Active categories")}>
    {visible.map(row=><div key={row.category.name} className="category-tree-item">
     <CategoryTreeRow row={row} expanded={expanded.has(row.category.name)} menuOpen={menu===row.category.name} dragging={drag?.name===row.category.name} dropPlacement={drag?.target===row.category.name?drag.placement:null} dropInvalid={Boolean(drag?.target===row.category.name&&drag.invalid)} onToggle={()=>{setExpanded(current=>{const next=new Set(current);if(next.has(row.category.name))next.delete(row.category.name);else next.add(row.category.name);return next;});}} onMenu={()=>{setMenu(current=>current===row.category.name?null:row.category.name);setPanel(null);}} onAction={kind=>handleAction(row.category.name,kind)} onContextMenu={event=>handleContext(event,row.category.name)} onKeyDown={event=>handleKey(event,row.category.name)} onPointerDown={event=>pointerDown(event,row.category.name)} onTouchStart={event=>touchStart(event,row.category.name)} />
     {panel?.kind==='add'&&panel.name===row.category.name?<NewCategoryForm parent={row.category.name} onSubmit={create} onCancel={()=>setPanel(null)} busy={busy}/>:null}
     {panel?.kind==='move'&&panel.name===row.category.name?<MoveForm rows={rows} name={row.category.name} onMove={destination=>move(row.category.name,destination)} onCancel={()=>setPanel(null)} busy={busy}/>:null}
    </div>)}
-   {drag?<div data-category-root-drop="true" className={drag.overRoot?"category-root-drop is-drop-target":"category-root-drop"}>Drop at top level</div>:null}
+   {drag?<div data-category-root-drop="true" className={drag.overRoot?"category-root-drop is-drop-target":"category-root-drop"}>{t("Drop at top level")}</div>:null}
   </div>}
 
   {drag?<p role="status" className="category-drag-status">Dragging {drag.name}. Drop before, inside, after, or on Top level. Press Escape to cancel.</p>:null}
 
-  <details className="category-merge-panel" aria-label="Rename or merge categories" open={mergeOpen} onToggle={event=>setMergeOpen(event.currentTarget.open)}>
-   <summary>Rename or merge</summary><h3>Preview before confirming</h3><p>Preview the records and budget changes before confirming.</p>
-   <label htmlFor={sourceId}>Category to manage<select id={sourceId} value={legacySource} disabled={busy||!activeCategories.length} onChange={event=>{setLegacySource(event.target.value);setPreview(null);}}><option value="">Choose a category</option>{rows.map(row=><option key={row.category.name} value={row.category.name}>{pathLabel(row)}</option>)}</select></label>
-   <label htmlFor={targetId}>Rename or merge into<input id={targetId} ref={mergeTargetRef} value={legacyTarget} maxLength={80} disabled={busy} onChange={event=>{setLegacyTarget(event.target.value);setPreview(null);}} /></label>
-   <button type="button" className="outline-button" disabled={busy||!legacySource||!legacyTarget.trim()||legacySource===legacyTarget.trim()} onClick={()=>{void inspect();}}>Preview changes</button>
-   {preview?<div className="category-preview" aria-live="polite"><p>{preview.transactions} transactions · {budget} budget records will move from {preview.from} to {preview.to}.</p>{preview.conflicts.length?<p role="alert">Budget conflicts: {preview.conflicts.join(', ')}. Resolve these before merging.</p>:<button type="button" className="outline-button" disabled={busy} onClick={()=>{void apply();}}>Confirm changes</button>}</div>:null}
+  <details className="category-merge-panel" aria-label={t("Rename or merge categories")} open={mergeOpen} onToggle={event=>setMergeOpen(event.currentTarget.open)}>
+   <summary>{t("Rename or merge")}</summary><h3>{t("Preview before confirming")}</h3><p>{t("Preview the records and budget changes before confirming.")}</p>
+   <label htmlFor={sourceId}>{t("Category to manage")}<select id={sourceId} value={legacySource} disabled={busy||!activeCategories.length} onChange={event=>{setLegacySource(event.target.value);setPreview(null);}}><option value="">{t("Choose a category")}</option>{rows.map(row=><option key={row.category.name} value={row.category.name}>{pathLabel(row)}</option>)}</select></label>
+   <label htmlFor={targetId}>{t("Rename or merge into")}<input id={targetId} ref={mergeTargetRef} value={legacyTarget} maxLength={80} disabled={busy} onChange={event=>{setLegacyTarget(event.target.value);setPreview(null);}} /></label>
+   <button type="button" className="outline-button" disabled={busy||!legacySource||!legacyTarget.trim()||legacySource===legacyTarget.trim()} onClick={()=>{void inspect();}}>{t("Preview changes")}</button>
+   {preview?<div className="category-preview" aria-live="polite"><p>{preview.transactions} {t("transactions ·")} {budget} {t("budget records will move from")} {preview.from} {t("to")} {preview.to}.</p>{preview.conflicts.length?<p role="alert">{t("Budget conflicts:")} {preview.conflicts.join(', ')}{t(". Resolve these before merging.")}</p>:<button type="button" className="outline-button" disabled={busy} onClick={()=>{void apply();}}>{t("Confirm changes")}</button>}</div>:null}
    {legacySource?<p className="category-selection-note">Selected: {mergeLabel}</p>:null}
   </details>
 
-  {archivedCategories.length?<section className="category-archived" aria-label="Removed categories"><h3>Removed categories</h3><ul>{archivedCategories.map(category=><li key={category.name}><span>{category.name}</span><button type="button" className="quiet-button" disabled={busy} onClick={()=>{void restore(category.name);}}><RotateCcw size={15} aria-hidden="true" />Restore {category.name}</button></li>)}</ul></section>:null}
+  {archivedCategories.length?<section className="category-archived" aria-label={t("Removed categories")}><h3>{t("Removed categories")}</h3><ul>{archivedCategories.map(category=><li key={category.name}><span>{category.name}</span><button type="button" className="quiet-button" disabled={busy} onClick={()=>{void restore(category.name);}}><RotateCcw size={15} aria-hidden="true" />{t("Restore")} {category.name}</button></li>)}</ul></section>:null}
   {message?<p role="status" className="category-status">{message}</p>:null}
   {error?<p role="alert" className="category-status">{error}</p>:null}
  </section>;

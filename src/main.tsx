@@ -1,3 +1,4 @@
+import { WebLanguageProvider } from './i18n/web-language';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
@@ -24,6 +25,6 @@ const content = location.pathname === '/login-demo'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {content}
+    <WebLanguageProvider account={initialRoute === 'workspace' && location.pathname !== '/login-demo'}>{content}</WebLanguageProvider>
   </React.StrictMode>,
 );

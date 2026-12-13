@@ -1,3 +1,5 @@
+import { useWebFormats } from '../i18n/web-formats';
+import { useWebLanguage } from '../i18n/web-language';
 import {CategoryPicker} from './CategoryPicker';
 import { DateField } from './DateField';
 import {ReceiptScan} from './ReceiptScan';
@@ -5,7 +7,7 @@ import {beginReceiptScan,markReceiptEdits,mergeReceiptScan,type ReceiptEditField
 import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode } from 'react';
 import type { LedgerApi } from '../domain/api';
 import { LedgerApiError, ledgerSession } from '../domain/api';
-import { formatOriginalAmount } from '../domain/format';
+
 import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
@@ -33,51 +35,56 @@ async function readMatches(api:LedgerApi) {
 function accountName(accounts:Account[],id:string) { const account=accounts.find(item=>item.id===id); return account?`${account.institution} · ${account.name}`:'Account unavailable'; }
 
 function MatchList({accounts,matches,busy,onDecide}:{accounts:Account[];matches:Match[];busy:boolean;onDecide(match:Match,decision:'confirmed'|'dismissed'):void}) {
+  const { formatOriginalAmount } = useWebFormats();
+  const { t } = useWebLanguage();
   if(!matches.length)return null;
   return <details className="manual-match-list">
-    <summary>Manual transaction matches</summary>
-    <p>Both entries count until you confirm a duplicate. The bank entry is kept in totals.</p>
+    <summary>{t("Manual transaction matches")}</summary>
+    <p>{t("Both entries count until you confirm a duplicate. The bank entry is kept in totals.")}</p>
     {matches.map(match=><div className="manual-match" key={`${match.manualId}:${match.bankId}`}>
       <strong>{matchStatus[match.decision]}</strong>
       <p>{accountName(accounts,match.accountId)} · {match.category}{match.note?` · ${match.note}`:''}</p>
       <dl className="manual-match-evidence">
-        <div><dt>Manual</dt><dd>{match.manualMerchant} <time dateTime={match.manualDate}>{match.manualDate}</time></dd><dd className="record-amount"><bdi>{formatOriginalAmount(match.amountMinor,match.currency)}</bdi></dd></div>
-        <div><dt>Bank</dt><dd>{match.bankMerchant} <time dateTime={match.bankDate}>{match.bankDate}</time></dd><dd className="record-amount"><bdi>{match.bankAmountMinor!==undefined && match.bankCurrency?formatOriginalAmount(match.bankAmountMinor,match.bankCurrency):'Amount unavailable'}</bdi></dd></div>
+        <div><dt>{t("Manual")}</dt><dd>{match.manualMerchant} <time dateTime={match.manualDate}>{match.manualDate}</time></dd><dd className="record-amount"><bdi>{formatOriginalAmount(match.amountMinor,match.currency)}</bdi></dd></div>
+        <div><dt>{t("Bank")}</dt><dd>{match.bankMerchant} <time dateTime={match.bankDate}>{match.bankDate}</time></dd><dd className="record-amount"><bdi>{match.bankAmountMinor!==undefined && match.bankCurrency?formatOriginalAmount(match.bankAmountMinor,match.bankCurrency):'Amount unavailable'}</bdi></dd></div>
       </dl>
       <div className="manual-actions">
-        {match.decision!=='confirmed'&&match.decision!=='stale'?<button type="button" className="primary-button" disabled={busy} onClick={()=>onDecide(match,'confirmed')}>Confirm duplicate</button>:null}
-        {match.decision!=='dismissed'?<button type="button" className="outline-button" disabled={busy} onClick={()=>onDecide(match,'dismissed')}>{match.decision==='confirmed'?'Undo confirmation':'Not a duplicate'}</button>:null}
+        {match.decision!=='confirmed'&&match.decision!=='stale'?<button type="button" className="primary-button" disabled={busy} onClick={()=>onDecide(match,'confirmed')}>{t("Confirm duplicate")}</button>:null}
+        {match.decision!=='dismissed'?<button type="button" className="outline-button" disabled={busy} onClick={()=>onDecide(match,'dismissed')}>{match.decision==='confirmed'?t("Undo confirmation"):t("Not a duplicate")}</button>:null}
       </div>
     </div>)}
   </details>;
 }
 
 function AmountField({entry,update,error}:{entry:Entry;update(name:keyof Entry,value:string):void;error:boolean}) {
+  const { t } = useWebLanguage();
   const id=useId();
-  return <label>Amount<input autoFocus required inputMode="decimal" aria-invalid={error || undefined} aria-describedby={error ? id : undefined} value={entry.amount} onChange={event=>update('amount',event.target.value)}/>{error?<span id={id} className="manual-field-error" role="alert">{amountErrorText}</span>:null}</label>;
+  return <label>{t("Amount")}<input autoFocus required inputMode="decimal" aria-invalid={error || undefined} aria-describedby={error ? id : undefined} value={entry.amount} onChange={event=>update('amount',event.target.value)}/>{error?<span id={id} className="manual-field-error" role="alert">{amountErrorText}</span>:null}</label>;
 }
 
 function CurrencyField({selected,value,onChange}:{selected:Account|undefined;value:string;onChange(value:string):void}) {
+  const { t } = useWebLanguage();
   const currencies=selected?.currencies?.length?selected.currencies:[selected?.currency??''];
-  return <label>Currency<select value={value} onChange={event=>onChange(event.target.value)}>{currencies.map(code=><option key={code}>{code}</option>)}</select></label>;
+  return <label>{t("Currency")}<select value={value} onChange={event=>onChange(event.target.value)}>{currencies.map(code=><option key={code}>{code}</option>)}</select></label>;
 }
 
 function EntryForm({api,accounts,entry,setEntry,busy,scanBusy,uncertain,message,onSubmit,onCancel,onCategoryCleanup,needsCurrencyConfirmation,onConfirmCurrency,children}:{api:LedgerApi;accounts:Account[];entry:Entry;setEntry:Dispatch<SetStateAction<Entry>>;busy:boolean;scanBusy:boolean;uncertain:boolean;message:string;onSubmit(event:FormEvent):Promise<void>;onCancel():void;onCategoryCleanup():void;needsCurrencyConfirmation:boolean;onConfirmCurrency():void;children:ReactNode}) {
+  const { t } = useWebLanguage();
   const amountError=message===amountErrorText;
   const selected=accounts.find(account=>account.id===entry.accountId);
   const update=(name:keyof Entry,value:string)=>setEntry(current=>({...current,[name]:value}));
-  return <form onSubmit={event=>{void onSubmit(event);}} className="manual-form"><fieldset disabled={busy||uncertain}><legend>Transaction details</legend>
+  return <form onSubmit={event=>{void onSubmit(event);}} className="manual-form"><fieldset disabled={busy||uncertain}><legend>{t("Transaction details")}</legend>
       <AmountField entry={entry} update={update} error={amountError}/>
-      <CurrencyField selected={selected} value={entry.currency} onChange={value=>update('currency',value)}/>{needsCurrencyConfirmation?<label><input type="checkbox" checked={false} onChange={onConfirmCurrency}/> I confirm the selected currency for this receipt.</label>:null}
-      <label>Description<input required maxLength={160} value={entry.merchant} onChange={event=>update('merchant',event.target.value)}/></label>
-      <DateField label="Date" required value={entry.date} onValueChange={value=>update('date',value)}/>
+      <CurrencyField selected={selected} value={entry.currency} onChange={value=>update('currency',value)}/>{needsCurrencyConfirmation?<label><input type="checkbox" checked={false} onChange={onConfirmCurrency}/> {t("I confirm the selected currency for this receipt.")}</label>:null}
+      <label>{t("Description")}<input required maxLength={160} value={entry.merchant} onChange={event=>update('merchant',event.target.value)}/></label>
+      <DateField label={t("Date")} required value={entry.date} onValueChange={value=>update('date',value)}/>
       <div className="manual-receipt-action">{children}</div>
-      <label>Account<select required value={entry.accountId} onChange={event=>{const account=accounts.find(item=>item.id===event.target.value);setEntry(current=>({...current,accountId:event.target.value,currency:account?.currency??''}));}}>{accounts.map(account=><option key={account.id} value={account.id}>{account.institution} · {account.name}</option>)}</select></label>
-      <label>Type<select value={entry.kind} onChange={event=>update('kind',event.target.value)}>{['expense','income','transfer','refund','fee'].map(kind=><option key={kind} value={kind}>{kind}</option>)}</select></label>
-      {entry.kind==='transfer'?<label>Direction<select value={entry.direction} onChange={event=>update('direction',event.target.value)}><option value="out">Out of account</option><option value="in">Into account</option></select></label>:null}
+      <label>{t("Account")}<select required value={entry.accountId} onChange={event=>{const account=accounts.find(item=>item.id===event.target.value);setEntry(current=>({...current,accountId:event.target.value,currency:account?.currency??''}));}}>{accounts.map(account=><option key={account.id} value={account.id}>{account.institution} · {account.name}</option>)}</select></label>
+      <label>{t("Type")}<select value={entry.kind} onChange={event=>update('kind',event.target.value)}>{['expense','income','transfer','refund','fee'].map(kind=><option key={kind} value={kind}>{kind}</option>)}</select></label>
+      {entry.kind==='transfer'?<label>{t("Direction")}<select value={entry.direction} onChange={event=>update('direction',event.target.value)}><option value="out">{t("Out of account")}</option><option value="in">{t("Into account")}</option></select></label>:null}
       <CategoryPicker api={api} value={entry.category} disabled={busy||uncertain} onChange={value=>update('category',value)} onCleanup={onCategoryCleanup}/>
-      <label>Note (optional)<input maxLength={1000} value={entry.note} onChange={event=>update('note',event.target.value)}/></label>
-    </fieldset><div className="manual-actions"><button type="submit" className="primary-button" disabled={busy||scanBusy}>{busy?'Saving…':uncertain?'Retry same entry':'Save transaction'}</button>{!uncertain?<button type="button" className="quiet-button" disabled={busy} onClick={onCancel}>Cancel</button>:null}</div></form>;
+      <label>{t("Note (optional)")}<input maxLength={1000} value={entry.note} onChange={event=>update('note',event.target.value)}/></label>
+    </fieldset><div className="manual-actions"><button type="submit" className="primary-button" disabled={busy||scanBusy}>{busy?t("Saving…"):uncertain?'Retry same entry':t("Save transaction")}</button>{!uncertain?<button type="button" className="quiet-button" disabled={busy} onClick={onCancel}>{t("Cancel")}</button>:null}</div></form>;
 }
 
 type EntryActions = {entry:Entry;pendingKey:string|null;api:LedgerApi;onChanged:()=>Promise<void>;loadMatches:()=>Promise<void>;setBusy:Dispatch<SetStateAction<boolean>>;setMessage:Dispatch<SetStateAction<string>>;setOpen:Dispatch<SetStateAction<boolean>>;setUncertain:Dispatch<SetStateAction<boolean>>};
@@ -144,6 +151,7 @@ function mergeEntryScan(current:Entry,suggestion:ReceiptSuggestion,edits:Set<Rec
 }
 function ManualMessage({message}:{message:string}) {return message && message!==amountErrorText?<p role="status">{message}</p>:null;}
 export function ManualTransactions({accounts,api,onChanged,toolbar,children}:{accounts:Account[];api:LedgerApi;onChanged:()=>Promise<void>;toolbar?:ReactNode;children?:ReactNode}) {
+  const { t } = useWebLanguage();
   const [entry,setEntry]=useState(()=>newEntry(accounts));
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false);
   const [message,setMessage]=useState('');
@@ -171,8 +179,8 @@ export function ManualTransactions({accounts,api,onChanged,toolbar,children}:{ac
     ? {className:'transaction-entry','aria-label':'Transaction records'}
     : {className:'panel manual-transactions','aria-label':'Manual transactions'};
   return <section {...section}>
-    <div className="section-heading">{toolbar ?? <div><h2>Manual transactions</h2><p>Add one transaction or review possible duplicates.</p></div>}{!open?<button ref={addButton} type="button" className="outline-button" disabled={!accounts.length} onClick={start}>Add transaction</button>:null}</div>
-    {!accounts.length?<p>Add an account before recording a transaction.</p>:null}
+    <div className="section-heading">{toolbar ?? <div><h2>{t("Manual transactions")}</h2><p>{t("Add one transaction or review possible duplicates.")}</p></div>}{!open?<button ref={addButton} type="button" className="outline-button" disabled={!accounts.length} onClick={start}>{t("Add transaction")}</button>:null}</div>
+    {!accounts.length?<p>{t("Add an account before recording a transaction.")}</p>:null}
     <ManualMessage message={message}/>
     {open?<EntryForm api={api} accounts={accounts} entry={entry} setEntry={editEntry} busy={busy} scanBusy={scanBusy} uncertain={uncertain} message={message} onSubmit={submit} onCancel={()=>setOpen(false)} onCategoryCleanup={cleanup} needsCurrencyConfirmation={currencyNeedsConfirmation(confirmedCurrency,entry.currency)} onConfirmCurrency={()=>setConfirmedCurrency(entry.currency)}>
       <ReceiptScan api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>beginReceiptScan(scanEdits.current)} onResult={receipt}/>

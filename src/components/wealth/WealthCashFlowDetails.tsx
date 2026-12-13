@@ -1,6 +1,8 @@
+import { useWebFormats } from '../../i18n/web-formats';
+import { useWebLanguage } from '../../i18n/web-language';
 import { useState } from 'react';
 import type { LedgerApi } from '../../domain/api';
-import { formatWealthMoney, isRecord, type WealthCashFlowView } from './wealth-utils';
+import { isRecord, type WealthCashFlowView } from './wealth-utils';
 
 interface TransactionDetails {
   merchant: string;
@@ -83,11 +85,13 @@ function wealthEventDetails(row: WealthCashFlowView): WealthEventDetails | null 
 }
 
 export function WealthCashFlowDetails({ api, row }: { api: LedgerApi; row: WealthCashFlowView }) {
+  const formats = useWebFormats();
+  const { t } = useWebLanguage();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [details, setDetails] = useState<TransactionDetails | null>(null);
   const [eventDetails, setEventDetails] = useState<WealthEventDetails | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<"The original bank record is no longer available." | "The original bank record could not be loaded." | null>(null);
   const investmentEvent = wealthEventDetails(row);
 
   const showDetails = async () => {
@@ -112,10 +116,10 @@ export function WealthCashFlowDetails({ api, row }: { api: LedgerApi; row: Wealt
   };
 
   return <div className="wealth-record-details">
-    {row.transactionId ? <button type="button" className="wealth-record-link" onClick={() => { void showDetails(); }} aria-expanded={open}>View Activity record</button> : investmentEvent ? <button type="button" className="wealth-record-link" onClick={showEventDetails} aria-expanded={open}>View wealth event</button> : <span className="wealth-record-unavailable">Record unavailable</span>}
-    {open ? <div className="wealth-record-popover" role="region" aria-label={`Record details for ${row.date}`}>
-      {loading ? <span>Loading record…</span> : details ? <><strong>{details.merchant}</strong><small>{details.category} · {details.source} · {details.status}</small><span>{formatWealthMoney(details.amountMinor, details.currency)}</span>{details.note ? <small>{details.note}</small> : null}</> : eventDetails ? <><strong>{eventDetails.kind.replaceAll('_', ' ')}</strong><small>{eventDetails.date} · Wealth ledger event</small><span>{formatWealthMoney(eventDetails.amountMinor, eventDetails.currency)} {eventDetails.currency}</span><small>{eventDetails.reason}</small></> : <span>{error}</span>}
-      <button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label="Close record details">×</button>
+    {row.transactionId ? <button type="button" className="wealth-record-link" onClick={() => { void showDetails(); }} aria-expanded={open}>{t("View Activity record")}</button> : investmentEvent ? <button type="button" className="wealth-record-link" onClick={showEventDetails} aria-expanded={open}>{t("View wealth event")}</button> : <span className="wealth-record-unavailable">{t("Record unavailable")}</span>}
+    {open ? <div className="wealth-record-popover" role="region" aria-label={t("Record details for {date}", {date: formats.formatDate(row.date)})}>
+      {loading ? <span>{t("Loading record…")}</span> : details ? <><strong>{details.merchant}</strong><small>{details.category} · {details.source} · {details.status}</small><span>{formats.formatWealthMoney(details.amountMinor, details.currency)}</span>{details.note ? <small>{details.note}</small> : null}</> : eventDetails ? <><strong>{eventDetails.kind.replaceAll('_', ' ')}</strong><small>{eventDetails.date} {t("· Wealth ledger event")}</small><span>{formats.formatWealthMoney(eventDetails.amountMinor, eventDetails.currency)} {eventDetails.currency}</span><small>{eventDetails.reason}</small></> : <span>{error ? t(error) : null}</span>}
+      <button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label={t("Close record details")}>×</button>
     </div> : null}
   </div>;
 }

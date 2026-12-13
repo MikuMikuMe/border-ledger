@@ -1,3 +1,5 @@
+import { useWebLanguage } from './i18n/web-language';
+import { LanguagePicker } from './i18n/LanguagePicker';
 import { useRef, useState } from 'react';
 import { ArrowUpRight, CircleAlert, LoaderCircle, ShieldCheck } from 'lucide-react';
 
@@ -7,6 +9,13 @@ const CODE_PATTERN = /^[A-Za-z0-9_-]{20,256}$/;
 const CALLBACK_PATH = '/android/auth/callback';
 const INVALID_CALLBACK = 'The app callback is not valid.';
 const APPROVAL_REQUEST_ERROR = 'This authorization request could not be completed. Confirm your approved Access account and try again.';
+
+const approvalMessages = [
+  INVALID_CALLBACK, APPROVAL_REQUEST_ERROR,
+  'The authorization response was invalid. Try again from the Android app.',
+  'This authorization link is incomplete.', 'This authorization link is not valid.',
+  'This authorization request could not be completed. Try again.',
+] as const;
 
 type ApprovalStatus = 'idle' | 'loading' | 'success' | 'error';
 
@@ -119,12 +128,14 @@ export default function MobileAuthorizationPage({
   navigate = defaultNavigate,
   origin = currentOrigin(),
 }: MobileAuthorizationPageProps) {
+  const { t } = useWebLanguage();
   const { request, linkError } = readAuthorizationLink({ requestId, state });
   const [status, setStatus] = useState<ApprovalStatus>(linkError ? 'error' : 'idle');
   const [error, setError] = useState<string | null>(linkError);
   const approvalStarted = useRef(false);
   const busy = status === 'loading';
   const complete = status === 'success';
+  const message = approvalMessages.find(item => item === error);
   const actionsAvailable = !busy && !complete;
 
   const approve = async () => {
@@ -169,61 +180,62 @@ export default function MobileAuthorizationPage({
   };
 
   return (
-    <main className="mobile-authorization-page">
+    <div className="mobile-authorization-page">
       <div className="mobile-authorization-wrap">
         <header className="mobile-authorization-header">
-          <a className="mobile-authorization-brand" href="/" aria-label="Border Ledger home">
+          <a className="mobile-authorization-brand" href="/" aria-label={t('Border Ledger home')}>
             <span className="brand-mark" aria-hidden="true"><span>↗</span><span>↙</span></span>
             <strong>Border Ledger</strong>
           </a>
+          <LanguagePicker />
         </header>
 
-        <section className="mobile-authorization-card" aria-labelledby="mobile-authorization-title">
-          <h1 id="mobile-authorization-title">{linkError ? 'Restart Android sign-in' : 'Sign in to Border Ledger on Android?'}</h1>
+        <main className="mobile-authorization-card" aria-labelledby="mobile-authorization-title">
+          <h1 id="mobile-authorization-title">{t(linkError ? 'Restart Android sign-in' : 'Sign in to Border Ledger on Android?')}</h1>
           {!linkError && <p className="mobile-authorization-intro">
-            Approve this browser session to finish signing in. No bank credentials are entered here.
+            {t('Approve this browser session to finish signing in. No bank credentials are entered here.')}
           </p>}
 
           {busy && (
             <div className="mobile-authorization-status" role="status" aria-live="polite">
               <LoaderCircle className="is-spinning" size={17} aria-hidden="true" />
-              <span>Checking your Access approval…</span>
+              <span>{t('Checking your Access approval…')}</span>
             </div>
           )}
           {complete && (
             <div className="mobile-authorization-status is-success" role="status" aria-live="polite">
               <ShieldCheck size={17} aria-hidden="true" />
-              <span>Returning you to the app…</span>
+              <span>{t('Returning you to the app…')}</span>
             </div>
           )}
           {error && (
             <div className="mobile-authorization-error" role="alert">
               <CircleAlert size={17} aria-hidden="true" />
-              <span>{error}{linkError && ' Open Border Ledger on Android and choose Sign in securely.'}</span>
+              <span>{message ? t(message) : error}{linkError && <> {t('Open Border Ledger on Android and choose Sign in securely.')}</>}</span>
             </div>
           )}
 
           {!linkError && !complete && <div className="mobile-authorization-actions">
             <button className="primary-button mobile-authorization-primary" type="button" onClick={approve} disabled={busy} aria-busy={busy}>
-              {busy ? 'Approving…' : 'Continue to app'}
+              {t(busy ? 'Approving…' : 'Continue to app')}
               {!busy && <ArrowUpRight size={16} aria-hidden="true" />}
             </button>
             {error && (
-              <button className="outline-button mobile-authorization-retry" type="button" onClick={retry}>Try again</button>
+              <button className="outline-button mobile-authorization-retry" type="button" onClick={retry}>{t('Try again')}</button>
             )}
-            <button className="text-button mobile-authorization-cancel" type="button" onClick={cancel} disabled={busy}>Cancel sign-in</button>
+            <button className="text-button mobile-authorization-cancel" type="button" onClick={cancel} disabled={busy}>{t('Cancel sign-in')}</button>
           </div>}
 
           {!linkError && <p className="mobile-authorization-footnote">
             <ShieldCheck size={14} aria-hidden="true" />
-            <span>Only an approved Border Ledger Access identity can authorize this request.</span>
+            <span>{t('Only an approved Border Ledger Access identity can authorize this request.')}</span>
           </p>}
-        </section>
+        </main>
 
         {!linkError && <footer className="mobile-authorization-footer">
-          <span>Requests expire automatically</span>
+          <span>{t('Requests expire automatically')}</span>
         </footer>}
       </div>
-    </main>
+    </div>
   );
 }

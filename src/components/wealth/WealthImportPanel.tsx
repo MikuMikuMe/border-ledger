@@ -1,3 +1,5 @@
+import { localizedWealthMessage } from './wealth-messages';
+import { useWebLanguage } from '../../i18n/web-language';
 import { useEffect, useState } from 'react';
 import { CircleAlert, Download, UploadCloud } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
@@ -266,33 +268,38 @@ async function downloadCanonicalTemplate(api: LedgerApi, onNotice: (message: str
 }
 
 function ImportErrorNotice({ errors }: { errors: readonly string[] }) {
-  return errors.length ? <div className="wealth-import-errors" role="alert"><CircleAlert size={15} /><div>{errors.slice(0, 6).map((error) => <span key={error}>{error}</span>)}</div></div> : null;
+  const { t } = useWebLanguage();
+  return errors.length ? <div className="wealth-import-errors" role="alert"><CircleAlert size={15} /><div>{errors.slice(0, 6).map((error) => <span key={error}>{localizedWealthMessage(t, error)}</span>)}</div></div> : null;
 }
 
 function ImportMappingControls({ headers, fields, mapping, busy, onChange, onRebuild }: { headers: readonly string[]; fields: readonly string[]; mapping: Readonly<Record<string, string>>; busy: boolean; onChange(field: string, value: string): void; onRebuild(): void }) {
+  const { t } = useWebLanguage();
   if (!headers.length) return null;
   return <details className="wealth-import-mapping">
-    <summary>Match source columns (optional)</summary>
-    <p className="wealth-import-mapping-help">Match any different headings to columns in your CSV, then rebuild the preview to check the results.</p>
+    <summary>{t("Match source columns (optional)")}</summary>
+    <p className="wealth-import-mapping-help">{t("Match any different headings to columns in your CSV, then rebuild the preview to check the results.")}</p>
     <div className="wealth-import-mapping-grid">
-      {fields.map((field) => <label key={field} className="wealth-import-mapping-field"><span>{IMPORT_MAPPING_LABELS[field] ?? field}</span><select value={mapping[field] ?? ''} onChange={(event) => onChange(field, event.target.value)} disabled={busy} aria-label={`Source column for ${IMPORT_MAPPING_LABELS[field] ?? field}`}><option value="">Leave unchanged</option>{headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></label>)}
+      {fields.map((field) => <label key={field} className="wealth-import-mapping-field"><span>{IMPORT_MAPPING_LABELS[field] ?? field}</span><select value={mapping[field] ?? ''} onChange={(event) => onChange(field, event.target.value)} disabled={busy} aria-label={t("Source column for {field}", {field: IMPORT_MAPPING_LABELS[field] ?? field})}><option value="">{t("Leave unchanged")}</option>{headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></label>)}
     </div>
-    <button type="button" className="outline-button" onClick={onRebuild} disabled={busy}>Rebuild server preview</button>
+    <button type="button" className="outline-button" onClick={onRebuild} disabled={busy}>{t("Rebuild server preview")}</button>
   </details>;
 }
 
 function ImportPreviewTable({ rows, accounts }: { rows: readonly ImportPreviewRow[]; accounts: readonly WealthAccount[] }) {
+  const { t } = useWebLanguage();
   if (!rows.length) return null;
   const names = previewAccountNames(accounts, rows);
-  return <div className="wealth-table-wrap"><table><caption>Server CSV mapping preview</caption><thead><tr><th scope="col">Row</th><th scope="col">Date</th><th scope="col">Kind</th><th scope="col">Account</th><th scope="col">Details</th><th scope="col">Result</th></tr></thead><tbody>{rows.slice(0, 50).map((row) => <tr key={row.rowId}><th scope="row">{row.rowIndex + 1}</th><td>{importDateLabel(row)}</td><td>{importKindLabel(row)}</td><td>{importAccountLabel(row, names)}</td><td>{importDetailsLabel(row)}</td><td>{row.error ? row.error : row.duplicateOf ? 'Duplicate source; skipped' : 'Ready'}</td></tr>)}</tbody></table></div>;
+  return <div className="wealth-table-wrap"><table><caption>{t("Server CSV mapping preview")}</caption><thead><tr><th scope="col">{t("Row")}</th><th scope="col">{t("Date")}</th><th scope="col">{t("Kind")}</th><th scope="col">{t("Account")}</th><th scope="col">{t("Details")}</th><th scope="col">{t("Result")}</th></tr></thead><tbody>{rows.slice(0, 50).map((row) => <tr key={row.rowId}><th scope="row">{row.rowIndex + 1}</th><td>{importDateLabel(row)}</td><td>{importKindLabel(row)}</td><td>{importAccountLabel(row, names)}</td><td>{importDetailsLabel(row)}</td><td>{row.error ? row.error : row.duplicateOf ? t("Duplicate source; skipped") : t("Ready")}</td></tr>)}</tbody></table></div>;
 }
 
 function ImportCommitButton({ busy, errors, previewId, rowIds, onCommit }: { busy: boolean; errors: readonly string[]; previewId: string | null; rowIds: readonly string[]; onCommit: () => void }) {
+  const { t } = useWebLanguage();
   if (!rowIds.length) return null;
-  return <button type="button" className="primary-button" onClick={onCommit} disabled={busy || errors.length > 0 || !previewId}>{busy ? 'Committing…' : `Commit ${rowIds.length} valid rows`}</button>;
+  return <button type="button" className="primary-button" onClick={onCommit} disabled={busy || errors.length > 0 || !previewId}>{busy ? t("Committing…") : t("Commit {count} valid rows", {count: rowIds.length})}</button>;
 }
 
 export function WealthImportPanel({ api, accounts = [], revision: currentRevision, onSaved, onNotice }: { api: LedgerApi; accounts?: readonly WealthAccount[]; revision?: number; onSaved: () => Promise<void>; onNotice(message: string): void }) {
+  const { t } = useWebLanguage();
   const [rows, setRows] = useState<ImportPreviewRow[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [duplicates, setDuplicates] = useState(0);
@@ -403,9 +410,9 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
   };
 
   return <section className="wealth-import-panel" aria-labelledby="wealth-import-title">
-    <div className="wealth-section-heading"><h3 id="wealth-import-title">CSV activity import</h3><UploadCloud size={18} aria-hidden="true" /></div>
-    <div className="wealth-import-actions"><button type="button" className="outline-button" onClick={() => { void downloadCanonicalTemplate(api, onNotice); }} disabled={busy}><Download size={15} /> Download CSV template</button><label className="wealth-file-button"><UploadCloud size={15} /> Choose CSV<input type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; input.value = ''; if (file) void parse(file); }} /></label></div>
-    {filename ? <p className="wealth-import-file"><strong>{filename}</strong> · {rows.length} server rows previewed · {duplicates} duplicates</p> : null}
+    <div className="wealth-section-heading"><h3 id="wealth-import-title">{t("CSV activity import")}</h3><UploadCloud size={18} aria-hidden="true" /></div>
+    <div className="wealth-import-actions"><button type="button" className="outline-button" onClick={() => { void downloadCanonicalTemplate(api, onNotice); }} disabled={busy}><Download size={15} /> {t("Download CSV template")}</button><label className="wealth-file-button"><UploadCloud size={15} /> {t("Choose CSV")}<input type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; input.value = ''; if (file) void parse(file); }} /></label></div>
+    {filename ? <p className="wealth-import-file"><strong>{filename}</strong> · {t("{count} server rows previewed · {duplicates} duplicates", {count: rows.length, duplicates})}</p> : null}
     <ImportErrorNotice errors={errors} />
     <ImportMappingControls headers={sourceHeaders} fields={canonicalFields} mapping={mapping} busy={busy} onChange={(field, value) => setMapping((current) => value ? { ...current, [field]: value } : Object.fromEntries(Object.entries(current).filter(([key]) => key !== field)))} onRebuild={() => { void rebuildPreview(); }} />
     <ImportPreviewTable rows={rows} accounts={accounts} />

@@ -1,3 +1,4 @@
+import { useWebLanguage } from '../i18n/web-language';
 import {useEffect,useRef,useState} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {parseReceipt,receiptImageConsentMessage,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../domain/receipt';
@@ -17,7 +18,8 @@ async function recognize(file:File) {
   try {return (await worker.recognize(file)).data.text;} finally {await worker.terminate();}
 }
 function AiControls({configurations,provider,disabled,onProvider,onImprove}:{configurations:Configuration[];provider:string;disabled:boolean;onProvider(value:string):void;onImprove():void}) {
-  return <><label>AI provider<select value={provider} onChange={event=>onProvider(event.target.value)} disabled={disabled}>{configurations.map(item=><option key={item.provider} value={item.provider}>{item.provider} · {item.model}</option>)}</select></label><button type="button" className="outline-button" disabled={disabled} onClick={onImprove}>Improve with AI</button></>;
+  const { t } = useWebLanguage();
+  return <><label>{t("AI provider")}<select value={provider} onChange={event=>onProvider(event.target.value)} disabled={disabled}>{configurations.map(item=><option key={item.provider} value={item.provider}>{item.provider} · {item.model}</option>)}</select></label><button type="button" className="outline-button" disabled={disabled} onClick={onImprove}>{t("Improve with AI")}</button></>;
 }
 function validConfiguration(value:unknown):value is Configuration {
   if(!value || typeof value!=='object')return false;
@@ -37,14 +39,17 @@ function confirmedProvider(configurations:Configuration[],provider:string,text:s
   return window.confirm(`Send the recognized receipt text and your active category names to ${chosen.provider} (${chosen.model}) for interpretation? The text may contain sensitive information.`)?chosen:null;
 }
 function ScanPicker({disabled,onSelect}:{disabled:boolean;onSelect(file:File):void}) {
-  return <label>Scan receipt image<input type="file" accept="image/*" disabled={disabled} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)onSelect(file);}}/></label>;
+  const { t } = useWebLanguage();
+  return <label>{t("Scan receipt image")}<input type="file" accept="image/*" disabled={disabled} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)onSelect(file);}}/></label>;
 }
-function ScanStatus({busy,message}:{busy:boolean;message:string}) {return <>{busy?<p role="status">Reading receipt…</p>:null}{message?<p role="status">{message}</p>:null}</>;}
+function ScanStatus({busy,message}:{busy:boolean;message:string}) {
+  const { t } = useWebLanguage();return <>{busy?<p role="status">{t("Reading receipt…")}</p>:null}{message?<p role="status">{message}</p>:null}</>;}
 function hasAiOptions(text:string,configurations:Configuration[]) {return !!text && configurations.length>0;}
 function imageBase64(file:File):Promise<string> {
   return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error());reader.onload=()=>{const value=reader.result;if(typeof value!=='string' || !value.includes(','))reject(new Error());else resolve(value.slice(value.indexOf(',')+1));};reader.readAsDataURL(file);});
 }
 export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
+  const { t } = useWebLanguage();
   const [text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [configurations,setConfigurations]=useState<Configuration[]>([]),[provider,setProvider]=useState('');
   const [ocrConfiguration,setOcrConfiguration]=useState<OcrConfiguration|null>(null);
@@ -94,10 +99,10 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
     if(ocrConfigurationRef.current?.revision!==value?.revision)image.current=null;
     ocrConfigurationRef.current=value;setOcrConfiguration(value);
   }
-  return <div className="receipt-scan"><p>For a clearer scan, keep the receipt flat, in focus, and evenly lit.</p><ScanPicker disabled={disabled||busy} onSelect={file=>{void scan(file);}}/>
+  return <div className="receipt-scan"><p>{t("For a clearer scan, keep the receipt flat, in focus, and evenly lit.")}</p><ScanPicker disabled={disabled||busy} onSelect={file=>{void scan(file);}}/>
     <ScanStatus busy={busy} message={message}/>
     <ReceiptOcrSettings api={api} disabled={disabled||busy} onConfiguration={updateOcrConfiguration}/>
-    {image.current && ocrConfiguration?<button type="button" disabled={disabled||busy} onClick={()=>{void analyzeImage();}}>Analyze receipt image</button>:null}
+    {image.current && ocrConfiguration?<button type="button" disabled={disabled||busy} onClick={()=>{void analyzeImage();}}>{t("Analyze receipt image")}</button>:null}
     {hasAiOptions(text,configurations)?<AiControls configurations={configurations} provider={provider} disabled={disabled||busy} onProvider={setProvider} onImprove={()=>{void improve();}}/>:null}
   </div>;
 }

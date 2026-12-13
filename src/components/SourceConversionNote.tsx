@@ -1,5 +1,7 @@
+import { useWebFormats } from '../i18n/web-formats';
+import { useWebLanguage } from '../i18n/web-language';
 import type { CurrencyCode } from '../domain/currencies';
-import { formatMoney } from '../domain/format';
+
 import type { ReportCurrencyTotal } from '../domain/reporting';
 
 type RecordCounts = Pick<ReportCurrencyTotal, 'confirmedCount' | 'provisionalCount'>;
@@ -22,6 +24,8 @@ export function conversionCoverageLabel(report: ConversionReport, includeProvisi
 }
 
 export function SourceConversionNote({ report, includeProvisional }: { report: ConversionReport; includeProvisional: boolean }) {
+  const { formatMoney } = useWebFormats();
+  const { t } = useWebLanguage();
   const unavailable = new Set(report.fx.unavailableSourceCurrencies);
   const sourceLines = report.currencyTotals
     .filter((entry) => recordCount(entry, includeProvisional) > 0)
@@ -37,9 +41,9 @@ export function SourceConversionNote({ report, includeProvisional }: { report: C
     ? `Some entries in ${missing.map((entry) => entry.currency).join(', ')} lack dated rates.`
     : 'All source entries have dated rates.';
 
-  return <aside className="currency-conversion-note" role="note" aria-label="Source conversion coverage">
-    <div className="currency-conversion-heading"><span>Source coverage</span><span>{conversionCoverageLabel(report, includeProvisional)}</span></div>
-    <p><strong>Covered source amounts</strong><span>{coveredText}</span></p>
+  return <aside className="currency-conversion-note" role="note" aria-label={t("Source conversion coverage")}>
+    <div className="currency-conversion-heading"><span>{t("Source coverage")}</span><span>{conversionCoverageLabel(report, includeProvisional)}</span></div>
+    <p><strong>{t("Covered source amounts")}</strong><span>{coveredText}</span></p>
     <p className={missing.length > 0 ? 'currency-conversion-missing' : 'currency-conversion-complete'}><strong>{missing.length > 0 ? 'Rate gaps' : 'Rates'}</strong><span>{missingText}</span></p>
   </aside>;
 }

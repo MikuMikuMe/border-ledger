@@ -1,3 +1,5 @@
+import { localizedWealthMessage } from './wealth-messages';
+import { useWebLanguage } from '../../i18n/web-language';
 import { useState, type FormEvent } from 'react';
 import { DateField } from '../DateField';
 import { CircleAlert, X } from 'lucide-react';
@@ -97,6 +99,7 @@ function initialDraft(accounts: readonly WealthAccount[], instruments: readonly 
 }
 
 export function WealthValuationForm({ api, revision = 0, accounts, positions = [], onSaved, onCancel }: FormProps & { accounts: readonly WealthAccount[]; positions?: readonly WealthValuationInstrumentOption[] }) {
+  const { t } = useWebLanguage();
   const instruments = optionsFromPositions(positions);
   const [draft, setDraft] = useState<ValuationDraft>(() => initialDraft(accounts, instruments));
   const [error, setError] = useState<string | null>(null);
@@ -132,18 +135,18 @@ export function WealthValuationForm({ api, revision = 0, accounts, positions = [
   };
 
   return <form className="wealth-form" onSubmit={(event) => { void save(event); }} aria-labelledby="wealth-valuation-form-title">
-    <div className="wealth-form-heading"><div><h3 id="wealth-valuation-form-title">Add dated value</h3><p>Manual prices and aggregate values stay tied to their observation date.</p></div><button type="button" className="icon-button" onClick={onCancel} aria-label="Close valuation form"><X size={16} /></button></div>
-    {error ? <p className="wealth-form-error" role="alert"><CircleAlert size={15} />{error}</p> : null}
+    <div className="wealth-form-heading"><div><h3 id="wealth-valuation-form-title">{t("Add dated value")}</h3><p>{t("Manual prices and aggregate values stay tied to their observation date.")}</p></div><button type="button" className="icon-button" onClick={onCancel} aria-label={t("Close valuation form")}><X size={16} /></button></div>
+    {error ? <p className="wealth-form-error" role="alert"><CircleAlert size={15} />{localizedWealthMessage(t, error)}</p> : null}
     <div className="wealth-form-grid">
-      <label>Account<select value={draft.accountId} disabled={Boolean(draft.instrumentKey)} onChange={(event) => { const accountId = event.target.value; setDraft((current) => ({ ...current, accountId, instrumentKey: '', ticker: '', currency: accounts.find((account) => account.id === accountId)?.currency ?? current.currency })); }}>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.currency ? ` · ${account.currency}` : ''}</option>)}</select></label>
-      <DateField label="Observation date" value={draft.date} onValueChange={(date) => setField('date', date)} onInput={(event) => setField('date', event.currentTarget.value)} />
-      <label className="wealth-form-wide">Existing holding/security<select value={draft.instrumentKey} onChange={(event) => selectInstrument(event.target.value)}><option value="">Manual instrument or account total</option>{instruments.map((instrument) => <option key={optionKey(instrument)} value={optionKey(instrument)}>{instrument.accountName} · {instrument.exchange}:{instrument.ticker} · {instrument.type.toUpperCase()} · {instrument.currency}</option>)}</select></label>
-      <label>Instrument ticker (optional)<input value={draft.ticker} onChange={(event) => setField('ticker', event.target.value)} placeholder="SHOP" /></label>
-      <label>Exchange<input list="wealth-supported-exchanges" value={draft.exchange} readOnly={Boolean(draft.instrumentKey)} onChange={(event) => setField('exchange', event.target.value)} placeholder="TSX or NYSE ARCA" /><datalist id="wealth-supported-exchanges"><option value="TSX" /><option value="TSXV" /><option value="NEO" /><option value="CSE" /><option value="NYSE" /><option value="NASDAQ" /><option value="AMEX" /><option value="ARCA" /><option value="NYSE ARCA" /><option value="BATS" /></datalist></label>
-      <label>Security type<select value={draft.instrumentType} disabled={Boolean(draft.instrumentKey)} onChange={(event) => setField('instrumentType', event.target.value as InstrumentType)}><option value="stock">Stock</option><option value="etf">ETF</option></select></label>
-      <label>Currency<select value={draft.currency} disabled={Boolean(draft.instrumentKey)} onChange={(event) => setField('currency', event.target.value)}><option>CAD</option><option>USD</option><option>CNY</option></select></label>
-      <label>{draft.ticker.trim() ? 'Price' : 'Aggregate value'}<input inputMode="decimal" value={draft.ticker.trim() ? draft.price : draft.value} onChange={(event) => setField(draft.ticker.trim() ? 'price' : 'value', event.target.value)} placeholder="0.00" /></label>
+      <label>{t("Account")}<select value={draft.accountId} disabled={Boolean(draft.instrumentKey)} onChange={(event) => { const accountId = event.target.value; setDraft((current) => ({ ...current, accountId, instrumentKey: '', ticker: '', currency: accounts.find((account) => account.id === accountId)?.currency ?? current.currency })); }}>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.currency ? ` · ${account.currency}` : ''}</option>)}</select></label>
+      <DateField label={t("Observation date")} value={draft.date} onValueChange={(date) => setField('date', date)} onInput={(event) => setField('date', event.currentTarget.value)} />
+      <label className="wealth-form-wide">{t("Existing holding/security")}<select value={draft.instrumentKey} onChange={(event) => selectInstrument(event.target.value)}><option value="">{t("Manual instrument or account total")}</option>{instruments.map((instrument) => <option key={optionKey(instrument)} value={optionKey(instrument)}>{instrument.accountName} · {instrument.exchange}:{instrument.ticker} · {instrument.type.toUpperCase()} · {instrument.currency}</option>)}</select></label>
+      <label>{t("Instrument ticker (optional)")}<input value={draft.ticker} onChange={(event) => setField('ticker', event.target.value)} placeholder="SHOP" /></label>
+      <label>{t("Exchange")}<input list="wealth-supported-exchanges" value={draft.exchange} readOnly={Boolean(draft.instrumentKey)} onChange={(event) => setField('exchange', event.target.value)} placeholder="TSX or NYSE ARCA" /><datalist id="wealth-supported-exchanges"><option value="TSX" /><option value="TSXV" /><option value="NEO" /><option value="CSE" /><option value="NYSE" /><option value="NASDAQ" /><option value="AMEX" /><option value="ARCA" /><option value="NYSE ARCA" /><option value="BATS" /></datalist></label>
+      <label>{t("Security type")}<select value={draft.instrumentType} disabled={Boolean(draft.instrumentKey)} onChange={(event) => setField('instrumentType', event.target.value as InstrumentType)}><option value="stock">{t("Stock")}</option><option value="etf">{t("ETF")}</option></select></label>
+      <label>{t("Currency")}<select value={draft.currency} disabled={Boolean(draft.instrumentKey)} onChange={(event) => setField('currency', event.target.value)}><option>CAD</option><option>USD</option><option>CNY</option></select></label>
+      <label>{draft.ticker.trim() ? t("Price") : t("Aggregate value")}<input inputMode="decimal" value={draft.ticker.trim() ? draft.price : draft.value} onChange={(event) => setField(draft.ticker.trim() ? 'price' : 'value', event.target.value)} placeholder="0.00" /></label>
     </div>
-    <div className="wealth-form-actions"><button type="button" className="quiet-button" onClick={onCancel} disabled={busy}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save dated value'}</button></div>
+    <div className="wealth-form-actions"><button type="button" className="quiet-button" onClick={onCancel} disabled={busy}>{t("Cancel")}</button><button type="submit" className="primary-button" disabled={busy}>{busy ? t("Saving…") : t("Save dated value")}</button></div>
   </form>;
 }

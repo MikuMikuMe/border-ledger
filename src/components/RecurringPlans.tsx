@@ -1,3 +1,4 @@
+import { useWebLanguage } from '../i18n/web-language';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { LedgerApi } from '../domain/api';
 import type { RecurringPlan, PlanOccurrence } from '../domain/recurring-plans';
@@ -18,6 +19,7 @@ async function persistDraft({api,draft,editing,operationId}:{api:LedgerApi;draft
   return api('/api/recurring-plans',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operationId:operationId.current,plan})});
 }
 export function RecurringPlans({api,accounts,today}:{api:LedgerApi;accounts:AccountOption[];today:string}) {
+  const { t } = useWebLanguage();
   const [plans,setPlans]=useState<RecurringPlan[]>([]),[occurrences,setOccurrences]=useState<PlanOccurrence[]>([]);
   const [accountCurrencies,setAccountCurrencies]=useState<{accountId:string;currency:string}[]>([]);
   const operationId=useRef<string|null>(null);
@@ -36,10 +38,10 @@ export function RecurringPlans({api,accounts,today}:{api:LedgerApi;accounts:Acco
   }
   async function toggle(plan:RecurringPlan) {setBusy(true);setError(null);try {await api(`/api/recurring-plans/${plan.id}`,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:plan.revision,plan:{...plan,enabled:!plan.enabled}})});await load();}catch{setError('Could not update the plan. Refresh and try again.');}finally{setBusy(false);}}
   return <section className="panel recurring-stream-panel" aria-labelledby="plans-title">
-    <div className="section-heading recurring-plan-heading"><h2 id="plans-title">Your recurring plans</h2><button type="button" className="outline-button" onClick={()=>{operationId.current=null;setEditing(null);setDraft(emptyDraft(accounts,today));}} disabled={!accounts.length || busy}>Add plan</button></div>
+    <div className="section-heading recurring-plan-heading"><h2 id="plans-title">{t("Your recurring plans")}</h2><button type="button" className="outline-button" onClick={()=>{operationId.current=null;setEditing(null);setDraft(emptyDraft(accounts,today));}} disabled={!accounts.length || busy}>{t("Add plan")}</button></div>
     {error?<p role="alert">{error}</p>:null}
     {draft?<RecurringPlanForm draft={draft} setDraft={setDraft} accounts={accounts} accountCurrencies={accountCurrencies} busy={busy} onSubmit={event=>void submit(event)}/>:null}
     <RecurringPlanRows plans={plans} occurrences={occurrences} today={today} busy={busy} onEdit={plan=>{setEditing(plan);setDraft(editDraft(plan));}} onToggle={plan=>void toggle(plan)}/>
-    <div className="recurring-load-more"><button type="button" className="quiet-button" disabled={busy} onClick={()=>void load().catch(()=>setError('Could not refresh plans.'))}>Refresh plans</button></div>
+    <div className="recurring-load-more"><button type="button" className="quiet-button" disabled={busy} onClick={()=>void load().catch(()=>setError('Could not refresh plans.'))}>{t("Refresh plans")}</button></div>
   </section>;
 }

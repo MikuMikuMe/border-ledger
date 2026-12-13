@@ -1,7 +1,7 @@
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
 export class LedgerApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly code = 'request_failed', public readonly retryable = false) { super(message); }
+  constructor(public readonly status: number, message: string, public readonly code = 'request_failed', public readonly retryable = false, public readonly details?: unknown) { super(message); }
 }
 export type LedgerIdentity = Readonly<{ userId: string; ledgerId: string; session: string }>;
 export type LedgerApi = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -24,7 +24,7 @@ function sameIdentity(first: LedgerIdentity | null, second: LedgerIdentity | nul
 async function payload(response: Response): Promise<unknown> { try { return await response.json(); } catch { return null; } }
 function apiFailure(response: Response, value: unknown): LedgerApiError {
   const body = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-  return new LedgerApiError(response.status, typeof body.error === 'string' ? body.error : 'The ledger could not complete that request.', typeof body.code === 'string' ? body.code : undefined, body.retryable === true);
+  return new LedgerApiError(response.status, typeof body.error === 'string' ? body.error : 'The ledger could not complete that request.', typeof body.code === 'string' ? body.code : undefined, body.retryable === true, value);
 }
 
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : 'Sign in again.'; }

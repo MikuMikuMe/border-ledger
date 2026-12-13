@@ -1,3 +1,5 @@
+import { useWebFormats } from '../i18n/web-formats';
+import { useWebLanguage } from '../i18n/web-language';
 import { supportedCurrencyCodes } from '../domain/currencies';
 import { formatMoney } from '../domain/format';
 import type { RecurringPage, RecurringSummary } from '../domain/recurring';
@@ -51,6 +53,7 @@ function SummaryCell({ currency, label, value, actual = false }: { currency: Cur
 }
 
 function SummaryTotals({ summary, currencies }: { summary: RecurringSummary; currencies: readonly Currency[] }) {
+  const { formatMoney } = useWebFormats();
   return <div className="panel recurring-summary-cells">
     {currencies.map((code) => {
       const estimate = monthlyEstimate(summary, code);
@@ -64,18 +67,19 @@ function SummaryTotals({ summary, currencies }: { summary: RecurringSummary; cur
 }
 
 export function RecurringSummaryPanel(props: SummaryProps) {
+  const { t } = useWebLanguage();
   const { summary, snapshot } = props;
   const currencies = snapshotCurrencies(props);
   const currency = currencies[0] ?? 'CAD';
   const primaryEstimate = summary ? monthlyEstimate(summary, currency) : null;
-  return <section className="recurring-summary-grid" aria-label="Recurring payment summary">
+  return <section className="recurring-summary-grid" aria-label={t("Recurring payment summary")}>
     <div className="panel recurring-summary-lead">
-      <div className="section-heading"><h2>Monthly run-rate</h2></div>
+      <div className="section-heading"><h2>{t("Monthly run-rate")}</h2></div>
       <div className="recurring-summary-total">
         <strong>{estimateAmount(primaryEstimate?.amount, currency)}</strong>
         {primaryEstimate && <span>{currency} {primaryEstimate.label}</span>}
       </div>
-      {snapshot.date && <div className="recurring-summary-meta"><span>Last good snapshot {snapshot.date}</span>{snapshot.partial && <span>Partial history</span>}</div>}
+      {snapshot.date && <div className="recurring-summary-meta"><span>Last good snapshot {snapshot.date}</span>{snapshot.partial && <span>{t("Partial history")}</span>}</div>}
     </div>
     {summary && <SummaryTotals summary={summary} currencies={currencies} />}
   </section>;

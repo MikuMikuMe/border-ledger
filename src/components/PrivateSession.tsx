@@ -1,3 +1,4 @@
+import { useWebLanguage } from '../i18n/web-language';
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { ledgerSession, type LedgerApi } from '../domain/api';
 
@@ -8,6 +9,7 @@ export function useLedgerApi(): LedgerApi {
   return useMemo(() => context ?? ledgerSession.bind(), [context]);
 }
 export function PrivateSession({ children }: { children: ReactNode }) {
+  const { t } = useWebLanguage();
   const session = useSyncExternalStore(ledgerSession.subscribe, ledgerSession.snapshot);
   const api = useMemo(() => ledgerSession.bind(), [session.epoch]);
   useEffect(() => {
@@ -23,9 +25,9 @@ export function PrivateSession({ children }: { children: ReactNode }) {
       window.removeEventListener('pageshow', resume);
     };
   }, []);
-  if (!session.identity) return <main role="status"><p>{session.error ? 'Could not load your private ledger' : 'Loading your private ledger'}</p>{session.error && <><p>{session.error}</p><button type="button" onClick={() => { void ledgerSession.bootstrap(); }}>Retry loading data</button></>}</main>;
+  if (!session.identity) return <main role="status"><p>{session.error ? t("Could not load your private ledger") : t("Loading your private ledger")}</p>{session.error && <><p>{session.error}</p><button type="button" onClick={() => { void ledgerSession.bootstrap(); }}>{t("Retry loading data")}</button></>}</main>;
   return <>
-    {session.checking && <p role="status">Verifying your private session…</p>}
+    {session.checking && <p role="status">{t("Verifying your private session…")}</p>}
     <div hidden={session.checking} inert={session.checking} aria-hidden={session.checking}>
       <ApiContext.Provider key={session.epoch} value={api}>{children}</ApiContext.Provider>
     </div>
