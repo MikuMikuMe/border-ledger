@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {parseArgs, promisify} from 'node:util'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -52,6 +53,16 @@ async function native(id,edit) {
   })
   assert.equal(response.status,200)
   return response.json()
+}
+
+async function exportDigest() {
+  const response = await fetch(server.url+'/api/mobile/v1/exports/transactions?selection=current_filter&currency=CAD',{
+    headers:{authorization:'Bearer '+server.tokens.get('owner'),'X-Ledger-Protocol':'2'},
+  })
+  assert.equal(response.status,200)
+  assert.match(response.headers.get('content-type') ?? '',/^text\/csv/)
+  assert(Number(response.headers.get('x-worker-exported-rows'))>0,'Export fixture needs a transaction')
+  return createHash('sha256').update(new Uint8Array(await response.arrayBuffer())).digest('hex')
 }
 
 async function verifyWeb() {
@@ -231,9 +242,12 @@ const timeout = setTimeout(() => {
 try {
   await native('owner',{language:'en',expectedRevision:0})
   await native('second',{language:'fr',expectedRevision:0})
+  const csvBefore = await exportDigest()
   const web = values.web || values.both ? await verifyWeb() : null
   if(values.android || values.both) await verifyAndroid(web)
   if(web) await verifyRecovery(web)
+  assert.equal(await exportDigest(), csvBefore)
+  report.completed.push('CAD transaction CSV bytes unchanged')
   await save(report.mode+'.json',JSON.stringify(report,null,2))
   console.log(report)
 } finally {
