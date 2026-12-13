@@ -12,11 +12,15 @@ const monthFormat = new Intl.DateTimeFormat('en-CA',{month:'short',timeZone:'UTC
 
 export function analysisPeriodLabel(from:string,to:string,locale:Locale='en') {
   const start=new Date(from+'T00:00:00Z'), end=new Date(to+'T00:00:00Z');
-  if (locale !== 'en') {
-    const fullMonth = start.getUTCDate() === 1 && start.getUTCMonth() === end.getUTCMonth() &&
-      start.getUTCFullYear() === end.getUTCFullYear() && new Date(end.getTime() + 86400000).getUTCDate() === 1;
-    const formatter = new Intl.DateTimeFormat(locale, {year:'numeric', month:'short', day:fullMonth ? undefined : 'numeric', timeZone:'UTC'});
-    return formatter.formatRange(start, end);
+  const sameMonth = start.getUTCMonth() === end.getUTCMonth() && start.getUTCFullYear() === end.getUTCFullYear();
+  if (locale !== 'en' || !sameMonth) {
+    const fullMonth = sameMonth && start.getUTCDate() === 1 && new Date(end.getTime() + 86400000).getUTCDate() === 1;
+    const formatter = new Intl.DateTimeFormat(locale === 'en' ? 'en-CA' : locale, {
+      year:'numeric', month:'short', day:fullMonth ? undefined : 'numeric', timeZone:'UTC',
+    });
+    if (fullMonth || from === to) return formatter.format(start);
+    if ('formatRange' in formatter && typeof formatter.formatRange === 'function') return formatter.formatRange(start, end);
+    return formatter.format(start) + ' – ' + formatter.format(end);
   }
   const month=monthFormat.format(start), year=start.getUTCFullYear();
   const startDay=start.getUTCDate(), endDay=end.getUTCDate();
