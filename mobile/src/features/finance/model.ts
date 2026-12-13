@@ -79,16 +79,19 @@ function moneyPattern(locale:string|undefined,currency:string,currencyDisplay:'s
 const moneyPatterns=new Map<string,ReturnType<typeof moneyPattern>>();
 const currencyByCode=new Map(currencies.map(meta=>[meta.code,meta] as const));
 
-function formatExactMoney({value,currency,digits,currencyDisplay,locale}:{value:string;currency:string;digits:number;locale?:string;currencyDisplay:'symbol'|'code'}){
+function cachedMoneyPattern(locale:string|undefined,currency:string,currencyDisplay:'symbol'|'code',digits:number) {
+  if (!locale) return moneyPattern(locale,currency,currencyDisplay,digits);
   const key=locale+':'+currency+':'+currencyDisplay;
-  let pattern=locale ? moneyPatterns.get(key) : undefined;
-  if (!pattern) {
-    pattern=moneyPattern(locale,currency,currencyDisplay,digits);
-    if (locale) {
-      if (moneyPatterns.size>=64) moneyPatterns.clear();
-      moneyPatterns.set(key,pattern);
-    }
-  }
+  const cached=moneyPatterns.get(key);
+  if (cached) return cached;
+  const pattern=moneyPattern(locale,currency,currencyDisplay,digits);
+  if (moneyPatterns.size>=64) moneyPatterns.clear();
+  moneyPatterns.set(key,pattern);
+  return pattern;
+}
+
+function formatExactMoney({value,currency,digits,currencyDisplay,locale}:{value:string;currency:string;digits:number;locale?:string;currencyDisplay:'symbol'|'code'}){
+  const pattern=cachedMoneyPattern(locale,currency,currencyDisplay,digits);
   const amount=exactAmount({value,digits});
   const grouped=groupInteger({value:amount.integer,...pattern.shape});
   const whole=pattern.digits?localizeDigits({value:grouped,digits:pattern.digits}):grouped;

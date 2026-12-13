@@ -10,24 +10,34 @@ export type SpendingComparison = {
 
 const monthFormat = new Intl.DateTimeFormat('en-CA',{month:'short',timeZone:'UTC'});
 
-export function analysisPeriodLabel(from:string,to:string,locale:Locale='en') {
-  const start=new Date(from+'T00:00:00Z'), end=new Date(to+'T00:00:00Z');
-  const sameMonth = start.getUTCMonth() === end.getUTCMonth() && start.getUTCFullYear() === end.getUTCFullYear();
-  if (locale !== 'en' || !sameMonth) {
-    const fullMonth = sameMonth && start.getUTCDate() === 1 && new Date(end.getTime() + 86400000).getUTCDate() === 1;
-    const formatter = new Intl.DateTimeFormat(locale === 'en' ? 'en-CA' : locale, {
-      year:'numeric', month:'short', day:fullMonth ? undefined : 'numeric', timeZone:'UTC',
-    });
-    if (fullMonth || from === to) return formatter.format(start);
-    if ('formatRange' in formatter && typeof formatter.formatRange === 'function') return formatter.formatRange(start, end);
-    return formatter.format(start) + ' – ' + formatter.format(end);
-  }
+function englishMonthLabel(start:Date,end:Date,fullMonth:boolean) {
   const month=monthFormat.format(start), year=start.getUTCFullYear();
+  if(fullMonth) return month+' '+year;
   const startDay=start.getUTCDate(), endDay=end.getUTCDate();
-  end.setUTCDate(endDay+1);
-  if(startDay===1 && end.getUTCDate()===1) return month+' '+year;
   const days=startDay===endDay ? String(startDay) : startDay+'–'+endDay;
   return month+' '+days+', '+year;
+}
+
+function dateRangeLabel(formatter:Intl.DateTimeFormat,start:Date,end:Date) {
+  if ('formatRange' in formatter && typeof formatter.formatRange === 'function') return formatter.formatRange(start, end);
+  return formatter.format(start) + ' – ' + formatter.format(end);
+}
+
+function periodMonths(start:Date,end:Date) {
+  const sameMonth = start.getUTCMonth() === end.getUTCMonth() && start.getUTCFullYear() === end.getUTCFullYear();
+  const fullMonth = sameMonth && start.getUTCDate() === 1 && new Date(end.getTime() + 86400000).getUTCDate() === 1;
+  return {sameMonth,fullMonth};
+}
+
+export function analysisPeriodLabel(from:string,to:string,locale:Locale='en') {
+  const start=new Date(from+'T00:00:00Z'), end=new Date(to+'T00:00:00Z');
+  const {sameMonth,fullMonth}=periodMonths(start,end);
+  if (locale === 'en' && sameMonth) return englishMonthLabel(start,end,fullMonth);
+  const formatter = new Intl.DateTimeFormat(locale === 'en' ? 'en-CA' : locale, {
+    year:'numeric', month:'short', day:fullMonth ? undefined : 'numeric', timeZone:'UTC',
+  });
+  if (fullMonth || from === to) return formatter.format(start);
+  return dateRangeLabel(formatter,start,end);
 }
 
 function changeText(row:Change,money:(amount:number)=>string,locale:Locale) {
@@ -47,7 +57,7 @@ function changeText(row:Change,money:(amount:number)=>string,locale:Locale) {
 
 export function spendingComparisonText(comparison: SpendingComparison,locale:Locale='en') {
   return comparison.currencies.map(({currency,currentMinor,previousMinor,changes})=>{
-    const money=(amount:number)=>formatMoney(amount,currency,{currencyDisplay:'narrowSymbol'},undefined,locale==='en'?undefined:locale);
+    const money=(amount:number)=>formatMoney(amount,currency,{currencyDisplay:'narrowSymbol'},locale==='en'?undefined:locale);
     return {
       currency,
       current:money(currentMinor),

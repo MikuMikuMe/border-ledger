@@ -17,20 +17,24 @@ const originalAmountOptions = { style: 'decimal', signDisplay: 'exceptZero' } as
 const moneyFormats = new Map<string, Intl.NumberFormat>();
 const dateFormats = new Map<string, { formatter: Intl.DateTimeFormat; days: Map<string, string> }>();
 
-export function formatMoney(amountMinor: number, currency: CurrencyCode, options?: Intl.NumberFormatOptions, registry?: CurrencyRegistry, locale?: string) {
-  const meta = getCurrencyMeta(currency, registry);
-  if (!meta || !Number.isSafeInteger(amountMinor)) throw new RangeError('Invalid currency or amount.');
-  const tag = locale ?? (currency === 'CAD' ? 'en-CA' : 'zh-CN');
-  const variant = !options ? '' : options === originalAmountOptions ? ':original'
-    : options.signDisplay === 'never' && Object.keys(options).length === 1 && Object.hasOwn(options, 'signDisplay') ? ':unsigned' : null;
-  const key = tag + ':' + currency + ':' + meta.minorUnitDigits + variant;
+function moneyVariant(options?: Intl.NumberFormatOptions) {
+  if (!options) return '';
+  if (options === originalAmountOptions) return ':original';
+  if (options.signDisplay !== 'never') return null;
+  return Object.keys(options).length === 1 && Object.hasOwn(options, 'signDisplay')
+    ? ':unsigned' : null;
+}
+
+function moneyFormatter(currency: CurrencyCode, digits: number, tag: string, options?: Intl.NumberFormatOptions) {
+  const variant = moneyVariant(options);
+  const key = tag + ':' + currency + ':' + digits + variant;
   let formatter = variant === null ? undefined : moneyFormats.get(key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(tag, {
       style: 'currency',
       currency,
-      minimumFractionDigits: meta.minorUnitDigits,
-      maximumFractionDigits: meta.minorUnitDigits,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
       ...options,
     });
     if (variant !== null) {
@@ -38,21 +42,35 @@ export function formatMoney(amountMinor: number, currency: CurrencyCode, options
       moneyFormats.set(key, formatter);
     }
   }
+  return formatter;
+}
+
+export function formatMoney(amountMinor: number, currency: CurrencyCode, options?: Intl.NumberFormatOptions, registryOrLocale?: CurrencyRegistry | string) {
+  const registry = typeof registryOrLocale === 'string' ? undefined : registryOrLocale;
+  const meta = getCurrencyMeta(currency, registry);
+  if (!meta || !Number.isSafeInteger(amountMinor)) throw new RangeError('Invalid currency or amount.');
+  const tag = typeof registryOrLocale === 'string' ? registryOrLocale : currency === 'CAD' ? 'en-CA' : 'zh-CN';
+  const formatter = moneyFormatter(currency, meta.minorUnitDigits, tag, options);
   return formatDecimal(formatter, exactDecimal(amountMinor, meta.minorUnitDigits));
 }
 
 export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode, locale?: string) {
-  return `${formatMoney(amountMinor, currency, originalAmountOptions, undefined, locale)} ${currency}`;
+  return `${formatMoney(amountMinor, currency, originalAmountOptions, locale)} ${currency}`;
+}
+
+function dateCacheKey(locale: string, options?: Intl.DateTimeFormatOptions) {
+  if (!options) return locale;
+  if (options.year !== 'numeric') return null;
+  return Object.keys(options).length === 1 && Object.hasOwn(options, 'year')
+    ? locale + ':year' : null;
 }
 
 export function formatDate(date: string, options?: Intl.DateTimeFormatOptions, locale = 'en-CA') {
-  const withYear = options?.year === 'numeric' && Object.keys(options).length === 1 && Object.hasOwn(options, 'year');
-  const key = withYear ? locale + ':year' : locale;
-  const cacheable = !options || withYear;
-  let entry = cacheable ? dateFormats.get(key) : undefined;
+  const key = dateCacheKey(locale, options);
+  let entry = key === null ? undefined : dateFormats.get(key);
   if (!entry) {
     const formatter = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'UTC', ...options });
-    if (!cacheable) return formatter.format(new Date(`${date}T12:00:00Z`));
+    if (key === null) return formatter.format(new Date(`${date}T12:00:00Z`));
     if (dateFormats.size >= 16) dateFormats.clear();
     entry = { formatter, days: new Map() };
     dateFormats.set(key, entry);

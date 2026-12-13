@@ -8,7 +8,7 @@ export function useWebFormats() {
   return useMemo(() => {
     const locale = language === 'en' ? 'en-CA' : language;
     const amount = (value: number, currency: string, options?: Intl.NumberFormatOptions) =>
-      formatMoney(value, currency, options, undefined, locale);
+      formatMoney(value, currency, options, locale);
     return {
       locale,
       unavailable: t('Unavailable'),
