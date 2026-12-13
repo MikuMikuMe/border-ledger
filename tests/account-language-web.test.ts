@@ -110,6 +110,13 @@ it('scopes offline edits to the verified user and fences 409 resolution to their
   expect(JSON.parse(localStorage.getItem('border-ledger.account-language.a')!).pending.language).toBe('ja');
 });
 
+type DecimalFormatter = (input: string | number) => string;
+
+function expectedMoney(locale: Intl.LocalesArgument) {
+  return (value: string, currency: string, digits: number) => (new Intl.NumberFormat(locale,
+    { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format as DecimalFormatter)(value);
+}
+
 it('changes only presentation across the six locales at a civil-day boundary', async () => {
   const transaction: Transaction = { id: 'id-1', accountId: 'a', fingerprint: 'f', date: '2026-01-31',
     merchant: '日本商店, Montréal', note: 'Spending', category: '共同', amountMinor: -12345,
@@ -130,9 +137,7 @@ it('changes only presentation across the six locales at a civil-day boundary', a
   for (const lang of localeTags) {
     await choose(lang);
     const locale = lang === 'en' ? 'en-CA' : lang;
-    type DecimalFormatter = (input: string | number) => string;
-    const money = (value: string, currency: string, digits: number) => (new Intl.NumberFormat(locale,
-      { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format as DecimalFormatter)(value);
+    const money = expectedMoney(locale);
     const content = (id: string) => host.querySelector('#' + id)?.textContent;
     expect(content('zero')).toBe(money('-2345', 'JPY', 0));
     expect(content('three')).toBe(money('-2.345', 'KWD', 3));
