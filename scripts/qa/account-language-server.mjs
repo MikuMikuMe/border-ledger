@@ -10,6 +10,55 @@ const issuer = 'https://access.example.com'
 const audience = 'tenant-route-audience'
 const token = () => randomBytes(24).toString('hex')
 
+function mobileCredentials(req, res, id, secret, tokens) {
+  if (req.headers['x-qa-run'] !== secret || !tokens.has(id)) return res.writeHead(403).end()
+  res.writeHead(200, {'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({
+    userId:id, ledgerId:id === 'owner' ? 'personal' : 'second-ledger', accessToken:tokens.get(id),
+  }))
+}
+
+function signIn(res, url, cookies) {
+  const id = users.find(user => cookies.get(user) === url.searchParams.get('ticket'))
+  if (!id) return res.writeHead(403).end()
+  res.writeHead(303, {
+    'set-cookie':'qa='+cookies.get(id)+'; SameSite=Strict; HttpOnly; Path=/api',
+    'cache-control':'no-store', 'referrer-policy':'no-referrer', location:'/app',
+  }).end()
+}
+
+const excludedHeaders = new Set(['cookie','host','cf-access-jwt-assertion','origin','referer'])
+
+function routeHeaders(req, {cookies, claims, origin, routeOrigin}) {
+  const session = (req.headers.cookie ?? '').split('; ')
+  const webId = users.find(id => session.includes('qa='+cookies.get(id)))
+  const headers = new Headers()
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (typeof value !== 'string' || excludedHeaders.has(key)) continue
+    headers.set(key, value)
+  }
+  if (webId) headers.set('Cf-Access-Jwt-Assertion', claims.get(webId))
+  if (req.headers.origin === origin) headers.set('origin', routeOrigin)
+  return headers
+}
+
+async function forwardApi(req, res, url, context) {
+  const {routeOrigin, callRoute, env, events} = context
+  const headers = routeHeaders(req, context)
+  const parts = []
+  for await (const part of req) parts.push(part)
+  const request = new Request(routeOrigin+url.pathname+url.search, {
+    method:req.method, headers,
+    ...(['POST','PATCH','PUT','DELETE'].includes(req.method) ? {body:Buffer.concat(parts)} : {}),
+  })
+  const response = await callRoute(env, request)
+  events.push({path:url.pathname, method:req.method, status:response.status, time:Date.now()})
+  res.writeHead(response.status,Object.fromEntries(response.headers)).end(Buffer.from(await response.arrayBuffer()))
+}
+
+function isLanguageWrite(req, url) {
+  return url.pathname === '/api/account/language' && req.method === 'PATCH'
+}
+
 export async function startLanguageFixture(port = 18197) {
   const vite = await createViteServer({server:{middlewareMode:true,hmr:false,host:'127.0.0.1',fs:{allow:[process.cwd(),realpathSync('node_modules')]}},appType:'spa'})
   const {createSqliteD1Fixture} = await vite.ssrLoadModule('/tests/helpers/sqlite-d1.ts')
@@ -32,42 +81,21 @@ export async function startLanguageFixture(port = 18197) {
   }
   const secret = token(), events = []
   let disconnected = false
-  const server = createServer(async (req,res) => {
+  const host = '127.0.0.1:'+port
+  const origin = 'http://'+host
+  const context = {cookies, claims, origin, routeOrigin, callRoute, env, events}
+  const server = createServer(async (req, res) => {
     try {
-      if (req.headers.host !== '127.0.0.1:'+port) {res.writeHead(403).end(); return}
-      const url = new URL(req.url,'http://127.0.0.1:'+port)
+      if (req.headers.host !== host) return res.writeHead(403).end()
+      const url = new URL(req.url, origin)
       if (url.pathname.startsWith('/__qa/mobile/')) {
         const id = url.pathname.slice('/__qa/mobile/'.length)
-        if (req.headers['x-qa-run']!==secret || !tokens.has(id)) {res.writeHead(403).end();return}
-        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({
-          userId:id,ledgerId:id==='owner'?'personal':'second-ledger',accessToken:tokens.get(id),
-        })); return
+        return mobileCredentials(req, res, id, secret, tokens)
       }
-      if (url.pathname === '/__qa/sign-in') {
-        const id = users.find(user => cookies.get(user) === url.searchParams.get('ticket'))
-        if (!id) {res.writeHead(403).end();return}
-        res.writeHead(303,{'set-cookie':'qa='+cookies.get(id)+'; SameSite=Strict; HttpOnly; Path=/api','cache-control':'no-store','referrer-policy':'no-referrer',location:'/app'}).end()
-        return
-      }
-      if (!url.pathname.startsWith('/api/')) {vite.middlewares(req,res);return}
-      if (disconnected && url.pathname === '/api/account/language' && req.method === 'PATCH') {
-        res.destroy()
-        return
-      }
-      const webId = users.find(id => (req.headers.cookie??'').split('; ').includes('qa='+cookies.get(id)))
-      const headers = new Headers()
-      for (const [k,v] of Object.entries(req.headers)) {
-        if (typeof v === 'string' && !['cookie','host','cf-access-jwt-assertion','origin','referer'].includes(k)) headers.set(k,v)
-      }
-      if (webId) headers.set('Cf-Access-Jwt-Assertion',claims.get(webId))
-      if (req.headers.origin === 'http://127.0.0.1:'+port) headers.set('origin',routeOrigin)
-      const parts = []
-      for await (const part of req) parts.push(part)
-      const request = new Request(routeOrigin+url.pathname+url.search,{method:req.method,headers,
-        ...(['POST','PATCH','PUT','DELETE'].includes(req.method)?{body:Buffer.concat(parts)}:{})})
-      const response = await callRoute(env,request)
-      events.push({path:url.pathname,method:req.method,status:response.status,time:Date.now()})
-      res.writeHead(response.status,Object.fromEntries(response.headers)).end(Buffer.from(await response.arrayBuffer()))
+      if (url.pathname === '/__qa/sign-in') return signIn(res, url, cookies)
+      if (!url.pathname.startsWith('/api/')) return vite.middlewares(req, res)
+      if (disconnected && isLanguageWrite(req, url)) return res.destroy()
+      await forwardApi(req, res, url, context)
     } catch {
       res.writeHead(500,{'content-type':'application/json'}).end('{"error":"Local QA fixture failed"}')
     }
@@ -85,7 +113,7 @@ export async function startLanguageFixture(port = 18197) {
     }
     return result
   }
-  return {url:'http://127.0.0.1:'+port, secret, cookies, tokens, events, close, financialDigest,
+  return {url:origin, secret, cookies, tokens, events, close, financialDigest,
     disconnectWebWrites(value) { disconnected = value },
     languages:async()=> (await db.prepare('SELECT * FROM account_languages ORDER BY user_id').all()).results }
 }

@@ -7,26 +7,33 @@ const uiProperties = new Set('aria-label aria-description aria-roledescription a
 const uiCalls = new Set(['setError', 'setMessage', 'setStatusMessage', 'setNotice', 'alert', 'confirm', 'setCustomValidity', 'announceForAccessibility']);
 const meaningful = text => typeof text === 'string' && /\p{L}/u.test(text);
 
+const textValues = value => meaningful(value) ? [value] : [];
+const expressions = {
+  Literal: node => textValues(node.value),
+  TemplateLiteral: node => textValues(node.quasis.map(part => part.value.cooked).join('{…}')),
+  ConditionalExpression: node => [...literalValues(node.consequent), ...literalValues(node.alternate)],
+  LogicalExpression: node => literalValues(node.right),
+  JSXExpressionContainer: node => literalValues(node.expression),
+};
+
 function literalValues(node) {
-  if (!node) return [];
-  if (node.type === 'Literal') return meaningful(node.value) ? [node.value] : [];
-  if (node.type === 'TemplateLiteral') {
-    const value = node.quasis.map(part => part.value.cooked).join('{…}');
-    return meaningful(value) ? [value] : [];
-  }
-  if (node.type === 'ConditionalExpression') return [...literalValues(node.consequent), ...literalValues(node.alternate)];
-  if (node.type === 'LogicalExpression') return literalValues(node.right);
-  if (node.type === 'JSXExpressionContainer') return literalValues(node.expression);
-  return [];
+  return expressions[node?.type]?.(node) ?? [];
 }
+
+const presentationSites = {
+  JSXText: node => textValues(node.value),
+  JSXAttribute: node => uiProperties.has(node.name.name) ? literalValues(node.value) : [],
+  JSXExpressionContainer: (node, parent) => parent?.type === 'JSXElement' ? literalValues(node) : [],
+  Property: node => uiProperties.has(node.key?.name ?? node.key?.value) ? literalValues(node.value) : [],
+  CallExpression(node) {
+    const name = node.callee.name ?? node.callee.property?.name;
+    return uiCalls.has(name) ? node.arguments.flatMap(literalValues) : [];
+  },
+};
 
 function visit(node, parent, add) {
   if (!node || typeof node !== 'object') return;
-  if (node.type === 'JSXText' && meaningful(node.value)) add(node.value);
-  if (node.type === 'JSXAttribute' && uiProperties.has(node.name.name)) literalValues(node.value).forEach(add);
-  if (node.type === 'JSXExpressionContainer' && parent?.type === 'JSXElement') literalValues(node).forEach(add);
-  if (node.type === 'Property' && uiProperties.has(node.key?.name ?? node.key?.value)) literalValues(node.value).forEach(add);
-  if (node.type === 'CallExpression' && uiCalls.has(node.callee.name ?? node.callee.property?.name)) node.arguments.flatMap(literalValues).forEach(add);
+  presentationSites[node.type]?.(node, parent).forEach(add);
   for (const child of Object.values(node)) {
     if (Array.isArray(child)) child.forEach(value => visit(value, node, add));
     else if (child && typeof child.type === 'string') visit(child, node, add);

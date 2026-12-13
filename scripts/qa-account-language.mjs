@@ -94,6 +94,11 @@ async function verifyWeb() {
   return {page,checkSecond}
 }
 
+function successfulLanguageRead(event) {
+  if (event.path !== '/api/account/language') return false
+  return event.status === 200 && event.method === 'GET'
+}
+
 async function verifyRecovery({page,checkSecond}) {
   const before = await server.financialDigest()
   const original = await native('owner')
@@ -126,7 +131,7 @@ async function verifyRecovery({page,checkSecond}) {
   await page.locator('.nav-item').last().click()
   await page.waitForFunction(()=>document.querySelector('.language-setting .language-trigger [lang=fr]')!==null)
   const deadline = Date.now()+10000
-  while (!server.events.slice(priorReads).some(e=>e.path==='/api/account/language' && e.status===200 && e.method==='GET')) {
+  while (!server.events.slice(priorReads).some(successfulLanguageRead)) {
     assert(Date.now()<deadline,'No successful refresh for the second account')
     await delay(100)
   }

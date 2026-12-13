@@ -13,24 +13,30 @@ function* files(directory) {
   }
 }
 
+function walkAst(node, visit) {
+  if (!node?.type) return;
+  visit(node);
+  for (const child of Object.values(node)) {
+    if (Array.isArray(child)) child.forEach(value => walkAst(value, visit));
+    else walkAst(child, visit);
+  }
+}
+
+function catalogProperty(node, feature) {
+  if (node.type !== 'Property') return;
+  if (node.key.type !== 'Literal' || node.value.type !== 'ArrayExpression') return;
+  const key = node.key.value;
+  const entry = byKey.get(key) ?? { catalogs: [], sources: [] };
+  entry.catalogs.push(feature);
+  byKey.set(key, entry);
+}
+
 const byKey = new Map();
 for (const file of [...files(resolve(root, 'shared/i18n'))].sort()) {
   if (!/[\\/](?:web|mobile)[\\/]|[\\/](?:language|native)\.ts$/.test(file)) continue;
   const feature = relative(root, file).replaceAll('\\', '/');
   const tree = parseAst(readFileSync(file, 'utf8'), { lang: 'ts' }, file);
-  function catalogProperty(node) {
-    if (!node?.type) return;
-    if (node.type === 'Property' && node.key.type === 'Literal' && node.value.type === 'ArrayExpression') {
-      const key = node.key.value;
-      const record = byKey.get(key) ?? { catalogs: [], sources: [] };
-      record.catalogs.push(feature);
-      byKey.set(key, record);
-    }
-    for (const child of Object.values(node)) {
-      if (Array.isArray(child)) child.forEach(catalogProperty); else catalogProperty(child);
-    }
-  }
-  catalogProperty(tree);
+  walkAst(tree, node => catalogProperty(node, feature));
 }
 
 const presentation = inventory(root);
@@ -42,33 +48,46 @@ function record(key, file, line) {
 for (const [file, entries] of Object.entries(presentation)) {
   for (const key of Object.keys(entries)) record(key, file);
 }
+
+function lineNumber(lineStarts, offset) {
+  let low = 0, high = lineStarts.length;
+  while (low + 1 < high) {
+    const mid = (low + high) >>> 1;
+    if (lineStarts[mid] <= offset) low = mid;
+    else high = mid;
+  }
+  return low + 1;
+}
+
+function translationKey(node) {
+  if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier') return;
+  const name = node.callee.name;
+  if (!['t', 'translateUi', 'translate'].includes(name)) return;
+  const key = node.arguments[name === 'translate' ? 1 : 0];
+  if (key?.type === 'Literal') return key.value;
+}
+
+function inspectSource(file, source) {
+  const lineStarts = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === '\n') lineStarts.push(i + 1);
+  }
+  const tree = parseAst(source, { lang: file.endsWith('tsx') ? 'tsx' : 'ts' }, file);
+  walkAst(tree, node => {
+    const key = translationKey(node);
+    if (typeof key === 'string' && !byKey.has(key)) unresolvedCalls.push({ file, key });
+    if (typeof node.value === 'string' && byKey.has(node.value)) {
+      record(node.value, file, lineNumber(lineStarts, node.start));
+    }
+  });
+}
+
 for (const dir of ['src', 'mobile/src', 'worker']) {
   for (const path of files(resolve(root, dir))) {
     if (!/\.tsx?$/.test(path)) continue;
     const file = relative(root, path).replaceAll('\\', '/');
     if (file.startsWith('mobile/src/dev/')) continue;
-    const source = readFileSync(path, 'utf8');
-    const lineStarts = [0];
-    for (let i = 0; i < source.length; i++) if (source[i] === '\n') lineStarts.push(i + 1);
-    function visit(node) {
-      if (!node?.type) return;
-      if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && ['t', 'translateUi', 'translate'].includes(node.callee.name)) {
-        const key = node.arguments[node.callee.name === 'translate' ? 1 : 0];
-        if (key?.type === 'Literal' && typeof key.value === 'string' && !byKey.has(key.value)) unresolvedCalls.push({file, key: key.value});
-      }
-      if (typeof node.value === 'string' && byKey.has(node.value)) {
-        let low = 0, high = lineStarts.length;
-        while (low + 1 < high) {
-          const mid = (low + high) >>> 1;
-          if (lineStarts[mid] <= node.start) low = mid; else high = mid;
-        }
-        record(node.value, file, low + 1);
-      }
-      for (const child of Object.values(node)) {
-        if (Array.isArray(child)) child.forEach(visit); else visit(child);
-      }
-    }
-    visit(parseAst(source, { lang: file.endsWith('tsx') ? 'tsx' : 'ts' }, file));
+    inspectSource(file, readFileSync(path, 'utf8'));
   }
 }
 
