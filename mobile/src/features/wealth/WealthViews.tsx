@@ -112,17 +112,17 @@ function HistoryTable({ dark, data }: { dark: boolean; data: WealthWireSnapshot 
   if (data.history.length === 0) return <Copy dark={dark} muted>{translateUi("No dated net worth observations yet. Add a dated balance or price to begin the history.")}</Copy>;
   return <View accessibilityRole="list" accessibilityLabel={translateUi("Net worth history list")} style={[styles.table, { borderColor: colors.border }]}>{data.history.map(row => {
     const values = Object.entries(row.totals).map(([currency, amount]) => money(amount, currency, locale)).join(' · ');
-    const coverage = row.complete ? 'Complete observation' : 'Known subtotal';
-    const accessibleValues = values || 'Unavailable';
+    const coverage = row.complete ? translateUi('Complete observation') : translateUi('Known subtotal');
+    const accessibleValues = values || translateUi('Unavailable');
     return <View accessible accessibilityLabel={`${row.date} · ${coverage} · ${accessibleValues}`} key={row.date} style={[styles.tableRow, { borderBottomColor: colors.border }]}><Text style={[styles.tableKey, { color: colors.text }]}>{row.date}</Text><Text style={[styles.tableValue, { color: colors.text }]}>{accessibleValues}</Text><Text style={[styles.tableValue, { color: row.complete ? colors.muted : colors.error, fontSize: 13, lineHeight: 18 }]}>{coverage}</Text></View>;
   })}</View>;
 }
 
-function historyCoverageSummary(rows: ReadonlyArray<{ complete: boolean }>): string {
+function historyCoverageSummary(t: ReturnType<typeof useMobileLanguage>['t'], rows: ReadonlyArray<{ complete: boolean }>): string {
   const incompleteCount = rows.filter(row => !row.complete).length;
-  if (incompleteCount === 0) return 'Complete observations';
-  const pointLabel = rows.length === 1 ? 'point' : 'points';
-  return `Known subtotal for ${incompleteCount} of ${rows.length} dated ${pointLabel}; some dated observations are missing`;
+  if (incompleteCount === 0) return t('Complete observations');
+  if (rows.length === 1) return t('Known subtotal for 1 of 1 dated point; some dated observations are missing');
+  return t('Known subtotal for {partial} of {total} dated points; some dated observations are missing', { partial: incompleteCount, total: rows.length });
 }
 
 function HistoryChart({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
@@ -133,8 +133,8 @@ function HistoryChart({ dark, data }: { dark: boolean; data: WealthWireSnapshot 
   if (!currencies.length) return null;
   return <View style={styles.chartGroup}>{currencies.map(currency => {
     const rows = data.history.slice(-12).map(row => ({ date: row.date, value: row.totals[currency] ?? null, complete: row.complete }));
-    const coverage = historyCoverageSummary(rows);
-    const chartLabel = `${currency} net worth history chart · ${coverage}`;
+    const coverage = historyCoverageSummary(translateUi, rows);
+    const chartLabel = translateUi('{value1} net worth history chart · {value2}', { value1: currency, value2: coverage });
     const values = rows.flatMap(row => row.value === null ? [] : [row.value]);
     if (!values.length) return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} {translateUi("net worth trend unavailable ·")} {rows.length} {translateUi("dated points ·")} {coverage}</Text></View>;
     const min = Math.min(...values);
