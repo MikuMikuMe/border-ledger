@@ -18,7 +18,7 @@ function SyncStatus() {
 }
 
 export function LanguagePicker({ setting = false }: { setting?: boolean }) {
-  const { language, sync, t } = useWebLanguage();
+  const { language, userId, account, sync, t } = useWebLanguage();
   const [open, setOpen] = useState(false);
   const element = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -40,7 +40,10 @@ export function LanguagePicker({ setting = false }: { setting?: boolean }) {
       history.back();
     }
   };
-  const select = (choice: Locale) => { if (choice !== language) sync.select(choice); close(); };
+  const select = (choice: Locale) => {
+    if (choice !== language || (userId && account.language === null)) sync.select(choice);
+    close();
+  };
   useLayoutEffect(() => {
     if (open) choices.current[localeTags.indexOf(language)]?.focus({ preventScroll: true });
   }, [open, language]);

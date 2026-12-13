@@ -26,6 +26,16 @@ function conflict({ account, pending }: LanguageCache): boolean {
   return pending !== null && account.revision > pending.expectedRevision && account.language !== pending.language
 }
 
+function withChoice({ account, pending }: LanguageCache, language: Locale): LanguageCache {
+  return { account, pending: { language, expectedRevision: pending?.expectedRevision ?? account.revision } }
+}
+
+function reconcile(pending: LanguageEdit | null, value: LanguageValue, saved?: LanguageEdit): LanguageEdit | null {
+  if (!pending || pending.language === value.language) return null
+  if (saved?.expectedRevision !== pending.expectedRevision) return pending
+  return { ...pending, expectedRevision: value.revision }
+}
+
 /** One instance per client. Requests and cached data are always bound to their account. */
 export class LanguageSync {
   private readonly ports: LanguagePorts
@@ -39,11 +49,12 @@ export class LanguageSync {
   private active = true
   private online = true
   private failed = false
+  private saveFailed = false
   private closed = false
   private readFirst = true
   private flight: AbortController | null = null
   private interval: ReturnType<typeof setInterval> | undefined
-  private storage: Promise<boolean> = Promise.resolve(true)
+  private storage: Promise<void> = Promise.resolve()
 
   constructor(ports: LanguagePorts) {
     this.ports = ports
@@ -56,11 +67,17 @@ export class LanguageSync {
     return () => { this.listeners.delete(fn) }
   }
 
+  private get status(): LanguageSnapshot["status"] {
+    if (conflict(this.cache)) return "conflict"
+    if (this.failed || this.saveFailed) return "error"
+    return this.cache.pending ? "pending" : "idle"
+  }
+
   private publish(): void {
     const { account, pending } = this.cache
     this.snapshot = {
       userId: this.user, language: pending?.language ?? account.language ?? this.device, account,
-      status: conflict(this.cache) ? "conflict" : this.failed ? "error" : pending ? "pending" : "idle",
+      status: this.status,
     }
     for (const listener of this.listeners) listener()
   }
@@ -73,8 +90,12 @@ export class LanguageSync {
     this.readFirst = true
   }
 
+  private get activeClient(): boolean {
+    return this.active && !this.closed
+  }
+
   private schedule(): void {
-    if (!this.user || !this.active || !this.online || this.closed) return
+    if (!this.user || !this.activeClient || !this.online) return
     this.interval ??= setInterval(() => this.refresh(), 15_000)
     this.refresh()
   }
@@ -86,6 +107,7 @@ export class LanguageSync {
     this.user = userId
     this.hydrated = false
     this.failed = false
+    this.saveFailed = false
     this.cache = empty
     this.publish()
     if (userId) {
@@ -100,9 +122,7 @@ export class LanguageSync {
       const saved = await this.ports.loadAccount(userId) ?? empty
       if (session !== this.session) return
       const selected = this.cache.pending
-      this.cache = selected ? { account: saved.account, pending: {
-        language: selected.language, expectedRevision: saved.pending?.expectedRevision ?? saved.account.revision,
-      } } : saved
+      this.cache = selected ? withChoice(saved, selected.language) : saved
       this.hydrated = true
       if (selected) this.persist()
       this.publish()
@@ -112,19 +132,29 @@ export class LanguageSync {
     }
   }
 
-  private persist(): void {
-    const user = this.user
-    if (!user || !this.hydrated) return
-    const value = this.cache
-    const session = this.session
+  private enqueueSave(save: () => MaybePromise<void>): void {
+    const { session, cache, device } = this
     this.storage = this.storage.then(async () => {
-      try {
-        await this.ports.saveAccount(user, value)
-        return true
-      } catch {
-        if (session === this.session && value === this.cache) { this.failed = true; this.publish() }
-        return false
-      }
+      let failed = false
+      try { await save() }
+      catch { failed = true }
+      if (session !== this.session || cache !== this.cache || device !== this.device) return
+      if (this.saveFailed === failed) return
+      this.saveFailed = failed
+      this.publish()
+    })
+  }
+
+  private persist(): void {
+    const { user, cache } = this
+    if (!user) return
+    if (this.hydrated) return this.enqueueSave(() => this.ports.saveAccount(user, cache))
+    const selected = cache.pending
+    if (!selected) return
+    // Preserve an early choice even if the user signs out before restore finishes.
+    this.enqueueSave(async () => {
+      const saved = await this.ports.loadAccount(user) ?? empty
+      await this.ports.saveAccount(user, withChoice(saved, selected.language))
     })
   }
 
@@ -139,40 +169,14 @@ export class LanguageSync {
     if (this.closed) return
     if (!this.user) {
       this.device = language
-      this.failed = false
-      const session = this.session
-      this.storage = this.storage.then(async () => {
-        try { await this.ports.saveDevice(language); return true }
-        catch {
-          if (session === this.session && this.device === language) { this.failed = true; this.publish() }
-          return false
-        }
-      })
+      this.enqueueSave(() => this.ports.saveDevice(language))
       this.publish()
       return
     }
-    const { account, pending } = this.cache
     const retryLoad = !this.hydrated && this.failed
-    if (!this.hydrated) this.storeEarlySelection(this.user, language)
-    this.change({ account, pending: { language, expectedRevision: pending?.expectedRevision ?? account.revision } })
+    this.change(withChoice(this.cache, language))
     if (retryLoad) void this.restore(this.user, this.session)
     else this.run()
-  }
-
-  private storeEarlySelection(user: string, language: Locale): void {
-    const session = this.session
-    this.storage = this.storage.then(async () => {
-      try {
-        const saved = await this.ports.loadAccount(user) ?? empty
-        await this.ports.saveAccount(user, {
-          account: saved.account, pending: { language, expectedRevision: saved.pending?.expectedRevision ?? saved.account.revision },
-        })
-        return true
-      } catch {
-        if (session === this.session) { this.failed = true; this.publish() }
-        return false
-      }
-    })
   }
 
   useAccountLanguage(): void {
@@ -200,16 +204,21 @@ export class LanguageSync {
     else this.pause()
   }
 
+  private retryRestore(user: string): void {
+    if (!this.failed) return
+    this.failed = false
+    void this.restore(user, this.session)
+  }
+
   refresh(): void {
-    if (this.closed || !this.active || this.flight) return
-    if (!this.user && this.failed) return this.select(this.device)
-    if (!this.online) return
-    if (this.user && !this.hydrated && this.failed) {
-      this.failed = false
-      void this.restore(this.user, this.session)
+    if (!this.activeClient || this.flight) return
+    if (!this.user) {
+      if (this.saveFailed) this.select(this.device)
       return
     }
-    if (this.failed) this.persist()
+    if (!this.online) return
+    if (!this.hydrated) return this.retryRestore(this.user)
+    if (this.saveFailed) this.persist()
     this.readFirst = true
     this.run()
   }
@@ -217,10 +226,9 @@ export class LanguageSync {
   private accept(value: LanguageValue, saved?: LanguageEdit): void {
     const { account, pending } = this.cache
     if (value.revision < account.revision) return
-    const next = !pending || pending.language === value.language ? null :
-      saved && saved.expectedRevision === pending.expectedRevision
-        ? { ...pending, expectedRevision: value.revision } : pending
-    if (account.revision === value.revision && account.language === value.language && next === pending) {
+    const next = reconcile(pending, value, saved)
+    const unchanged = account.revision === value.revision && account.language === value.language
+    if (unchanged && next === pending) {
       if (this.failed) { this.failed = false; this.publish() }
       return
     }
@@ -228,10 +236,29 @@ export class LanguageSync {
   }
 
   private run(): void {
-    if (this.closed || !this.user || !this.hydrated || !this.active || !this.online || this.flight) return
+    if (!this.user || !this.hydrated) return
+    if (!this.activeClient || !this.online || this.flight) return
     const controller = new AbortController()
     this.flight = controller
     void this.exchange(this.user, controller)
+  }
+
+  private async writePending(user: string, pending: LanguageEdit, signal: AbortSignal): Promise<boolean> {
+    const result = await this.ports.write(user, pending, signal)
+    if (signal.aborted) return false
+    this.accept(result.value, result.kind === "saved" ? pending : undefined)
+    return result.value.revision > pending.expectedRevision
+  }
+
+  private async flush(user: string, signal: AbortSignal): Promise<void> {
+    while (this.cache.pending && !conflict(this.cache)) {
+      const pending = this.cache.pending
+      await this.storage
+      if (signal.aborted) return
+      if (pending !== this.cache.pending) continue
+      if (this.saveFailed) return
+      if (!await this.writePending(user, pending, signal)) return
+    }
   }
 
   private async exchange(user: string, controller: AbortController): Promise<void> {
@@ -243,15 +270,7 @@ export class LanguageSync {
         this.readFirst = false
         this.accept(value)
       }
-      while (this.cache.pending && !conflict(this.cache)) {
-        const pending = this.cache.pending
-        if (!await this.storage || signal.aborted) return
-        if (pending !== this.cache.pending) continue
-        const result = await this.ports.write(user, pending, signal)
-        if (signal.aborted) return
-        this.accept(result.value, result.kind === "saved" ? pending : undefined)
-        if (result.value.revision <= pending.expectedRevision) return
-      }
+      await this.flush(user, signal)
     } catch {
       if (!signal.aborted) { this.failed = true; this.readFirst = true; this.publish() }
     } finally {
