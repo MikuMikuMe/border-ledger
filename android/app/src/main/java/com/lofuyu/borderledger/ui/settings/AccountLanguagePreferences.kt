@@ -17,6 +17,10 @@ import kotlin.coroutines.coroutineContext
 import org.json.JSONObject
 import java.io.IOException
 
+// The bridge uses an empty epoch for signed-out preferences. This wire value
+// is never an account key. Only binding() can resolve it to native authority.
+internal typealias LanguageSessionEpoch = String
+
 internal class AccountLanguagePreferences(
     context: Context,
     origin: String,
@@ -34,7 +38,7 @@ internal class AccountLanguagePreferences(
             (0 until locales.size()).map { locales[it].toLanguageTag() }
     }
 
-    private fun binding(epoch: String): SessionBinding? {
+    private fun binding(epoch: LanguageSessionEpoch): SessionBinding? {
         val active = owner.currentBinding()
         if (epoch.isEmpty() && active == null) return null
         if (active == null || active.epoch != epoch) throw TransportFailure.Unauthorized
@@ -54,18 +58,18 @@ internal class AccountLanguagePreferences(
         verify(current)
     }
 
-    fun readCache(epoch: String): String? {
+    fun readCache(epoch: LanguageSessionEpoch): String? {
         val current = binding(epoch)
         return prefs.getString(cacheKey(current), null).also { verify(current) }
     }
 
-    fun writeCache(epoch: String, value: String) {
+    fun writeCache(epoch: LanguageSessionEpoch, value: String) {
         require(value.length <= 8192)
         val current = binding(epoch)
         commit(current, prefs.edit().putString(cacheKey(current), value))
     }
 
-    fun setLocale(epoch: String, language: String) {
+    fun setLocale(epoch: LanguageSessionEpoch, language: String) {
         require(language in supported)
         val current = binding(epoch)
         commit(current, prefs.edit().putString("locale:" + cacheKey(current), language))
@@ -92,9 +96,9 @@ internal class AccountLanguagePreferences(
         return ContextThemeWrapper(base, base.theme).apply { applyOverrideConfiguration(configuration) }
     }
 
-    suspend fun read(epoch: String) = exchange(requireNotNull(binding(epoch)), null)
+    suspend fun read(epoch: LanguageSessionEpoch) = exchange(requireNotNull(binding(epoch)), null)
 
-    suspend fun patch(epoch: String, language: String, revision: Double): Map<String, Any?> {
+    suspend fun patch(epoch: LanguageSessionEpoch, language: String, revision: Double): Map<String, Any?> {
         val locale = requireNotNull(supported[language])
         require(revision in 0.0..9007199254740991.0 && revision == revision.toLong().toDouble())
         return exchange(requireNotNull(binding(epoch)), change(locale, revision.toLong()))

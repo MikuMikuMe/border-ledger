@@ -1,5 +1,6 @@
 package com.lofuyu.borderledger.react
 
+import com.lofuyu.borderledger.ui.settings.LanguageSessionEpoch
 import android.net.Uri
 import androidx.core.content.pm.PackageInfoCompat
 import com.facebook.react.bridge.*
@@ -451,21 +452,21 @@ class PreferencesModule(context: ReactApplicationContext, private val r: NativeS
 
     private val language get() = r.container.accountLanguage
 
-    override fun setActiveLanguage(sessionEpoch: String, tag: String, p: Promise) =
+    override fun setActiveLanguage(sessionEpoch: LanguageSessionEpoch, tag: String, p: Promise) =
         s.call(p, sessionEpoch.isNotEmpty()) { language.setLocale(sessionEpoch, tag); null }
 
     override fun getDeviceLocales(p: Promise) = s.call(p, false) { language.deviceLocales() }
 
-    override fun readAccountLanguage(sessionEpoch: String, p: Promise) =
+    override fun readAccountLanguage(sessionEpoch: LanguageSessionEpoch, p: Promise) =
         s.call(p) { language.read(sessionEpoch) }
 
-    override fun patchAccountLanguage(sessionEpoch: String, languageTag: String, expectedRevision: Double, p: Promise) =
+    override fun patchAccountLanguage(sessionEpoch: LanguageSessionEpoch, languageTag: String, expectedRevision: Double, p: Promise) =
         s.call(p) { language.patch(sessionEpoch, languageTag, expectedRevision) }
 
-    override fun readLanguageCache(sessionEpoch: String, p: Promise) =
+    override fun readLanguageCache(sessionEpoch: LanguageSessionEpoch, p: Promise) =
         s.call(p, sessionEpoch.isNotEmpty()) { language.readCache(sessionEpoch) }
 
-    override fun writeLanguageCache(sessionEpoch: String, value: String, p: Promise) =
+    override fun writeLanguageCache(sessionEpoch: LanguageSessionEpoch, value: String, p: Promise) =
         s.call(p, sessionEpoch.isNotEmpty()) { language.writeCache(sessionEpoch, value); null }
 
     private fun snapshot() = BridgePayloads.display(r.container.deviceDisplayPreferencesStore.read())
