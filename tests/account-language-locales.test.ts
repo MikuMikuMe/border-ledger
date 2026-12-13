@@ -24,3 +24,15 @@ describe("account language matching", () => {
     for (const invalid of ["fr-CA", "JA", "zh", "de", "", null, true, {}]) expect(isLocale(invalid)).toBe(false)
   })
 })
+
+it("matches Chinese script and region on Android runtimes without Intl.Locale", () => {
+  const original = Object.getOwnPropertyDescriptor(Intl, "Locale")!
+  try {
+    Object.defineProperty(Intl, "Locale", { value: undefined, configurable: true })
+    expect(matchLocale(["zh-Hans-TW"])).toBe("zh-Hans")
+    expect(matchLocale(["zh-HK"])).toBe("zh-Hant")
+    expect(matchLocale(["de", "fr-CA"])).toBe("fr")
+  } finally {
+    Object.defineProperty(Intl, "Locale", original)
+  }
+})

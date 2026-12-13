@@ -11,9 +11,22 @@ export function isLocale(value: unknown): value is Locale {
   return localeTags.some(tag => tag === value)
 }
 
+// Some Android JS engines expose Intl formatting without the Locale constructor.
+function localeParts(tag: string) {
+  if (typeof Intl.Locale === "function") return new Intl.Locale(tag)
+  const canonical = Intl.getCanonicalLocales?.(tag)[0] ?? tag
+  const [language, first = "", second = ""] = canonical.split("-")
+  const script = /^[a-z]{4}$/i.test(first) ? first.toLowerCase() : ""
+  return {
+    language: language.toLowerCase(),
+    script: script && script[0].toUpperCase() + script.slice(1),
+    region: (script ? second : first).toUpperCase(),
+  }
+}
+
 function supported(tag: string): Locale | undefined {
   try {
-    const { language, region, script } = new Intl.Locale(tag)
+    const { language, region, script } = localeParts(tag)
     if (language !== "zh") return isLocale(language) ? language : undefined
     if (script === "Hans") return "zh-Hans"
     if (script === "Hant") return "zh-Hant"

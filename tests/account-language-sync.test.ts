@@ -34,6 +34,42 @@ describe("account language synchronization", () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
+  it("sends a new choice after the initial cache read failed", async () => {
+    const api = server()
+    const loadAccount = vi.fn<LanguagePorts["loadAccount"]>()
+      .mockRejectedValueOnce(new Error("temporary storage failure"))
+      .mockResolvedValue(null)
+    const {sync} = client(api, {loadAccount})
+    sync.setIdentity("A")
+    await settle()
+    expect(sync.getSnapshot().status).toBe("error")
+    sync.select("es")
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(api.accounts.get("A")).toEqual({language:"es", revision:1})
+    expect(sync.getSnapshot().status).toBe("idle")
+    sync.dispose()
+  })
+
+  it("retries saving the signed-out preference without contacting the account API", async () => {
+    const api = server()
+    let saved: Locale | undefined
+    let available = false
+    const {sync} = client(api, { saveDevice(language) {
+      if (!available) throw new Error("storage unavailable")
+      saved = language
+    } })
+    sync.select("fr")
+    await settle()
+    expect(sync.getSnapshot().status).toBe("error")
+    available = true
+    sync.refresh()
+    await settle()
+    expect(saved).toBe("fr")
+    expect(sync.getSnapshot().status).toBe("idle")
+    expect(api.accounts.size).toBe(0)
+    sync.dispose()
+  })
+
   it.each(["reconnect", "resume", "poll"] as const)("recovers a failed cache load on %s", async event => {
     const api = server()
     api.accounts.set("A", {language:"fr",revision:4})

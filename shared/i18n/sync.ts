@@ -152,9 +152,11 @@ export class LanguageSync {
       return
     }
     const { account, pending } = this.cache
+    const retryLoad = !this.hydrated && this.failed
     if (!this.hydrated) this.storeEarlySelection(this.user, language)
     this.change({ account, pending: { language, expectedRevision: pending?.expectedRevision ?? account.revision } })
-    this.run()
+    if (retryLoad) void this.restore(this.user, this.session)
+    else this.run()
   }
 
   private storeEarlySelection(user: string, language: Locale): void {
@@ -199,7 +201,9 @@ export class LanguageSync {
   }
 
   refresh(): void {
-    if (this.closed || !this.active || !this.online || this.flight) return
+    if (this.closed || !this.active || this.flight) return
+    if (!this.user && this.failed) return this.select(this.device)
+    if (!this.online) return
     if (this.user && !this.hydrated && this.failed) {
       this.failed = false
       void this.restore(this.user, this.session)
