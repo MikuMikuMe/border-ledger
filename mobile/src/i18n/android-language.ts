@@ -12,9 +12,15 @@ function pair(v: {language: unknown; revision: unknown}): LanguageValue {
 
 function cached(raw: string | null): LanguageCache | null {
   if (raw === null) return null;
-  const {account, pending} = JSON.parse(raw);
-  if (pending !== null && (!pending || !isLocale(pending.language) || !validRevision(pending.expectedRevision))) throw Error('Invalid pending language');
-  return {account: pair(account), pending};
+  // Discard malformed local data only. Bridge failures and invalid server responses still surface.
+  try {
+    const {account, pending} = JSON.parse(raw);
+    const edit = pending && isLocale(pending.language) && validRevision(pending.expectedRevision)
+      ? {language: pending.language, expectedRevision: pending.expectedRevision} : null;
+    return {account: pair(account), pending: edit};
+  } catch {
+    return null;
+  }
 }
 
 // The controller token is the native session epoch. Native storage independently keys by user.

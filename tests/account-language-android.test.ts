@@ -61,3 +61,24 @@ it.each(localeTags)('preserves exact Android amounts and leap days in %s', langu
   }).format(Date.UTC(2024, 1, 29));
   expect(shortDate('2024-02-29', language)).toBe(expected);
 });
+
+it.each(['{', '{"account":{"language":"xx","revision":1},"pending":null}'])(
+  'recovers from unusable Android cache data without publishing it (%s)', async raw => {
+    const patchAccountLanguage = vi.fn()
+    const sync = await androidLanguage({
+      getDeviceLocales: async () => ['xx'],
+      readLanguageCache: async () => raw,
+      writeLanguageCache: async () => {},
+      readAccountLanguage: async () => ({status:200, language:'ja', revision:4}),
+      patchAccountLanguage,
+    })
+    try {
+      expect(sync.getSnapshot().language).toBe('en')
+      sync.setIdentity('owner')
+      await vi.waitFor(() => expect(sync.getSnapshot()).toMatchObject({language:'ja', status:'idle'}))
+      expect(patchAccountLanguage).not.toHaveBeenCalled()
+    } finally {
+      sync.dispose()
+    }
+  },
+)
