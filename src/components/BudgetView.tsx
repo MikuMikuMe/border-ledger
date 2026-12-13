@@ -50,7 +50,7 @@ function BudgetDetailsContent({data,accounts,busy,remove,assign,target,transfer,
   return <>
     <table className="budget-totals-table budget-funding-summary" aria-label={t("Budget totals")}><tbody>
       <tr><th scope="row">{t("Available to assign")} <small>{currency}</small></th><td><strong>{money(data.summary.unassignedMinor,currency)}</strong>{data.summary.month!==data.currentMonth&&<><br/><small>{t("Current month only")}</small></>}</td></tr>
-      <tr><th scope="row">{t("Current cash")} <small>{currency}</small></th><td><strong>{money(data.summary.cashMinor,currency)}</strong><br/><small>{data.summary.cashMinor===null?'Balance missing or stale':t('As of {date}', { date: formatTimestamp(data.asOf) })}</small></td></tr>
+      <tr><th scope="row">{t("Current cash")} <small>{currency}</small></th><td><strong>{money(data.summary.cashMinor,currency)}</strong><br/><small>{data.summary.cashMinor===null?t('Balance missing or stale'):t('As of {date}', { date: formatTimestamp(data.asOf) })}</small></td></tr>
     </tbody></table>
     <section className="budget-section">
       <h2>{t("Categories")}</h2>
@@ -62,7 +62,7 @@ function BudgetDetailsContent({data,accounts,busy,remove,assign,target,transfer,
       </details>
     </section>
     <BudgetTransactions activity={data.activity} currency={currency}/>
-    <section className="budget-section"><h2>{t("Funding balances")}</h2><p>{t("Custom account balances replace the linked balance for that account. Unavailable or stale balances make the total unavailable.")}</p>{data.balances.map(item=><div className="budget-balance" key={`${item.source}:${item.id}`}><div><strong>{item.name}</strong><p>{item.source==='excluded'?t("Account is no longer eligible for funding"):item.source==='unavailable'?t("Balance unavailable or stale"):item.source==='manual'?t("Custom balance"):t("Lunch Flow balance")}{item.observedAt?` · ${formatTimestamp(item.observedAt)}`:''}</p>{item.sourceMinor!==null && item.sourceCurrency!==currency?<p>{t("Original")} {money(item.sourceMinor,item.sourceCurrency)} {t("· Approx. rate")} {item.rate??'unavailable'} · Rate date {item.rateDate??'unavailable'}</p>:null}</div><strong>{money(item.amountMinor,currency)}</strong>{(item.source==='manual'||item.source==='excluded')?<button type="button" disabled={busy} onClick={()=>void remove(item.id)}>{t("Remove")}</button>:null}</div>)}<CashEditor accounts={accounts} busy={busy} onSave={cash}/></section>
+    <section className="budget-section"><h2>{t("Funding balances")}</h2><p>{t("Custom account balances replace the linked balance for that account. Unavailable or stale balances make the total unavailable.")}</p>{data.balances.map(item=><div className="budget-balance" key={`${item.source}:${item.id}`}><div><strong>{item.name}</strong><p>{item.source==='excluded'?t("Account is no longer eligible for funding"):item.source===t('unavailable')?t("Balance unavailable or stale"):item.source==='manual'?t("Custom balance"):t("Lunch Flow balance")}{item.observedAt?` · ${formatTimestamp(item.observedAt)}`:''}</p>{item.sourceMinor!==null && item.sourceCurrency!==currency?<p>{t("Original")} {money(item.sourceMinor,item.sourceCurrency)} {t("· Approx. rate")} {item.rate??t('unavailable')} · {t("Rate date")} {item.rateDate??t('unavailable')}</p>:null}</div><strong>{money(item.amountMinor,currency)}</strong>{(item.source==='manual'||item.source==='excluded')?<button type="button" disabled={busy} onClick={()=>void remove(item.id)}>{t("Remove")}</button>:null}</div>)}<CashEditor accounts={accounts} busy={busy} onSave={cash}/></section>
   </>;
 }
 function BudgetSetup({state}:{state:ReturnType<typeof useBudget>}) {
@@ -74,13 +74,13 @@ function BudgetBody({state,accounts}:{state:ReturnType<typeof useBudget>;account
   if(!state.snapshot.settings)return <BudgetSetup state={state}/>;
   if(!state.data || state.data.summary.month!==state.month)return null;
   if(state.data.mode==='tracking')return <TrackingBudget key={state.month+'tracking'} data={state.data} state={state}/>;
-  return <BudgetDetails key={state.month+'envelope'} state={state} data={state.data} snapshot={state.snapshot} accounts={accounts} busy={state.busy} save={state.save} remove={state.remove} onInvalid={()=>state.setError('Check the amount and details, then try again.')}/>;
+  return <BudgetDetails key={state.month+'envelope'} state={state} data={state.data} snapshot={state.snapshot} accounts={accounts} busy={state.busy} save={state.save} remove={state.remove} onInvalid={()=>state.setErrorKey('Check the amount and details, then try again.')}/>;
 }
 export function BudgetView({api,initialMonth,accounts}:{api:LedgerApi;initialMonth:string;accounts:Account[]}) {
   const { t } = useWebLanguage();
   const state=useBudget(api,initialMonth);
-  return <div className="budget-page"><header className="page-intro"><h1>{t("Budget")}</h1><DateField label="Budget month" type="month" disabled={state.busy} value={state.month} onValueChange={state.setMonth}/></header>
-    {state.snapshot?.settings?<div className="budget-toolbar"><div className="budget-mode" role="group" aria-label={t("Budget mode")}>{(['envelope','tracking'] as const).map(mode=><button key={mode} type="button" aria-pressed={state.mode===mode} disabled={state.busy||state.loading} onClick={()=>void state.changeMode(mode).catch(()=>undefined)}>{mode==='envelope'?t("Envelope"):t("Tracking")}</button>)}</div><p>{t("Budget currency")} <strong>{state.currency}</strong> · {state.mode==='tracking'?'Forecasts only':'Actual cash funding'}</p></div>:null}
+  return <div className="budget-page"><header className="page-intro"><h1>{t("Budget")}</h1><DateField label={t("Budget month")} type="month" disabled={state.busy} value={state.month} onValueChange={state.setMonth}/></header>
+    {state.snapshot?.settings?<div className="budget-toolbar"><div className="budget-mode" role="group" aria-label={t("Budget mode")}>{(['envelope','tracking'] as const).map(mode=><button key={mode} type="button" aria-pressed={state.mode===mode} disabled={state.busy||state.loading} onClick={()=>void state.changeMode(mode).catch(()=>undefined)}>{mode==='envelope'?t("Envelope"):t("Tracking")}</button>)}</div><p>{t("Budget currency")} <strong>{state.currency}</strong> · {state.mode==='tracking'?t('Forecasts only'):t('Actual cash funding')}</p></div>:null}
     {state.error?<p role="alert" className="budget-error">{state.error}</p>:null}{state.busy?<p role="status">{t("Saving budget…")}</p>:state.loading?<p role="status">{t("Loading budget…")}</p>:null}<BudgetBody state={state} accounts={accounts}/>
   </div>;
 }

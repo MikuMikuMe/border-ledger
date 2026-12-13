@@ -1,10 +1,12 @@
+import { systemMessage } from '../../shared/i18n';
 import { useWebLanguage } from '../i18n/web-language';
 import type {AnalysisReportData} from '../../shared/analysis-report';
 import {analysisPeriodLabel,spendingComparisonText} from '../../shared/spending-comparison';
 import {analysisBlocks,observationParts,type AnalysisBlock} from '../../shared/analysis-format';
 export type AnalysisPreview={provider:'openai'|'anthropic'|'deepseek';endpoint:string;model:string;configurationRevision:string;from:string;to:string;detail:boolean;mode:'budget'|'ledger';summary:unknown} & AnalysisReportData;
 export function AnalysisError({message}:{message:string}) {
-  return message?<p role="alert" className="budget-error">{message}</p>:null;
+  const { t } = useWebLanguage();
+  return message?<p role="alert" className="budget-error">{systemMessage(t, message)}</p>:null;
 }
 function Observation({block}:{block:AnalysisBlock}) {
   if(block.kind==='heading') return <h3>{block.text}</h3>;
@@ -47,14 +49,14 @@ function CurrencySpending({line}:{line:ReturnType<typeof spendingComparisonText>
 }
 
 export function SpendingChanges({preview}:{preview:AnalysisPreview|null}) {
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
   if(!preview?.comparison) return null;
   const {comparison,from,to}=preview;
-  const summaries=spendingComparisonText(comparison);
+  const summaries=spendingComparisonText(comparison,language);
   return <section className="analysis-changes">
     <header>
       <h2>{t("Spending changes")}</h2>
-      <p className="analysis-muted">{analysisPeriodLabel(from,to)} {t("vs")} {analysisPeriodLabel(comparison.from,comparison.to)}</p>
+      <p className="analysis-muted">{analysisPeriodLabel(from,to,language)} {t("vs")} {analysisPeriodLabel(comparison.from,comparison.to,language)}</p>
     </header>
     {summaries.length===0 && <p>{t("No confirmed spending in these periods.")}</p>}
     {summaries.map(line=><CurrencySpending key={line.currency} line={line}/>)}

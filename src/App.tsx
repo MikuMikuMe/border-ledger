@@ -1,3 +1,4 @@
+import { systemMessage, translatePlural, type Locale } from '../shared/i18n';
 import { useWebFormats } from './i18n/web-formats';
 import { LanguagePicker } from './i18n/LanguagePicker';
 import { useWebLanguage } from './i18n/web-language';
@@ -87,6 +88,12 @@ const navItems = [
 
 type WebTranslator = ReturnType<typeof useWebLanguage>['t'];
 
+type Notice = string | { render: (t: WebTranslator, language: Locale) => string };
+
+function noticeText(notice: Notice | null, t: WebTranslator, language: Locale) {
+  return typeof notice === 'string' ? systemMessage(t, notice) : notice?.render(t, language) ?? null;
+}
+
 function syncLabel(accounts: AppAccount[], t: WebTranslator) {
   const latest = accounts
     .map((account) => account.lastSyncedAt ? new Date(account.lastSyncedAt).valueOf() : 0)
@@ -101,10 +108,10 @@ function syncLabel(accounts: AppAccount[], t: WebTranslator) {
   return t(hours === 1 ? 'Updated {count} hour ago' : 'Updated {count} hours ago', {count: hours});
 }
 
-function syncTimestampLabel(value: string | null, locale: string) {
-  if (!value) return 'not yet';
+function syncTimestampLabel(value: string | null, locale: string, empty: string) {
+  if (!value) return empty;
   const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) return 'not yet';
+  if (Number.isNaN(date.valueOf())) return empty;
   return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date);
 }
 
@@ -125,7 +132,7 @@ interface AppProps {
 
 interface PendingPlaidConnection {
   publicToken: string;
-  institutionName: string;
+  institutionName: string | null;
   accounts: PlaidAccountMetadata[];
 }
 
@@ -138,7 +145,7 @@ function App({ initialRoute = 'workspace', authorizationRequestId = null, author
 }
 
 function WorkspaceApp() {
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
   const ledgerApi = useLedgerApi();
   const [theme, setThemePreference] = useState(readTheme);
   const [activeView, setActiveView] = useState<View>('overview');
@@ -163,10 +170,10 @@ function WorkspaceApp() {
   const closeMobileNav=()=>{setMobileNavOpen(false);mobileNavTrigger.current?.focus();};
   const [utilityPanel, setUtilityPanel] = useState<UtilityPanel>(null);
   const {container:utilityRef,dismiss:dismissUtility} = useDismissible(utilityPanel,()=>setUtilityPanel(null));
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<Notice | null>(null);
+  const [importNotice, setImportNotice] = useState<Notice | null>(null);
   const [plaidBusy, setPlaidBusy] = useState(false);
-  const [plaidNotice, setPlaidNotice] = useState<string | null>(null);
+  const [plaidNotice, setPlaidNotice] = useState<Notice | null>(null);
   const [plaidNoticeError, setPlaidNoticeError] = useState(false);
   const [pendingPlaidConnection, setPendingPlaidConnection] = useState<PendingPlaidConnection | null>(null);
 
@@ -333,7 +340,7 @@ function WorkspaceApp() {
           }
           setPendingPlaidConnection({
             publicToken,
-            institutionName: metadata.institution?.name ?? 'Bank',
+            institutionName: metadata.institution?.name ?? null,
             accounts,
           });
           setPlaidBusy(false);
@@ -369,7 +376,10 @@ function WorkspaceApp() {
       setPendingPlaidConnection(null);
       await refreshWorkspace();
       setPlaidNoticeError(false);
-      setPlaidNotice(`${response.institution ?? pendingPlaidConnection.institutionName} connected. ${response.queued ? 'The first transaction sync is queued.' : 'The connection is saved; refresh is not queued yet.'}`);
+      const institution = response.institution ?? pendingPlaidConnection.institutionName;
+      setPlaidNotice({ render: t => t(response.queued
+        ? '{institution} connected. The first transaction sync is queued.'
+        : '{institution} connected. The connection is saved; refresh is not queued yet.', {institution: institution ?? t('Bank')}) });
     } catch (error) {
       setPlaidNoticeError(true);
       setPlaidNotice(connectionErrorMessage(error));
@@ -402,7 +412,7 @@ function WorkspaceApp() {
   };
 
   const disconnectPlaid = async (itemId: string, institution: string) => {
-    if (!window.confirm(`Disconnect ${institution} from Plaid? Existing ledger history will stay here, but new bank syncs will stop.`)) return;
+    if (!window.confirm(t('Disconnect {institution} from Plaid? Existing ledger history will stay here, but new bank syncs will stop.', {institution}))) return;
     setPlaidBusy(true);
     setPlaidNotice(null);
     setPlaidNoticeError(false);
@@ -423,7 +433,7 @@ function WorkspaceApp() {
 
   const exportLedger = () => {
     const csv = serializeTransactionsCsv(transactions);
-    const message = `CSV export prepared for ${transactions.length} ledger records.`;
+    const message: Notice = { render: t => t('CSV export prepared for {count} ledger records.', {count: transactions.length}) };
 
     if (typeof URL.createObjectURL !== 'function') {
       setActionNotice(message);
@@ -444,7 +454,10 @@ function WorkspaceApp() {
 
   const handleImport = async (imported: Transaction[], errors: string[], fileSha256: string | null, filename: string): Promise<boolean> => {
     if (errors.length > 0 || imported.length === 0) {
-      setImportNotice(`${imported.length} row${imported.length === 1 ? '' : 's'} ready; ${errors.length} row${errors.length === 1 ? '' : 's'} need attention.`);
+      setImportNotice({ render: (_, language) => [
+        translatePlural(language, {one: '{count} row ready', other: '{count} rows ready'}, imported.length),
+        translatePlural(language, {one: '{count} row need attention.', other: '{count} rows need attention.'}, errors.length),
+      ].join('; ') });
       return false;
     }
     if (!fileSha256) {
@@ -463,7 +476,11 @@ function WorkspaceApp() {
         }),
       });
       await refreshWorkspace();
-      setImportNotice(`${result.accepted} row${result.accepted === 1 ? '' : 's'} saved; ${result.duplicates} replay${result.duplicates === 1 ? '' : 's'} skipped${result.needsReview > 0 ? `; ${result.needsReview} need review` : ''}.`);
+      setImportNotice({ render: (t, language) => [
+        translatePlural(language, {one: '{count} row saved', other: '{count} rows saved'}, result.accepted),
+        translatePlural(language, {one: '{count} replay skipped', other: '{count} replays skipped'}, result.duplicates),
+        result.needsReview > 0 ? t('{count} need review', {count: result.needsReview}) : null,
+      ].filter(Boolean).join('; ') + '.' });
       return true;
     } catch (error) {
       setImportNotice(connectionErrorMessage(error));
@@ -518,7 +535,7 @@ function WorkspaceApp() {
         {utilityPanel === 'notifications' ? (
           <section id="notifications-panel" className="utility-panel" role="region" aria-label={t("Notifications")}>
             <div className="utility-panel-heading"><h2>{t("Ledger review")}</h2><button type="button" className="icon-button" onClick={dismissUtility} aria-label={t("Close notifications")}><X size={16} /></button></div>
-            <p>{reviewCountLabel(reviewCount)}</p>
+            <p>{reviewCountLabel(reviewCount, language)}</p>
             <button type="button" className="text-button" onClick={() => { setActiveView('imports'); setUtilityPanel(null); }}>{t("Open review desk")} <ArrowUpRight size={14} /></button>
           </section>
         ) : null}
@@ -537,7 +554,7 @@ function WorkspaceApp() {
         ) : null}
 
         </div>
-        {actionNotice ? <div className="notice-banner app-notice" role="status"><CircleHelp size={17} /><span>{actionNotice}</span><button type="button" className="icon-button" onClick={() => setActionNotice(null)} aria-label={t("Dismiss action notice")}><X size={16} /></button></div> : null}
+        {actionNotice ? <div className="notice-banner app-notice" role="status"><CircleHelp size={17} /><span>{noticeText(actionNotice, t, language)}</span><button type="button" className="icon-button" onClick={() => setActionNotice(null)} aria-label={t("Dismiss action notice")}><X size={16} /></button></div> : null}
 
         <div className="page-content">
           {activeView === 'overview' && workspaceStatus === 'ready' && transactions.length > 0 && (
@@ -574,13 +591,13 @@ function WorkspaceApp() {
               accounts={accounts}
               reviewTransactions={reviewTransactions}
               api={ledgerApi}
-              notice={importNotice}
+              notice={noticeText(importNotice, t, language)}
               onChanged={() => refreshWorkspace(true)}
               onImport={handleImport}
               onClearNotice={() => setImportNotice(null)}
             />
           ) : null}
-          {activeView === 'accounts' ? <AccountsView api={ledgerApi} accounts={accounts} connectionBusy={plaidBusy} connectionNotice={plaidNotice} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onWorkspaceRefresh={refreshWorkspace} /> : null}
+          {activeView === 'accounts' ? <AccountsView api={ledgerApi} accounts={accounts} connectionBusy={plaidBusy} connectionNotice={noticeText(plaidNotice, t, language)} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onWorkspaceRefresh={refreshWorkspace} /> : null}
         </div>
       </main>
     </div>
@@ -740,7 +757,7 @@ function WorkspaceStatePanel({ status, error, onRetry }: { status: 'loading' | '
     return <section className="panel workspace-state-panel" role="status" aria-live="polite"><div className="workspace-state-mark"><RefreshCw size={19} className="is-spinning" /></div><p className="eyebrow">{t("PRIVATE WORKSPACE")}</p><h1>{t("Loading your private ledger")}</h1><p>{t("Reading the latest accounts and confirmed activity from the protected workspace.")}</p></section>;
   }
   if (status === 'error') {
-    return <section className="panel workspace-state-panel is-error" role="alert"><div className="workspace-state-mark"><CircleAlert size={19} /></div><p className="eyebrow">{t("PRIVATE WORKSPACE")}</p><h1>{t("Could not load your private ledger")}</h1><p>{error ?? 'The protected workspace did not return a usable response.'}</p><button type="button" className="outline-button" onClick={onRetry}>{t("Retry loading data")} <RefreshCw size={15} /></button></section>;
+    return <section className="panel workspace-state-panel is-error" role="alert"><div className="workspace-state-mark"><CircleAlert size={19} /></div><p className="eyebrow">{t("PRIVATE WORKSPACE")}</p><h1>{t("Could not load your private ledger")}</h1><p>{error ? systemMessage(t, error) : t('The protected workspace did not return a usable response.')}</p><button type="button" className="outline-button" onClick={onRetry}>{t("Retry loading data")} <RefreshCw size={15} /></button></section>;
   }
   return <section className="panel workspace-state-panel" role="status"><div className="workspace-state-mark"><Database size={19} /></div><p className="eyebrow">{t("PRIVATE WORKSPACE")}</p><h1>{t("No confirmed activity yet")}</h1><p>{t("Your private workspace is connected, but there are no ledger records to summarize. Connect a source or import a statement to begin.")}</p></section>;
 }
@@ -979,7 +996,7 @@ function TransactionsView({ accounts, transactions, onExport, api, onChanged }: 
     <h1 className="compact-page-title">{t("Transactions")}</h1>
     <ManualTransactions accounts={accounts} api={api} onChanged={onChanged} toolbar={search}>
       <details className="transaction-tools">
-        <summary>{t("Filters and export")}{filterCount ? ` (${filterCount} active)` : ''}</summary>
+        <summary>{t("Filters and export")}{filterCount ? ` (${t('{value1} active', {value1: filterCount})})` : ''}</summary>
         <div className="filter-selects">
           <label><span>{t("Currency")}</span><select value={currency} onChange={(event) => setCurrency(event.target.value as CurrencyCode | 'all')}>
             <option value="all">{t("All currencies")}</option>{currencies.map((item) => <option key={item} value={item}>{item}</option>)}
@@ -1018,7 +1035,7 @@ function PlaidAccountSelectionDialog({
 
   return <section className="plaid-selection-dialog" aria-labelledby="plaid-account-selection-title">
     <div className="section-heading"><div><p className="eyebrow">{t("PLAID ACCOUNT ACCESS")}</p><h2 id="plaid-account-selection-title">{t("Choose which accounts to connect")}</h2></div><ShieldCheck size={20} className="section-icon" /></div>
-    <p className="plaid-selection-copy">{t('{institution} returned these accounts. Only the ones you choose will be stored and synced.', {institution: connection.institutionName})}</p>
+    <p className="plaid-selection-copy">{t('{institution} returned these accounts. Only the ones you choose will be stored and synced.', {institution: connection.institutionName ?? t('Bank')})}</p>
     <div className="plaid-account-list">
       {connection.accounts.map((account) => {
         const checked = selectedAccountIds.includes(account.id);
@@ -1152,7 +1169,7 @@ function AccountCard({ account, connectionBusy, onSync, onDisconnect, onNavigate
   return (
     <div className="account-card" ref={optionsRef}>
       <div className="account-card-top">
-        <div><h2>{account.name}</h2><p className="account-institution">{account.institution}{providerSuffix} · {account.currency} {account.kind}</p></div>
+        <div><h2>{account.name}</h2><p className="account-institution">{account.institution}{providerSuffix} · {account.currency} {systemMessage(t, account.kind)}</p></div>
         <div className="account-card-foot"><span className={`account-connection-status ${account.status}`}>{t(accountConnectionLabels[account.status])}</span><button type="button" className={`icon-button ${optionsOpen ? 'is-active' : ''}`} aria-label={t(optionsOpen ? 'Close {account} options' : 'Open {account} options', {account: account.name})} aria-expanded={optionsOpen} aria-controls={optionsPanelId} onClick={() => setOptionsOpen((open) => !open)}><MoreHorizontal size={17} aria-hidden="true" /></button></div>
       </div>
       {optionsOpen ? <AccountOptions account={account} connectionBusy={connectionBusy} isConnected={isConnected} isLunchFlow={isLunchFlow} isPlaid={isPlaid} optionsPanelId={optionsPanelId} optionsTitleId={optionsTitleId} onClose={dismissOptions} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} /> : null}
@@ -1175,7 +1192,7 @@ function AccountOptions({ account, connectionBusy, isConnected, isLunchFlow, isP
       <h3 id={optionsTitleId}>{t("Account options")}</h3>
       <button type="button" className="icon-button" aria-label={t("Close account options")} onClick={onClose}><X size={16} /></button>
     </div>
-    {account.lastSyncedAt && <p className="account-options-copy">{t('Last synced {date}', { date: syncTimestampLabel(account.lastSyncedAt, language) })}</p>}
+    {account.lastSyncedAt && <p className="account-options-copy">{t('Last synced {date}', { date: syncTimestampLabel(account.lastSyncedAt, language, t('not yet')) })}</p>}
     <AccountOptionsActions account={account} connectionBusy={connectionBusy} isConnected={isConnected} isLunchFlow={isLunchFlow} isPlaid={isPlaid} onSync={onSync} onDisconnect={onDisconnect} onNavigate={onNavigate} />
   </section>;
 }

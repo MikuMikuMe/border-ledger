@@ -1,3 +1,7 @@
+import workspaceExtra from './web/workspace-extra';
+import recordsExtra from './web/records-extra';
+import recurringExtra from './web/recurring-extra';
+import budgetExtra from './web/budget-extra';
 import routeDetails from './web/route-details';
 import formatLabels from './web/format-labels';
 import authorization from './web/authorization';
@@ -18,6 +22,7 @@ export default {
   ...formatLabels,
   ...authorization,
   ...workspace,
+  ...workspaceExtra,
   ...overview,
   ...landing,
   ...wealth,
@@ -25,7 +30,10 @@ export default {
   ...settings,
   ...analysis,
   ...budget,
+  ...budgetExtra,
   ...categories,
   ...records,
+  ...recordsExtra,
   ...recurring,
+  ...recurringExtra,
 } satisfies Record<string, [string, string, string, string, string, string]>;

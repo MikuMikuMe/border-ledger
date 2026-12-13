@@ -1,8 +1,8 @@
-import { useWebFormats } from '../i18n/web-formats';
+import { systemMessage } from '../../shared/i18n';
+import { useRecurringFormats } from './RecurringFormats';
 import { useWebLanguage } from '../i18n/web-language';
 import { useMemo, useState } from 'react';
 import { CalendarClock, Filter, RefreshCw, ShieldCheck, Tag } from 'lucide-react';
-import { formatDate, formatMoney } from '../domain/format';
 import type { RecurringClassification, RecurringPage, RecurringStream, RecurringSummary } from '../domain/recurring';
 import type { Currency } from '../domain/types';
 import { supportedCurrencyCodes } from '../domain/currencies';
@@ -22,15 +22,9 @@ interface RecurringViewProps {
   onOpenConnections?: () => void;
 }
 
-function displayAmount(amountMinor: number | null, currency: Currency) {
-  return amountMinor === null ? '—' : formatMoney(Math.abs(amountMinor), currency, { signDisplay: 'never' });
-}
-
 function StreamRow({ stream, onOpen }: { stream: RecurringStream; onOpen: (id: string) => void }) {
-  const { formatDate } = useWebFormats();
-  const { t } = useWebLanguage();
-  const frequency = stream.frequency === 'UNKNOWN' ? stream.sourceFrequency : stream.frequency.replace('_', ' ');
-  return <button type="button" className="recurring-stream-row" onClick={() => onOpen(stream.id)}><span className="recurring-stream-next">{stream.predictedNextDate ? <><b>{formatDate(stream.predictedNextDate)}</b><small>{t("Expected date")}</small></> : <span>{t("No predicted date")}</span>}</span><span className="recurring-stream-main"><strong>{stream.merchantName ?? 'Unnamed recurring stream'}</strong><small>{frequency} · {stream.sourceStatus.replace('_', ' ')}</small></span><span className="recurring-stream-amount"><b>{displayAmount(stream.lastAmountMinor ?? stream.averageAmountMinor, stream.currency)}</b><small>{stream.currency} · {stream.lastAmountMinor===null?'Average':'Last detected'}</small></span><span className="recurring-stream-arrow" aria-hidden="true">→</span></button>;
+  const { formatDate, displayAmount, t, frequency, sourceStatus } = useRecurringFormats();
+  return <button type="button" className="recurring-stream-row" onClick={() => onOpen(stream.id)}><span className="recurring-stream-next">{stream.predictedNextDate ? <><b>{formatDate(stream.predictedNextDate)}</b><small>{t("Expected date")}</small></> : <span>{t("No predicted date")}</span>}</span><span className="recurring-stream-main"><strong>{stream.merchantName ?? t('Unnamed recurring stream')}</strong><small>{frequency(stream)} · {sourceStatus(stream)}</small></span><span className="recurring-stream-amount"><b>{displayAmount(stream.lastAmountMinor ?? stream.averageAmountMinor, stream.currency, '—')}</b><small>{stream.currency} · {stream.lastAmountMinor===null?t('Average'):t('Last detected')}</small></span><span className="recurring-stream-arrow" aria-hidden="true">→</span></button>;
 }
 
 function recurringSnapshot(page: RecurringPage | null) {
@@ -38,7 +32,7 @@ function recurringSnapshot(page: RecurringPage | null) {
   const state = page?.state;
   return {
     available: Boolean(checkedAt) && state !== 'unavailable' && state !== 'waiting',
-    date: checkedAt ? formatDate(checkedAt.slice(0, 10), { year: 'numeric' }) : null,
+    date: checkedAt?.slice(0, 10) ?? null,
     partial: state === 'incomplete',
   };
 }
@@ -88,33 +82,32 @@ function RecurringStreams({ page, feed, showFilters, onOpen }: {
           : <div className="recurring-empty-state"><Tag size={20} aria-hidden="true" /><strong>{t("No recurring payments to show")}</strong></div>}
         {page.nextCursor && <div className="recurring-load-more">
           <button type="button" className="outline-button" onClick={() => void loadMore()} disabled={loadingMore}>
-            {loadingMore && <RefreshCw size={15} className="is-spinning" />}{loadingMore ? 'Loading streams…' : 'Load more streams'}
+            {loadingMore && <RefreshCw size={15} className="is-spinning" />}{loadingMore ? t('Loading streams…') : t('Load more streams')}
           </button>
-          {loadMoreError && <span role="alert">{loadMoreError}</span>}
+          {loadMoreError && <span role="alert">{systemMessage(t, loadMoreError)}</span>}
         </div>}
       </section>
   </>;
 }
 
 function RecurringActivity({ summary, onOpen }: { summary: RecurringSummary; onOpen: (id: string) => void }) {
-  const { formatDate } = useWebFormats();
-  const { t } = useWebLanguage();
+  const { formatDate, displayAmount, t } = useRecurringFormats();
   return <>
     <section className="recurring-lower-grid">
       <div className="panel recurring-upcoming-panel">
         <div className="section-heading"><h2>{t("Upcoming payments")}</h2><CalendarClock size={18} className="section-icon" /></div>
         {summary.upcoming.length ? <div className="recurring-small-list">{summary.upcoming.slice(0, 5).map((stream) => <div key={stream.id}>
           <span className={'recurring-stream-mark ' + stream.currency.toLowerCase()} />
-          <span><strong>{stream.merchantName ?? 'Unnamed stream'}</strong><small>{stream.predictedNextDate ? formatDate(stream.predictedNextDate) : 'No date'} · {stream.currency}</small></span>
-          <b>{displayAmount(stream.nextExpectedAmountMinor, stream.currency)}</b>
+          <span><strong>{stream.merchantName ?? t('Unnamed stream')}</strong><small>{stream.predictedNextDate ? formatDate(stream.predictedNextDate) : t('No date')} · {stream.currency}</small></span>
+          <b>{displayAmount(stream.nextExpectedAmountMinor, stream.currency, '—')}</b>
         </div>)}</div> : <p className="recurring-muted-copy">{t("No payments predicted in the next 30 days.")}</p>}
       </div>
       <div className="panel recurring-changes-panel">
         <div className="section-heading"><h2>{t("Latest payment changes")}</h2></div>
         {summary.latestPaymentChanges.length ? <div className="recurring-small-list">{summary.latestPaymentChanges.slice(0, 5).map((stream) => <button type="button" key={stream.id} onClick={() => onOpen(stream.id)}>
           <span className={'recurring-stream-mark ' + stream.currency.toLowerCase()} />
-          <span><strong>{stream.merchantName ?? 'Unnamed stream'}</strong><small>{t("Two posted amounts differ")}</small></span>
-          <b>{displayAmount(stream.lastAmountMinor, stream.currency)}</b>
+          <span><strong>{stream.merchantName ?? t('Unnamed stream')}</strong><small>{t("Two posted amounts differ")}</small></span>
+          <b>{displayAmount(stream.lastAmountMinor, stream.currency, '—')}</b>
         </button>)}</div> : <p className="recurring-muted-copy">{t("No changes in posted amounts.")}</p>}
       </div>
     </section>

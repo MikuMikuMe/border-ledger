@@ -1,3 +1,4 @@
+import { systemMessage, translatePlural } from '../../shared/i18n';
 import { useWebLanguage } from '../i18n/web-language';
 import { ArrowUpRight, UploadCloud, X } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -16,11 +17,15 @@ async function sha256File(file: File) {
 
 type ImportPreview = ReturnType<typeof parseStatementCsv> & { filename: string; fileSha256: string | null };
 
+function statementIssue(t: ReturnType<typeof useWebLanguage>['t'], error: string) {
+  const row = /^Row (\d+): (.+)$/.exec(error);
+  return row ? t('Row {row}: {reason}', { row: row[1], reason: systemMessage(t, row[2]) }) : systemMessage(t, error);
+}
+
 function ImportPreviewPanel({ preview, saving, onClear, onCommit }: { preview: ImportPreview; saving: boolean; onClear: () => void; onCommit: () => void }) {
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
   const rowCount = preview.transactions.length;
   const issueCount = preview.errors.length;
-  const rowLabel = rowCount === 1 ? 'row' : 'rows';
   return <section className="panel table-panel statement-preview" aria-labelledby="statement-preview-title">
     <div className="table-heading">
       <div className="section-heading">
@@ -29,13 +34,16 @@ function ImportPreviewPanel({ preview, saving, onClear, onCommit }: { preview: I
       </div>
       <p className="statement-filename">{preview.filename}</p>
       <p role="status">
-        {issueCount ? `${rowCount} valid ${rowLabel} · ${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to fix` : `${rowCount} ${rowLabel} ready`}
+        {issueCount ? [
+          translatePlural(language, { one: '{count} valid row', other: '{count} valid rows' }, rowCount),
+          translatePlural(language, { one: '{count} issue to fix', other: '{count} issues to fix' }, issueCount),
+        ].join(' · ') : translatePlural(language, { one: '{count} row ready', other: '{count} rows ready' }, rowCount)}
       </p>
       {issueCount ? <div className="statement-issues">
         <p>{t("Correct the CSV and choose it again.")}</p>
-        <ul>{preview.errors.map((error) => <li key={error}>{error}</li>)}</ul>
+        <ul>{preview.errors.map((error) => <li key={error}>{statementIssue(t, error)}</li>)}</ul>
       </div> : rowCount ? <button type="button" className="primary-button" onClick={onCommit} disabled={saving}>
-        {saving ? t("Saving…") : `Commit ${rowCount} ${rowLabel}`} <ArrowUpRight size={15} />
+        {saving ? t("Saving…") : translatePlural(language, { one: 'Commit {count} row', other: 'Commit {count} rows' }, rowCount)} <ArrowUpRight size={15} />
       </button> : <p>{t("The CSV has no transactions. Choose a statement with data rows.")}</p>}
     </div>
     {rowCount ? <TransactionTable transactions={preview.transactions} compact /> : null}
@@ -65,7 +73,7 @@ export function ImportsView({ accounts, reviewTransactions, api, notice, onChang
   const compareStatement = (accountId: string, closeDetail: () => boolean) => {
     const switchAccount = accountId !== account?.id;
     const clearsPreview = switchAccount && preview;
-    if (clearsPreview && !window.confirm('Clear the current statement preview and switch accounts?')) return;
+    if (clearsPreview && !window.confirm(t('Clear the current statement preview and switch accounts?'))) return;
     if (!closeDetail()) return;
     if (switchAccount) {
       setSelectedAccount(accountId);
@@ -105,7 +113,7 @@ export function ImportsView({ accounts, reviewTransactions, api, notice, onChang
 
   return <>
     <h1 className="compact-page-title">{t("Import & review")}</h1>
-    {notice ? <div className="notice-banner statement-notice" role="status"><span>{notice}</span><button type="button" className="icon-button" onClick={onClearNotice} aria-label={t("Dismiss import notice")}><X size={16} /></button></div> : null}
+    {notice ? <div className="notice-banner statement-notice" role="status"><span>{systemMessage(t, notice)}</span><button type="button" className="icon-button" onClick={onClearNotice} aria-label={t("Dismiss import notice")}><X size={16} /></button></div> : null}
     <div className="review-desk">
       <LedgerReview transactions={reviewTransactions} onOpen={setSelectedTransaction} />
       <section className="import-panel" id="statement-import" tabIndex={-1}>

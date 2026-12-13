@@ -1,3 +1,4 @@
+import {translatorFor, type Locale} from './i18n';
 import {formatMoney} from '../src/domain/format';
 
 type Change = { category: string; currentMinor: number; previousMinor: number; deltaMinor: number };
@@ -9,8 +10,14 @@ export type SpendingComparison = {
 
 const monthFormat = new Intl.DateTimeFormat('en-CA',{month:'short',timeZone:'UTC'});
 
-export function analysisPeriodLabel(from:string,to:string) {
+export function analysisPeriodLabel(from:string,to:string,locale:Locale='en') {
   const start=new Date(from+'T00:00:00Z'), end=new Date(to+'T00:00:00Z');
+  if (locale !== 'en') {
+    const fullMonth = start.getUTCDate() === 1 && start.getUTCMonth() === end.getUTCMonth() &&
+      start.getUTCFullYear() === end.getUTCFullYear() && new Date(end.getTime() + 86400000).getUTCDate() === 1;
+    const formatter = new Intl.DateTimeFormat(locale, {year:'numeric', month:'short', day:fullMonth ? undefined : 'numeric', timeZone:'UTC'});
+    return formatter.formatRange(start, end);
+  }
   const month=monthFormat.format(start), year=start.getUTCFullYear();
   const startDay=start.getUTCDate(), endDay=end.getUTCDate();
   end.setUTCDate(endDay+1);
@@ -19,28 +26,29 @@ export function analysisPeriodLabel(from:string,to:string) {
   return month+' '+days+', '+year;
 }
 
-function changeText(row:Change,money:(amount:number)=>string) {
+function changeText(row:Change,money:(amount:number)=>string,locale:Locale) {
   const rising=row.deltaMinor>0;
-  const direction=rising?'Up':'Down';
+  const t=translatorFor('web',locale);
   const amount=money(Math.abs(row.deltaMinor));
   const percent=row.previousMinor>0 ? Math.round(Math.abs(row.deltaMinor)/row.previousMinor*100) : 0;
   return {
     category:row.category,
-    amounts:money(row.currentMinor)+' vs '+money(row.previousMinor),
-    change:percent>0 ? direction+' '+percent.toLocaleString('en-CA')+'%' : direction+' '+amount,
-    difference:percent>0 ? amount+(rising?' more':' less') : null,
+    amounts:t('{current} vs {previous}', {current:money(row.currentMinor),previous:money(row.previousMinor)}),
+    change:t(rising?'Up {amount}':'Down {amount}', {amount:percent>0
+      ? new Intl.NumberFormat(locale,{style:'percent'}).format(percent/100) : amount}),
+    difference:percent>0 ? t(rising?'{amount} more':'{amount} less',{amount}) : null,
     rising,
   };
 }
 
-export function spendingComparisonText(comparison: SpendingComparison) {
+export function spendingComparisonText(comparison: SpendingComparison,locale:Locale='en') {
   return comparison.currencies.map(({currency,currentMinor,previousMinor,changes})=>{
-    const money=(amount:number)=>formatMoney(amount,currency,{currencyDisplay:'narrowSymbol'});
+    const money=(amount:number)=>formatMoney(amount,currency,{currencyDisplay:'narrowSymbol'},undefined,locale==='en'?undefined:locale);
     return {
       currency,
       current:money(currentMinor),
       previous:previousMinor===null ? null : money(previousMinor),
-      changes:changes.map(change=>changeText(change,money)),
+      changes:changes.map(change=>changeText(change,money,locale)),
     };
   });
 }

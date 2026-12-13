@@ -1,7 +1,5 @@
-import { useWebFormats } from '../i18n/web-formats';
-import { useWebLanguage } from '../i18n/web-language';
+import { useRecurringFormats } from './RecurringFormats';
 import { supportedCurrencyCodes } from '../domain/currencies';
-import { formatMoney } from '../domain/format';
 import type { RecurringPage, RecurringSummary } from '../domain/recurring';
 import type { Currency } from '../domain/types';
 
@@ -36,13 +34,9 @@ function snapshotCurrencies({ summary, page, currency }: SummaryProps) {
 function monthlyEstimate(summary: RecurringSummary, currency: Currency) {
   const amount = summary.monthlyByCurrency[currency];
   const missing = summary.missingMonthlyEstimateCurrencies?.includes(currency) ?? (amount === 0 && summary.streamCount > 0);
-  if (!missing) return { amount, label: 'source estimate' };
+  if (!missing) return { amount, key: 'source estimate' as const };
   const observed = summary.observedMonthlyEstimateCurrencies?.includes(currency) ?? Boolean(amount);
-  return observed ? { amount, label: 'partial estimate' } : { amount: undefined, label: 'estimate unavailable' };
-}
-
-function estimateAmount(amount: number | undefined, currency: Currency) {
-  return amount == null ? 'Unavailable' : formatMoney(Math.abs(amount), currency, { signDisplay: 'never' });
+  return observed ? { amount, key: 'partial estimate' as const } : { amount: undefined, key: 'estimate unavailable' as const };
 }
 
 function SummaryCell({ currency, label, value, actual = false }: { currency: Currency; label: string; value: string; actual?: boolean }) {
@@ -53,21 +47,21 @@ function SummaryCell({ currency, label, value, actual = false }: { currency: Cur
 }
 
 function SummaryTotals({ summary, currencies }: { summary: RecurringSummary; currencies: readonly Currency[] }) {
-  const { formatMoney } = useWebFormats();
+  const { t, formatMoney, displayAmount } = useRecurringFormats();
   return <div className="panel recurring-summary-cells">
     {currencies.map((code) => {
       const estimate = monthlyEstimate(summary, code);
-      return <SummaryCell key={code + '-monthly'} currency={code} label={estimate.label} value={estimateAmount(estimate.amount, code)} />;
+      return <SummaryCell key={code + '-monthly'} currency={code} label={t(estimate.key)} value={displayAmount(estimate.amount, code)} />;
     })}
     {currencies.map((code) => {
       const amount = summary.actualCostByCurrency[code];
-      return <SummaryCell key={code + '-actual'} currency={code} label="Confirmed cost" value={amount === undefined ? 'Unavailable' : formatMoney(amount, code)} actual />;
+      return <SummaryCell key={code + '-actual'} currency={code} label={t('Confirmed cost')} value={amount === undefined ? t('Unavailable') : formatMoney(amount, code)} actual />;
     })}
   </div>;
 }
 
 export function RecurringSummaryPanel(props: SummaryProps) {
-  const { t } = useWebLanguage();
+  const { t, formatDate, displayAmount } = useRecurringFormats();
   const { summary, snapshot } = props;
   const currencies = snapshotCurrencies(props);
   const currency = currencies[0] ?? 'CAD';
@@ -76,10 +70,10 @@ export function RecurringSummaryPanel(props: SummaryProps) {
     <div className="panel recurring-summary-lead">
       <div className="section-heading"><h2>{t("Monthly run-rate")}</h2></div>
       <div className="recurring-summary-total">
-        <strong>{estimateAmount(primaryEstimate?.amount, currency)}</strong>
-        {primaryEstimate && <span>{currency} {primaryEstimate.label}</span>}
+        <strong>{displayAmount(primaryEstimate?.amount, currency)}</strong>
+        {primaryEstimate && <span>{currency} {t(primaryEstimate.key)}</span>}
       </div>
-      {snapshot.date && <div className="recurring-summary-meta"><span>Last good snapshot {snapshot.date}</span>{snapshot.partial && <span>{t("Partial history")}</span>}</div>}
+      {snapshot.date && <div className="recurring-summary-meta"><span>{t('Last good snapshot {date}', { date: formatDate(snapshot.date, { year: 'numeric' }) })}</span>{snapshot.partial && <span>{t("Partial history")}</span>}</div>}
     </div>
     {summary && <SummaryTotals summary={summary} currencies={currencies} />}
   </section>;

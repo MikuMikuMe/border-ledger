@@ -42,7 +42,7 @@ export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply 
       {periodName(selectedWindow)}<ChevronDown size={16} aria-hidden="true" />
     </button>
     <dialog ref={dialog} id={id} className="period-dialog" aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); closePicker(); }}>
-      <h2 id={`${id}-title`}>{editing ? 'Custom period' : 'Reporting period'}</h2>
+      <h2 id={`${id}-title`}>{editing ? t('Custom period') : t('Reporting period')}</h2>
       {editing ? <CustomPeriodForm selectedWindow={selectedWindow} onCancel={closePicker} onApply={(start, end) => {
         closePicker();
         onApply(start, end);

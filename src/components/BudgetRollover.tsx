@@ -6,7 +6,7 @@ import type {useBudget} from './useBudget';
 import {useBudgetDraft} from './useBudgetDraft';
 
 type State=ReturnType<typeof useBudget>;
-export const rolloverLabel:Record<RolloverPolicy,string>={carry_all:'Carry all balances',carry_positive:'Carry positive balances',reset:'Reset to zero'};
+export const rolloverLabel={carry_all:'Carry all balances',carry_positive:'Carry positive balances',reset:'Reset to zero'} as const satisfies Record<RolloverPolicy,string>;
 function RolloverCell({label,value,currency}:{label:string;value:number|null;currency:string}) {
   const { money } = useWebFormats();
  return <td role="cell"><span className="budget-rollover-cell-label" aria-hidden="true">{label}</span><span>{money(value,currency)}</span></td>;
@@ -21,14 +21,14 @@ export function BudgetRollover({category,month,currency,currentPolicy,state}:{ca
  const selectedPolicy=useRef(currentPolicy);
  const [policy,setPolicy]=useBudgetDraft(currentPolicy);
  selectedPolicy.current=policy;
- const [preview,setPreview]=useState<RolloverPreview|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState<string|null>(null);
+ const [preview,setPreview]=useState<RolloverPreview|null>(null),[loading,setLoading]=useState(false),[previewFailed,setPreviewFailed]=useState(false);
  useEffect(()=>{setPreview(null);},[policy]);
  async function load(){
-  setLoading(true);setError(null);
+  setLoading(true);setPreviewFailed(false);
   try{const result=await state.preview<RolloverPreview>(`rollover-preview?category=${encodeURIComponent(category)}&effectiveMonth=${month}&policy=${policy}`);if(policy===selectedPolicy.current)setPreview(result);}
-  catch{setPreview(null);setError('Could not preview rollover. Check your connection and try again.');}
+  catch{setPreview(null);setPreviewFailed(true);}
   finally{setLoading(false);}
  }
  async function confirm(){if(!preview)return;try{await state.guardedSave('rollover',{category,effectiveMonth:preview.effectiveMonth,policy:preview.policy},preview.revision);setPreview(null);}catch{setPreview(null);}}
- return <div className="budget-rollover"><form className="budget-inline-form" onSubmit={e=>{e.preventDefault();void load();}}><label>{t("Rollover")}<select aria-label={`Rollover for ${category}`} value={policy} onChange={e=>{selectedPolicy.current=e.target.value as RolloverPolicy;setPolicy(selectedPolicy.current);setPreview(null);}}>{Object.entries(rolloverLabel).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><button className="budget-secondary" disabled={loading||state.busy}>{loading?'Loading preview…':'Preview rollover'}</button></form><p>{t("Applies when")} {month} closes.</p>{error?<p role="alert">{error}</p>:null}{preview?<section className="budget-preview" aria-label={`Rollover preview for ${category}`}><h4>{category}: {rolloverLabel[preview.policy]}</h4><RolloverChanges preview={preview} currency={currency}/><p>This policy will apply when {preview.effectiveMonth} closes and to following months until changed.</p><div className="budget-confirm-actions"><button type="button" disabled={state.busy} onClick={()=>void confirm()}>{t("Save rollover policy")}</button><button type="button" className="budget-secondary" disabled={state.busy} onClick={()=>setPreview(null)}>{t("Cancel")}</button></div></section>:null}</div>;
+ return <div className="budget-rollover"><form className="budget-inline-form" onSubmit={e=>{e.preventDefault();void load();}}><label>{t("Rollover")}<select aria-label={t('Rollover for {category}', {category})} value={policy} onChange={e=>{selectedPolicy.current=e.target.value as RolloverPolicy;setPolicy(selectedPolicy.current);setPreview(null);}}>{Object.entries(rolloverLabel).map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select></label><button className="budget-secondary" disabled={loading||state.busy}>{loading?t('Loading preview…'):t('Preview rollover')}</button></form><p>{t('Applies when {month} closes.', {month})}</p>{previewFailed?<p role="alert">{t("Could not preview rollover. Check your connection and try again.")}</p>:null}{preview?<section className="budget-preview" aria-label={t('Rollover preview for {category}', {category})}><h4>{category}: {t(rolloverLabel[preview.policy])}</h4><RolloverChanges preview={preview} currency={currency}/><p>{t('This policy will apply when {month} closes and to following months until changed.', {month:preview.effectiveMonth})}</p><div className="budget-confirm-actions"><button type="button" disabled={state.busy} onClick={()=>void confirm()}>{t("Save rollover policy")}</button><button type="button" className="budget-secondary" disabled={state.busy} onClick={()=>setPreview(null)}>{t("Cancel")}</button></div></section>:null}</div>;
 }

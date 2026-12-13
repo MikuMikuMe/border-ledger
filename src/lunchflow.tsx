@@ -1,3 +1,4 @@
+import { systemMessage, translatePlural, type Locale } from '../shared/i18n';
 import { useWebLanguage } from './i18n/web-language';
 import {connectionApi,type LunchFlowConnection} from './domain/lunchflow-connection';
 import {LunchFlowConnectionControls,useLunchFlowConnection} from './components/LunchFlowConnectionControls';
@@ -34,9 +35,12 @@ interface LunchFlowResponse {
   accounts: LunchFlowAccount[];
 }
 
+type Translator = ReturnType<typeof useWebLanguage>['t'];
+type NoticeMessage = string | ((t: Translator, language: Locale) => string);
+
 interface LunchFlowNotice {
   tone: 'success' | 'info' | 'error';
-  message: string;
+  message: NoticeMessage;
 }
 
 interface LunchFlowSectionProps {
@@ -186,8 +190,13 @@ function lunchFlowErrorMessage(error: unknown) {
   return 'Lunch Flow could not complete that request. Try again.';
 }
 
-function accountCountLabel(count: number) {
-  return `${count} account${count === 1 ? '' : 's'}`;
+function accountCountLabel(count: number, language: Locale) {
+  return translatePlural(language, {one: '{count} account', other: '{count} accounts'}, count);
+}
+
+function queuedNotice(count: number, selection: boolean): NoticeMessage {
+  return (t, language) => t(selection ? 'Lunch Flow selection saved for {accounts}.' : 'Lunch Flow refresh queued for {accounts}.',
+    {accounts: accountCountLabel(count, language)}) + ' ' + t('This page shows the last known data until the queued sync completes. Waiting for completion…');
 }
 
 function safeCount(value: unknown) {
@@ -229,10 +238,14 @@ function invalidSelectionAccount(accounts: LunchFlowAccount[], drafts: Record<st
 }
 
 function selectionOutcome(response: LunchFlowSelectionResponse, selectedCount: number) {
+  const saved: NoticeMessage = (t, language) => t('Lunch Flow selection saved for {accounts}.',
+    {accounts: accountCountLabel(selectedCount, language)}) + ' ' + t(selectedCount > 0
+      ? 'The server did not queue a sync, so no new data was imported.'
+      : 'Existing Lunch Flow history stays in the ledger; no sync was queued.');
   if (response.queued && selectedCount > 0) {
     return {
       poll: true,
-      pendingMessage: `Lunch Flow selection saved for ${accountCountLabel(selectedCount)}. This page shows the last known data until the queued sync completes. Waiting for completion…`,
+      pendingMessage: queuedNotice(selectedCount, true),
       notice: null,
     } as const;
   }
@@ -240,13 +253,13 @@ function selectionOutcome(response: LunchFlowSelectionResponse, selectedCount: n
     return {
       poll: false,
       pendingMessage: null,
-      notice: { tone: 'error' as const, message: `Lunch Flow selection saved for ${accountCountLabel(selectedCount)}. The server did not queue a sync, so no new data was imported.` },
+      notice: { tone: 'error' as const, message: saved },
     } as const;
   }
   return {
     poll: false,
     pendingMessage: null,
-    notice: { tone: 'info' as const, message: `Lunch Flow selection saved for ${accountCountLabel(selectedCount)}. Existing Lunch Flow history stays in the ledger; no sync was queued.` },
+    notice: { tone: 'info' as const, message: saved },
   } as const;
 }
 
@@ -255,7 +268,7 @@ interface LunchFlowPollingDependencies {
   providerAccountIds: string[];
   baseline: ReadonlyMap<string, LunchFlowSyncBaseline>;
   operationId: number;
-  pendingMessage: string;
+  pendingMessage: NoticeMessage;
   isCurrentOperation: (operationId: number) => boolean;
   applyResponse: (response: LunchFlowResponse, mode?: 'discovery' | 'local') => void;
   notifyWorkspaceRefresh: () => Promise<boolean>;
@@ -265,13 +278,15 @@ interface LunchFlowPollingDependencies {
 
 type LunchFlowPollResult = 'advanced' | 'pending' | 'stopped' | 'error' | 'failed';
 
-async function reassertNoticeAfterWorkspaceRefresh(dependencies: LunchFlowPollingDependencies, tone: LunchFlowNotice['tone'], message: string) {
+async function reassertNoticeAfterWorkspaceRefresh(dependencies: LunchFlowPollingDependencies, tone: LunchFlowNotice['tone'], message: NoticeMessage) {
   const workspaceRefreshed = await dependencies.notifyWorkspaceRefresh();
   if (workspaceRefreshed && dependencies.isCurrentOperation(dependencies.operationId)) dependencies.setNotice({ tone, message });
 }
 
-function failedSyncMessage(account: LunchFlowAccount | undefined) {
-  return `Lunch Flow sync failed for ${account?.name ?? 'a selected account'}: ${account?.lastError ?? 'The provider reported an error.'}`;
+function failedSyncMessage(account: LunchFlowAccount | undefined): NoticeMessage {
+  return t => t('Lunch Flow sync failed for {account}: {error}', {
+    account: account?.name ?? t('a selected account'), error: account?.lastError ?? t('The provider reported an error.'),
+  });
 }
 
 async function completeQueuedSync(response: LunchFlowResponse, progress: LunchFlowSyncProgress, dependencies: LunchFlowPollingDependencies): Promise<LunchFlowPollResult> {
@@ -289,7 +304,7 @@ async function completeQueuedSync(response: LunchFlowResponse, progress: LunchFl
 
 async function reportQueuedSyncError(error: unknown, dependencies: LunchFlowPollingDependencies): Promise<LunchFlowPollResult> {
   if (!dependencies.isCurrentOperation(dependencies.operationId)) return 'error';
-  const message = `Lunch Flow sync status could not be checked: ${lunchFlowErrorMessage(error)}`;
+  const message: NoticeMessage = t => t('Lunch Flow sync status could not be checked: {error}', {error: systemMessage(t, lunchFlowErrorMessage(error))});
   dependencies.setNotice({ tone: 'error', message });
   await reassertNoticeAfterWorkspaceRefresh(dependencies, 'error', message);
   return 'error';
@@ -383,7 +398,7 @@ async function notifyWorkspaceRefreshTask(onWorkspaceRefresh: LunchFlowSectionPr
     await onWorkspaceRefresh();
     return true;
   } catch (error) {
-    if (mountedRef.current) setNotice({ tone: 'error', message: `Lunch Flow data saved, but the ledger could not refresh: ${lunchFlowErrorMessage(error)}` });
+    if (mountedRef.current) setNotice({ tone: 'error', message: t => t('Lunch Flow data saved, but the ledger could not refresh: {error}', {error: systemMessage(t, lunchFlowErrorMessage(error))}) });
     return false;
   }
 }
@@ -462,7 +477,7 @@ function LunchFlowAccountsSection({ onWorkspaceRefresh,api:ledgerApi }: LunchFlo
     return () => window.removeEventListener('focus', handleFocus);
   }, [notifyWorkspaceRefresh]);
 
-  const waitForQueuedSync = useCallback((providerAccountIds: string[], baseline: ReadonlyMap<string, LunchFlowSyncBaseline>, operationId: number, pendingMessage: string) => waitForQueuedSyncTask({ api: ledgerApi, providerAccountIds, baseline, operationId, pendingMessage, isCurrentOperation, applyResponse, notifyWorkspaceRefresh, setNotice: (nextNotice) => setNotice(nextNotice), pollTimerRef }), [ledgerApi, applyResponse, isCurrentOperation, notifyWorkspaceRefresh]);
+  const waitForQueuedSync = useCallback((providerAccountIds: string[], baseline: ReadonlyMap<string, LunchFlowSyncBaseline>, operationId: number, pendingMessage: NoticeMessage) => waitForQueuedSyncTask({ api: ledgerApi, providerAccountIds, baseline, operationId, pendingMessage, isCurrentOperation, applyResponse, notifyWorkspaceRefresh, setNotice: (nextNotice) => setNotice(nextNotice), pollTimerRef }), [ledgerApi, applyResponse, isCurrentOperation, notifyWorkspaceRefresh]);
 
   const updateDraft = (providerAccountId: string, update: Partial<LunchFlowDraft>) => {
     setDrafts((current) => ({
@@ -476,7 +491,7 @@ function LunchFlowAccountsSection({ onWorkspaceRefresh,api:ledgerApi }: LunchFlo
   const saveSelection = async () => {
     const invalidAccount = invalidSelectionAccount(selectedAccounts, drafts);
     if (invalidAccount) {
-      setNotice({ tone: 'error', message: `Choose a returned currency and account kind for ${invalidAccount.name} before saving.` });
+      setNotice({ tone: 'error', message: t => t('Choose a returned currency and account kind for {account} before saving.', {account: invalidAccount.name}) });
       return;
     }
     const operationId = beginOperation();
@@ -524,9 +539,9 @@ function LunchFlowAccountsSection({ onWorkspaceRefresh,api:ledgerApi }: LunchFlo
       const workspaceRefreshed = await notifyWorkspaceRefresh();
       const accountCount = safeCount(response.accounts);
       if (response.queued && accountCount > 0) {
-        await waitForQueuedSync(providerAccountIds, baseline, operationId, `Lunch Flow refresh queued for ${accountCountLabel(accountCount)}. This page shows the last known data until the queued sync completes. Waiting for completion…`);
+        await waitForQueuedSync(providerAccountIds, baseline, operationId, queuedNotice(accountCount, false));
       } else if (accountCount > 0) {
-        if (workspaceRefreshed) setNotice({ tone: 'error', message: `Lunch Flow reported ${accountCountLabel(accountCount)} but did not queue a sync. No new data was imported.` });
+        if (workspaceRefreshed) setNotice({ tone: 'error', message: (t, language) => t('Lunch Flow reported {accounts} but did not queue a sync. No new data was imported.', {accounts: accountCountLabel(accountCount, language)}) });
       } else if (workspaceRefreshed) {
         setNotice({ tone: 'info', message: 'Lunch Flow has no selected accounts to refresh. Existing history remains in the ledger.' });
       }
@@ -562,10 +577,10 @@ function LunchFlowAccountsSection({ onWorkspaceRefresh,api:ledgerApi }: LunchFlo
         </div>
       </div>
 
-      {notice ? <div className={`lunchflow-notice is-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span className="lunchflow-notice-icon">{notice.tone === 'error' ? <CircleAlert size={16} /> : notice.tone === 'success' ? <BadgeCheck size={16} /> : <CircleHelp size={16} />}</span><span>{notice.message}</span></div> : null}
+      {notice ? <div className={`lunchflow-notice is-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span className="lunchflow-notice-icon">{notice.tone === 'error' ? <CircleAlert size={16} /> : notice.tone === 'success' ? <BadgeCheck size={16} /> : <CircleHelp size={16} />}</span><span>{typeof notice.message === 'string' ? systemMessage(t, notice.message) : notice.message(t, language)}</span></div> : null}
 
       {loadState === 'loading' ? <div className="lunchflow-state" role="status" aria-live="polite"><RefreshCw size={18} className="is-spinning" /><span>{t("Reading Lunch Flow accounts…")}</span></div> : null}
-      {loadState === 'error' ? <div className="lunchflow-state is-error" role="alert"><CircleAlert size={18} /><div><strong>{t("Lunch Flow account discovery failed.")}</strong><span>{loadError}</span><button type="button" className="quiet-button" onClick={() => { void loadAccounts().catch(() => undefined); }}>{t("Try again")}</button></div></div> : null}
+      {loadState === 'error' ? <div className="lunchflow-state is-error" role="alert"><CircleAlert size={18} /><div><strong>{t("Lunch Flow account discovery failed.")}</strong><span>{loadError && systemMessage(t, loadError)}</span><button type="button" className="quiet-button" onClick={() => { void loadAccounts().catch(() => undefined); }}>{t("Try again")}</button></div></div> : null}
       {loadState === 'ready' && configured === false ? <div className="lunchflow-state is-error" role="alert"><CircleAlert size={18} /><div><strong>{t("Lunch Flow is not configured.")}</strong><span>{t('Ask the operator to finish connection setup. No secret belongs in the browser.')}</span></div></div> : null}
       {loadState === 'ready' && configured === true && accounts.length === 0 ? <div className="lunchflow-state"><ShieldCheck size={18} /><div><strong>{t("No Lunch Flow accounts are available yet.")}</strong><span>{t('Manage the connection in Lunch Flow, then refresh this section to discover accounts.')}</span></div></div> : null}
       {loadState === 'ready' && configured === true && accounts.length > 0 ? <div className="lunchflow-account-list">{accounts.map((account) => {
@@ -575,7 +590,7 @@ function LunchFlowAccountsSection({ onWorkspaceRefresh,api:ledgerApi }: LunchFlo
         return <article key={account.providerAccountId} className={`lunchflow-account ${draft.selected ? 'is-selected' : 'is-deselected'}`}>
           <div className="lunchflow-account-main">
             <label className="lunchflow-account-select"><input type="checkbox" checked={draft.selected} disabled={actionsDisabled || cannotSelect} title={cannotSelect ? t('This account cannot be newly selected until Lunch Flow returns a usable currency and clears its provider error.') : undefined} onChange={(event) => updateDraft(account.providerAccountId, { selected: event.target.checked })} /><span><strong>{account.name}</strong><small>{account.institution} · Lunch Flow</small></span></label>
-            <span className={`lunchflow-selection-state ${draft.selected ? 'is-selected' : ''}`}>{draft.selected ? 'Selected for sync' : t("Not selected")}</span>
+            <span className={`lunchflow-selection-state ${draft.selected ? 'is-selected' : ''}`}>{draft.selected ? t('Selected for sync') : t("Not selected")}</span>
           </div>
           <div className="lunchflow-account-controls">
             <label><span>{t("Currency")}</span><select aria-label={t('{account} currency', {account: account.name})} value={draft.currency} disabled={actionsDisabled || cannotSelect} onChange={(event) => updateDraft(account.providerAccountId, { currency: event.target.value })}><option value="">{t("Choose returned currency")}</option>{currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}</select></label>

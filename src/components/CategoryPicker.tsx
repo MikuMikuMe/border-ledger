@@ -1,3 +1,4 @@
+import { systemMessage } from '../../shared/i18n';
 import { useWebLanguage } from '../i18n/web-language';
 import {useId} from 'react';
 import type {LedgerApi} from '../domain/api';
@@ -29,7 +30,7 @@ function PickerStatus({loaded,empty,error,onRetry}:{loaded:boolean;empty:boolean
  if(!loaded&&!error)return <p role="status">{t("Loading categories…")}</p>;
  if(empty&&!error)return <p>{t("No categories yet. Create one to get started.")}</p>;
  if(!error)return null;
- return <div role="alert"><p>{error}</p><button type="button" className="quiet-button" onClick={onRetry}>{t("Retry")}</button></div>;
+ return <div role="alert"><p>{systemMessage(t,error)}</p><button type="button" className="quiet-button" onClick={onRetry}>{t("Retry")}</button></div>;
 }
 
 export function CategoryPicker({api,value,onChange,disabled,onCleanup}:CategoryPickerProps) {
@@ -37,7 +38,7 @@ export function CategoryPicker({api,value,onChange,disabled,onCleanup}:CategoryP
  const selectId=useId(),searchId=useId();
  const {snapshot,error,load,search,setSearch,busy,matches,selectedRow,selectedArchived,createName,exists,create,managerChanged}=useCategoryPicker(api,value,onChange,onCleanup);
  const label=selectedRow?pathLabel(selectedRow):value;
- const selectedLabel=selectedArchived?label+' (removed)':label;
+ const selectedLabel=selectedArchived?t('{name} (removed)',{name:label}):label;
  const unavailable=disabled||busy||!snapshot;
 
  return <div className="category-picker">

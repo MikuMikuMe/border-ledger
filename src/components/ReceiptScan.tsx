@@ -1,3 +1,4 @@
+import { systemMessage } from '../../shared/i18n';
 import { useWebLanguage } from '../i18n/web-language';
 import {useEffect,useRef,useState} from 'react';
 import type {LedgerApi} from '../domain/api';
@@ -33,24 +34,28 @@ function validConfigurations(value:unknown):Configuration[] {
   return Array.isArray(value.configurations)?value.configurations.filter(validConfiguration):[];
 }
 function validImage(file:File) {return file.type.startsWith('image/') && file.size<=10*1024*1024;}
-function confirmedProvider(configurations:Configuration[],provider:string,text:string) {
+function confirmedProvider(configurations:Configuration[],provider:string,text:string,t:ReturnType<typeof useWebLanguage>["t"]) {
   const chosen=configurations.find(item=>item.provider===provider);
   if(!chosen || !text)return null;
-  return window.confirm(`Send the recognized receipt text and your active category names to ${chosen.provider} (${chosen.model}) for interpretation? The text may contain sensitive information.`)?chosen:null;
+  return window.confirm(t("Send the recognized receipt text and your active category names to {provider} ({model}) for interpretation? The text may contain sensitive information.", chosen))?chosen:null;
 }
 function ScanPicker({disabled,onSelect}:{disabled:boolean;onSelect(file:File):void}) {
   const { t } = useWebLanguage();
   return <label>{t("Scan receipt image")}<input type="file" accept="image/*" disabled={disabled} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)onSelect(file);}}/></label>;
 }
-function ScanStatus({busy,message}:{busy:boolean;message:string}) {
-  const { t } = useWebLanguage();return <>{busy?<p role="status">{t("Reading receipt…")}</p>:null}{message?<p role="status">{message}</p>:null}</>;}
+type ScanMessage = string | Parameters<typeof receiptProviderMessage>[0];
+function ScanStatus({busy,message}:{busy:boolean;message:ScanMessage}) {
+  const { t, language } = useWebLanguage();
+  const status = typeof message === 'string' ? systemMessage(t, message) : receiptProviderMessage(message, language);
+  return <>{busy?<p role="status">{t("Reading receipt…")}</p>:null}{status?<p role="status">{status}</p>:null}</>;
+}
 function hasAiOptions(text:string,configurations:Configuration[]) {return !!text && configurations.length>0;}
 function imageBase64(file:File):Promise<string> {
   return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error());reader.onload=()=>{const value=reader.result;if(typeof value!=='string' || !value.includes(','))reject(new Error());else resolve(value.slice(value.indexOf(',')+1));};reader.readAsDataURL(file);});
 }
 export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
-  const { t } = useWebLanguage();
-  const [text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+  const { t, language } = useWebLanguage();
+  const [text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState<ScanMessage>('');
   const [configurations,setConfigurations]=useState<Configuration[]>([]),[provider,setProvider]=useState('');
   const [ocrConfiguration,setOcrConfiguration]=useState<OcrConfiguration|null>(null);
   const image=useRef<File|null>(null);
@@ -77,21 +82,21 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
     try {const configurations=validConfigurations(await api<unknown>('/api/analysis'));if(token===active.current){setConfigurations(configurations);setProvider(configurations[0]?.provider??'');}}catch {/* Local suggestions remain available. */}
   }
   async function improve() {
-    const chosen=confirmedProvider(configurations,provider,text);if(!chosen)return;
+    const chosen=confirmedProvider(configurations,provider,text,t);if(!chosen)return;
     const token=++active.current;setBusy(true);setMessage('');
-    try {const result=await api<{suggestion:ReceiptSuggestion;amountConflict:boolean}>('/api/analysis/receipt',{method:'POST',body:JSON.stringify({provider:chosen.provider,configurationRevision:chosen.revision,text,confirmed:true})});if(token===active.current){onResult(result.suggestion,false,result.amountConflict);setMessage(receiptProviderMessage({...result,deletionRequested:null}));}}
+    try {const result=await api<{suggestion:ReceiptSuggestion;amountConflict:boolean}>('/api/analysis/receipt',{method:'POST',body:JSON.stringify({provider:chosen.provider,configurationRevision:chosen.revision,text,confirmed:true})});if(token===active.current){onResult(result.suggestion,false,result.amountConflict);setMessage({amountConflict:result.amountConflict,deletionRequested:null});}}
     catch {if(token===active.current)setMessage('AI interpretation was unavailable. Your local suggestions are still here.');}
     finally {if(token===active.current){setConfigurations([]);setBusy(false);}}
   }
   async function analyzeImage() {
     const chosen=ocrConfiguration,file=image.current;if(!chosen || !file)return;
     if(!['image/jpeg','image/png'].includes(file.type) || file.size>Math.floor(5*1024*1024*3/4)){setMessage('Choose a JPEG or PNG under 3.75 MB for provider analysis.');return;}
-    if(!window.confirm(`Send receipt image?\n\n${receiptImageConsentMessage(chosen)}`))return;
+    if(!window.confirm(`${t('Send receipt image?')}\n\n${receiptImageConsentMessage(chosen,language)}`))return;
     const token=++active.current;setBusy(true);setMessage('');
     try {
       const encoded=await imageBase64(file);if(token!==active.current)return;
       const result=await api<{suggestion:ReceiptSuggestion;deletionRequested:boolean|null;amountConflict:boolean}>('/api/analysis/ocr/scan',{method:'POST',body:JSON.stringify({configurationRevision:chosen.revision,image:encoded,contentType:file.type,text,confirmed:true})});
-      if(token===active.current){onResult(result.suggestion,false,result.amountConflict);setMessage(receiptProviderMessage(result));}
+      if(token===active.current){onResult(result.suggestion,false,result.amountConflict);setMessage({amountConflict:result.amountConflict,deletionRequested:result.deletionRequested});}
     } catch {if(token===active.current)setMessage(chosen.provider==='azure'?'Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.':'Provider analysis was unavailable. Your local suggestions are still here.');}
     finally {if(token===active.current){image.current=null;setBusy(false);}}
   }

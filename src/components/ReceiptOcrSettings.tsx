@@ -1,3 +1,4 @@
+import { systemMessage } from '../../shared/i18n';
 import { useWebLanguage } from '../i18n/web-language';
 import {useEffect,useState} from 'react';
 import type {LedgerApi} from '../domain/api';
@@ -37,6 +38,6 @@ export function ReceiptOcrSettings({api,disabled,onConfiguration}:Props) {
     <label>{t("OCR provider")}<select value={provider} disabled={unavailable} onChange={event=>{const next=event.target.value as OcrProvider;setProvider(next);setEndpoint(defaults[next]);setModel('');setCredential('');}}><option value="azure">Microsoft Document Intelligence</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
     {needsModel?<><p>{t("Official endpoint:")} {endpoint}</p><label>{t("Vision model")}<input value={model} disabled={unavailable} onChange={event=>setModel(event.target.value)} autoComplete="off"/></label><label>{t("OCR provider key")}<input type="password" value={credential} disabled={unavailable} onChange={event=>setCredential(event.target.value)} autoComplete="off"/></label></>:<p>{t("Uses the Microsoft resource configured by the application administrator.")}</p>}
     <button type="button" disabled={cannotSave({unavailable,endpoint,credential,needsModel,model})} onClick={()=>{void save();}}>{t("Save OCR settings")}</button>
-    {configured?<button type="button" disabled={unavailable} onClick={()=>{void remove();}}>{t("Remove OCR settings")}</button>:null}{message?<p role="status">{message}</p>:null}
+    {configured?<button type="button" disabled={unavailable} onClick={()=>{void remove();}}>{t("Remove OCR settings")}</button>:null}{message?<p role="status">{systemMessage(t,message)}</p>:null}
   </details>;
 }

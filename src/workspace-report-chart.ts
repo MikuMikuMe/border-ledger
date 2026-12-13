@@ -109,7 +109,7 @@ export function chartPeriodLabel(range: ChartRange, selectedWindow: ReportWindow
   const t = translatorFor('web', language);
   if (selectedWindow.key === 'custom') return t('Custom range').toLocaleUpperCase(language);
   const month = chartDate(selectedWindow.end, language, { month: 'short' }).toLocaleUpperCase(language);
-  if (range === 'weekly') return t('W1 · W2 {month}', { month });
+  if (range === 'weekly') return t('W1 — W2 {month}', { month });
   if (range === 'monthly') return chartDate(selectedWindow.end, language, { month: 'short', year: 'numeric' }).toLocaleUpperCase(language);
   return [selectedWindow.start, selectedWindow.end].map(day => chartDate(day, language, { month: 'numeric', day: 'numeric' })).join(' · ');
 }
