@@ -22,9 +22,9 @@ function readableName(value:string,names:ReadonlyMap<string,string>,fallback:str
   return names.get(value.trim().toLowerCase()) ?? (label ? label[0].toUpperCase() + label.slice(1) : fallback);
 }
 
-export const dateBasisLabel = (value:string) => readableName(value,dateBases,'Unknown date basis');
-export const reportSourceLabel = (value:string) => readableName(value,sourceNames,'Unknown source');
-export const reportRateProvider = (value:string) => readableName(value,providerNames,'');
+export const dateBasisLabel = (value: Report['timeBasis']) => readableName(value,dateBases,'Unknown date basis');
+export const reportSourceLabel = (value: Report['sourceCoverage'][number]['source']) => readableName(value,sourceNames,'Unknown source');
+export const reportRateProvider = (value: Report['fx']['provider']) => readableName(value,providerNames,'');
 
 export function reportPeriodLabel({from,to}:Pick<Report,'from'|'to'>, locale?: Locale) {
   if (from && !validDateRange(from,from)) return 'Unavailable';
@@ -32,7 +32,7 @@ export function reportPeriodLabel({from,to}:Pick<Report,'from'|'to'>, locale?: L
   return periodDate(from,to, locale);
 }
 
-function dateOnlyLabel(value:string|null, locale?: Locale) {
+function dateOnlyLabel(value: Report['fx']['earliest'], locale?: Locale) {
   return value && validDateRange(value,value) ? shortDate(value, locale) : null;
 }
 

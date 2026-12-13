@@ -1,7 +1,7 @@
-import { getCurrencyMeta, type CurrencyCode, type CurrencyRegistry } from './currencies';
+import { getCurrencyMeta, type CurrencyCode, type CurrencyMeta, type CurrencyRegistry } from './currencies';
 
 // Keep all minor digits even where division by a power of ten would round a safe integer.
-function exactDecimal(minor: number, digits: number) {
+function exactDecimal(minor: number, { minorUnitDigits: digits }: CurrencyMeta) {
   const absolute = String(Math.abs(minor)).padStart(digits + 1, '0');
   const number = digits ? absolute.slice(0, -digits) + '.' + absolute.slice(-digits) : absolute;
   return (minor < 0 ? '-' : '') + number;
@@ -17,12 +17,12 @@ const originalAmountOptions = { style: 'decimal', signDisplay: 'exceptZero' } as
 const moneyFormats = new Map<string, Intl.NumberFormat>();
 const dateFormats = new Map<string, { formatter: Intl.DateTimeFormat; days: Map<string, string> }>();
 
-function remember<T>(cache: Map<string, T>, key: string, value: T, limit: number) {
+function remember<K, T>(cache: Map<K, T>, key: K, value: T, limit: 16 | 64) {
   if (cache.size >= limit) cache.clear();
   cache.set(key, value);
 }
 
-function singleOption(options: object, name: string) {
+function singleOption(options: object, name: 'signDisplay' | 'year') {
   return Object.keys(options).length === 1 && Object.hasOwn(options, name);
 }
 
@@ -33,7 +33,7 @@ function moneyVariant(options?: Intl.NumberFormatOptions) {
   return singleOption(options, 'signDisplay') ? ':unsigned' : null;
 }
 
-function moneyFormatter(currency: CurrencyCode, digits: number, tag: string, options?: Intl.NumberFormatOptions) {
+function moneyFormatter({code: currency, minorUnitDigits: digits}: CurrencyMeta, tag: string, options?: Intl.NumberFormatOptions) {
   const variant = moneyVariant(options);
   const key = tag + ':' + currency + ':' + digits + variant;
   let formatter = variant === null ? undefined : moneyFormats.get(key);
@@ -57,8 +57,8 @@ export function formatMoney(amountMinor: number, currency: CurrencyCode, options
   const meta = getCurrencyMeta(currency, registry);
   if (!meta || !Number.isSafeInteger(amountMinor)) throw new RangeError('Invalid currency or amount.');
   const tag = typeof registryOrLocale === 'string' ? registryOrLocale : currency === 'CAD' ? 'en-CA' : 'zh-CN';
-  const formatter = moneyFormatter(currency, meta.minorUnitDigits, tag, options);
-  return formatDecimal(formatter, exactDecimal(amountMinor, meta.minorUnitDigits));
+  const formatter = moneyFormatter(meta, tag, options);
+  return formatDecimal(formatter, exactDecimal(amountMinor, meta));
 }
 
 export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode, locale?: string) {
