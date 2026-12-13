@@ -17,6 +17,11 @@ function SyncStatus() {
   </div>;
 }
 
+function nextOption(key: string, index: number) {
+  const count = localeTags.length;
+  return { ArrowDown: (index + 1) % count, ArrowUp: (index + count - 1) % count, Home: 0, End: count - 1 }[key];
+}
+
 export function LanguagePicker({ setting = false }: { setting?: boolean }) {
   const { language, userId, account, sync, t } = useWebLanguage();
   const [open, setOpen] = useState(false);
@@ -26,22 +31,24 @@ export function LanguagePicker({ setting = false }: { setting?: boolean }) {
   const id = useId();
   const historyClosing = useRef(false);
   const wantsOpen = useRef(false);
+  const ownsHistoryEntry = () => history.state?.languagePicker === id;
   const show = () => {
     wantsOpen.current = true;
-    if (!historyClosing.current && history.state?.languagePicker !== id) history.pushState({ ...history.state, languagePicker: id }, '');
+    if (!historyClosing.current && !ownsHistoryEntry()) history.pushState({ ...history.state, languagePicker: id }, '');
     setOpen(true);
   };
   const close = (restoreFocus = true) => {
     wantsOpen.current = false;
     setOpen(false);
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
-    if (history.state?.languagePicker === id && !historyClosing.current) {
+    if (ownsHistoryEntry() && !historyClosing.current) {
       historyClosing.current = true;
       history.back();
     }
   };
   const select = (choice: Locale) => {
-    if (choice !== language || (userId && account.language === null)) sync.select(choice);
+    const usingFallback = userId && account.language === null;
+    if (choice !== language || usingFallback) sync.select(choice);
     close();
   };
   useLayoutEffect(() => {
@@ -52,7 +59,7 @@ export function LanguagePicker({ setting = false }: { setting?: boolean }) {
       if (historyClosing.current) {
         historyClosing.current = false;
         if (wantsOpen.current) history.pushState({ ...history.state, languagePicker: id }, '');
-      } else if (wantsOpen.current && history.state?.languagePicker !== id) {
+      } else if (wantsOpen.current && !ownsHistoryEntry()) {
         wantsOpen.current = false;
         setOpen(false);
         trigger.current?.focus({preventScroll: true});
@@ -62,8 +69,7 @@ export function LanguagePicker({ setting = false }: { setting?: boolean }) {
     return () => window.removeEventListener('popstate', back);
   }, [id]);
   function move(event: KeyboardEvent, index: number) {
-    const count = localeTags.length;
-    const next = { ArrowDown: (index + 1) % count, ArrowUp: (index + count - 1) % count, Home: 0, End: count - 1 }[event.key];
+    const next = nextOption(event.key, index);
     if (next !== undefined) { event.preventDefault(); choices.current[next]?.focus(); }
   }
   return <div ref={element} className={'language-picker' + (setting ? ' language-setting' : '')}

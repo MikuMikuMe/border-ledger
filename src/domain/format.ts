@@ -17,12 +17,20 @@ const originalAmountOptions = { style: 'decimal', signDisplay: 'exceptZero' } as
 const moneyFormats = new Map<string, Intl.NumberFormat>();
 const dateFormats = new Map<string, { formatter: Intl.DateTimeFormat; days: Map<string, string> }>();
 
+function remember<T>(cache: Map<string, T>, key: string, value: T, limit: number) {
+  if (cache.size >= limit) cache.clear();
+  cache.set(key, value);
+}
+
+function singleOption(options: object, name: string) {
+  return Object.keys(options).length === 1 && Object.hasOwn(options, name);
+}
+
 function moneyVariant(options?: Intl.NumberFormatOptions) {
   if (!options) return '';
   if (options === originalAmountOptions) return ':original';
   if (options.signDisplay !== 'never') return null;
-  return Object.keys(options).length === 1 && Object.hasOwn(options, 'signDisplay')
-    ? ':unsigned' : null;
+  return singleOption(options, 'signDisplay') ? ':unsigned' : null;
 }
 
 function moneyFormatter(currency: CurrencyCode, digits: number, tag: string, options?: Intl.NumberFormatOptions) {
@@ -38,8 +46,7 @@ function moneyFormatter(currency: CurrencyCode, digits: number, tag: string, opt
       ...options,
     });
     if (variant !== null) {
-      if (moneyFormats.size >= 64) moneyFormats.clear();
-      moneyFormats.set(key, formatter);
+      remember(moneyFormats, key, formatter, 64);
     }
   }
   return formatter;
@@ -61,8 +68,7 @@ export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode
 function dateCacheKey(locale: string, options?: Intl.DateTimeFormatOptions) {
   if (!options) return locale;
   if (options.year !== 'numeric') return null;
-  return Object.keys(options).length === 1 && Object.hasOwn(options, 'year')
-    ? locale + ':year' : null;
+  return singleOption(options, 'year') ? locale + ':year' : null;
 }
 
 export function formatDate(date: string, options?: Intl.DateTimeFormatOptions, locale = 'en-CA') {
@@ -71,15 +77,13 @@ export function formatDate(date: string, options?: Intl.DateTimeFormatOptions, l
   if (!entry) {
     const formatter = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'UTC', ...options });
     if (key === null) return formatter.format(new Date(`${date}T12:00:00Z`));
-    if (dateFormats.size >= 16) dateFormats.clear();
     entry = { formatter, days: new Map() };
-    dateFormats.set(key, entry);
+    remember(dateFormats, key, entry, 16);
   }
   // A ledger page commonly repeats a small set of calendar days across many rows.
   const cached = entry.days.get(date);
   if (cached !== undefined) return cached;
   const label = entry.formatter.format(new Date(`${date}T12:00:00Z`));
-  if (entry.days.size >= 64) entry.days.clear();
-  entry.days.set(date, label);
+  remember(entry.days, date, label, 64);
   return label;
 }
