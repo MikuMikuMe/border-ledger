@@ -455,7 +455,7 @@ function removeProvider(call:AnalysisCall,selected:Provider,reset:()=>void,refre
   return async()=>{await call('remove',{provider:selected});reset();await refresh();};
 }
 
-function toggleProviderSharing(call:AnalysisCall,enabled:boolean,setDetail:(value:boolean)=>void,reset:()=>void,refresh:()=>Promise<void>){
+function toggleProviderSharing({call,enabled,setDetail,reset,refresh}:{call:AnalysisCall;enabled:boolean;setDetail:(value:boolean)=>void;reset:()=>void;refresh:()=>Promise<void>}){
   return async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();};
 }
 
@@ -495,7 +495,7 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
   const settingsModal=<ProviderSettingsModal dark={dark} expanded={expanded} busy={busy} error={error} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential}
     onClose={()=>setExpanded(busy)} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={save}
     onRemove={selected=>void action(removeProvider(call,selected,reset,refresh))}
-    onSharing={enabled=>void action(toggleProviderSharing(call,enabled,setDetail,reset,refresh))}/>;
+    onSharing={enabled=>void action(toggleProviderSharing({call,enabled,setDetail,reset,refresh}))}/>;
   return <AnalysisSetupBody dark={dark} resolved={resolved} ask={ask} scoped={scoped} scope={scope} valid={valid} selection={selection}
     configuration={configuration} settings={settings} needsProvider={needsProvider} busy={busy} error={error} expanded={expanded}
     rememberSettings={rememberSettings} call={call} categoryLink={categoryLink} mode={mode} setMode={setMode} from={from} setFrom={setFrom}
