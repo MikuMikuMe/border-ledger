@@ -15,7 +15,7 @@ type Facts={
 
 // Re-evaluate exactly the same snapshot in the publication batch, including ledgers without a budget.
 const snapshot=`SELECT json_object(
-  'payments',(SELECT json_group_array(json(detail)) FROM (
+  'payments',json((SELECT json_group_array(json(detail)) FROM (
     SELECT json_object('id',t.id,'source',t.source,'date',t.date,'accountId',t.account_id,
       'merchant',t.merchant,'originalMerchant',raw.merchant,'amountMinor',t.amount_minor,
       'currency',t.currency,'category',t.category,'revision',t.override_revision,
@@ -24,19 +24,19 @@ const snapshot=`SELECT json_object(
     FROM effective_transactions t JOIN transactions raw ON raw.ledger_id=t.ledger_id AND raw.id=t.id
     WHERE t.ledger_id=? AND t.status='confirmed' AND t.kind='expense' AND t.source<>'alert'
       AND (? IS NULL OR t.id IN (SELECT value FROM json_each(?)))
-    ORDER BY t.id LIMIT 4001)),
-  'editedIds',(SELECT json_group_array(transaction_id) FROM (
-    SELECT transaction_id FROM transaction_overrides WHERE ledger_id=? AND merchant IS NOT NULL ORDER BY transaction_id)),
-  'excludedNames',(SELECT json_group_array(merchant) FROM (
+    ORDER BY t.id LIMIT 4001))),
+  'editedIds',json((SELECT json_group_array(transaction_id) FROM (
+    SELECT transaction_id FROM transaction_overrides WHERE ledger_id=? AND merchant IS NOT NULL ORDER BY transaction_id))),
+  'excludedNames',json((SELECT json_group_array(merchant) FROM (
     SELECT DISTINCT merchant FROM effective_transactions WHERE ledger_id=? AND
-      (status<>'confirmed' OR kind<>'expense' OR source='alert') ORDER BY merchant)),
-  'matches',(SELECT json_group_array(json_object('manualId',manual_id,'bankId',bank_id,'decision',decision,'revision',revision))
-    FROM (SELECT * FROM manual_transaction_matches WHERE ledger_id=? ORDER BY manual_id,bank_id)),
-  'aliases',(SELECT json_group_array(json_object('alias',alias_key,'canonical',canonical,'created',created_at))
-    FROM (SELECT * FROM merchant_aliases WHERE ledger_id=? ORDER BY alias_key)),
-  'rejections',(SELECT json_group_array(json_extract(undo_json,'$.proposal.id')) FROM
+      (status<>'confirmed' OR kind<>'expense' OR source='alert') ORDER BY merchant))),
+  'matches',json((SELECT json_group_array(json_object('manualId',manual_id,'bankId',bank_id,'decision',decision,'revision',revision))
+    FROM (SELECT * FROM manual_transaction_matches WHERE ledger_id=? ORDER BY manual_id,bank_id))),
+  'aliases',json((SELECT json_group_array(json_object('alias',alias_key,'canonical',canonical,'created',created_at))
+    FROM (SELECT * FROM merchant_aliases WHERE ledger_id=? ORDER BY alias_key))),
+  'rejections',json((SELECT json_group_array(json_extract(undo_json,'$.proposal.id')) FROM
     (SELECT undo_json FROM pulse_review_operations WHERE ledger_id=? AND user_id=? AND kind='keep_separate'
-      AND undone_at IS NULL ORDER BY operation_id)),
+      AND undone_at IS NULL ORDER BY operation_id))),
   'reportingTimezone',COALESCE(l.reporting_timezone,'America/Toronto'),'currency',b.currency,
   'mode',p.preferred_mode,'revision',p.revision,'startMonth',b.start_month) AS evidence
   FROM (SELECT ? AS ledger_id) s LEFT JOIN ledger_preferences l USING(ledger_id)
