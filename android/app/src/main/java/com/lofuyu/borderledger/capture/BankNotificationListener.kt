@@ -88,12 +88,18 @@ class BankNotificationListenerService : NotificationListenerService() {
         val profile = runtime.profiles.sourceProfileForPackage(sbn.packageName) ?: return
         val snapshot = copier.copy(sbn, profile, origin) ?: return
         val ready = connectionReady ?: return
-        val onboarding = runtime.onboarding ?: return
-        val owner = onboarding.owner() ?: return
+        val onboarding = runtime.onboarding
+        // Intake is owner-independent: CaptureWorkBoundary.prepareOwner restores
+        // a Restoring owner session before capturing the credential, and
+        // process() falls back to INTAKE_PAUSED when no credential is current.
+        // Gating on owner() here would drop cold background wakes.
+        val owner = onboarding?.owner()
         serviceScope.launch {
             ready.await()
-            if (connectionReady !== ready || onboarding.owner() != owner) return@launch
-            onboarding.observeNotification(snapshot, profile)
+            if (connectionReady !== ready) return@launch
+            if (onboarding != null && owner != null && onboarding.owner() == owner) {
+                onboarding.observeNotification(snapshot, profile)
+            }
             val result = runtime.intake.process(snapshot)
             tryReconcile(runtime) { CaptureUploadReconciler(runtime.uploadScheduler).afterIntake(result) }
         }

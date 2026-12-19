@@ -90,7 +90,6 @@ function assertReportCurrency(actual:string|null,expected:string|null|undefined)
   if(expected!==undefined && actual!==expected)throw new RangeError('Preferred currency changed; review the request again');
 }
 function assertProviderConsent(mode:AnalysisConfirmation['consentMode'],stored:number) {
-  if(mode===undefined) return; // Older clients confirm each request after reviewing its contents.
   if(mode!=='provider' || stored!==1) throw new RangeError('Confirm sharing with this provider before sending');
 }
 const coaching='Never recommend cuts solely because spending increased or claim affordability. Separate monthly budget amounts from the selected report dates, pending activity and income timing. Tracking is a forecast. Envelope balances include rollover. Missing rates or goals require clarification. ';
@@ -125,7 +124,7 @@ async function runProviderPrompt(db:D1Database,context:FinancialContext,{selecti
 }
 
 export async function runAiAnalysis(db:D1Database,context:FinancialContext,selection:AnalysisConfirmation,env:AnalysisEnvironment) {
-  if(selection.confirmed!==true) throw analysisInputError('Confirm the analysis before sending');
+  confirmProviderSend(selection);
   const preview=await previewAiAnalysis(db,context,selection);
   const analysis=await runProviderPrompt(db,context,{selection,preview,prompt:analysisPrompt(preview)},env);
   return {analysis,comparison:preview.comparison,merchants:preview.merchants,reportingCurrency:preview.reportingCurrency,fx:preview.fx};
@@ -220,6 +219,10 @@ export async function runAiMerchantAliasSuggestions(db:D1Database,context:Financ
   assertProviderConsent(request.consentMode,latest.sharing_confirmed);
   const credential=await openAiCredential(latest,env.secret,{userId:context.userId,ledgerId:context.ledgerId,provider:request.provider});
   const response=await requestAiAnalysis({provider:request.provider,endpoint:latest.endpoint,model:latest.model,credential,prompt:merchantSuggestionPrompt(names),appOrigin:env.origin,allowedHosts:env.allowedHosts},env.fetcher ?? fetch);
+  await assertFinancialAuthority(db,context,'ledger:read');
+  const rechecked=await configuration(db,context,request.provider);
+  assertRevision(rechecked.revision,request.configurationRevision);
+  assertProviderConsent(request.consentMode,rechecked.sharing_confirmed);
   return {suggestions:combineSuggestions(names,parseMerchantSuggestions(response,known))};
 }
 

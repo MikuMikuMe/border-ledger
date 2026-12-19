@@ -49,4 +49,28 @@ describe('AI analysis preferences and conversation',()=>{
       await expect(runAiMerchantAliasSuggestions(f.db,context,{provider:'openai',configurationRevision:provider.revision,confirmed:true,consentMode:'provider'},{secret,origin,fetcher})).resolves.toEqual({suggestions:[{alias:'Metro Inc',canonical:'Metro'}]});
     } finally {f.close();}
   });
+
+  it('discards merchant alias suggestions when consent or revision changes mid-flight',async()=>{
+    const mutations=[
+      {name:'sharing revoked',sql:"UPDATE ai_credentials SET sharing_confirmed=0 WHERE ledger_id='personal' AND user_id='owner' AND provider='openai'",pattern:'Confirm sharing with this provider'},
+      {name:'revision rotated',sql:"UPDATE ai_credentials SET revision='rotated' WHERE ledger_id='personal' AND user_id='owner' AND provider='openai'",pattern:'settings changed'},
+      {name:'authority revoked',sql:"UPDATE users SET status='suspended' WHERE id='owner'",pattern:'Provider is unavailable'},
+    ] as const;
+    for(const {name,sql,pattern} of mutations){
+      const f=createSqliteD1Fixture();
+      try {
+        await f.db.prepare("INSERT INTO accounts(id,name,institution,currency,kind,status,ledger_id) VALUES('acct','Account','Bank','CAD','chequing','connected','personal')").run();
+        await f.db.prepare(`INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id) VALUES
+          ('metro','acct','2026-10-03','Metro',-3000,'CAD','Food','expense','confirmed','manual','metro','personal'),
+          ('metro-inc','acct','2026-10-05','Metro Inc',-5000,'CAD','Food','expense','confirmed','manual','metro-inc','personal')`).run();
+        await saveAiConfiguration(f.db,context,{provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'test',credential:'test-key',sharingConfirmed:true},{secret,appOrigin:origin});
+        const provider=(await listAiConfigurations(f.db,context)).find(item=>item.provider==='openai')!;
+        const fetcher:typeof fetch=async()=>{
+          await f.db.prepare(sql).run();
+          return Response.json({choices:[{message:{content:'[{"alias":"Metro Inc","canonical":"Metro"}]'}}]});
+        };
+        await expect(runAiMerchantAliasSuggestions(f.db,context,{provider:'openai',configurationRevision:provider.revision,confirmed:true,consentMode:'provider'},{secret,origin,fetcher}),name).rejects.toThrow(pattern);
+      } finally {f.close();}
+    }
+  });
 });

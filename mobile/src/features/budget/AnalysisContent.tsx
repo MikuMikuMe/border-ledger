@@ -147,6 +147,8 @@ function AnalysisChat({dark,call,request,onError}:{dark:boolean;call:AnalysisCal
   const [draft,setDraft]=useState('');
   const [messages,setMessages]=useState<ChatMessage[]>([]);
   const [busy,setBusy]=useState(false);
+  const mountedRef=useRef(true);
+  useEffect(()=>{mountedRef.current=true;return ()=>{mountedRef.current=false;};},[]);
   const send=async()=>{
     const message=draft.trim();
     if(!message||busy)return;
@@ -156,13 +158,15 @@ function AnalysisChat({dark,call,request,onError}:{dark:boolean;call:AnalysisCal
     onError('');
     try {
       const answer=await askAnalysisChat({call,request,messages:history,message,emptyReply:translateUi('The AI reply was empty.')});
+      if(!mountedRef.current)return;
       const nextMessages:ChatMessage[]=[...history,{role:'user',content:message},{role:'assistant',content:answer}];
       setMessages(nextMessages.slice(-12));
       onError('');
     } catch(error) {
+      if(!mountedRef.current)return;
       setDraft(message);
       onError(error instanceof Error?error.message:translateUi('The conversation could not be completed.'));
-    } finally {setBusy(false);}
+    } finally {if(mountedRef.current)setBusy(false);}
   };
   return <View style={{gap:10}} accessibilityLabel={translateUi('Ask about this spending')}>
     <Copy dark={dark} heading>{translateUi('Ask about this spending')}</Copy>

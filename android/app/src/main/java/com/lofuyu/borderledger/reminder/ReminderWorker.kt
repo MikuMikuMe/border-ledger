@@ -55,7 +55,7 @@ private class AndroidReminderDevice(private val context: Context, private val co
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .addTag(CHANNEL).build()
-        jobs.enqueue(request).await()
+        jobs.enqueueUniqueWork(CHANNEL, ExistingWorkPolicy.REPLACE, request).await()
     }
 
     override fun post(notice: ReminderNotice) {

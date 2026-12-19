@@ -21,7 +21,7 @@ it('ranks spending and dining from confirmed purchases and only shares named tot
       await f.db.prepare("INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id,note) VALUES(?,'a','2026-10-09',?,?,'CAD',?,?,?,'manual',?,'personal','Private note')")
         .bind('merchant-'+index,merchant,amount,category,kind,status,'merchant-'+index).run();
     }
-    await saveAiConfiguration(f.db,context,{provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'test',credential:'test-key'},{secret,appOrigin:origin});
+    await saveAiConfiguration(f.db,context,{provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'test',credential:'test-key',sharingConfirmed:true},{secret,appOrigin:origin});
     const selection={provider:'openai' as const,from:'2026-10-01',to:'2026-10-31',detail:false,mode:'ledger' as const,merchantPatterns:'local' as const};
     const preview=await previewAiAnalysis(f.db,context,selection);
     expect(preview).toMatchObject({merchants:[{
@@ -35,7 +35,7 @@ it('ranks spending and dining from confirmed purchases and only shares named tot
       sent.push(String(init?.body));
       return Response.json({choices:[{message:{content:'advice'}}]});
     };
-    const confirmation={...selection,configurationRevision:preview.configurationRevision,confirmed:true};
+    const confirmation={...selection,configurationRevision:preview.configurationRevision,confirmed:true,consentMode:'provider' as const};
     await runAiAnalysis(f.db,context,confirmation,{secret,origin,fetcher});
     expect(sent[0]).not.toContain('Walmart');
     expect(sent[0]).not.toContain('Harbour Cafe');

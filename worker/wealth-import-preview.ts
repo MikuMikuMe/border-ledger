@@ -27,8 +27,14 @@ export async function readWealthPreview(db: D1Database, context: FinancialContex
 
 export function previewDiagnostics(rows: readonly CsvPreviewRow[], validationErrors: readonly string[]) {
   const rowErrors = rows.filter(row => row.error).map(({ rowId, rowIndex, error }) => ({ rowId, rowIndex, error }));
-  const attached = new Set(rowErrors.map(row => row.error));
-  const portfolioErrors = validationErrors.filter(error => !attached.has(error));
+  const remaining = new Map<string, number>();
+  for (const { error } of rowErrors) if (error) remaining.set(error, (remaining.get(error) ?? 0) + 1);
+  const portfolioErrors: string[] = [];
+  for (const error of validationErrors) {
+    const count = remaining.get(error) ?? 0;
+    if (count > 0) remaining.set(error, count - 1);
+    else portfolioErrors.push(error);
+  }
   return {
     errors: [...rowErrors, ...portfolioErrors.map(error => ({ rowId: '__portfolio__', rowIndex: -1, error }))],
     duplicates: rows.filter((row) => row.duplicateOf).map(({ rowId, rowIndex, duplicateOf }) => ({ rowId, rowIndex, duplicateOf })),

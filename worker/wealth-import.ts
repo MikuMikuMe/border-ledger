@@ -192,9 +192,22 @@ function applyValidationErrors(rows: readonly CsvPreviewRow[], validationErrors:
   const labels = rows.map(rowValidationSubject);
   const subjects = new Set(labels);
   const issues = new Map<string, string>();
+  const assigned = new Set<number>();
+  const unmatched: string[] = [];
   for (const message of validationErrors) {
     const subject = validationSubject(message, subjects);
-    if (subject && !issues.has(subject)) issues.set(subject, message);
+    if (!subject) { unmatched.push(message); continue; }
+    if (!issues.has(subject)) {
+      issues.set(subject, message);
+      const index = labels.indexOf(subject);
+      if (index >= 0) assigned.add(index);
+    }
+  }
+  for (const message of unmatched) {
+    const index = rows.findIndex((row, i) => row.record && !row.error && !row.duplicateOf && !assigned.has(i));
+    if (index < 0) break;
+    assigned.add(index);
+    issues.set(labels[index], message);
   }
   return rows.map((row, index) => {
     const error = issues.get(labels[index]);
