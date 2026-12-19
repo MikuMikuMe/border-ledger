@@ -93,12 +93,17 @@ function parseAccounts(value: unknown) {
   if(new Set(accounts.map(account=>account.id)).size !== accounts.length) return invalid();
   return accounts;
 }
-async function request(fetcher: typeof fetch, url: string, init: RequestInit, empty = false): Promise<unknown> {
+async function confirmRemoval(response:Response) {
+  await response.body?.cancel();
+  if(response.status===204 || response.status===404)return;
+  throw new PlatformRequestError(response.ok || response.status>=500,response.status===429?503:502);
+}
+async function request(fetcher: typeof fetch, url: string, init: RequestInit): Promise<unknown> {
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),15000);
   try {
     const response=await fetcher(url,{...init,redirect:'manual',signal:controller.signal});
-    if(empty && (response.status===204 || response.status===404)) { await response.body?.cancel(); return undefined; }
+    if(init.method==='DELETE')return await confirmRemoval(response);
     if(!response.ok) { await response.body?.cancel(); throw new PlatformRequestError(response.status>=500, response.status===429?503:502); }
     return await boundedJson(response,8*1024*1024);
   } catch(error) {
@@ -121,6 +126,6 @@ export function createLunchFlowPlatform(env: LunchFlowPlatformEnv, fetcher: type
     getBalance: async(accessToken: string,accountId: string)=>parseLunchFlowBalance(await data(accessToken,`/accounts/${encodeURIComponent(accountId)}/balance`)),
     listAccounts: async(accessToken: string)=>parseAccounts(await data(accessToken,'/accounts')),
     listTransactions: async(accessToken: string,accountId: string)=>parseTransactions(await data(accessToken,`/accounts/${encodeURIComponent(accountId)}/transactions?include_pending=true`),accountId),
-    async revoke(userId: string) { await request(fetcher,`${RESOURCE_BASE}/users/${encodeURIComponent(userId)}`,{method:'DELETE',headers:{authorization:`Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`}},true); },
+    async revoke(userId: string) { await request(fetcher,`${RESOURCE_BASE}/users/${encodeURIComponent(userId)}`,{method:'DELETE',headers:{authorization:`Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`}}); },
   };
 }

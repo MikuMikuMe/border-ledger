@@ -2,11 +2,39 @@ import {describe,it,expect} from 'vitest';
 import {createSqliteD1Fixture} from './helpers/sqlite-d1';
 import {vi} from 'vitest';
 import {VERIFIED_WEB_ENV,VERIFIED_WEB_HEADERS,provisionWebOwner} from './helpers/web-identity';
+import { callRoute, routeRequest, seedRouteTenants } from './helpers/tenant-routes';
+import { purgeBody, purgePreview } from '../shared/category-purge';
+import { listCategories, listCategoryTree, removeCategory } from '../worker/category-store';
 import worker from '../worker/index';
 import {handleCategoryApi} from '../worker/category-http';
 const owner={userId:'owner',ledgerId:'personal'};
 const req=(method:string,body?:unknown)=>new Request('https://example.test/api/categories',{method,headers:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
 describe('category API',()=>{
+  it('uses the same purge preview on both authenticated routes and denies revoked mobile scope', async () => {
+    const {db, close} = createSqliteD1Fixture();
+    try {
+      const { env, tokens } = await seedRouteTenants(db);
+      await provisionWebOwner(db);
+      await removeCategory(db, owner, 'Food');
+      const { categories, treeVersion } = await listCategoryTree(db, owner);
+      const token = tokens.get('owner'), categoryId = categories[0].categoryId;
+      if (!token || !categoryId) throw new Error('Missing synthetic owner or category');
+      const source = {name:'Food',categoryId,treeVersion};
+      const mobile = (action: string, body: unknown) =>
+        callRoute(env, routeRequest('/api/mobile/v1/categories/' + action, {token}, 'POST', body));
+      const web = (action: string, body: unknown) => callRoute({...env, ...VERIFIED_WEB_ENV},
+        routeRequest('/api/categories/' + action, {web: VERIFIED_WEB_HEADERS['Cf-Access-Jwt-Assertion']}, 'POST', body));
+      const response = await web('purge-preview', source);
+      expect(response.status).toBe(200);
+      const preview = purgePreview(await response.json(), source);
+      expect(await (await mobile('purge-preview', source)).json()).toEqual(preview);
+      await db.prepare("UPDATE owner_session_families SET scope_json='[\"ledger:read\"]' WHERE ledger_id='personal'").run();
+      expect((await mobile('purge', purgeBody(preview))).status).toBe(403);
+      expect((await listCategoryTree(db, owner)).treeVersion).toBe(treeVersion);
+      expect((await web('purge', purgeBody(preview))).status).toBe(200);
+      expect(await listCategories(db, owner)).toEqual([]);
+    } finally { close(); }
+  });
  it('creates and lists categories, and rejects invalid or duplicate input',async()=>{
   const f=createSqliteD1Fixture();try {
    expect((await handleCategoryApi(req('POST',{name:'Food'}),f.db,owner,'/api/categories'))?.status).toBe(201);

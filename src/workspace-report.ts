@@ -1,4 +1,5 @@
 import type { CurrencyCode } from './domain/currencies';
+import { validChartSelection, type ChartSelection } from '../shared/chart-evidence';
 import type { ReportAggregate, ReportCurrencyTotal, ReportDailyTotal, ReportingTimezone } from './domain/reporting';
 import type { ReportWindow } from './domain/types';
 import { isRecord, mapRegisteredCurrency, nonNegativeSafeInteger, safeInteger, stringOrNull, type ApiRecord } from './workspace-api-values';
@@ -223,4 +224,14 @@ export function reportRequestPath(window: ReportWindow, includeProvisional: bool
   });
   if (reportingCurrency !== null) params.set('reportingCurrency', reportingCurrency);
   return `/api/reports/summary?${params.toString()}`;
+}
+
+export function chartEvidencePath(selection: ChartSelection) {
+  if (!validChartSelection(selection)) throw new RangeError('Invalid evidence selection.');
+  const { from, to, timeZone, filters, lens, reportingCurrency } = selection;
+  const params = new URLSearchParams({ from, to, timeZone, includeProvisional: String(lens === 'with_provisional'), evidence: 'true' });
+  if (filters.currency !== null) params.set('currency', filters.currency);
+  if (filters.category !== null) params.set('category', filters.category);
+  if (reportingCurrency !== null) params.set('reportingCurrency', reportingCurrency);
+  return `/api/reports/summary?${params}`;
 }

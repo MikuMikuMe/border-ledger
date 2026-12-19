@@ -1,0 +1,30 @@
+.public-shop {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-related);
+  padding-block:var(--space-related); border-block-start:1px solid var(--rule);
+  color:var(--ink); font:var(--type-body); overflow-wrap:anywhere;
+}
+.public-shop :is(label,.public-finding) { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-related); }
+.public-shop :is(small,pre) { color:var(--muted); font:var(--type-support); white-space:pre-wrap; overflow-wrap:anywhere; }
+.public-shop :is(select,input[type=text]) {
+  min-height:var(--shape-target); border:1px solid var(--boundary); border-radius:12px; padding:8px;
+  width:100%; min-width:0; background:var(--surface); color:var(--ink); font:var(--type-body);
+}
+.public-shop :is(button,a,summary,.public-opt,.public-topics) {
+  display:flex; align-items:center; min-height:var(--shape-target); gap:var(--space-related);
+  font:var(--type-amount); cursor:pointer; color:var(--accent); overflow-wrap:anywhere; white-space:normal;
+}
+.public-shop :is(button,a) { padding:8px; min-width:48px; border:0; background:transparent; }
+.public-shop .public-topics { flex-wrap:wrap; }
+.public-shop .public-opt input { width:20px; height:20px; flex-shrink:0; accent-color:var(--accent); }
+.public-shop .public-finding { background:var(--selection); padding:var(--space-inset); border-radius:20px; }
+.public-shop .public-finding strong { font:var(--type-section); }
+.public-shop .public-finding a { padding-inline:0; text-decoration:underline; }
+.public-shop .public-finding svg { flex-shrink:0; }
+.public-shop .public-toggle { padding-inline:0; text-align:start; }
+.public-shop .public-toggle::after { content:'+'; margin-inline-start:auto; }
+.public-shop .public-toggle[aria-expanded=true]::after { content:'−'; }
+.public-shop .public-topics button[aria-pressed=true] { background:var(--selection); border-radius:12px; text-decoration:underline; }
+.public-shop button.public-primary:enabled { background:var(--accent); color:var(--onAccent); border-radius:12px; justify-content:center; }
+.public-shop :is(button,input,select,summary,a,[tabindex]) { scroll-margin-block:var(--space-related); }
+.public-shop :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+@media (forced-colors:active) { .public-shop button { border:1px solid ButtonText; } }

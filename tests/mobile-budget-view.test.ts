@@ -2,16 +2,22 @@ import {createRequire} from 'node:module';
 import {describe,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');const {create,act}=require('react-test-renderer');
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',BackHandler:{addEventListener:()=>({remove(){}})},AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({Text:'Text',Image:'Image',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',BackHandler:{addEventListener:()=>({remove(){}})},AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
 const {BudgetContent}=await import('../mobile/src/features/budget/BudgetContent');
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 describe('Android budget content',()=>{
  it('shows category balances and clearly labels unavailable accounts',()=>{
-  let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view:{settings:{currency:'CAD'},summary:{month:'2026-10',cashMinor:null,unassignedMinor:null,categories:[{category:'Food',availableMinor:3500,assignedMinor:3000,activityMinor:-500,openingMinor:1000,targetMinor:5000,suggestedMinor:1500,suggestionBasis:'target',missingTransactionIds:[]}]},balances:[{id:'bank',accountId:'bank',name:'Bank',source:'unavailable',sourceCurrency:'CAD',sourceMinor:null,amountMinor:null,rateDate:null,observedAt:null}],activity:[],currentMonth:'2026-10',asOf:'2026-10-31T12:00:00Z',startMonth:'2026-10'},busy:false,onWrite:()=>{}}));});
+  let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view:{settings:{currency:'CAD'},summary:{month:'2026-10',cashMinor:null,unassignedMinor:null,categories:[{category:'Food',availableMinor:3500,assignedMinor:3000,activityMinor:-500,openingMinor:1000,targetMinor:5000,suggestedMinor:1500,suggestionBasis:'target',missingTransactionIds:[]}]},balances:[{id:'bank',accountId:'bank',name:'Bank',source:'unavailable',sourceCurrency:'CAD',sourceMinor:null,amountMinor:null,rateDate:null,observedAt:null}],activity:[{id:'food',date:'2026-10-09',category:'Food',sourceCurrency:'CAD',sourceMinor:-500,activityMinor:-500,rateDate:null,rate:null},{id:'travel',date:'2026-10-12',category:'Travel',sourceCurrency:'CAD',sourceMinor:-100,activityMinor:-100,rateDate:null,rate:null}],currentMonth:'2026-10',asOf:'2026-10-31T12:00:00Z',startMonth:'2026-10'},busy:false,onWrite:()=>{}}));});
   const output=JSON.stringify(tree.toJSON());expect(output).toContain('Food');expect(output).toContain('Unavailable');expect(output).toContain('Bank');expect(output).toContain('Suggested');
   expect(tree.root.findByProps({accessibilityLabel:'Edit envelope Food'}).props.accessibilityValue?.text).toBe('Assigned CAD 30.00. Activity CAD -5.00. Available CAD 35.00. Carried CAD 10.00.');
   act(()=>tree.root.findByProps({accessibilityLabel:'Edit envelope Food'}).props.onPress());
+  const editor=tree.root.findByType('Modal');
+  const labels=editor.findAll((node:any)=>node.type==='View' && node.props.accessible).map((node:any)=>node.props.accessibilityLabel);
+  expect(labels.some((label:string)=>label?.startsWith('Food, 2026-10-09'))).toBe(true);
+  expect(labels.some((label:string)=>label?.startsWith('Travel, 2026-10-12'))).toBe(false);
   expect(tree.root.findByProps({accessibilityLabel:'Assignment for Food'}).props.value).toBe('30.00');
+  expect(tree.root.findAllByProps({accessibilityLabel:'Target for Food'})).toHaveLength(0);
+  act(()=>tree.root.findByProps({accessibilityLabel:'Target and rollover'}).props.onPress());
   expect(tree.root.findByProps({accessibilityLabel:'Target for Food'}).props.value).toBe('50.00');
   expect(tree.root.findByProps({accessibilityLabel:'Assignment for Food'}).props.keyboardType).toBe('numeric');
   act(()=>tree.root.findByProps({accessibilityLabel:'Assignment for Food'}).props.onChangeText('invalid'));
@@ -34,6 +40,8 @@ describe('Android budget content',()=>{
   let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view,busy:false,onWrite:write}));});
   act(()=>tree.root.findByProps({accessibilityLabel:'Move from Food'}).props.onPress());act(()=>tree.root.findByProps({accessibilityLabel:'Move to Rent'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Amount to move'}).props.onChangeText('bad'));act(()=>tree.root.findByProps({accessibilityLabel:'Move money'}).props.onPress());
+  expect(tree.root.findAllByProps({accessibilityLabel:'Balance amount'})).toHaveLength(0);
+  act(()=>tree.root.findByProps({accessibilityLabel:'Add a custom balance'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Balance amount'}).props.onChangeText('bad'));act(()=>tree.root.findByProps({accessibilityLabel:'Save custom balance'}).props.onPress());
   expect(write).not.toHaveBeenCalled();expect(tree.root.findAllByProps({accessibilityRole:'alert'})).toHaveLength(2);
   act(()=>tree.root.findByProps({accessibilityLabel:'Amount to move'}).props.onChangeText('2.50'));act(()=>tree.root.findByProps({accessibilityLabel:'Move money'}).props.onPress());
@@ -46,6 +54,7 @@ describe('Android budget content',()=>{
   let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view,busy:false,onWrite:()=>{},onRollover:preview}));});
   act(()=>tree.root.findByProps({accessibilityLabel:'Edit envelope Food'}).props.onPress());
   expect(tree.root.findByType('Modal').props.visible).toBe(true);
+  act(()=>tree.root.findByProps({accessibilityLabel:'Target and rollover'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Outgoing month for Food'}).props.onChangeText('2026-11'));
   act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Edit Food envelope'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Edit envelope Food'}).props.onPress());

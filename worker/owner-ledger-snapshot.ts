@@ -1,6 +1,7 @@
 import type { LedgerContext } from './tenant-context';
+import { assertFinancialAuthority, immutableFinancialContext } from './financial-authority';
 import type { D1Database } from './db-types';
-import { notSupersededAlertTransactionPredicate, readLedgerReport, type LedgerReport } from './ledger-reports';
+import { notSupersededAlertTransactionPredicate, readRequestedReport, type LedgerReportSummary } from './ledger-reports';
 
 export interface OwnerLedgerSnapshot {
   schemaVersion: 1;
@@ -42,7 +43,7 @@ export interface OwnerLedgerSnapshot {
     candidateLabel: string | null;
     status: string;
   }>;
-  report: LedgerReport;
+  report: LedgerReportSummary;
 }
 
 interface PreferenceRow {
@@ -123,7 +124,9 @@ function snapshotAccounts(rows: AccountRow[]) {
 
 /** Owner-only, bounded render snapshot. Reports are aggregated separately so
  * a five-thousand-row Activity payload cannot truncate Overview totals. */
-export async function readOwnerLedgerSnapshot(db: D1Database, context: LedgerContext): Promise<OwnerLedgerSnapshot> {
+export async function readOwnerLedgerSnapshot(db: D1Database, authority: LedgerContext): Promise<OwnerLedgerSnapshot> {
+  const context = immutableFinancialContext(authority);
+  await assertFinancialAuthority(db, context, 'ledger:read');
   const preference = await db.prepare("SELECT reporting_timezone FROM ledger_preferences WHERE ledger_id = ?").bind(context.ledgerId).first<PreferenceRow>();
   const timeZone = preference?.reporting_timezone || 'America/Toronto';
   const visibleTransactionPredicate = notSupersededAlertTransactionPredicate('t');
@@ -148,8 +151,9 @@ export async function readOwnerLedgerSnapshot(db: D1Database, context: LedgerCon
     db.prepare(`SELECT id, 'needs_review' AS reason, currency, amount_minor, merchant, status
       FROM effective_transactions t WHERE t.ledger_id = ? AND ${visibleTransactionPredicate} AND t.status = 'needs_review'
       ORDER BY t.date DESC, t.created_at DESC LIMIT 1000`).bind(context.ledgerId).all<ReviewRow>(),
-    readLedgerReport(db, context, { timeZone }),
+    readRequestedReport(db, context, { timeZone }),
   ]);
+  await assertFinancialAuthority(db, context, 'ledger:read');
 
   return {
     schemaVersion: 1,

@@ -1,0 +1,90 @@
+import {useLayoutEffect,useRef,useState} from 'react';
+import type {AskDiscoveries} from '../../shared/ask-discovery-session';
+import type {DiscoveryResult} from '../../shared/ask-discovery';
+import {discoveryCopy,discoveryModes} from '../../shared/i18n/discovery';
+import {useWebLanguage} from '../i18n/web-language';
+import {askCopy} from '../../shared/i18n/ask';
+import {CategoryTile} from './CategoryIcon';
+
+type Props={model:AskDiscoveries};
+const useCopy=()=>discoveryCopy(useWebLanguage().language);
+
+function Evidence({result}:{result:DiscoveryResult}){
+  const {label,more}=useCopy();
+  const {signed}=askCopy(useWebLanguage().language);
+  const [count,setCount]=useState(6);
+  return <details className="discovery-rows">
+    <summary>{label('evidence')} · {result.rows.length}</summary>
+    {result.rows.slice(0,count).map(item=><div className="ask-payment" key={item.id}>
+      <CategoryTile category={{name:item.category}}/>
+      <span>{item.merchant}<small>{item.date} · {item.category}</small></span>
+      <strong data-amount={item.id}>
+        {signed(-item.spendingMinorUnits,item.currency)}
+        {item.currency!==result.currency&&<small>{signed(-item.convertedMinorUnits!,result.currency)}</small>}
+      </strong>
+    </div>)}
+    {result.rows.length>count&&<button type="button" onClick={()=>setCount(count+20)}>{more}</button>}
+  </details>;
+}
+
+function Answer({model,result,onSave}:Props&{result:DiscoveryResult;onSave():void}){
+  const {details,label,until}=useCopy();
+  const {headline,totals,baseline}=details(result);
+  return <>
+    {model.updated&&<small>{label('updated')}</small>}
+    <h3>{headline}</h3>
+    <div className="discovery-totals">{totals.map(value=><strong key={value}>{value}</strong>)}</div>
+    {baseline&&<p>{baseline}</p>}
+    <Evidence result={result}/>
+    {!model.saved&&<><small>{until(model.expiresAt)}</small>
+      <button type="button" disabled={model.busy} onClick={onSave}>{label('save')}</button></>}
+  </>;
+}
+
+function Choices({model}:Props){
+  const {label,text}=useCopy();
+  const menu=useRef<HTMLDetailsElement>(null);
+  return <details className="discovery-choices" ref={menu}>
+    <summary>{text('discoveries')} · {text(model.mode)}</summary>
+    <p>{label('help')}</p>
+    <div>{discoveryModes.map(mode=><button type="button" key={mode} aria-pressed={mode===model.mode} disabled={model.busy}
+      onClick={()=>{
+        menu.current!.open=false;
+        menu.current!.querySelector('summary')!.focus();
+        void model.choose(mode);
+      }}>{text(mode)}</button>)}</div>
+  </details>;
+}
+
+function Saved({model,onForget,focus}:Props&{onForget():void;focus:boolean}){
+  const {label,text,expires}=useCopy();
+  const ref=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{if(focus)ref.current?.focus();},[focus]);
+  return <div ref={ref} tabIndex={-1} className="discovery-controls discovery-saved">
+    <span>{label('savedQuestion')}<small>{expires(model.saved!.expiresAt)}</small></span>
+    <button type="button" disabled={model.busy} onClick={onForget}>{text('forget')}</button>
+  </div>;
+}
+
+export function AskDiscovery({model}:{model?:AskDiscoveries}){
+  const {label,status}=useCopy();
+  const menu=useRef<HTMLDivElement>(null);
+  const [saving,setSaving]=useState(false);
+  if(!model)return null;
+  const {result,saved,busy}=model;
+  const focus=()=>menu.current?.querySelector('summary')?.focus();
+  return <div className="ask-discovery">
+    {result&&<div className="discovery-result">
+      {!model.updated&&model.mode==='question'&&<button type="button" aria-expanded={model.revealed}
+        onClick={()=>model.reveal()}>{label('invite')}</button>}
+      {model.revealed&&<Answer model={model} result={result} onSave={()=>{setSaving(true);void model.save();}}/>}
+      <div className="discovery-controls">
+        <button type="button" disabled={busy} onClick={()=>{model.dismiss();focus();}}>{label('dismiss')}</button>
+        {!saved&&<button type="button" disabled={busy} onClick={()=>{void model.choose('fewer');focus();}}>{label('less')}</button>}
+      </div>
+    </div>}
+    {saved&&<Saved model={model} focus={saving} onForget={()=>{void model.forget();focus();}}/>}
+    <div ref={menu}><Choices model={model}/></div>
+    <small role="status" className={model.status==='saved'?'shell-sr':undefined}>{status(model)}</small>
+  </div>;
+}

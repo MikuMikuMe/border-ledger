@@ -6,6 +6,14 @@ import org.junit.Test
 
 class OwnerLedgerApiTest {
     @Test
+    fun onlyTheScopedEvidenceRequestAddsTheOptInFlag() {
+        val query = OwnerReportQuery("2026-03-01", "2026-03-09", category = "Food & Dining")
+        val summary = ownerReportRequestUrl("https://pf.example", query)
+        assertTrue(!summary.contains("evidence"))
+        assertEquals("$summary&evidence=true", ownerReportRequestUrl("https://pf.example", query.copy(evidence = true)))
+    }
+
+    @Test
     fun reportQuerySeparatesSourceCurrencyFromReportingTargetInTheSerializedPath() {
         val query = OwnerReportQuery(
             startDate = "2026-10-01",

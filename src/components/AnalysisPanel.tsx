@@ -1,18 +1,22 @@
+import {defaultAsk} from '../../shared/pulse-ask';
+import {askContext} from '../../shared/ask-thread';
+import {AskLedger} from './AskLedger';
+import type {HomeNavigation,EvidenceScope} from '../../shared/pulse-navigation';
 import { useWebLanguage } from '../i18n/web-language';
 import {useCallback,useEffect,useId,useRef,useState} from 'react';
 import { DateField } from './DateField';
 import type {AnalysisRun} from '../../shared/analysis-report';
-import {providerSharingNotice,transactionDetailFields} from '../../shared/analysis-review';
+import {providerSharingNotice} from '../../shared/analysis-review';
+import {requireBudgetPreview} from '../../shared/analysis-compatibility';
 import type {MerchantPatterns} from '../../shared/merchant-patterns';
 import {AnalysisContext} from './AnalysisContext';
 import type {LedgerApi} from '../domain/api';
 import {AnalysisError,AnalysisResult,SpendingChanges,type AnalysisPreview} from './AnalysisReview';
-type Provider='openai'|'anthropic'|'deepseek';
-type Config={provider:Provider;endpoint:string;model:string;revision:string;sharingConfirmed:boolean};
+import {AnalysisSettings,type Config,type Provider} from './AnalysisSettings';
+import {useRouteRevision} from '../workspace-refresh';
 type Settings={configurations:Config[];detailedTransactions:boolean};
-type Preview=AnalysisPreview;
+type Preview=AnalysisPreview & {budgetRevision?:number};
 const focusResult=(node:HTMLElement|null)=>node?.focus();
-const endpoints:Record<Provider,string>={openai:'https://api.openai.com/v1/chat/completions',anthropic:'https://api.anthropic.com/v1/messages',deepseek:'https://api.deepseek.com/chat/completions'};
 const send=(api:LedgerApi,path:string,method:string,body?:unknown)=>api<unknown>(`/api/analysis${path}`,{method,body:JSON.stringify(body)});
 type ConfirmProvider = (provider: Provider) => boolean;
 function monthEnd(month:string) {
@@ -30,12 +34,14 @@ async function approveProvider(confirmProvider:ConfirmProvider,api:LedgerApi,con
   return true;
 }
 
-function providerRunBody(request:Preview,revision:string) {
+function providerRunBody(request:Preview,revision:string,selection:AnalysisSelection) {
   const {provider,from,to,detail,mode,comparison,reportingCurrency,merchantPatterns,configurationRevision}=request;
-  if(configurationRevision!==revision)throw new Error('Provider settings changed. Refresh and try again.');
+  const fields=['provider','from','to','detail','mode','merchantPatterns'] as const;
+  if(configurationRevision!==revision||fields.some(key=>request[key]!==selection[key]))throw new Error('Provider settings changed. Refresh and try again.');
+  requireBudgetPreview(mode,request);
   return {
     provider,from,to,detail,mode,comparePreviousMonth:Boolean(comparison),usePreferredCurrency:true,
-    reportingCurrency,merchantPatterns,configurationRevision,confirmed:true,consentMode:'provider',
+    reportingCurrency,merchantPatterns,configurationRevision,budgetRevision:request.budgetRevision,confirmed:true,consentMode:'provider',
   };
 }
 
@@ -58,7 +64,7 @@ function useAnalysisRequest(api:LedgerApi,confirmProvider:ConfirmProvider) {
       if(!authorized||!current())return;
       const request=await send(api,'/preview','POST',selection) as Preview;
       if(!current())return;
-      const result=await send(api,'/run','POST',providerRunBody(request,configuration.revision)) as AnalysisRun;
+      const result=await send(api,'/run','POST',providerRunBody(request,configuration.revision,selection)) as AnalysisRun;
       if(!current())return;
       setAnswer(result.analysis);
       setPreview({...request,...result});
@@ -99,23 +105,40 @@ function useAnalysisAction() {
     try{await work();}catch(error){setError(error instanceof Error ? error.message : 'The request could not be completed. Check the settings and try again.');}
     finally{inFlight.current=false;setOperation(null);}
   }
-  return {operation,error,setError,action};
+  return {operation,error,action};
 }
 
-function useAnalysisSettings(api:LedgerApi,onError:(message:string)=>void) {
-  const [settings,setSettings]=useState<Settings|null>(null);
+function settingsError(error:string,unavailable:boolean){
+  if(error)return error;
+  return unavailable?'Analysis settings are unavailable.':'';
+}
+
+function useAnalysisSettings(api:LedgerApi) {
+  const [resolved,setSettings]=useState<Settings|null>();
+  const [reading,setReading]=useState(true);
+  const revision=useRouteRevision(reading);
+  const sequence=useRef(0);
+  const refresh=useCallback(async()=>{
+    const current=++sequence.current;
+    setReading(true);
+    try{
+      const value=await api<Settings>('/api/analysis');
+      if(current===sequence.current)setSettings(value);
+    }catch{
+      if(current===sequence.current)setSettings(null);
+    }finally{
+      if(current===sequence.current)setReading(false);
+    }
+  },[api]);
   useEffect(()=>{
-    let active=true;
-    api<Settings>('/api/analysis').then(value=>{if(active)setSettings(value);})
-      .catch(()=>{if(active)onError('Analysis settings are unavailable.');});
-    return()=>{active=false;};
-  },[api,onError]);
-  const refresh=async()=>setSettings(await api<Settings>('/api/analysis'));
+    void refresh();
+    return()=>{sequence.current++;};
+  },[refresh,revision]);
   function rememberConsent(confirmed:Config) {
     setSettings(current=>current&&({...current,configurations:current.configurations.map(item=>
       item.provider===confirmed.provider&&item.revision===confirmed.revision?{...item,sharingConfirmed:true}:item)}));
   }
-  return {settings,refresh,rememberConsent};
+  return {settings:resolved??null,pending:resolved===undefined,unavailable:resolved===null,refresh,rememberConsent};
 }
 
 function AnalysisResults({preview,answer,onNew}:{preview:Preview|null;answer:string;onNew:()=>void}) {
@@ -128,43 +151,52 @@ function AnalysisResults({preview,answer,onNew}:{preview:Preview|null;answer:str
   </section>;
 }
 
-export function AnalysisPanel({api,month,through=monthEnd(month)}:{api:LedgerApi;month:string;through?:string}) {
+type PanelProps={
+  api:LedgerApi;month:string;through?:string;period?:{from:string;to:string};
+  identity?:HomeNavigation['identity'];evidence?:EvidenceScope;onEvidence?:(scope:EvidenceScope)=>void;
+  reportingTimezone?:string;preferredCurrency?:string|null;accountIds?:string[];
+};
+function askScope({evidence,identity,accountIds,reportingTimezone,preferredCurrency}:PanelProps,from:string,to:string,pending:boolean){
+  if(pending)return;
+  if(evidence?.selection)return evidence;
+  if(!identity || !accountIds)return;
+  if(reportingTimezone)return defaultAsk(identity,{accountIds,timeZone:reportingTimezone,currency:preferredCurrency??null},from,to);
+}
+
+export function AnalysisPanel(props:PanelProps) {
+  const {api,month,through=monthEnd(month),period,identity,evidence,onEvidence}=props;
   const { t, language } = useWebLanguage();
   const confirmProvider:ConfirmProvider = provider => window.confirm(`${t('Allow AI analysis?')}\n\n${providerSharingNotice(provider, language)}`);
-  const sharingDescription=useId();
+  const start=period?.from??month+'-01',end=period?.to??through;
   const merchantDescription=useId();
   const {preview,answer,invalidate,run}=useAnalysisRequest(api,confirmProvider);
-  const {operation,error,setError,action}=useAnalysisAction();
-  const {settings,refresh,rememberConsent}=useAnalysisSettings(api,setError);
+  const {operation,error,action}=useAnalysisAction();
+  const {settings,pending,unavailable,refresh,rememberConsent}=useAnalysisSettings(api);
   const [provider,setProvider]=useState<Provider>('openai');
-  const endpoint=endpoints[provider];
-  const [model,setModel]=useState(''),[credential,setCredential]=useState('');
-  const [from,setFrom]=useState(month+'-01'),[to,setTo]=useState(()=>through);
+  const [from,setFrom]=useState(start),[to,setTo]=useState(end);
   const [shareMerchants,setShareMerchants]=useState(false);
   const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger');
   const busy=operation!==null;
   const {configurations,configuration,canRun,detailsAllowed,sharingDisabled}=providerControls(settings,provider,busy);
-  useEffect(()=>{setFrom(month+'-01');setTo(through);invalidate();},[month,through,invalidate]);
-  const save=()=>void action(async()=>{
-    if(!await saveProviderKey(confirmProvider,api,{provider,endpoint,model,credential},configuration))return;
-    setCredential(current=>current===credential?'':current);
-    invalidate();await refresh();
-  });
+  useEffect(()=>{setFrom(start);setTo(end);invalidate();},[start,end,invalidate]);
   const sharing=(enabled:boolean)=>void action(async()=>{await send(api,'/sharing','PUT',{enabled});setDetail(false);invalidate();await refresh();});
   const merchantPatterns:MerchantPatterns=shareMerchants?'share':'local';
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const newAnalysis=()=>{setShareMerchants(false);invalidate();};
   if(answer)return <AnalysisResults preview={preview} answer={answer} onNew={newAnalysis}/>;
-  return <section className="budget-section analysis-setup"><h2>{t("Prepare an analysis")}</h2><p>{t("Compare confirmed spending with the previous month. Your provider may charge for requests.")}</p>
-    <AnalysisError message={error}/>
-    <details><summary>{t("Provider setup and privacy")}</summary><div className="budget-form">
-      <label>{t("Provider")}<select value={provider} onChange={e=>{const next=e.target.value as Provider;setProvider(next);setModel('');setCredential('');invalidate();}}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="deepseek">DeepSeek</option></select></label>
-      <p style={{overflowWrap:'anywhere'}}>{t("Official endpoint:")} {endpoint}</p><label>{t("Model")}<input value={model} onChange={e=>setModel(e.target.value)}/></label><label>{t("API key")}<input type="password" value={credential} onChange={e=>setCredential(e.target.value)} autoComplete="off"/></label><button type="button" disabled={busy||!credential||!model} onClick={save}>{t("Save or replace key")}</button>
-      {configurations.map(item=><div className="budget-balance" key={item.provider}><span>{item.provider} · {item.model}</span><button type="button" disabled={busy} onClick={()=>void action(async()=>{await send(api,`/configuration/${item.provider}`,'DELETE');invalidate();await refresh();})}>{t("Remove key")}</button></div>)}
-      <label className="analysis-check"><input type="checkbox" checked={detailsAllowed} disabled={sharingDisabled} aria-describedby={sharingDescription} onChange={e=>sharing(e.target.checked)}/> {t("Allow transaction details")}</label>
-      <p id={sharingDescription}>{t("Choose whether to include them for each request.")}<br/>{t(transactionDetailFields)}</p>
-    </div></details>
-    <div className="budget-form"><label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label><DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/><DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/><label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label><label className="analysis-check"><input type="checkbox" checked={shareMerchants} disabled={busy} aria-describedby={merchantDescription} onChange={e=>{setShareMerchants(e.target.checked);invalidate();}}/> {t("Share merchant summaries with AI")}</label><p id={merchantDescription}>{t("Merchant names, totals and payment counts for this request.")}</p><button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button></div>
+  const context=askContext(identity,askScope(props,from,to,pending),configuration,detailsAllowed);
+  return <section className="budget-section analysis-setup">
+    {context&&<AskLedger key={JSON.stringify([context.identity,context.evidence])} api={api} context={context} onEvidence={onEvidence}/>}
+    {!evidence?.selection&&<><h2>{t("Prepare an analysis")}</h2><p>{t("Compare confirmed spending with the previous month. Your provider may charge for requests.")}</p></>}
+    <AnalysisError message={settingsError(error,unavailable)}/>
+    <AnalysisSettings provider={provider} setProvider={next=>{setProvider(next);invalidate();}} configurations={configurations}
+      busy={busy} detailsAllowed={detailsAllowed} sharingDisabled={sharingDisabled} sharing={sharing}
+      onSave={(input,clear)=>void action(async()=>{
+        if(!await saveProviderKey(confirmProvider,api,input,configuration))return;
+        clear();invalidate();await refresh();
+      })}
+      onRemove={name=>void action(async()=>{await send(api,'/configuration/'+name,'DELETE');invalidate();await refresh();})}/>
+    {!evidence?.selection&&<div className="budget-form"><label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label><DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/><DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/><label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label><label className="analysis-check"><input type="checkbox" checked={shareMerchants} disabled={busy} aria-describedby={merchantDescription} onChange={e=>{setShareMerchants(e.target.checked);invalidate();}}/> {t("Share merchant summaries with AI")}</label><p id={merchantDescription}>{t("Merchant names, totals and payment counts for this request.")}</p><button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button></div>}
     {operation==='analysis'&&<p role="status">{t("Running analysis…")}</p>}
   </section>;
 }

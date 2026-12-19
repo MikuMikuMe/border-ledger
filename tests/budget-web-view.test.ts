@@ -5,6 +5,23 @@ import {describe,expect,it,vi} from 'vitest';
 import {BudgetView} from '../src/components/BudgetView';
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 describe('web budget view',()=>{
+ it('keeps the correct budget currency when a cached view reopens offline',async()=>{
+  const settings={currency:'CNY'};
+  const api=vi.fn(async(path:string)=>path.includes('/view?')
+   ?{settings,currentMonth:'2026-10',summary:{month:'2026-10',cashMinor:0,unassignedMinor:0,categories:[]},balances:[],activity:[],asOf:'2026-10-31T12:00:00Z',startMonth:'2026-10'}
+   :{settings,allocations:[],targets:[],cash:[],balances:[]});
+  const node=document.createElement('div'),root=createRoot(node);
+  const open=()=>act(async()=>root.render(createElement(BudgetView,{api:api as never,initialMonth:'2026-10',accounts:[]})));
+  try{
+   await open();
+   expect(node.querySelector('.budget-toolbar strong')?.textContent).toBe('CNY');
+   act(()=>root.render(null));
+   api.mockRejectedValue(Error('offline'));
+   await open();
+   expect(node.querySelector('.budget-toolbar strong')?.textContent).toBe('CNY');
+   expect(node.textContent).toContain('Could not load the budget');
+  }finally{act(()=>root.unmount());}
+ });
  it('shows monthly category balances and unavailable funding',async()=>{
   const api=vi.fn(async(path:string)=>path.includes('/view?')?{settings:{currency:'CAD'},currentMonth:'2026-10',summary:{month:'2026-10',cashMinor:null,unassignedMinor:null,categories:[{category:'Food',openingMinor:1000,assignedMinor:3000,activityMinor:-500,availableMinor:3500,targetMinor:5000,suggestedMinor:1500,missingTransactionIds:[]}]},balances:[{id:'bank',accountId:'bank',name:'Bank',source:'unavailable',sourceCurrency:'CAD',sourceMinor:null,amountMinor:null,observedAt:null,rateDate:null}],activity:[],asOf:'2026-10-31T12:00:00Z',startMonth:'2026-10'}:{settings:{currency:'CAD'},allocations:[],targets:[],cash:[],balances:[]});
   const node=document.createElement('div');document.body.append(node);const root=createRoot(node);

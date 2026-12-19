@@ -58,6 +58,8 @@ data class RecurringPageDto(
 
 data class RecurringSummaryDto(
     val monthlyByCurrency: Map<String, Long>,
+    val observedMonthlyEstimateCurrencies: List<String>,
+    val missingMonthlyEstimateCurrencies: List<String>,
     val yearlyByCurrency: Map<String, Long>,
     val subscriptionByCurrency: Map<String, Long>,
     val actualCostByCurrency: Map<String, Long>,
@@ -137,6 +139,8 @@ object RecurringJson {
         val state = value.requiredString("state").also { require(it in states) }
         return RecurringSummaryDto(
             monthlyByCurrency = value.moneyMap("monthlyByCurrency"),
+            observedMonthlyEstimateCurrencies = value.estimateCurrencies("observedMonthlyEstimateCurrencies"),
+            missingMonthlyEstimateCurrencies = value.estimateCurrencies("missingMonthlyEstimateCurrencies"),
             yearlyByCurrency = value.moneyMap("yearlyByCurrency"),
             subscriptionByCurrency = value.moneyMap("subscriptionByCurrency"),
             actualCostByCurrency = value.moneyMap("actualCostByCurrency"),
@@ -203,6 +207,15 @@ object RecurringJson {
             status = value.optString("status", "posted"),
             kind = value.optString("kind", "expense"),
         )
+    }
+
+    private fun JSONObject.estimateCurrencies(name: String): List<String> {
+        if (!has(name)) return emptyList()
+        val values = getJSONArray(name)
+        require(values.length() <= RecurringCurrencyPolicy.supportedCodes.size)
+        return List(values.length()) { index ->
+            values.getString(index).also { require(RecurringCurrencyPolicy.isSupported(it)) }
+        }
     }
 
     private fun JSONObject.moneyMap(name: String): Map<String, Long> {

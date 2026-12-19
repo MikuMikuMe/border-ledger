@@ -1,3 +1,4 @@
+import {wealthLabel} from '../../../shared/i18n/wealth-pulse';
 import { localizedWealthMessage } from './wealth-messages';
 import { useWebLanguage } from '../../i18n/web-language';
 import { useEffect, useState } from 'react';
@@ -42,6 +43,11 @@ interface QuoteRefreshResponse {
   reason?: string;
 }
 
+function quoteResultMessage(result: QuoteRefreshResponse): string {
+  const status = result.status?.replaceAll('_', ' ') || 'requested';
+  return result.reason ? status + ' · ' + result.reason : 'Refresh ' + status + '.';
+}
+
 async function refreshQuote(api: LedgerApi, selected: WealthQuoteInstrumentOption): Promise<QuoteRefreshResponse> {
   return await api('/api/wealth/quotes/refresh', {
     method: 'POST',
@@ -50,7 +56,7 @@ async function refreshQuote(api: LedgerApi, selected: WealthQuoteInstrumentOptio
 }
 
 export function WealthQuoteSettings({ api, instruments = [], onNotice, onRefresh }: { api: LedgerApi; instruments?: readonly WealthQuoteInstrumentOption[]; onNotice(message: string): void; onRefresh?: () => Promise<void> }) {
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
   const [secret, setSecret] = useState('');
   const [configured, setConfigured] = useState(false);
   const [selectedKey, setSelectedKey] = useState('');
@@ -106,10 +112,12 @@ export function WealthQuoteSettings({ api, instruments = [], onNotice, onRefresh
     setBusy(true);
     try {
       const result = await refreshQuote(api, selected);
-      await onRefresh?.();
-      const status = result.status?.replaceAll('_', ' ') || 'requested';
-      setRefreshStatus(result.reason ? `${status}: ${result.reason}` : `Refresh ${status}.`);
-      onNotice(result.reason ? `Quote refresh ${status}: ${result.reason}` : `Quote refresh ${status}; dated coverage will remain visible.`);
+      if (result.status === 'quota_exhausted') {
+        setRefreshStatus(wealthLabel(language,'quota'));
+        return;
+      }
+      if (result.status === 'refreshed' || result.status === 'cached') await onRefresh?.();
+      setRefreshStatus(quoteResultMessage(result));
     } catch (cause) {
       const message = writeError(cause, 'The quote service could not refresh this instrument.');
       setRefreshStatus(`Refresh failed: ${message}`);
@@ -123,7 +131,7 @@ export function WealthQuoteSettings({ api, instruments = [], onNotice, onRefresh
     <div className="wealth-section-heading"><div><h3 id="wealth-quotes-title">{t("Optional price refresh")}</h3><p>{t("Alpha Vantage is optional. The credential is saved per ledger and is never displayed back here.")}</p></div><KeyRound size={18} aria-hidden="true" /></div>
     <div className="wealth-quote-form">
       <label>{t("Provider credential")}<input name="quote-secret" type="password" autoComplete="new-password" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder={t("Enter only when changing it")} /></label>
-      <label>{t("Instrument to refresh")}<select value={selected ? quoteInstrumentKey(selected) : ''} onChange={(event) => setSelectedKey(event.target.value)} disabled={!instruments.length}><option value="">{instruments.length ? t("Choose a holding") : t("No brokerage holdings yet")}</option>{instruments.map((option) => <option key={quoteInstrumentKey(option)} value={quoteInstrumentKey(option)}>{quoteInstrumentLabel(option)}</option>)}</select></label>
+      <label>{t("Instrument to refresh")}<select value={selected ? quoteInstrumentKey(selected) : ''} onChange={(event) => {setSelectedKey(event.target.value); setRefreshStatus('No quote refresh requested yet.');}} disabled={busy || !instruments.length}><option value="">{instruments.length ? t("Choose a holding") : t("No brokerage holdings yet")}</option>{instruments.map((option) => <option key={quoteInstrumentKey(option)} value={quoteInstrumentKey(option)}>{quoteInstrumentLabel(option)}</option>)}</select></label>
       <div className="wealth-quote-status" role="status">{configured ? t("Credential configured") : t("No quote credential configured")} {t("· manual dated prices remain available.")} <span>{localizedWealthMessage(t, refreshStatus)}</span></div>
       <div className="wealth-form-actions"><button type="button" className="quiet-button" onClick={() => { void removeSecret(); }} disabled={busy || !configured}>{t("Remove credential")}</button><button type="button" className="outline-button" onClick={() => { void refreshSelectedQuote(); }} disabled={busy || !selected}><RefreshCw size={15} /> {t("Refresh dated quote")}</button><button type="button" className="primary-button" onClick={() => { void saveSecret(); }} disabled={busy}><ShieldCheck size={15} /> {t("Save credential")}</button></div>
     </div>

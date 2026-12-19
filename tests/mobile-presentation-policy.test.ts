@@ -19,7 +19,7 @@ describe('native presentation policy', () => {
   });
 
   it('uses readable system icons for login artwork and the themed About surface', () => {
-    expect(statusBarStyle('login', false)).toBe('light-content');
+    expect(statusBarStyle('login', false)).toBe('dark-content');
     expect(statusBarStyle('about', false)).toBe('dark-content');
     expect(statusBarStyle('about', true)).toBe('light-content');
     expect(statusBarStyle('shell', false)).toBe('dark-content');

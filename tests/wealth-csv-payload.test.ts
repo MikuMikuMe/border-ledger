@@ -9,6 +9,22 @@ const context = { userId: 'owner', ledgerId: 'personal' };
 afterEach(() => { while (fixtures.length) fixtures.pop()!.close(); });
 
 describe('Wealth CSV HTTP payload boundaries', () => {
+  it('pins the unknown account to the second valuation even when its ID starts with the first ID', async () => {
+    const f = createSqliteD1Fixture();
+    fixtures.push(f);
+    await upsertWealthAccount(f.db, context, { id: 'maple', name: 'Maple', kind: 'manual_asset', mode: 'aggregate', currency: 'CAD' });
+    const input = { operationId: 'priced', csv: [
+      'record_type,id,account_id,as_of,price_minor',
+      'valuation,price,maple,2026-03-09,700',
+      'valuation,price missing,orphan,2026-03-09,700',
+    ].join('\n') };
+    const preview = await createWealthImportPreview(f.db, context, input);
+    const error = 'Valuation price missing references an unknown account.';
+    expect(preview.rows.map(row => row.error)).toEqual([null, error]);
+    expect(preview.errors).toEqual([{ rowId: 'row-2', rowIndex: 1, error }]);
+    expect(await createWealthImportPreview(f.db, context, input)).toEqual(preview);
+  });
+
   it.each([{ remap: false }, { remap: true }])('previews a full-size escaped CSV with remap=$remap', async ({ remap }) => {
     const f = createSqliteD1Fixture();
     fixtures.push(f);

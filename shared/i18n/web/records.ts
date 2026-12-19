@@ -43,6 +43,7 @@ export default {
   "OCR provider key": ["OCR provider key","OCR 服务商密钥","OCR 服務商金鑰","OCR 提供元のキー","Clé du fournisseur OCR","Clave del proveedor de OCR"],
   "Uses the Microsoft resource configured by the application administrator.": ["Uses the Microsoft resource configured by the application administrator.","使用应用管理员配置的 Microsoft 资源。","使用應用程式管理員設定的 Microsoft 資源。","アプリ管理者が設定した Microsoft リソースを使用します。","Utilise la ressource Microsoft configurée par l’administrateur de l’application.","Usa el recurso de Microsoft configurado por el administrador de la aplicación."],
   "Save OCR settings": ["Save OCR settings","保存 OCR 设置","儲存 OCR 設定","OCR 設定を保存","Enregistrer les paramètres OCR","Guardar ajustes de OCR"],
+  "You will need to set up the receipt provider again to use it.": ["You will need to set up the receipt provider again to use it.","要再次使用此收据识别服务，您需要重新配置。","若要再次使用此收據辨識服務，您需要重新設定。","このレシート読み取りサービスを再び利用するには、設定し直す必要があります。","Pour réutiliser ce service de lecture des reçus, vous devrez le configurer à nouveau.","Para volver a usar este servicio de lectura de recibos, tendrás que configurarlo de nuevo."],
   "Remove OCR settings": ["Remove OCR settings","移除 OCR 设置","移除 OCR 設定","OCR 設定を削除","Supprimer les paramètres OCR","Eliminar ajustes de OCR"],
   "AI provider": ["AI provider","AI 服务商","AI 服務商","AI 提供元","Fournisseur d’IA","Proveedor de IA"],
   "Improve with AI": ["Improve with AI","使用 AI 改进","使用 AI 改善","AI で改善","Améliorer avec l’IA","Mejorar con IA"],

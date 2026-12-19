@@ -1,3 +1,4 @@
+import {renderNativeList} from './helpers/render-native-list';
 import {createRequire} from 'node:module';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
@@ -5,7 +6,7 @@ const React=require('react'),{act,create}=require('react-test-renderer');
 const focus=vi.hoisted(()=>vi.fn());
 const nativeFocus=vi.hoisted(()=>vi.fn());
 const budgetActions=vi.hoisted(()=>({load:vi.fn(),shiftMonth:vi.fn()}));
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},BackHandler:{addEventListener:()=>({remove(){}})},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',Alert:{alert:vi.fn()},AccessibilityInfo:{setAccessibilityFocus:focus},findNodeHandle:(node:any)=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({Animated:{Value:class{setValue(){}},View:'AnimatedView',timing:()=>({start(){},stop(){}})},FlatList:renderNativeList,NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},BackHandler:{addEventListener:()=>({remove(){}})},Text:'Text',Image:'Image',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',Alert:{alert:vi.fn()},AccessibilityInfo:{setAccessibilityFocus:focus},findNodeHandle:(node:any)=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
 vi.mock('../mobile/src/features/budget/useMobileBudget',()=>({useMobileBudget:()=>({month:'2026-11',loading:false,error:null,configured:true,view:null,mutation:{blocked:false,status:'ready'},write:()=>{},chooseMonth:()=>{},shiftMonth:budgetActions.shiftMonth,load:budgetActions.load,selectMode:()=>{}})}));
 vi.mock('../mobile/src/features/budget/AnalysisContent',()=>({AnalysisContent:()=>null}));
 const {BudgetScreen}=await import('../mobile/src/screens/BudgetScreen');
@@ -21,15 +22,14 @@ const actions={onRetry:()=>{},onFilter:()=>{},onOpen:()=>{},onLoadMore:()=>{},on
 const props={...actions,dark:false,state,filters:{},selected:null as typeof transaction|null,draft:{category:transaction.category??'',note:transaction.note??''},mutation:{blocked:false,status:'ready'}};
 afterEach(()=>{vi.useRealTimers();focus.mockClear();nativeFocus.mockClear();});
 describe('Android dialog focus restoration',()=>{
- it('keeps the compact budget month controls and refresh callable by their accessible names',()=>{
+ it('keeps the compact budget month controls callable by their accessible names',()=>{
   let tree:any;
   act(()=>{tree=create(React.createElement(BudgetScreen,{dark:false}));});
   const press=(label:string)=>act(()=>tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel===label)[0].props.onPress());
   press('Previous budget month');
   press('Next budget month');
-  press('Refresh budget');
+  expect(tree.root.findAllByProps({accessibilityLabel:'Refresh budget'})).toHaveLength(0);
   expect(budgetActions.shiftMonth.mock.calls).toEqual([[-1],[1]]);
-  expect(budgetActions.load).toHaveBeenCalledOnce();
   act(()=>tree.unmount());
  });
  it('returns focus to the selected transaction after its dialog closes',()=>{
@@ -61,6 +61,7 @@ describe('Android dialog focus restoration',()=>{
   vi.useFakeTimers();let tree:any;
   const base={...actions,dark:false,state:{phase:'ready',data:{page:{accounts:[account],nextCursor:null},connections:[connection],link},message:null},mutation:{blocked:false,status:'ready'},onConnect:()=>{},onCancelConnect:()=>{},onSelect:()=>{},onCancel:()=>{},onSync:()=>{},onDisconnect:()=>{}};
   act(()=>{tree=create(React.createElement(AccountsView,base),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel==='Disconnect Fixture Bank'?46:17})});});
+  act(()=>tree.root.findByProps({accessibilityLabel:'Connection details for Fixture Bank'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Disconnect Fixture Bank'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Keep connection'}).props.onPress());
   act(()=>vi.runAllTimers());expect(nativeFocus).toHaveBeenCalledWith(46);act(()=>tree.unmount());

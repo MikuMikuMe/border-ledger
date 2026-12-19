@@ -98,7 +98,7 @@ export function UpdateRelease({ dark, update, inline = false }: { dark: boolean;
   const message = update.failure || snapshot.message || release.description;
   return <>
     {inline ? <Copy dark={dark}>{systemMessage(translateUi,release.title)}</Copy> : null}
-    <Copy dark={dark}>{translateUi("Version {value1}", {value1: String(snapshot.versionName)})}</Copy>
+    <Copy dark={dark} heading>{translateUi("Version {value1}", {value1: String(snapshot.versionName)})}</Copy>
     <UpdateDownloadInfo dark={dark} snapshot={snapshot} />
     <UpdateMessage dark={dark} message={message} error={snapshot.phase === 'error' || Boolean(update.failure)} />
     <UpdateButtons dark={dark} update={update} actions={release.actions} />

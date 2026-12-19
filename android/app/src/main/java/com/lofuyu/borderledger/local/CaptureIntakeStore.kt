@@ -77,6 +77,7 @@ interface CaptureUploadStore {
     suspend fun applyAcknowledgements(acknowledgements: List<AlertAcknowledgement>)
     suspend fun purgeAcknowledged()
     suspend fun pendingCount(): Int
+    suspend fun storedIntakeCount(): Int = pendingCount()
 }
 
 /**
@@ -149,7 +150,7 @@ class EncryptedCaptureIntakeStore(
 
     override suspend fun pendingCount(): Int = mutex.withLock { readState().outbox.count { !it.acknowledged } }
 
-    suspend fun storedIntakeCount(): Int = mutex.withLock {
+    override suspend fun storedIntakeCount(): Int = mutex.withLock {
         readState().storedIntakeIdentities().size
     }
 

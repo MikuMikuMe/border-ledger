@@ -52,6 +52,7 @@ export interface Transaction<Code extends CurrencyCode = CurrencyCode> {
   fingerprint: string;
   note?: string;
   annotationRevision?: number;
+  editRevision?: number;
   bankReference?: string | null;
   sourceIdentity?: StatementSourceIdentity;
   sourceTime?: TransactionSourceTime;

@@ -1,8 +1,13 @@
+import { analysisInputError } from './ai-input-error';
 import type { LedgerContext } from './tenant-context';
 import type { D1Database } from './db-types';
 import { getCurrencyMeta } from '../src/domain/currencies';
 import { manualMatchPredicate } from './manual-match-predicate';
-import { convertReportRows, safeInteger, type ConversionRow } from './ledger-report-conversion';
+import { convertReportRows, originalEvidence, safeInteger, type ConversionRow, type SummaryRow as ConversionAmount } from './ledger-report-conversion';
+import { assertFinancialAuthority, immutableFinancialContext } from './financial-authority';
+import { hashBytes } from './mobile-auth';
+import { reportConversionState } from '../src/domain/reporting';
+import type { ReportScope, ReportEvidenceRow } from '../shared/report-evidence';
 
 export { computeFxSnapshotDigest, FxSnapshotIntegrityError, warmFxSnapshot } from './ledger-report-snapshots';
 
@@ -67,7 +72,12 @@ export interface LedgerReportFx {
   chineseBankBand: LedgerReportChineseBankBand | null;
 }
 
-export interface LedgerReport {
+export interface LedgerReport extends LedgerReportSummary {
+  readonly scope: ReportScope;
+  readonly rows: readonly ReportEvidenceRow[];
+}
+
+export interface LedgerReportSummary {
   ledgerId: string;
   asOf: string;
   timeBasis: 'accounting_date';
@@ -87,6 +97,8 @@ export interface LedgerReport {
 }
 
 interface SummaryRow {
+  date: string | null;
+  source: null;
   currency: string;
   confirmed_minor_units: number | null;
   provisional_minor_units: number | null;
@@ -94,20 +106,11 @@ interface SummaryRow {
   provisional_count: number;
 }
 
-interface DailyRow {
-  date: string;
-  currency: string;
-  confirmed_minor_units: number | null;
-  provisional_minor_units: number | null;
-}
-
-interface CountRow {
-  count: number;
-}
-
 interface SourceRow {
   source: string;
   count: number;
+  review_count: number;
+  excluded_count: number;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -213,25 +216,103 @@ function emptyFx(): LedgerReportFx {
   };
 }
 
-interface ConversionSelection {
-  where: string;
-  bindings: unknown[];
-  countedSpending: string;
+type ReportQuery = ReturnType<typeof validateQuery>;
+
+function selectionFor(context: LedgerContext, query: ReportQuery) {
+  const spending = "t.kind IN ('expense', 'refund', 'fee')";
+  const confirmed = `t.status = 'confirmed' AND ${spending}`;
+  const provisional = query.includeProvisional ? `t.status = 'provisional' AND ${spending}` : '0';
+  return { ...whereFor(context, query), confirmed, provisional, countedSpending: `(${confirmed} OR ${provisional})` };
 }
 
-async function readConvertedReport(
-  db: D1Database,
-  selection: ConversionSelection,
-  currency: NonNullable<LedgerReportQuery['reportingCurrency']>,
-  dependencies: LedgerReportDependencies,
-) {
-  const rows = await db.prepare(`SELECT t.date, COALESCE(t.fx_lock_date, t.date) AS lock_date,
-      t.amount_minor, t.currency, t.kind, t.status, COALESCE(a.institution, '') AS institution
+function reportRows(db: D1Database, selection: ReturnType<typeof selectionFor>, details: boolean) {
+  const projection = details ? `t.id, t.account_id AS accountId, t.category, t.merchant,
+      t.override_revision AS revision, COALESCE((SELECT MAX(r.revision) FROM annotation_revisions r
+        WHERE r.ledger_id=t.ledger_id AND r.transaction_id=t.id), t.override_annotation_revision) AS annotationRevision,` : '';
+  return db.prepare(`SELECT ${projection} ${selection.countedSpending} AS counted,
+      t.date, COALESCE(t.fx_lock_date, t.date) AS lock_date, t.amount_minor AS sourceMinorUnits, t.currency, t.kind, t.status, t.source,
+      COALESCE(a.institution, '') AS institution
     FROM effective_transactions t
     JOIN accounts a ON a.id = t.account_id AND a.ledger_id = t.ledger_id
-    WHERE ${selection.where} AND ${selection.countedSpending}
-    ORDER BY t.date, t.id`).bind(...selection.bindings).all<ConversionRow>();
-  return convertReportRows(db, rows.results ?? [], currency, dependencies);
+    WHERE ${selection.where}
+    ORDER BY t.date, t.id`).bind(...selection.bindings);
+}
+
+type Selected<T> = ({ counted: 1 } & T) | { counted: 0 };
+
+async function readInputs(db: D1Database, context: LedgerContext, selection: ReturnType<typeof selectionFor>) {
+  const accounts = await db.prepare('SELECT id FROM accounts WHERE ledger_id = ? ORDER BY id')
+    .bind(context.ledgerId).all<{ id: string }>();
+  const rows = await reportRows(db, selection, true).all<Selected<ConversionRow>>();
+  return { accountIds: Object.freeze(accounts.results.map(account => account.id)), rows: rows.results };
+}
+
+function assertStable(original: unknown, current: unknown) {
+  if (JSON.stringify(current) !== JSON.stringify(original)) throw new Error('The report changed. Refresh and retry.');
+}
+
+async function reportScope(context: LedgerContext, query: ReportQuery, accountIds: readonly string[], report: Omit<LedgerReport, 'scope'>): Promise<ReportScope> {
+  const { asOf, ...facts } = report;
+  const filters = Object.freeze({ currency: query.currency, category: query.category });
+  const revision = await hashBytes(new TextEncoder().encode(JSON.stringify([context.userId, accountIds, filters, facts])));
+  return Object.freeze({
+    ownerId: context.userId, ledgerId: context.ledgerId, accountIds, filters, revision,
+    from: query.from, to: query.to, timeZone: query.timeZone, timeBasis: report.timeBasis,
+    lens: query.includeProvisional ? 'with_provisional' : 'confirmed', transferPolicy: 'exclude',
+    reportingCurrency: query.reportingCurrency, coverage: reportConversionState(report, query.includeProvisional) ?? 'original',
+  });
+}
+
+export async function readLedgerReport(
+  db: D1Database,
+  authority: LedgerContext,
+  input: LedgerReportQuery = {},
+  dependencies: LedgerReportDependencies = {},
+): Promise<LedgerReport> {
+  const query = validateQuery(input);
+  const context = immutableFinancialContext(authority);
+  await assertFinancialAuthority(db, context, 'ledger:read');
+  const selection = selectionFor(context, query);
+  const inputs = await readInputs(db, context, selection);
+  const rows = inputs.rows.filter(row => row.counted === 1).map(({ counted, ...row }) => row);
+  const source = await readSourceReport(db, context, query, selection);
+  const converted = query.reportingCurrency
+    ? await convertReportRows(db, rows, query.reportingCurrency, dependencies)
+    : { rows: Object.freeze(rows.map(originalEvidence)) };
+  const report = { ...source, ...converted, asOf: (dependencies.now?.() ?? new Date()).toISOString() };
+  const scope = await reportScope(context, query, inputs.accountIds, report);
+  // An edit, link or account switch can race a dated provider lookup.
+  const current = await readInputs(db, context, selection);
+  await assertFinancialAuthority(db, context, 'ledger:read');
+  assertStable(inputs, current);
+  return { ...report, scope };
+}
+
+export async function readRequestedReport(
+  db: D1Database,
+  authority: LedgerContext,
+  input: LedgerReportQuery & { evidence?: string[] },
+  dependencies: LedgerReportDependencies = {},
+): Promise<LedgerReportSummary> {
+  if (input.evidence?.length === 1 && input.evidence[0] === 'true') {
+    if (!input.from || !input.to) throw analysisInputError('Report evidence requires a date range.');
+    return readLedgerReport(db, authority, input, dependencies);
+  }
+  const context = immutableFinancialContext(authority);
+  const query = validateQuery(input);
+  await assertFinancialAuthority(db, context, 'ledger:read');
+  const selection = selectionFor(context, query);
+  const statement = reportRows(db, selection, false);
+  const inputs = query.reportingCurrency ? await statement.all<Selected<ConversionAmount>>() : null;
+  const report = await readSourceReport(db, context, query, selection);
+  if (inputs && query.reportingCurrency) {
+    const selected = inputs.results.filter(row => row.counted === 1);
+    const { rows, ...converted } = await convertReportRows(db, selected, query.reportingCurrency, dependencies);
+    Object.assign(report, converted);
+    assertStable(inputs.results, (await statement.all()).results);
+  }
+  await assertFinancialAuthority(db, context, 'ledger:read');
+  return { ...report, asOf: (dependencies.now?.() ?? new Date()).toISOString() };
 }
 
 /**
@@ -239,65 +320,62 @@ async function readConvertedReport(
  * from the paginated Activity endpoint: charts and totals cover the whole
  * selected window, while the activity list can remain bounded.
  */
-export async function readLedgerReport(
+async function readSourceReport(
   db: D1Database,
   context: LedgerContext,
-  input: LedgerReportQuery = {},
-  dependencies: LedgerReportDependencies = {},
-): Promise<LedgerReport> {
-  const query = validateQuery(input);
-  const { where, bindings } = whereFor(context, query);
-  const spending = "t.kind IN ('expense', 'refund', 'fee')";
+  query: ReportQuery,
+  { where, bindings, confirmed, provisional }: ReturnType<typeof selectionFor>,
+): Promise<LedgerReportSummary> {
   const signedAmount = "CASE WHEN t.kind = 'refund' THEN -ABS(t.amount_minor) ELSE ABS(t.amount_minor) END";
-  const confirmed = `t.status = 'confirmed' AND ${spending}`;
-  const provisional = query.includeProvisional ? `t.status = 'provisional' AND ${spending}` : '0';
-  const countedSpending = `(${confirmed} OR ${provisional})`;
 
-  const summary = await db.prepare(`SELECT t.currency,
-      COALESCE(SUM(CASE WHEN ${confirmed} THEN ${signedAmount} ELSE 0 END), 0) AS confirmed_minor_units,
-      COALESCE(SUM(CASE WHEN ${provisional} THEN ${signedAmount} ELSE 0 END), 0) AS provisional_minor_units,
-      SUM(CASE WHEN ${confirmed} THEN 1 ELSE 0 END) AS confirmed_count,
-      SUM(CASE WHEN ${provisional} THEN 1 ELSE 0 END) AS provisional_count
-    FROM effective_transactions t WHERE ${where} GROUP BY t.currency ORDER BY t.currency`).bind(...bindings).all<SummaryRow>();
-  const daily = await db.prepare(`SELECT t.date, t.currency,
-      COALESCE(SUM(CASE WHEN ${confirmed} THEN ${signedAmount} ELSE 0 END), 0) AS confirmed_minor_units,
-      COALESCE(SUM(CASE WHEN ${provisional} THEN ${signedAmount} ELSE 0 END), 0) AS provisional_minor_units
-    FROM effective_transactions t WHERE ${where} GROUP BY t.date, t.currency ORDER BY t.date, t.currency`).bind(...bindings).all<DailyRow>();
-  const reviews = await db.prepare(`SELECT COUNT(*) AS count FROM effective_transactions t WHERE ${where} AND t.status = 'needs_review'`).bind(...bindings).first<CountRow>();
-  const excluded = await db.prepare(`SELECT COUNT(*) AS count FROM effective_transactions t WHERE ${where}
-    AND status <> 'needs_review' AND NOT ${countedSpending}`).bind(...bindings).first<CountRow>();
-  const sources = await db.prepare(`SELECT t.source, COUNT(*) AS count FROM effective_transactions t WHERE ${where} GROUP BY t.source ORDER BY t.source`).bind(...bindings).all<SourceRow>();
-  const converted = query.reportingCurrency
-    ? await readConvertedReport(db, { where, bindings, countedSpending }, query.reportingCurrency, dependencies)
-    : { convertedTotals: null, convertedDailyTotals: [], fx: emptyFx() };
-
+  // Materialize the effective window once so a concurrent import cannot split the aggregates.
+  const totals = `SUM(confirmed) AS confirmed_minor_units, SUM(provisional) AS provisional_minor_units,
+      COUNT(confirmed) AS confirmed_count, COUNT(provisional) AS provisional_count`;
+  const { results } = await db.prepare(`WITH selected AS MATERIALIZED (
+      SELECT t.date, t.currency, t.source, t.status,
+        CASE WHEN ${confirmed} THEN ${signedAmount} END AS confirmed,
+        CASE WHEN ${provisional} THEN ${signedAmount} END AS provisional
+      FROM effective_transactions t WHERE ${where}
+    )
+    SELECT NULL AS date, currency, ${totals}, NULL AS source, NULL AS count, NULL AS review_count, NULL AS excluded_count
+      FROM selected GROUP BY currency
+    UNION ALL
+    SELECT date, currency, ${totals}, NULL, NULL, NULL, NULL
+      FROM selected GROUP BY date, currency
+    UNION ALL
+    SELECT NULL, NULL, NULL, NULL, NULL, NULL, source, COUNT(*), SUM(status = 'needs_review'),
+        SUM(status <> 'needs_review' AND confirmed IS NULL AND provisional IS NULL)
+      FROM selected GROUP BY source
+    ORDER BY date, currency, source`).bind(...bindings).all<SummaryRow | SourceRow>();
+  const spending = results.filter(row => row.source === null);
+  const sources = results.filter(row => row.source !== null);
   return {
     ledgerId: context.ledgerId,
-    asOf: (dependencies.now?.() ?? new Date()).toISOString(),
+    asOf: new Date().toISOString(),
     timeBasis: 'accounting_date',
     timeZone: query.timeZone,
     from: query.from,
     to: query.to,
     includeProvisional: query.includeProvisional,
-    currencyTotals: (summary.results ?? []).map((row) => ({
+    currencyTotals: spending.filter(row => row.date === null).map((row) => ({
       currency: row.currency,
       confirmedMinorUnits: safeInteger(row.confirmed_minor_units ?? 0, 'Source confirmed total'),
       provisionalMinorUnits: safeInteger(row.provisional_minor_units ?? 0, 'Source provisional total'),
       confirmedCount: safeInteger(row.confirmed_count ?? 0, 'Source confirmed count'),
       provisionalCount: safeInteger(row.provisional_count ?? 0, 'Source provisional count'),
     })),
-    dailyTotals: (daily.results ?? []).map((row) => ({
+    dailyTotals: spending.flatMap(row => row.date === null ? [] : [{
       date: row.date,
       currency: row.currency,
       confirmedMinorUnits: safeInteger(row.confirmed_minor_units ?? 0, 'Source daily confirmed total'),
       provisionalMinorUnits: safeInteger(row.provisional_minor_units ?? 0, 'Source daily provisional total'),
-    })),
+    }]),
     reportingCurrency: query.reportingCurrency,
-    convertedTotals: converted.convertedTotals,
-    convertedDailyTotals: converted.convertedDailyTotals,
-    fx: converted.fx,
-    reviewCount: safeInteger(reviews?.count ?? 0, 'Review count'),
-    excludedCount: safeInteger(excluded?.count ?? 0, 'Excluded count'),
-    sourceCoverage: Object.fromEntries((sources.results ?? []).map((row) => [row.source, safeInteger(row.count, `Source coverage for ${row.source}`)])),
+    convertedTotals: null,
+    convertedDailyTotals: [],
+    fx: emptyFx(),
+    reviewCount: safeInteger(sources.reduce((sum, row) => sum + row.review_count, 0), 'Review count'),
+    excludedCount: safeInteger(sources.reduce((sum, row) => sum + row.excluded_count, 0), 'Excluded count'),
+    sourceCoverage: Object.fromEntries(sources.map((row) => [row.source, safeInteger(row.count, `Source coverage for ${row.source}`)])),
   };
 }

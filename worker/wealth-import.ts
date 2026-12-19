@@ -189,24 +189,36 @@ async function existingRecordMap(db: D1Database, context: FinancialContext) {
 
 function applyValidationErrors(rows: readonly CsvPreviewRow[], validationErrors: readonly string[]): CsvPreviewRow[] {
   if (!validationErrors.length) return [...rows];
-  const globalError = validationErrors.find((error) => !rowValidationSubject(error));
-  return rows.map((row) => {
-    if (row.error || row.duplicateOf) return row;
-    const specific = validationErrors.find((error) => rowValidationSubject(error, row));
-    const error = specific ?? globalError;
+  const labels = rows.map(rowValidationSubject);
+  const subjects = new Set(labels);
+  const issues = new Map<string, string>();
+  for (const message of validationErrors) {
+    const subject = validationSubject(message, subjects);
+    if (subject && !issues.has(subject)) issues.set(subject, message);
+  }
+  return rows.map((row, index) => {
+    const error = issues.get(labels[index]);
     return error ? { ...row, error } : row;
   });
 }
 
-function rowValidationSubject(error: string, row?: CsvPreviewRow): boolean {
-  const record = row?.record;
-  if (!record) return false;
-  if (record.recordType === 'event') return error.includes(`Event ${record.event.sourceId}`);
-  if (record.recordType === 'valuation') return error.includes(`Valuation ${record.valuation.id}`);
-  if (record.recordType === 'mode_transition') return error.includes(`Mode transition ${record.transition.id}`);
-  if (record.recordType === 'account') return error.includes(`Account ${record.account.id}`);
-  if (record.recordType === 'instrument') return error.includes(`Instrument ${record.instrument.id}`);
-  return false;
+// IDs may contain spaces or prefix another ID. Match the longest complete subject.
+function validationSubject(message: string, subjects: ReadonlySet<string>): string | null {
+  for (let i = message.lastIndexOf(' '); i > 0; i = message.lastIndexOf(' ', i - 1)) {
+    const subject = message.slice(0, i);
+    if (subjects.has(subject)) return subject;
+  }
+  return null;
+}
+
+function rowValidationSubject({ record, error, duplicateOf }: CsvPreviewRow): string {
+  if (!record) return '';
+  if (error || duplicateOf) return '';
+  if (record.recordType === 'event') return `Event ${record.event.sourceId}`;
+  if (record.recordType === 'valuation') return `Valuation ${record.valuation.id}`;
+  if (record.recordType === 'mode_transition') return `Mode transition ${record.transition.id}`;
+  if (record.recordType === 'account') return `Account ${record.account.id}`;
+  return `Instrument ${record.instrument.id}`;
 }
 
 async function commitEmptyPreview(db: D1Database, context: FinancialContext, previewId: string, input: { expectedRevision: number; rowIds?: readonly string[]; operationId?: string }): Promise<{ previewId: string; committed: number; revision: number }> {

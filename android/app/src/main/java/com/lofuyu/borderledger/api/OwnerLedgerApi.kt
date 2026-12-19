@@ -24,6 +24,7 @@ data class OwnerReportQuery(
     val reportingCurrency: String? = null,
     val timeZone: String = "America/Toronto",
     val category: String? = null,
+    val evidence: Boolean = false,
 ) {
     init {
         require(startDate.matches(OWNER_DATE_PATTERN) && endDate.matches(OWNER_DATE_PATTERN)) { "Report dates must use YYYY-MM-DD." }
@@ -45,6 +46,7 @@ internal fun ownerReportRequestUrl(origin: String, query: OwnerReportQuery): Str
     query.currency?.let { params["currency"] = it }
     query.reportingCurrency?.let { params["reportingCurrency"] = it }
     query.category?.let { params["category"] = it }
+    if (query.evidence) params["evidence"] = "true"
     return "$origin/api/mobile/v1/reports/summary${params.entries.joinToString(prefix = "?", separator = "&") { "${URLEncoder.encode(it.key, Charsets.UTF_8.name())}=${URLEncoder.encode(it.value, Charsets.UTF_8.name())}" }}"
 }
 
@@ -100,7 +102,8 @@ class HttpWorkerOwnerLedgerApi(
     }
 
     override suspend fun readReport(query: OwnerReportQuery): ByteArray {
-        return read(ownerReportRequestUrl(origin, query), MAX_REPORT_BYTES)
+        val limit = if (query.evidence) MAX_SNAPSHOT_BYTES else MAX_REPORT_BYTES
+        return read(ownerReportRequestUrl(origin, query), limit)
     }
 
     override suspend fun readTransactions(query: OwnerTransactionQuery): ByteArray {

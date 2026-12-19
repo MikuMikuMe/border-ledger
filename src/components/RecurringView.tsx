@@ -1,8 +1,10 @@
+import { compareCharges } from '../domain/recurring-evidence';
 import { systemMessage } from '../../shared/i18n';
 import { useRecurringFormats } from './RecurringFormats';
 import { useWebLanguage } from '../i18n/web-language';
-import { useMemo, useState } from 'react';
-import { CalendarClock, Filter, RefreshCw, ShieldCheck, Tag } from 'lucide-react';
+import './recurring.css';
+import { useRef, useState } from 'react';
+import { CalendarClock, ChevronRight, Filter, RefreshCw, Repeat2, Tag } from 'lucide-react';
 import type { RecurringClassification, RecurringPage, RecurringStream, RecurringSummary } from '../domain/recurring';
 import type { Currency } from '../domain/types';
 import { supportedCurrencyCodes } from '../domain/currencies';
@@ -24,7 +26,7 @@ interface RecurringViewProps {
 
 function StreamRow({ stream, onOpen }: { stream: RecurringStream; onOpen: (id: string) => void }) {
   const { formatDate, displayAmount, t, frequency, sourceStatus } = useRecurringFormats();
-  return <button type="button" className="recurring-stream-row" onClick={() => onOpen(stream.id)}><span className="recurring-stream-next">{stream.predictedNextDate ? <><b>{formatDate(stream.predictedNextDate)}</b><small>{t("Expected date")}</small></> : <span>{t("No predicted date")}</span>}</span><span className="recurring-stream-main"><strong>{stream.merchantName ?? t('Unnamed recurring stream')}</strong><small>{frequency(stream)} · {sourceStatus(stream)}</small></span><span className="recurring-stream-amount"><b>{displayAmount(stream.lastAmountMinor ?? stream.averageAmountMinor, stream.currency, '—')}</b><small>{stream.currency} · {stream.lastAmountMinor===null?t('Average'):t('Last detected')}</small></span><span className="recurring-stream-arrow" aria-hidden="true">→</span></button>;
+  return <button type="button" className="recurring-stream-row" onClick={() => onOpen(stream.id)}><span className="recurring-stream-next">{stream.predictedNextDate ? <><b>{formatDate(stream.predictedNextDate)}</b><small>{t("Expected date")}</small></> : <span>{t("No predicted date")}</span>}</span><span className="recurring-stream-main"><strong>{stream.merchantName ?? t('Unnamed recurring stream')}</strong><small>{frequency(stream)} · {stream.classification==='excluded'?t('Excluded'):sourceStatus(stream)}</small></span><span className="recurring-stream-amount"><b>{displayAmount(stream.lastAmountMinor ?? stream.averageAmountMinor, stream.currency)}</b><small>{stream.currency} · {stream.lastAmountMinor===null?t('Average'):t('Last detected')}</small></span><span className="recurring-stream-arrow" aria-hidden="true"><ChevronRight size={20}/></span></button>;
 }
 
 function recurringSnapshot(page: RecurringPage | null) {
@@ -43,21 +45,27 @@ export function RecurringView({ today, startDate, endDate, accounts, onOpenConne
   const feed = useRecurringFeed({ today, startDate, endDate });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const { summary, status, error, currency, load } = feed;
-  const page = status === 'ready' ? feed.page : null;
+  const page = feed.page;
   const snapshot = recurringSnapshot(page);
   const availableSummary = snapshot.available ? summary : null;
-  const selectedStream = useMemo(() => feed.page?.streams.find((stream) => stream.id === selectedId), [feed.page, selectedId]);
-
-  return <>
-    <h1 className="compact-page-title">{t("Recurring payments")}</h1>
-    {availableSummary && <RecurringActivity summary={availableSummary} onOpen={setSelectedId} />}
+  const opener = useRef<HTMLElement | null>(null);
+  function open(id: string) {
+    opener.current = document.activeElement as HTMLElement;
+    setSelectedId(id);
+  }
+  function close() {
+    setSelectedId(null);
+    opener.current?.focus();
+  }
+  return <div className="pulse-recurring">
+    <h1 className="compact-page-title">{t('Recurring payments')}</h1>
+    {availableSummary && <RecurringActivity summary={availableSummary} onOpen={open} />}
+    {selectedId && <RecurringDetails key={selectedId} streamId={selectedId} onClose={close} onSaved={load} />}
     <RecurringPlans api={ledgerApi} accounts={accounts} today={today} />
     <RecurringFeedHeader status={status} page={page} error={error} hasSnapshot={snapshot.available} load={load} onOpenConnections={onOpenConnections} />
-
-    {page && (snapshot.available || page.streams.length > 0) && <RecurringStreams page={page} feed={feed} showFilters={snapshot.available} onOpen={setSelectedId} />}
+    {page && (snapshot.available || page.streams.length > 0) && <RecurringStreams page={page} feed={feed} showFilters={snapshot.available} onOpen={open} />}
     <RecurringSummaryPanel summary={availableSummary} page={page} currency={currency} snapshot={snapshot} />
-    {selectedStream && <RecurringDetails streamId={selectedStream.id} onClose={() => setSelectedId(null)} onSaved={load} />}
-  </>;
+  </div>;
 }
 
 function RecurringStreams({ page, feed, showFilters, onOpen }: {
@@ -90,29 +98,45 @@ function RecurringStreams({ page, feed, showFilters, onOpen }: {
   </>;
 }
 
+function ChangeRow({ row, onOpen }: { row: RecurringStream; onOpen: (id: string) => void }) {
+  const { formatMoney, t } = useRecurringFormats();
+  const comparison = compareCharges(row.memberships);
+  return <button type="button" onClick={() => onOpen(row.id)}>
+    <Repeat2 aria-hidden size={22}/>
+    <span><strong>{row.merchantName ?? t('Unnamed stream')}</strong><small>{t('Compare charges')}</small></span>
+    {comparison?.difference != null && <b>
+      {formatMoney(Number(comparison.difference), comparison.current.currency, {style:'decimal', signDisplay:'always'})} {comparison.current.currency}
+    </b>}
+    <ChevronRight aria-hidden size={20}/>
+  </button>;
+}
+
 function RecurringActivity({ summary, onOpen }: { summary: RecurringSummary; onOpen: (id: string) => void }) {
-  const { formatDate, displayAmount, t } = useRecurringFormats();
-  return <>
-    <section className="recurring-lower-grid">
-      <div className="panel recurring-upcoming-panel">
-        <div className="section-heading"><h2>{t("Upcoming payments")}</h2><CalendarClock size={18} className="section-icon" /></div>
-        {summary.upcoming.length ? <div className="recurring-small-list">{summary.upcoming.slice(0, 5).map((stream) => <div key={stream.id}>
-          <span className={'recurring-stream-mark ' + stream.currency.toLowerCase()} />
-          <span><strong>{stream.merchantName ?? t('Unnamed stream')}</strong><small>{stream.predictedNextDate ? formatDate(stream.predictedNextDate) : t('No date')} · {stream.currency}</small></span>
-          <b>{displayAmount(stream.nextExpectedAmountMinor, stream.currency, '—')}</b>
-        </div>)}</div> : <p className="recurring-muted-copy">{t("No payments predicted in the next 30 days.")}</p>}
-      </div>
-      <div className="panel recurring-changes-panel">
-        <div className="section-heading"><h2>{t("Latest payment changes")}</h2></div>
-        {summary.latestPaymentChanges.length ? <div className="recurring-small-list">{summary.latestPaymentChanges.slice(0, 5).map((stream) => <button type="button" key={stream.id} onClick={() => onOpen(stream.id)}>
-          <span className={'recurring-stream-mark ' + stream.currency.toLowerCase()} />
-          <span><strong>{stream.merchantName ?? t('Unnamed stream')}</strong><small>{t("Two posted amounts differ")}</small></span>
-          <b>{displayAmount(stream.lastAmountMinor, stream.currency, '—')}</b>
-        </button>)}</div> : <p className="recurring-muted-copy">{t("No changes in posted amounts.")}</p>}
-      </div>
-    </section>
-    <p className="recurring-boundary-note"><ShieldCheck size={14} /> {t("Confirmed cost includes linked expenses, fees and refunds.")}</p>
-  </>;
+  const { formatDate, formatMoney, t } = useRecurringFormats();
+  const [next, ...upcoming] = summary.upcoming;
+  const amount = (minor: number | null, currency: string) =>
+    minor === null ? t('Unavailable') : formatMoney(minor, currency, { style: 'decimal' });
+  return <section className="recurring-lead">
+    <div>
+      {next ? <button type="button" className="recurring-next" onClick={() => onOpen(next.id)}>
+        <span><CalendarClock size={22} aria-hidden />{t('Next expected')} · {next.predictedNextDate && formatDate(next.predictedNextDate, { year: 'numeric' })}</span>
+        <strong>{next.merchantName ?? t('Unnamed stream')}</strong>
+        <b>{amount(next.nextExpectedAmountMinor, next.currency)} <small>{next.currency}</small></b>
+        <span>{t('Payment history')} <ChevronRight size={20} aria-hidden /></span>
+      </button> : <p>{t('No payments predicted in the next 30 days.')}</p>}
+      {upcoming.length > 0 && <details>
+        <summary>{t('Upcoming · next 30 days')} · {upcoming.length}</summary>
+        {upcoming.map(row => <button type="button" className="recurring-next-row" key={row.id} onClick={() => onOpen(row.id)}>
+          <span>{row.predictedNextDate && formatDate(row.predictedNextDate)} · {row.merchantName ?? t('Unnamed stream')}</span>
+          <b>{amount(row.nextExpectedAmountMinor,row.currency)} {row.currency}</b>
+        </button>)}
+      </details>}
+    </div>
+    <div className="recurring-changes">
+      <h2>{t('Latest payment changes')}</h2>
+      {summary.latestPaymentChanges.length ? summary.latestPaymentChanges.map(row => <ChangeRow key={row.id} row={row} onOpen={onOpen} />) : <p>{t('No changes in posted amounts.')}</p>}
+    </div>
+  </section>;
 }
 
 export default RecurringView;

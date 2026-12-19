@@ -1,6 +1,8 @@
 import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
-import {useState} from 'react';
+import {BudgetEvidence,BudgetName} from './BudgetProgress';
+import {useState,type ReactNode} from 'react';
+import {budgetCopy} from '../../shared/budget-pulse-copy';
 import type {BudgetViewData,SuggestedCategory} from './BudgetTypes';
 import { decimalAmount } from './budget-display';
 import {BudgetRollover,rolloverLabel} from './BudgetRollover';
@@ -16,16 +18,21 @@ function CategorySuggestion({row,currency,busy,onUse}:{row:SuggestedCategory;cur
  const assignedMinor=row.assignedMinor+row.suggestedMinor;
  return <button className="budget-suggestion" type="button" disabled={busy||!Number.isSafeInteger(assignedMinor)} onClick={()=>onUse(decimalAmount(assignedMinor,currency))}>{row.suggestionBasis==='history'?t('Use spending suggestion'):t('Use target suggestion')}</button>;
 }
-function CategoryAmounts({row,currency,onAllocate,onTarget,busy}:Omit<Props,'data'|'state'>) {
-  const { t } = useWebLanguage();
+function CategoryAmounts({row,currency,onAllocate,onTarget,busy,children}:Omit<Props,'data'|'state'>&{children:ReactNode}) {
+  const { t,language } = useWebLanguage();
  const [allocation,setAllocation]=useState(''),[target,setTarget]=useState('');
- return <div className="budget-actions">
+ return <><div className="budget-actions">
   <CategorySuggestion row={row} currency={currency} busy={busy} onUse={setAllocation}/>
   <label>{t("Set this month’s assignment")}<input aria-label={t('Assignment for {value1}', {value1:row.category})} inputMode="decimal" value={allocation} onChange={e=>setAllocation(e.target.value)}/></label>
   <button type="button" disabled={busy} onClick={()=>onAllocate(row.category,allocation)}>{t("Save assignment")}</button>
+ </div>
+ <details className="budget-rules"><summary>{budgetCopy(language).text('rules')}</summary>
+  <div className="budget-actions">
   <label>{t("Monthly target")}<input aria-label={t('Target for {value1}', {value1:row.category})} inputMode="decimal" value={target} onChange={e=>setTarget(e.target.value)}/></label>
   <button type="button" disabled={busy} onClick={()=>onTarget(row.category,target)}>{t("Save target")}</button>
- </div>;
+  </div>
+  {children}
+ </details></>;
 }
 function CategoryContext({row,currency}:{row:SuggestedCategory;currency:string}) {
   const { t } = useWebLanguage();
@@ -37,7 +44,7 @@ export function BudgetCategoryRow(props:Props) {
   const { t } = useWebLanguage();
  const {row,currency,data,state}=props,policy=rolloverPolicy(data,row.category);
  return <details className="budget-ledger-row">
-  <summary aria-describedby={row.missingTransactionIds.length?'budget-category-fx':undefined}><span className="budget-row-name">{row.category}<small>{t(rolloverLabel[policy])}</small></span><span><span className="budget-cell-label">{t("Assigned")} </span>{money(row.assignedMinor,currency)}</span><span><span className="budget-cell-label">{t("Activity")} </span>{money(row.activityMinor,currency)}</span><strong><span className="budget-cell-label">{t("Available")} </span>{money(row.availableMinor,currency)}</strong></summary>
-  <div className="budget-row-editor"><CategoryContext row={row} currency={currency}/><CategoryAmounts {...props}/><BudgetRollover category={row.category} month={data.summary.month} currency={currency} currentPolicy={policy} state={state}/></div>
+  <summary aria-describedby={row.missingTransactionIds.length?'budget-category-fx':undefined}><BudgetName name={row.category}><small>{t(rolloverLabel[policy])}</small></BudgetName><span><span className="budget-cell-label">{t("Assigned")} </span>{money(row.assignedMinor,currency)}</span><span><span className="budget-cell-label">{t("Activity")} </span>{money(row.activityMinor,currency)}</span><strong><span className="budget-cell-label">{t("Available")} </span>{money(row.availableMinor,currency)}</strong></summary>
+  <div className="budget-row-editor"><BudgetEvidence row={row} busy={props.busy}/><CategoryContext row={row} currency={currency}/><CategoryAmounts {...props}><BudgetRollover category={row.category} month={data.summary.month} currency={currency} currentPolicy={policy} state={state}/></CategoryAmounts></div>
  </details>;
 }

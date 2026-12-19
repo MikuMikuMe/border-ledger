@@ -4,6 +4,8 @@ const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');const {create,act}=require('react-test-renderer');
 const confirmDiscard=vi.hoisted(()=>vi.fn());
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert:confirmDiscard},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+const mobileLanguage=await import('../mobile/src/i18n/mobile-language');
+const {translatorFor}=await import('../shared/i18n');
 const modulePath='../mobile/src/features/details/DetailsViews';
 const {RecurringDetailView,ReviewView,AccountsView}=await import(modulePath);
 import {account,connection,detail,alert,link} from './fixtures/mobile-details';
@@ -39,6 +41,16 @@ describe('detail view fixtures and accessibility',()=>{
     expect(button(tree,'Classify as excluded').props.disabled).toBe(true);expect(button(tree,'Refresh recurring detail').props.disabled).toBe(false);
     act(()=>button(tree,'Refresh recurring detail').props.onPress());expect(refreshed).toBe(true);
   });
+  it('previews the spending consequence before resolving an alert',()=>{
+    const onResolve=vi.fn();
+    const tree=render(ReviewView,{...actions,dark:false,state:ready({items:[alert],nextCursor:null,limit:50}),selected:{...alert,state:'needs_review'},mutation,onResolve});
+    act(()=>button(tree,'Ignore').props.onPress());
+    expect(json(tree)).toContain('Exclude this alert from spending.');
+    expect(onResolve).not.toHaveBeenCalled();
+    act(()=>button(tree,'Confirm decision').props.onPress());
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    expect(onResolve.mock.calls[0][1]).toBe('ignore');
+  });
   it('protects edited review annotations when dismissing outside',()=>{
     confirmDiscard.mockClear();const onClose=vi.fn();
     const tree=render(ReviewView,{...actions,onClose,dark:false,state:ready({items:[alert],nextCursor:null,limit:50}),selected:alert,draft:{category:'Travel',note:'Draft'},mutation});
@@ -67,6 +79,45 @@ describe('detail view fixtures and accessibility',()=>{
     expect(expanded).toContain('POSSIBLE_DUPLICATE');
     expect(expanded).toContain('r7');
   });
+  it.each([
+    [['POSSIBLE_DUPLICATE','UNRESOLVED_INSTRUMENT','possible_duplicate'],'needs_review','可能的重复采购 · 无法识别账户'],
+    [[],'provisional','有待确认'],
+    [['UNKNOWN_REASON'],'needs_review','检查警报细节'],
+    [[],'future_state','检查警报细节'],
+  ] as const)('localizes Review reasons %j and state %s in the queue and evidence',(reasonCodes,state,expected)=>{
+    const language=vi.spyOn(mobileLanguage,'useMobileLanguage').mockReturnValue({language:'zh-Hans',status:'idle',t:translatorFor('mobile','zh-Hans')});
+    try{
+      const selected={...alert,reasonCodes,state,sourceEvidence:null,reportingDate:null,affectedMoney:null,countedMoney:null};
+      const tree=render(ReviewView,{...actions,dark:false,state:ready({items:[selected],nextCursor:null,limit:50}),selected,mutation});
+      const row=button(tree,'审查 银行提醒');
+      expect(row.props.accessibilityLabel).toContain(expected);
+      const evidence=tree.root.findByType('Modal');
+      for(const surface of [row,evidence]){
+        const lines=surface.findAllByType('Text').map((node:any)=>node.children.join(''));
+        expect(lines).toEqual(expect.arrayContaining([expected,'银行提醒','无可用日期','不可用']));
+      }
+      const evidenceText=evidence.findAllByType('Text').map((node:any)=>node.children.join(''));
+      expect(evidenceText).toContain('2026-10-16 · 银行对账单');
+      expect(evidenceText).toContain('提醒事件无法进行分类, 请注明已核实的交易 。');
+      expect(evidenceText).toContain('Fixture merchant');
+      expect(button(tree,'关闭复核证据')).toBeTruthy();
+      act(()=>tree.unmount());
+    }finally{language.mockRestore();}
+  });
+  it.each([
+    ['provisional','只有needs_review次警报可以解决(当前状态:provisional).'],
+    ['voided','只有临时或needs_review警报可以链接(当前状态:voided).'],
+  ])('interpolates the %s state into the localized disabled decision message',(state,expected)=>{
+    const language=vi.spyOn(mobileLanguage,'useMobileLanguage').mockReturnValue({language:'zh-Hans',status:'idle',t:translatorFor('mobile','zh-Hans')});
+    try{
+      const selected={...alert,state};
+      const tree=render(ReviewView,{...actions,dark:false,state:ready({items:[selected],nextCursor:null,limit:50}),selected,mutation});
+      const evidence=tree.root.findByType('Modal').findAllByType('Text').map((node:any)=>node.children.join(''));
+      expect(evidence).toContain(expected);
+      expect(evidence.join(' ')).not.toContain('current state:');
+      act(()=>tree.unmount());
+    }finally{language.mockRestore();}
+  });
   it('gives an unknown review reason a readable fallback and preserves the raw reason in technical details',()=>{
     const unknown={...alert,reasonCodes:['FUTURE_REASON_42'],sourceEvidence:null};
     const tree=render(ReviewView,{...actions,dark:false,state:ready({items:[unknown],nextCursor:null,limit:50}),selected:unknown,mutation});
@@ -76,10 +127,25 @@ describe('detail view fixtures and accessibility',()=>{
     act(()=>button(tree,'Technical details').props.onPress());
     expect(json(tree)).toContain('FUTURE_REASON_42');
   });
+  it('keeps healthy Review and Accounts clear of a second refresh control',()=>{
+    const review=render(ReviewView,{...actions,dark:false,state:ready({items:[alert],nextCursor:null,limit:50}),selected:null,mutation});
+    expect(button(review,'Refresh Review')).toBeUndefined();
+    const accounts=render(AccountsView,{...actions,dark:false,state:ready({page:{accounts:[account],nextCursor:null,limit:50},connections:[connection],link}),mutation});
+    expect(button(accounts,'Refresh bank status')).toBeUndefined();
+    act(()=>{review.unmount();accounts.unmount();});
+  });
   it.each(['loading','offline','error','locked'])('renders recoverable %s without enabling Review actions',phase=>{
-    const tree=render(ReviewView,{...actions,dark:false,state:{phase,data:null,message:phase==='loading'?null:'Recoverable fixture status'},selected:null,mutation});
-    expect(json(tree)).toContain(phase==='loading'?'Loading Review':'Recoverable fixture status');expect(button(tree,'Refresh Review')).toBeTruthy();
+    const onRetry=vi.fn();
+    const tree=render(ReviewView,{...actions,onRetry,dark:false,state:{phase,data:null,message:phase==='loading'?null:'Recoverable fixture status'},selected:null,mutation});
+    expect(json(tree)).toContain(phase==='loading'?'Loading Review':'Recoverable fixture status');
+    const refresh=button(tree,'Refresh Review');
+    expect(refresh.props.disabled).toBe(phase==='loading');
+    if(phase!=='loading'){
+      act(()=>refresh.props.onPress());
+      expect(onRetry).toHaveBeenCalledOnce();
+    }
     expect(tree.root.findAll((n:any)=>n.props.accessibilityLiveRegion==='polite').length).toBeGreaterThan(0);
+    act(()=>tree.unmount());
   });
   it('requires an explicit provider account choice and exposes checkboxes; resets choices for a new pending flow',()=>{
     let ids:unknown;const props={...actions,dark:false,state:ready({page:{accounts:[account],nextCursor:null,limit:50},connections:[connection],link:{...link,state:'pending',pendingConnectionId:'pending_1',accounts:[account]}}),mutation,onSelect:(value:unknown)=>{ids=value;}};
@@ -87,6 +153,22 @@ describe('detail view fixtures and accessibility',()=>{
     const choice=button(tree,'Select account Everyday CAD, CAD, ending 1234');expect(choice.props.accessibilityRole).toBe('checkbox');expect(choice.props.accessibilityState.checked).toBe(false);
     act(()=>choice.props.onPress());expect(button(tree,'Confirm selected accounts').props.disabled).toBe(false);act(()=>button(tree,'Confirm selected accounts').props.onPress());expect(ids).toEqual(['account_1']);
     act(()=>tree.update(React.createElement(AccountsView,{...props,state:ready({...props.state.data,link:{...props.state.data.link,pendingConnectionId:'pending_2'}})})));expect(button(tree,'Confirm selected accounts').props.disabled).toBe(true);
+  });
+  it('shows dated balances and keeps pending provider cleanup distinct from success',()=>{
+    const saved={...account,institution:'North Branch',balanceMinor:'-2560',balanceObservedAt:'2026-10-15T13:00:00Z',balanceStale:true,status:'import_only',lastSyncedAt:'2026-10-14T00:00:00Z'};
+    const props={...actions,dark:false,state:ready({page:{accounts:[saved],nextCursor:null,limit:50},connections:[{...connection,state:'disconnecting',lastError:'ITEM_LOGIN_REQUIRED'}],link}),mutation};
+    const tree=render(AccountsView,props);
+    expect(json(tree)).toContain('North Branch');
+    expect(json(tree)).toContain('25.60');
+    expect(json(tree)).toContain('Previous balance');
+    expect(json(tree)).toContain('Statement imports');
+    expect(json(tree)).toContain('Bank disconnection in progress.');
+    expect(button(tree,'Reconnect Fixture Bank')).toBeUndefined();
+    act(()=>button(tree,'Open account Everyday CAD').props.onPress());
+    act(()=>tree.update(React.createElement(AccountsView,{...props,state:ready({...props.state.data,page:{accounts:[]}})})));
+    expect(json(tree)).not.toContain('North Branch');
+    expect(json(tree)).not.toContain('account_1');
+    act(()=>tree.unmount());
   });
   it('displays account metadata, connection errors and confirms disconnect before emitting an action',()=>{
     let disconnected='';const tree=render(AccountsView,{...actions,dark:true,state:ready({page:{accounts:[account],nextCursor:null,limit:50},connections:[{...connection,lastError:'ITEM_LOGIN_REQUIRED',cleanupState:'pending'}],link}),mutation,onDisconnect:(id:string)=>{disconnected=id;}});
@@ -156,6 +238,11 @@ describe('account optional actions and confirmation lifecycle',()=>{
     const events:string[]=[];
     const props={...actions,dark:false,state:ready(lunchFlowData),mutation,onDisconnect:(id:string)=>events.push('first:'+id)};
     const tree=render(AccountsView,props);
+    expect(json(tree)).toContain('Connected');
+    expect(button(tree,'Reconnect Fixture Bank')).toBeUndefined();
+    expect(button(tree,'Disconnect Fixture Bank')).toBeUndefined();
+    act(()=>button(tree,'Connection details for Fixture Bank').props.onPress());
+    expect(button(tree,'Reconnect Fixture Bank')).toBeTruthy();
     act(()=>button(tree,'Disconnect Fixture Bank').props.onPress());
     const captured=button(tree,'Confirm disconnect').props.onPress;
     act(()=>tree.update(React.createElement(AccountsView,{...props,onDisconnect:(id:string)=>events.push('second:'+id)})));
@@ -170,6 +257,7 @@ describe('account optional actions and confirmation lifecycle',()=>{
     const props={...actions,dark:false,state:ready({...lunchFlowData,link:{...link,state:'pending',pendingConnectionId:'pending_1',accounts:[account]}}),mutation};
     const tree=render(AccountsView,props);
     act(()=>button(tree,'Select account Everyday CAD, CAD, ending 1234').props.onPress());
+    act(()=>button(tree,'Connection details for Fixture Bank').props.onPress());
     act(()=>button(tree,'Open account Everyday CAD').props.onPress());
     act(()=>button(tree,'Disconnect Fixture Bank').props.onPress());
     act(()=>tree.update(React.createElement(AccountsView,{...props,state:{phase:'locked',data:null,message:'Renew session'}})));

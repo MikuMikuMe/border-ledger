@@ -44,3 +44,20 @@ it('explains Personal operator restoration before sending the captured removal i
   act(()=>button(tree,'Disconnect Lunch Flow').props.onPress());expect(copy(tree)).toContain('requires the operator');expect(callbacks.disconnect).not.toHaveBeenCalled();
   act(()=>button(tree,'Confirm Lunch Flow disconnect').props.onPress());expect(callbacks.disconnect).toHaveBeenCalledExactlyOnceWith({connectionId:'same-id',expectedGeneration:2});act(()=>tree.unmount());
 });
+
+it('localizes remote removal status and rejects a confirmation after generation replacement',async()=>{
+  const language=await import('../mobile/src/i18n/mobile-language');
+  const {translatorFor}=await import('../shared/i18n');
+  const locale=vi.spyOn(language,'useMobileLanguage').mockReturnValue({language:'fr',status:'idle',t:translatorFor('mobile','fr')});
+  try{
+    const {tree,props,callbacks}=render(connected);
+    const t=translatorFor('mobile','fr');
+    act(()=>button(tree,t('Disconnect Lunch Flow')).props.onPress());
+    expect(copy(tree)).not.toContain('Disconnect stops future sync.');
+    act(()=>tree.update(React.createElement(LunchFlowControls,{...props,value:{...connected,connected:false,generation:3,remoteRevocation:'pending'}})));
+    expect(copy(tree)).toContain('révocation');
+    expect(button(tree,t('Confirm Lunch Flow disconnect'))).toBeUndefined();
+    expect(callbacks.disconnect).not.toHaveBeenCalled();
+    act(()=>tree.unmount());
+  }finally{locale.mockRestore();}
+});

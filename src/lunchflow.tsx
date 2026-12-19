@@ -413,8 +413,12 @@ export function LunchFlowSection({onWorkspaceRefresh}:LunchFlowSectionProps) {
   const { t } = useWebLanguage();
   const api=useLedgerApi(),{connection,error,refresh}=useLunchFlowConnection(api);
   const bound=useBoundConnectionApi(api,connection);
-  return <section className="panel lunchflow-panel" aria-label={t("Lunch Flow connection")}>
-    <h2>Lunch Flow</h2><LunchFlowConnectionControls api={api} value={connection} error={error} refresh={refresh}/>
+  const refreshStatus=async()=>{
+    await refresh();
+    await onWorkspaceRefresh?.();
+  };
+  return <section id="lunch-flow" tabIndex={-1} className="panel lunchflow-panel" aria-label={t("Lunch Flow connection")}>
+    <h2>Lunch Flow</h2><LunchFlowConnectionControls api={api} value={connection} error={error} refresh={refreshStatus}/>
     {bound&&connection?<LunchFlowAccountsSection key={`${connection.connectionId}:${connection.generation}`} api={bound} onWorkspaceRefresh={onWorkspaceRefresh}/>:null}
   </section>;
 }

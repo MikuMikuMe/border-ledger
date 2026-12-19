@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pulse_canvas">#091415</color>
+    <color name="pulse_accent">#6CF1C1</color>
+    <bool name="pulse_light_bars">false</bool>
+</resources>

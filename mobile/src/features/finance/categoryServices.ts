@@ -23,10 +23,20 @@ function categoryPosition(input:Record<string,unknown>):Category['position']|und
  if(typeof input.position==='number')return input.position;
  return undefined;
 }
+function readIcon(value:unknown):Category['icon'] {
+ if(!value||typeof value!=='object')return;
+ const {choice,assetId,revision,fallbackKey}=value as Partial<NonNullable<Category['icon']>>;
+ if(!choice||!['suggested','manual','custom'].includes(choice))return;
+ if(typeof revision!=='number'||typeof fallbackKey!=='string')return;
+ return {choice,assetId:typeof assetId==='string'?assetId:null,revision,fallbackKey};
+}
 function optionalCategory(value:unknown):Category {
  const input=asRecord(value);
  if(!hasCategoryIdentity(input))throw new Error('Invalid category');
  const category:Category={name:input.name as string,archived:input.archived as boolean};
+ if(typeof input.categoryId==='string')category.categoryId=input.categoryId;
+ const icon=readIcon(input.icon);
+ if(icon)category.icon=icon;
  const parent=categoryParent(input),position=categoryPosition(input);
  if(parent!==undefined)category.parent=parent;
  if(position!==undefined)category.position=position;

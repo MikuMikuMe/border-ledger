@@ -1,6 +1,7 @@
 import { localizedWealthMessage } from './wealth-messages';
 import { useWebLanguage } from '../../i18n/web-language';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { wealthLabel } from '../../../shared/i18n/wealth-pulse';
 import { CircleAlert, Download, UploadCloud } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
 import type { WealthAccount } from '../../domain/wealth-types';
@@ -132,15 +133,25 @@ function importAccountLabel(row: ImportPreviewRow, names: ReadonlyMap<string, st
   if (!payload) return '—';
   if (row.recordType === 'account') return typeof payload.name === 'string' ? payload.name : 'New account';
   const accountId = payload.accountId ?? payload.account_id;
-  if (typeof accountId === 'string') return accountName(names, accountId);
+  if (typeof accountId === 'string' && accountId.trim()) return accountName(names, accountId);
   const from = payload.fromAccountId ?? payload.from_account_id;
   const to = payload.toAccountId ?? payload.to_account_id;
   return typeof from === 'string' || typeof to === 'string' ? `${accountName(names, from)} → ${accountName(names, to)}` : '—';
 }
 
-function importErrors(rows: readonly ImportPreviewRow[], errors: readonly unknown[]): string[] {
-  const serverErrors = errors.flatMap((entry) => typeof entry === 'string' ? [entry] : isRecord(entry) && typeof entry.error === 'string' ? [`Row ${String(entry.rowIndex ?? '')}: ${entry.error}`] : []);
-  return [...serverErrors, ...rows.flatMap((row) => row.error ? [`Row ${row.rowIndex + 1}: ${row.error}`] : [])];
+type ImportIssue = { rowIndex: number | null; error: string };
+
+function importErrors(rows: readonly ImportPreviewRow[], errors: readonly unknown[]): ImportIssue[] {
+  const issues = new Map<string, ImportIssue>();
+  for (const entry of [...rows, ...errors]) {
+    const issue = typeof entry === 'string' ? { error: entry } : entry;
+    if (!isRecord(issue)) continue;
+    if (typeof issue.error !== 'string' || !issue.error) continue;
+    const index = issue.rowIndex;
+    const rowIndex = typeof index === 'number' && index >= 0 ? index : null;
+    issues.set(`${rowIndex}:${issue.error}`, { rowIndex, error: issue.error });
+  }
+  return [...issues.values()];
 }
 
 function optionalString(value: unknown): string | null {
@@ -216,7 +227,7 @@ function importDuplicateCount(rows: readonly ImportPreviewRow[], duplicates: rea
 
 interface NormalizedImportPreview {
   rows: ImportPreviewRow[];
-  errors: string[];
+  errors: ImportIssue[];
   duplicates: number;
   previewId: string | null;
   revision: number;
@@ -242,11 +253,11 @@ function normalizeImportPreview(preview: ImportPreviewResponse, csv: string, fal
   };
 }
 
-function importCommitReady(previewId: string | null, errors: readonly string[], rowIds: readonly string[]): boolean {
+function importCommitReady(previewId: string | null, errors: readonly ImportIssue[], rowIds: readonly string[]): boolean {
   return Boolean(previewId) && errors.length === 0 && rowIds.length > 0;
 }
 
-function importCommitError(previewId: string | null, errors: readonly string[], rowIds: readonly string[]): string | null {
+function importCommitError(previewId: string | null, errors: readonly ImportIssue[], rowIds: readonly string[]): string | null {
   if (importCommitReady(previewId, errors, rowIds)) return null;
   return previewId ? 'Resolve import row errors before committing.' : 'Choose a CSV and wait for the server preview before committing.';
 }
@@ -267,9 +278,17 @@ async function downloadCanonicalTemplate(api: LedgerApi, onNotice: (message: str
   }
 }
 
-function ImportErrorNotice({ errors }: { errors: readonly string[] }) {
-  const { t } = useWebLanguage();
-  return errors.length ? <div className="wealth-import-errors" role="alert"><CircleAlert size={15} /><div>{errors.slice(0, 6).map((error) => <span key={error}>{localizedWealthMessage(t, error)}</span>)}</div></div> : null;
+function ImportErrorNotice({ errors }: { errors: readonly ImportIssue[] }) {
+  const { t, language } = useWebLanguage();
+  if (!errors.length) return null;
+  const display = ({ error, rowIndex }: ImportIssue) => {
+    const label = rowIndex === null ? wealthLabel(language, 'portfolio') : `${t("Row")} ${rowIndex + 1}`;
+    return <span key={`${label}:${error}`}>{label} · {localizedWealthMessage(t, error)}</span>;
+  };
+  return <div className="wealth-import-errors" role="alert"><CircleAlert size={15} /><div>
+    {errors.slice(0, 6).map(display)}
+    {errors.length > 6 && <details><summary>{t("View all")}</summary><div>{errors.slice(6).map(display)}</div></details>}
+  </div></div>;
 }
 
 function ImportMappingControls({ headers, fields, mapping, busy, onChange, onRebuild }: { headers: readonly string[]; fields: readonly string[]; mapping: Readonly<Record<string, string>>; busy: boolean; onChange(field: string, value: string): void; onRebuild(): void }) {
@@ -289,19 +308,20 @@ function ImportPreviewTable({ rows, accounts }: { rows: readonly ImportPreviewRo
   const { t } = useWebLanguage();
   if (!rows.length) return null;
   const names = previewAccountNames(accounts, rows);
-  return <div className="wealth-table-wrap"><table><caption>{t("Server CSV mapping preview")}</caption><thead><tr><th scope="col">{t("Row")}</th><th scope="col">{t("Date")}</th><th scope="col">{t("Kind")}</th><th scope="col">{t("Account")}</th><th scope="col">{t("Details")}</th><th scope="col">{t("Result")}</th></tr></thead><tbody>{rows.slice(0, 50).map((row) => <tr key={row.rowId}><th scope="row">{row.rowIndex + 1}</th><td>{importDateLabel(row)}</td><td>{importKindLabel(row)}</td><td>{importAccountLabel(row, names)}</td><td>{importDetailsLabel(row)}</td><td>{row.error ? row.error : row.duplicateOf ? t("Duplicate source; skipped") : t("Ready")}</td></tr>)}</tbody></table></div>;
+  return <div className="wealth-table-wrap"><table><caption>{t("Server CSV mapping preview")}</caption><thead><tr><th scope="col">{t("Row")}</th><th scope="col">{t("Date")}</th><th scope="col">{t("Kind")}</th><th scope="col">{t("Account")}</th><th scope="col">{t("Details")}</th><th scope="col">{t("Result")}</th></tr></thead><tbody>{rows.slice(0, 50).map((row) => <tr key={row.rowId}><th scope="row">{row.rowIndex + 1}</th><td>{importDateLabel(row)}</td><td>{importKindLabel(row)}</td><td>{importAccountLabel(row, names)}</td><td>{importDetailsLabel(row)}</td><td>{row.error ? t("Needs review") : row.duplicateOf ? t("Duplicate source; skipped") : t("Ready")}</td></tr>)}</tbody></table></div>;
 }
 
-function ImportCommitButton({ busy, errors, previewId, rowIds, onCommit }: { busy: boolean; errors: readonly string[]; previewId: string | null; rowIds: readonly string[]; onCommit: () => void }) {
+function ImportCommitButton({ busy, errors, previewId, rowIds, onCommit }: { busy: boolean; errors: readonly ImportIssue[]; previewId: string | null; rowIds: readonly string[]; onCommit: () => void }) {
   const { t } = useWebLanguage();
   if (!rowIds.length) return null;
-  return <button type="button" className="primary-button" onClick={onCommit} disabled={busy || errors.length > 0 || !previewId}>{busy ? t("Committing…") : t("Commit {count} valid rows", {count: rowIds.length})}</button>;
+  const label = errors.length ? t("Resolve import row errors before committing.") : t("Commit {count} valid rows", {count: rowIds.length});
+  return <button type="button" className="primary-button" onClick={onCommit} disabled={busy || errors.length > 0 || !previewId}>{busy ? t("Committing…") : label}</button>;
 }
 
 export function WealthImportPanel({ api, accounts = [], revision: currentRevision, onSaved, onNotice }: { api: LedgerApi; accounts?: readonly WealthAccount[]; revision?: number; onSaved: () => Promise<void>; onNotice(message: string): void }) {
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
   const [rows, setRows] = useState<ImportPreviewRow[]>([]);
-  const [errors, setErrors] = useState<string[]>([]);
+  const [errors, setErrors] = useState<ImportIssue[]>([]);
   const [duplicates, setDuplicates] = useState(0);
   const [busy, setBusy] = useState(false);
   const [filename, setFilename] = useState('');
@@ -313,13 +333,27 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
   const [revision, setRevision] = useState(0);
   const [rowIds, setRowIds] = useState<string[]>([]);
 
-  useEffect(() => { setRevision(currentRevision ?? 0); }, [currentRevision]);
+  const [mappingChanged, setMappingChanged] = useState(false);
+
+  const changeMapping = (field: string, value: string) => {
+    setMapping(current => {
+      const next = { ...current };
+      if (value) next[field] = value;
+      else delete next[field];
+      return next;
+    });
+    setMappingChanged(true);
+    setPreviewId(null);
+    setRowIds([]);
+    setRows([]);
+    setErrors([]);
+    setDuplicates(0);
+  };
 
   const parse = async (file: File) => {
-    const csv = await file.text();
-    const id = operationId();
+    setMappingChanged(false);
     setFilename(file.name);
-    setCsvText(csv);
+    setCsvText('');
     setSourceHeaders([]);
     setCanonicalFields(IMPORT_MAPPING_FIELDS);
     setMapping({});
@@ -330,8 +364,11 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
     setRowIds([]);
     setBusy(true);
     try {
-      const preview = await requestImportPreview(api, csv, {}, id);
+      const csv = await file.text();
+      setCsvText(csv);
+      const preview = await requestImportPreview(api, csv, {}, operationId());
       const normalized = normalizeImportPreview(preview, csv, currentRevision ?? 0);
+      setMappingChanged(false);
       setRows(normalized.rows);
       setErrors(normalized.errors);
       setDuplicates(normalized.duplicates);
@@ -342,7 +379,7 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
       setRevision(normalized.revision);
       setRowIds(normalized.rowIds);
     } catch (cause) {
-      setErrors([cause instanceof Error ? cause.message : 'The wealth service could not validate this CSV.']);
+      setErrors([{ rowIndex: null, error: cause instanceof Error ? cause.message : 'The wealth service could not validate this CSV.' }]);
     } finally {
       setBusy(false);
     }
@@ -363,6 +400,7 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
     try {
       const preview = await requestImportPreview(api, csvText, mapping, id);
       const normalized = normalizeImportPreview(preview, csvText, revision || currentRevision || 0);
+      setMappingChanged(false);
       setRows(normalized.rows);
       setErrors(normalized.errors);
       setDuplicates(normalized.duplicates);
@@ -373,7 +411,7 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
       setRevision(normalized.revision);
       setRowIds(normalized.rowIds);
     } catch (cause) {
-      setErrors([cause instanceof Error ? cause.message : 'The wealth service could not rebuild this CSV preview.']);
+      setErrors([{ rowIndex: null, error: cause instanceof Error ? cause.message : 'The wealth service could not rebuild this CSV preview.' }]);
     } finally {
       setBusy(false);
     }
@@ -411,10 +449,12 @@ export function WealthImportPanel({ api, accounts = [], revision: currentRevisio
 
   return <section className="wealth-import-panel" aria-labelledby="wealth-import-title">
     <div className="wealth-section-heading"><h3 id="wealth-import-title">{t("CSV activity import")}</h3><UploadCloud size={18} aria-hidden="true" /></div>
+    <p>{wealthLabel(language, "fileHelp")}</p>
     <div className="wealth-import-actions"><button type="button" className="outline-button" onClick={() => { void downloadCanonicalTemplate(api, onNotice); }} disabled={busy}><Download size={15} /> {t("Download CSV template")}</button><label className="wealth-file-button"><UploadCloud size={15} /> {t("Choose CSV")}<input type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; input.value = ''; if (file) void parse(file); }} /></label></div>
     {filename ? <p className="wealth-import-file"><strong>{filename}</strong> · {t("{count} server rows previewed · {duplicates} duplicates", {count: rows.length, duplicates})}</p> : null}
     <ImportErrorNotice errors={errors} />
-    <ImportMappingControls headers={sourceHeaders} fields={canonicalFields} mapping={mapping} busy={busy} onChange={(field, value) => setMapping((current) => value ? { ...current, [field]: value } : Object.fromEntries(Object.entries(current).filter(([key]) => key !== field)))} onRebuild={() => { void rebuildPreview(); }} />
+    <ImportMappingControls headers={sourceHeaders} fields={canonicalFields} mapping={mapping} busy={busy} onChange={changeMapping} onRebuild={() => { void rebuildPreview(); }} />
+    {mappingChanged && <p role="status">{wealthLabel(language, "recheck")}</p>}
     <ImportPreviewTable rows={rows} accounts={accounts} />
     <ImportCommitButton busy={busy} errors={errors} previewId={previewId} rowIds={rowIds} onCommit={() => { void commit(); }} />
   </section>;

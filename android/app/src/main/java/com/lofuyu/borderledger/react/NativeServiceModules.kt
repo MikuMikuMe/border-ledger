@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.core.content.pm.PackageInfoCompat
 import com.facebook.react.bridge.*
 import com.lofuyu.borderledger.LedgerRepository
+import com.lofuyu.borderledger.core.OwnerReadResult
 import com.lofuyu.borderledger.api.*
 import com.lofuyu.borderledger.auth.*
 import com.lofuyu.borderledger.recurring.*
@@ -132,6 +133,14 @@ private fun reportPayload(result: LedgerRepository.ReportRefreshResult): Map<Str
     LedgerRepository.ReportRefreshResult.Unavailable -> throw BridgeFailure("unavailable")
 }
 
+private fun evidencePayload(result: OwnerReadResult<String>): String = when (result) {
+    is OwnerReadResult.Ready -> result.value
+    OwnerReadResult.NotSignedIn -> throw BridgeFailure("not_signed_in")
+    OwnerReadResult.Unauthorized -> throw BridgeFailure("unauthorized")
+    OwnerReadResult.Offline -> throw TransportFailure.Offline
+    OwnerReadResult.Unavailable -> throw BridgeFailure("unavailable")
+}
+
 private fun requireCaptureSync(result: UploadSyncResult) {
     when (result) {
         is UploadSyncResult.Completed, UploadSyncResult.NoPendingEvents -> Unit
@@ -242,6 +251,10 @@ class LedgerModule(context: ReactApplicationContext, private val r: NativeServic
 
     override fun categoryAction(action: String, body: String, p: Promise) = s.call(p) { r.container.manualTransactions.categoryAction(action, body) }
 
+    override fun readTransactionOriginal(id: String, p: Promise) = s.call(p) {
+        BridgeSupport.map(r.container.manualTransactions.original(id))
+    }
+
     override fun readDeletedTransactions(p: Promise) = s.call(p) { r.container.manualTransactions.deleted() }
 
     override fun readManualMatches(offset: Double, p: Promise) = s.call(p) {
@@ -263,7 +276,6 @@ class LedgerModule(context: ReactApplicationContext, private val r: NativeServic
         r.container.bridgeRecords.write(key, record.encodeToByteArray())
         val result = r.write(WriteRequest(operationId, "manual_$action", "$action:$body", expectedOwner = owner) {
             r.container.manualTransactions.write(action, body)
-            null
         })
         if (result["operationId"] != operationId || result["status"] in setOf("completed", "rejected", "revision_conflict", "failed_local", "canceled")) r.container.bridgeRecords.delete(key)
         result
@@ -280,17 +292,22 @@ class LedgerModule(context: ReactApplicationContext, private val r: NativeServic
         result
     }
 
+    private fun reportQuery(q: ReadableMap) = OwnerReportQuery(
+        startDate = requireNotNull(q.text("startDate")),
+        endDate = requireNotNull(q.text("endDate")),
+        includeProvisional = q.getBoolean("includeProvisional"),
+        currency = q.text("currency"),
+        reportingCurrency = q.text("reportingCurrency"),
+        timeZone = requireNotNull(q.text("timeZone")),
+        category = q.text("category"),
+    )
+
     override fun readReport(q: ReadableMap, p: Promise) = s.call(p) {
-        val query = OwnerReportQuery(
-            startDate = requireNotNull(q.text("startDate")),
-            endDate = requireNotNull(q.text("endDate")),
-            includeProvisional = q.getBoolean("includeProvisional"),
-            currency = q.text("currency"),
-            reportingCurrency = q.text("reportingCurrency"),
-            timeZone = requireNotNull(q.text("timeZone")),
-            category = q.text("category"),
-        )
-        reportPayload(r.container.ledgerRepository.refreshOwnerReport(query))
+        reportPayload(r.container.ledgerRepository.refreshOwnerReport(reportQuery(q)))
+    }
+
+    override fun readReportEvidence(q: ReadableMap, p: Promise) = s.call(p) {
+        evidencePayload(r.container.ledgerRepository.readOwnerReportEvidence(reportQuery(q)))
     }
 
     override fun startCaptureSync(v: ReadableMap, p: Promise) = s.call(p) {
@@ -558,7 +575,9 @@ class CaptureDevicesModule(context: ReactApplicationContext, private val r: Nati
     override fun selectSource(v: ReadableMap, p: Promise) = s.call(p) {
         val id = requireNotNull(v.text("sourceProfileId"))
         val currency = requireNotNull(v.text("currency"))
-        val profile = r.container.captureOnboarding.state.value.profiles.first { it.sourceProfileId == id }
+        val profile = r.container.captureOnboarding.state.value.profiles.single {
+            it.sourceProfileId == id && currency in it.currencies
+        }
         r.container.captureOnboarding.select(profile, currency)
         snapshot()
     }

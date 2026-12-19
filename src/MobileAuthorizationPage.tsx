@@ -1,3 +1,4 @@
+import {PulseMark} from './PulseMark';
 import { useWebLanguage } from './i18n/web-language';
 import { LanguagePicker } from './i18n/LanguagePicker';
 import { useRef, useState } from 'react';
@@ -184,7 +185,7 @@ export default function MobileAuthorizationPage({
       <div className="mobile-authorization-wrap">
         <header className="mobile-authorization-header">
           <a className="mobile-authorization-brand" href="/" aria-label={t('Border Ledger home')}>
-            <span className="brand-mark" aria-hidden="true"><span>↗</span><span>↙</span></span>
+            <PulseMark/>
             <strong>Border Ledger</strong>
           </a>
           <LanguagePicker />

@@ -1,0 +1,73 @@
+.manual-receipt-action .receipt-scan {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-related);
+  margin: 0;
+  font: var(--type-support);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.receipt-scan label.receipt-picker,
+.receipt-scan button,
+.receipt-scan summary {
+  position: relative;
+  min-height: var(--shape-target);
+  min-width: 0;
+  padding: var(--space-related) var(--space-inset);
+  border-radius: var(--shape-control);
+  border: 0;
+  font: var(--type-amount);
+  color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--motion-select);
+}
+.receipt-scan label.receipt-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-related);
+  background: var(--selection);
+}
+.receipt-picker svg { flex: none; }
+.receipt-picker input[type=file] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.receipt-picker:has(:focus-visible) {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset);
+}
+.receipt-picker:has(:disabled) { opacity: .58; cursor: not-allowed; }
+.receipt-scan summary { padding: var(--space-related) 0; align-content: center; }
+.receipt-scan :is(button, summary):is(:hover,:active) { background: var(--selection); }
+.receipt-scan label.receipt-picker:is(:hover,:active) { background: color-mix(in srgb, var(--accent) 10%,var(--selection)); }
+.receipt-scan :is(button,details,select) { max-width: 100%; }
+.receipt-scan details[open] { display: grid; gap: var(--space-related); }
+.receipt-scan .receipt-preview { color: var(--ink); font: var(--type-body); }
+.receipt-scan .receipt-preview strong { display: block; font: var(--type-amount); }
+@media (min-width: 760px) {
+  .manual-receipt-action .receipt-scan { grid-template-columns: minmax(14rem,1fr) minmax(0,2fr); align-items: center; }
+  .receipt-scan > :not(.receipt-picker, .receipt-picker + p) { grid-column: 1 / -1; justify-self: start; }
+}
+
+.manual-form label.receipt-currency {
+  display: flex;
+  align-items: center;
+  gap: var(--space-related);
+  grid-column: 1 / -1;
+  min-height: var(--shape-target);
+  cursor: pointer;
+}
+.app-shell .manual-form .receipt-currency input[type=checkbox] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+.receipt-scan[data-conflict] [role=status] { color: var(--attention); font: var(--type-amount); }
+@media (forced-colors: active) {
+  .receipt-scan label.receipt-picker { border: 1px solid ButtonText; }
+}

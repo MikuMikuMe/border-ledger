@@ -1,0 +1,44 @@
+.pulse-preferences {
+  min-width: 0;
+  margin-bottom: var(--space-section);
+  padding-bottom: var(--space-related);
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.pulse-preferences :is(h2,h3) { margin: 0; font: var(--type-section); }
+.pulse-preferences p, .preference-status { margin: 0; max-width: 68ch; color: var(--muted); font: var(--type-support); }
+.pulse-preferences :is(button,label) { min-width: var(--shape-target); min-height: var(--shape-target); max-width: 100%; overflow-wrap: anywhere; }
+.preference-line, .preference-actions, .preference-modes, .preference-option, .privacy-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-related);
+}
+.preference-line, .preference-actions, .preference-modes { flex-wrap: wrap; column-gap: var(--space-inset); }
+.preference-line { justify-content: space-between; }
+.preference-line h2 { margin-bottom: 4px; }
+.preference-modes .preference-option {
+  padding: 0 var(--space-inset);
+  border-radius: var(--shape-control);
+  transition: background-color var(--motion-select);
+}
+.preference-option { cursor: pointer; }
+.preference-option input { width: 1.125rem; height: 1.125rem; margin: 0; flex-shrink: 0; accent-color: var(--accent); }
+.preference-modes label:has(:checked), .preference-modes label:hover { background: var(--selection); color: var(--accent); }
+.privacy-trigger, .preference-actions button { background: transparent; border: 0; color: var(--accent); padding: 0; font: var(--type-amount); }
+.privacy-trigger { width: 100%; text-align: start; }
+.privacy-trigger svg { flex: none; }
+.privacy-trigger svg:last-child { margin-left: auto; }
+.privacy-trigger[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.preference-actions button:hover, .privacy-trigger:hover { text-decoration: underline; text-underline-offset: 4px; }
+.preference-privacy { display: grid; gap: var(--space-related); padding-block: var(--space-inset); }
+.preference-privacy ul { list-style: none; margin: 0; padding: 0; }
+.preference-privacy li { border-block-start: 1px solid var(--rule); padding-block: var(--space-related); }
+.memory-source { padding: var(--space-inset); background: var(--selection); border-radius: var(--shape-control); }
+.preference-privacy fieldset { border: 0; min-width: 0; padding: 0; margin: var(--space-related) 0 0; }
+.preference-privacy legend { padding: 0; font: var(--type-amount); }
+.preference-status span:not(:empty) { display: inline-block; padding-block: var(--space-related); }
+.preference-status button { margin-inline-start: var(--space-related); }
+.pulse-preferences .pulse-sheet p { color: var(--ink); font: var(--type-body); }
+@media (prefers-reduced-motion: reduce) {
+  .preference-modes .preference-option { transition: none; }
+}

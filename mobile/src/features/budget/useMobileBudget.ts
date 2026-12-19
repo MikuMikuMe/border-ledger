@@ -25,11 +25,11 @@ function decodeSettings(value:string):{currency:string;preferredMode:BudgetMode;
  if(typeof data.settings?.currency!=='string'||!getCurrencyMeta(data.settings.currency)) throw new Error('Invalid budget settings');
  return {currency:data.settings.currency,preferredMode:budgetMode(data.settings.preferredMode),revision:budgetRevision(data.settings.revision)};
 }
-export function useMobileBudget(service:BudgetService=nativeBudgetService) {
+export function useMobileBudget(service:BudgetService=nativeBudgetService,initialMonth?:string) {
   const {t:translateUi}=useMobileLanguage();
 
- const [,render]=useReducer(n=>n+1,0),gate=useMemo(()=>new MutationGate(render),[]),request=useRef(0),previewRequest=useRef(0),monthTouched=useRef(false);
- const [month,setMonth]=useState(()=>monthIn('America/Toronto')),[draftMonth,setDraftMonth]=useState(month),[currency,setCurrency]=useState('CAD'),[mode,setMode]=useState<BudgetMode>('envelope'),[view,setView]=useState<ReturnType<typeof decodeBudgetView>|null>(null),[configured,setConfigured]=useState<boolean|null>(null),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(true);
+ const [,render]=useReducer(n=>n+1,0),gate=useMemo(()=>new MutationGate(render),[]),request=useRef(0),previewRequest=useRef(0),monthTouched=useRef(initialMonth!==undefined);
+ const [month,setMonth]=useState(()=>initialMonth??monthIn('America/Toronto')),[draftMonth,setDraftMonth]=useState(month),[currency,setCurrency]=useState('CAD'),[mode,setMode]=useState<BudgetMode>('envelope'),[view,setView]=useState<ReturnType<typeof decodeBudgetView>|null>(null),[configured,setConfigured]=useState<boolean|null>(null),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(true);
  const [monthError,setMonthError]=useState<string|null>(null);
  const [copyPreview,setCopyPreview]=useState<CopyPreview|null>(null),[rolloverPreview,setRolloverPreview]=useState<RolloverPreview|null>(null),[previewLoading,setPreviewLoading]=useState(false);
  const recover=useCallback(async()=>{await gate.recover(service.readOperations);if(!gate.current().blocked){setCopyPreview(null);setRolloverPreview(null);}},[gate,service]);

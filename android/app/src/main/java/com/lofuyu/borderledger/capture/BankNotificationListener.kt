@@ -5,6 +5,9 @@ import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.lofuyu.borderledger.BorderLedgerApplication
+import com.lofuyu.borderledger.api.CaptureScopeConsent
+import com.lofuyu.borderledger.parser.ParseResult
+import com.lofuyu.borderledger.parser.SourceParserRegistry
 import com.lofuyu.borderledger.sync.CaptureUploadScheduler
 import com.lofuyu.borderledger.sync.CaptureUploadReconciler
 import com.lofuyu.borderledger.sync.UploadScheduleResult
@@ -85,12 +88,14 @@ class BankNotificationListenerService : NotificationListenerService() {
         val profile = runtime.profiles.sourceProfileForPackage(sbn.packageName) ?: return
         val snapshot = copier.copy(sbn, profile, origin) ?: return
         val ready = connectionReady ?: return
+        val onboarding = runtime.onboarding ?: return
+        val owner = onboarding.owner() ?: return
         serviceScope.launch {
             ready.await()
+            if (connectionReady !== ready || onboarding.owner() != owner) return@launch
+            onboarding.observeNotification(snapshot, profile)
             val result = runtime.intake.process(snapshot)
-            if (result.requiresUploadScheduling) {
-                tryReconcile(runtime) { CaptureUploadReconciler(runtime.uploadScheduler).afterIntake(result) }
-            }
+            tryReconcile(runtime) { CaptureUploadReconciler(runtime.uploadScheduler).afterIntake(result) }
         }
     }
 
@@ -127,6 +132,7 @@ data class BankNotificationListenerRuntime(
     val health: CaptureHealthStore,
     val intake: BankNotificationIntake,
     val uploadScheduler: CaptureUploadScheduler,
+    val onboarding: com.lofuyu.borderledger.auth.CaptureOnboardingCoordinator? = null,
 )
 
 /** Copies only fields explicitly modeled by Task 6. Android objects do not cross this boundary. */
@@ -230,4 +236,23 @@ class AndroidNotificationSnapshotCopier(
     private companion object {
         const val MAX_CHILD_MESSAGES = 20
     }
+}
+
+internal fun AndroidNotificationSnapshot.verifies(profile: SourceProfile, scope: CaptureScopeConsent, start: Long): Boolean {
+    if (origin != ObservationOrigin.NEW_CALLBACK || profile.sourceProfileId != scope.sourceProfileId) return false
+    val extracted = NotificationExtractor().extract(this, profile) as? ExtractionResult.Accepted ?: return false
+    val parser = SourceParserRegistry.parserFor(profile)
+    return extracted.messages.any { message ->
+        val posted = message.notificationPostedAtMillis ?: return@any false
+        if (posted !in start..capturedAtMillis) return@any false
+        val result = parser.parse(message, profile) as? ParseResult.Complete ?: return@any false
+        result.matches(scope)
+    }
+}
+
+private fun ParseResult.Complete.matches(scope: CaptureScopeConsent): Boolean {
+    if (event.eventMoney?.currency != scope.currency) return false
+    val hint = scope.instrumentHint ?: return true
+    val instrument = event.instrumentHint ?: return false
+    return instrument.kind.wireValue == hint.kind && instrument.value == hint.value
 }

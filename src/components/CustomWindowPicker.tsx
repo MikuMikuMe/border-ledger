@@ -6,13 +6,14 @@ import { validDateRange } from '../domain/reporting';
 import type { ReportWindow } from '../domain/types';
 
 type WindowPickerProps = {
+  triggerLabel?: string;
   windows: ReportWindow[];
   selectedWindow: ReportWindow;
   onPreset: (key: ReportWindow['key']) => void;
   onApply: (start: string, end: string) => void;
 };
 
-export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply }: WindowPickerProps) {
+export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply, triggerLabel }: WindowPickerProps) {
   const { t } = useWebLanguage();
   const periodName = (window: ReportWindow) => t(({today: 'Today', week: 'This week', month: 'This month', custom: 'Custom'} as const)[window.key]);
   const id = useId();
@@ -39,7 +40,7 @@ export function CustomWindowPicker({ windows, selectedWindow, onPreset, onApply 
 
   return <div className="window-picker" role="group" aria-label={t("Reporting window")}>
     <button ref={trigger} type="button" className="period-trigger" aria-label={t('Reporting period: {period}', {period: periodName(selectedWindow)})} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={showPicker}>
-      {periodName(selectedWindow)}<ChevronDown size={16} aria-hidden="true" />
+      {triggerLabel ?? periodName(selectedWindow)}<ChevronDown size={16} aria-hidden="true" />
     </button>
     <dialog ref={dialog} id={id} className="period-dialog" aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); closePicker(); }}>
       <h2 id={`${id}-title`}>{editing ? t('Custom period') : t('Reporting period')}</h2>

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
-  catalogRows, selfNames, translate, translatePlural, validateCatalog,
+  catalogRows, localeTags, selfNames, translate, translatePlural, validateCatalog,
 } from "../shared/i18n"
 import web from "../shared/i18n/web"
 import mobile from "../shared/i18n/mobile"
@@ -38,6 +38,19 @@ describe("account language catalogs", () => {
 
   it("keeps interpolated self-names intact in reordered text", () => {
     expect(translate("ja", "Language: {language}", { language: selfNames["zh-Hant"] })).toBe("言語：繁體中文")
+  })
+
+  it("matches native plurals in all bundled locales when Hermes lacks Intl.PluralRules", () => {
+    const forms = {one:"{count} account", many:"{count} entry", other:"{count} transactions"} as const
+    const cases=localeTags.flatMap(locale=>[0,1,1.5,2,1_000_000,-1,1.0001,1.0005,1_000_000.0005].map(count=>({locale,count,expected:translatePlural(locale,forms,count)})))
+    const partial=Object.create(Intl)
+    Object.defineProperty(partial,"PluralRules",{value:undefined})
+    try {
+      vi.stubGlobal("Intl",partial)
+      for(const {locale,count,expected} of cases)expect(translatePlural(locale,forms,count)).toBe(expected)
+      vi.stubGlobal("Intl",undefined)
+      expect(translatePlural("en",forms,2)).toBe("2 transactions")
+    } finally {vi.unstubAllGlobals()}
   })
 
   it("uses the target language's plural rules and number formatting", () => {

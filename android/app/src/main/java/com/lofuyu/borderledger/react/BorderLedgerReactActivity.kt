@@ -1,6 +1,7 @@
 package com.lofuyu.borderledger.react
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.result.ActivityResultLauncher
@@ -17,6 +18,8 @@ import com.lofuyu.borderledger.bank.PlaidLaunchRequest
 import com.lofuyu.borderledger.bank.PlaidLinkToken
 import com.lofuyu.borderledger.bank.PlaidLinkResult
 import com.lofuyu.borderledger.bank.PlaidOperationId
+import com.lofuyu.borderledger.ui.theme.applyPulseBars
+import com.lofuyu.borderledger.ui.theme.bindPulseAppearance
 import com.swmansion.rnscreens.fragment.restoration.RNScreensFragmentFactory
 import kotlinx.coroutines.launch
 
@@ -32,6 +35,7 @@ abstract class BorderLedgerReactActivity : ReactActivity(), NativeServiceHost {
         // Replace only restored RN Screen fragments; retain SDK/native saved state.
         supportFragmentManager.fragmentFactory = RNScreensFragmentFactory()
         super.onCreate(savedInstanceState)
+        bindPulseAppearance(services.container.themePreferences)
         plaidCallbackIdentity = PlaidCallbackIdentity(savedInstanceState?.getString(PLAID_OPERATION_ID)?.let(::PlaidOperationId))
         documentPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             services.external.noteDocumentResultReceived()
@@ -56,9 +60,24 @@ abstract class BorderLedgerReactActivity : ReactActivity(), NativeServiceHost {
         services.host = this
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyPulseBars(services.container.themePreferences.mode.value)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         plaidCallbackIdentity.snapshot()?.let { outState.putString(PLAID_OPERATION_ID, it.value) }
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        services.container.reminders.started()
+    }
+
+    override fun onStop() {
+        services.container.reminders.stopped()
+        super.onStop()
     }
 
     override fun onResume() {

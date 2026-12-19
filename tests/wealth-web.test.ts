@@ -172,6 +172,58 @@ function tableByCaption(node: HTMLElement, caption: string): HTMLTableElement | 
 }
 
 describe('wealth web view', () => {
+  it('does not describe a missing CAD conversion as a complete observation', async () => {
+    const fx = { convertedCadMinor: null, complete:false, unavailable:['CNY'] };
+    const view = await mount(captureApi([], {...snapshot,fx}, {...report,fx,
+      history:report.history.map(row=>({...row,complete:true,convertedCadMinor:null})),
+    }));
+    try {
+      await act(async () => { view.node.querySelector<HTMLInputElement>('.wealth-switch input')!.click(); });
+      const note = view.node.querySelector('.wealth-observation')!;
+      expect(note.textContent).not.toContain('Complete');
+      expect(note.textContent).toContain('CAD estimate unavailable');
+      expect(view.node.querySelector('[type="range"]')?.getAttribute('aria-valuetext')).not.toContain('Complete');
+    } finally { view.close(); }
+  });
+
+  it('keeps manual prices visible after a quota refusal without reloading the report', async () => {
+    const paths:string[] = [];
+    const api = (async (path:string) => {
+      paths.push(path);
+      if (path.endsWith('/quotes/refresh')) return {status:'quota_exhausted',reason:'No more calls'};
+      if (path.endsWith('/quotes/settings')) return {configured:true};
+      return path.startsWith('/api/wealth/report') ? report : snapshot;
+    }) as LedgerApi;
+    const view = await mount(api);
+    try {
+      await clickButton(view.node,'Manage accounts');
+      const section = view.node.querySelector<HTMLDetailsElement>('.wealth-prices');
+      expect(section?.open).toBe(false);
+      section!.open = true;
+      await clickButton(view.node,'Refresh dated quote');
+      expect(section?.textContent).toContain('Quote limit reached');
+      expect(paths.filter(path=>path.startsWith('/api/wealth/report'))).toHaveLength(1);
+      await clickButton(view.node,'Investments');
+      expect(view.node.textContent).toContain('Price as of 2026-10-31');
+    } finally { view.close(); }
+  });
+
+  it('keeps a selected observation and currency separate from the current valuation', async () => {
+    const view = await mount(captureApi([], snapshot, report));
+    try {
+      const lane = view.node.querySelector<HTMLSelectElement>('select[aria-label="History currency"]');
+      expect(lane).toBeTruthy();
+      await act(async () => { lane!.value = 'CNY'; lane!.dispatchEvent(new Event('change', { bubbles: true })); });
+      const date = view.node.querySelector<HTMLInputElement>('input[type="range"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(date, '0');
+        date.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(date.getAttribute('aria-valuetext')).toMatch(/2026-10-01.*CNY.*1,200\.00/);
+      expect(view.node.querySelector('.wealth-net-worth')?.textContent).toContain('As of 2026-10-31');
+    } finally { view.close(); }
+  });
+
   it('loads the overview with source-currency totals and an accessible history table', async () => {
     const paths: string[] = [];
     const api = (async (path: string) => { paths.push(path); return path.startsWith('/api/wealth/report') ? report : snapshot; }) as LedgerApi;

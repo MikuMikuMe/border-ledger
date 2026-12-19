@@ -1,0 +1,10 @@
+export function seedIdentity(seed:{rows:number;date:string;checksum:string}):{rows:number;date:string;checksum:string;fixtureSha256:string};
+export function selectNode(tree:string,pattern:RegExp,screen:{width:number;height:number}):{bounds:string};
+export function observeRevision(initial:string[],latest:string[],route:string,previous:string):{revision:number;expected:string;markers:string};
+export function verifyObservation(sample:Record<string,unknown>,raw:Record<string,unknown>):void;
+export function filesRequestOnly(pull:{route:string;markers:string[];menuVisible:boolean}):boolean;
+export function verifyPlacement(tree:string,expanded:boolean,screen:{width:number;height:number}):void;
+export function verifyAccount(tree:string,screen:{width:number;height:number}):{choices:number;selected:string};
+type Sample={trial:number;feedbackMs:null;usableMs:number|null;presentedMs:null;error:string|null};
+export function resultSample(trial:number,start:number,end:number|null,error:string|null):Sample;
+export function describeRun(samples:Sample[]):{samples:Sample[];attempted:number;failed:number;usableBounds:{count:number;median:number|null;p95:number|null;slowest:number|null}};

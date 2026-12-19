@@ -22,13 +22,14 @@ function remember<K, T>(cache: Map<K, T>, key: K, value: T, limit: 16 | 64) {
   cache.set(key, value);
 }
 
-function singleOption(options: object, name: 'signDisplay' | 'year') {
+function singleOption(options: object, name: 'signDisplay' | 'style' | 'year') {
   return Object.keys(options).length === 1 && Object.hasOwn(options, name);
 }
 
 function moneyVariant(options?: Intl.NumberFormatOptions) {
   if (!options) return '';
   if (options === originalAmountOptions) return ':original';
+  if (options.style === 'decimal' && singleOption(options, 'style')) return ':decimal';
   if (options.signDisplay !== 'never') return null;
   return singleOption(options, 'signDisplay') ? ':unsigned' : null;
 }

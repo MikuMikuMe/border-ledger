@@ -1,4 +1,6 @@
 export default {
+  "Observed subtotal change": ["Observed subtotal change", "已记录的小计变动", "已記錄的小計變動", "記録された小計の変化", "Variation du sous-total observé", "Cambio del subtotal observado"],
+  "Change since {date}": ["Change since {date}", "自{date}以来的变动", "自{date}以來的變動", "{date}からの変化", "Variation depuis le {date}", "Cambio desde el {date}"],
   " · effective {value1}": [" · effective {value1}", "• 生效{value1}年", "• 生效{value1}年", "· 有効な {value1}", "· en vigueur {value1}", "· efectivo {value1}"],
   " · refreshed {value1}": [" · refreshed {value1}", "· 刷新{value1}", "· 重新整理{value1}", "· 更新された{value1}", "· rafraîchi {value1}", "· refrescado {value1}"],
   " · {value1} opening position{value2}": [" · {value1} opening position{value2}", "{value1}个开放职位 {value2}个", "{value1}個開放職位 {value2}個", "・{value1} 開口位置{value2}", "· {value1} position d'ouverture{value2}", "· {value1} posición de apertura{value2}"],

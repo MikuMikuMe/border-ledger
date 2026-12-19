@@ -1,10 +1,17 @@
 # Native service contracts
 
-The eight `Native*.ts` files are the public service API for React Native screens.
+The `Native*.ts` files are the public service API for React Native screens.
 Android implements the generated `com.lofuyu.borderledger.react.codegen.*Spec`
-classes; `NativeServicePackage` is explicitly registered in debug builds only.
+classes. `BorderLedgerApplication` registers `NativeServicePackage` in both debug and release builds.
 React Native owns the production UI. Kotlin retains authentication, storage,
 repositories, capture and background-service responsibilities.
+
+The analysis bridge keeps legacy text and receipt calls on `NativeAnalysis.execute`.
+Use `executePulse` with JSON matching [PulseRequest](../../../../shared/pulse-operations.ts)
+for the versioned owner-only route. The response echoes version and operation.
+Only read, preview, edit, forget and confirm are enabled. Review the disclosure
+before sending its exact change and proof with explicit consent. A changed session,
+configuration or decision requires a new preview. Never replay an uncertain send.
 
 Subscribe to typed events, then request the initial snapshot (or initial page).
 Call `NativeSession.refreshOnResume()` when the JS app resumes; the Android host

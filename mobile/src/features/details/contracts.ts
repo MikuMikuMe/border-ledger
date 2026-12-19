@@ -1,3 +1,4 @@
+import type {AccountBalance} from '../../../../shared/i18n/pulse-accounts';
 import type {LunchFlowConnection} from '../../../../contracts/lunchflow';
 export type {LunchFlowConnection};
 export type LunchFlowBinding={connectionId:string;expectedGeneration:number};
@@ -9,7 +10,7 @@ export type Annotation={transactionId:string;expectedRevision:number;category:st
 export type Decision={eventId:string;expectedRevision:number;decision:string;targetId:string|null;candidateTransactionId:string|null;relation:string|null;allocatedMoney:Money|null};
 export type Alert={eventId:string;eventType:string;state:string;countedMoney:Money|null;reportingDate:string|null;revision:number;reasonCodes:string[];sourceEvidence:{sourceProfileId:string;parserVersion:string;eventTimeBasis:string;capturedAt:string;notificationPostedAt:string|null;bankReference:string|null;merchant:string|null;eventMoney:Money|null}|null;provenance:{sourceKind:string;sourceId:string;basis:string;revision:number}[];affectedMoney:Money|null;candidates:{id:string;statementTransactionId:string;candidateTransactionId:string;score:number;reasonCodes:string[];status:string;evidenceBasis:string;relation:string|null;targetTransaction:{id:string;date:string;merchant:string;amountMinor:string;currency:string;kind:string;status:string;source:string}}[];links:{id:string;targetEventId:string|null;targetTransactionId:string|null;relation:string;allocatedMoney:Money|null;evidenceBasis:string;revision:number}[];linkAction:{targetId:string;candidateTransactionId:string;relation:string;allocatedMoney:Money|null}|null;linkDisabledReason:string|null;transactionId:string|null;annotation:Annotation|null;annotationDisabledReason:string|null};
 export type ReviewPage={items:Alert[];nextCursor:string|null;limit:number};
-export type Account={providerAccountId:string;name:string;mask:string|null;subtype:string|null;currency:string;kind:string};
+export type Account=AccountBalance&{institution?:string|null;status?:string|null;lastSyncedAt?:string|null;providerAccountId:string;name:string;mask:string|null;subtype:string|null;currency:string;kind:string};
 export type AccountPage={accounts:Account[];nextCursor:string|null;limit:number};
 export type Connection={connectionId:string;institution:string|null;state:string;expiresAt:string|null;cleanupState:string|null;lastSyncedAt:string|null;lastError:string|null};
 export type LinkSnapshot={state:string;outcomeCode:string|null;operationId:string|null;canCancel:boolean;pendingConnectionId:string|null;connectionId:string|null;accounts:Account[]};

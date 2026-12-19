@@ -1,3 +1,4 @@
+import {systemMessage} from '../../i18n/system-message';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useState} from 'react';
 import {Action,Copy} from '../finance/FinanceViews';
@@ -17,7 +18,7 @@ function ConnectionActions({dark,value,disabled,actions,confirm}:Props&{confirm(
 function Confirmation({dark,value,disabled,actions,close}:Props&{close():void}){
   const {t:translateUi}=useMobileLanguage();
 
-  return <><Copy dark={dark}>{disconnectExplanation(value)}</Copy><Action dark={dark} label={translateUi("Confirm Lunch Flow disconnect")} disabled={disabled} onPress={()=>{actions.disconnect(connectionIntent(value));close();}}/><Action dark={dark} label={translateUi("Keep Lunch Flow connection")} onPress={close}/></>;
+  return <><Copy dark={dark}>{systemMessage(translateUi,disconnectExplanation(value))}</Copy><Action dark={dark} label={translateUi("Confirm Lunch Flow disconnect")} disabled={disabled} onPress={()=>{actions.disconnect(connectionIntent(value));close();}}/><Action dark={dark} label={translateUi("Keep Lunch Flow connection")} onPress={close}/></>;
 }
 export function LunchFlowControls({dark,value,disabled,actions}:Omit<Props,'value'>&{value:LunchFlowConnection|undefined}) {
   const {t:translateUi}=useMobileLanguage();
@@ -26,8 +27,8 @@ export function LunchFlowControls({dark,value,disabled,actions}:Omit<Props,'valu
   useEffect(()=>setConfirmation(null),[value?.connectionId,value?.generation]);
   if(!value)return <Copy dark={dark}>{translateUi("Check bank status to read your Lunch Flow connection.")}</Copy>;
   return <>
-    <Copy dark={dark}>{connectionMessage(value)}</Copy>
-    {actions.message?<Copy dark={dark} error>{actions.message}</Copy>:null}
+    <Copy dark={dark}>{systemMessage(translateUi,connectionMessage(value))}</Copy>
+    {actions.message?<Copy dark={dark} error>{systemMessage(translateUi,actions.message)}</Copy>:null}
     <ConnectionActions dark={dark} value={value} disabled={disabled} actions={actions} confirm={setConfirmation}/>
     {confirmation?<Confirmation dark={dark} value={confirmation} disabled={disabled} actions={actions} close={()=>setConfirmation(null)}/>:null}
   </>;

@@ -1,3 +1,4 @@
+import {categoryReview} from '../shared/category-organizer';
 import {describe, expect, it} from 'vitest';
 import {categoryBranchSize, categoryDestination, categoryRows, categorySiblingMove, visibleCategoryRows} from '../src/domain/category-tree';
 
@@ -40,4 +41,19 @@ describe('category tree presentation', () => {
     expect(categoryDestination(tree, 'Travel', null, 'inside')).toBeNull();
     expect(categorySiblingMove(tree, 'Food', 'up')).toBeNull();
   });
+});
+
+it('rejects impossible target depth without imposing a product cap on valid nesting',()=>{
+ const valid=categoryRows(Array.from({length:52},(_,i)=>({name:String(i),parent:i>0&&i<51?String(i-1):null,archived:false})));
+ expect(categoryDestination(valid,'51','50','inside')).toEqual({parent:'50',before:null});
+ const impossible=valid.map(row=>row.category.name==='50'?{...row,depth:55,path:[...row.path,'bad','bad','bad']}:row);
+ expect(categoryDestination(impossible,'51','50','inside')).toBeNull();
+});
+
+it('rejects incomplete or mismatched impact before offering a confirmation',()=>{
+ const valid={from:'Books',to:'Travel',version:'review',transactions:0,budget:{},conflicts:[]};
+ expect(()=>categoryReview({...valid,budget:{targets:-1}})).toThrow();
+ expect(()=>categoryReview({...valid,aliases:'bad'})).toThrow();
+ expect(()=>categoryReview({...valid,children:[{}]})).toThrow();
+ expect(()=>categoryReview({...valid,operationId:'previous'},'current')).toThrow();
 });

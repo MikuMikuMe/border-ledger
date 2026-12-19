@@ -2,7 +2,7 @@ import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useState} from 'react';
 import {View} from 'react-native';
 import {Action,Copy} from '../finance/FinanceViews';
-import {formatMoney} from '../finance/model';
+import {formatMoney,transactionStatusLabel} from '../finance/model';
 import type {Alert} from './contracts';
 
 export const money=(value:Alert['affectedMoney'], locale?: string)=>value?formatMoney(value.amountMinor,value.currency,'code', locale):'unavailable';
@@ -36,7 +36,7 @@ export function ReviewTechnicalDetails({dark,selected}:{dark:boolean;selected:Al
       <Copy dark={dark} heading>{translateUi("Provenance")}</Copy>
       {selected.provenance.map((item,index)=><Copy key={`${item.sourceId}-${index}`} dark={dark}>{item.sourceKind}/{item.sourceId} · {item.basis} {translateUi("· r")}{item.revision}</Copy>)}
       {selected.candidates.map(candidate=><View key={candidate.id} style={{gap:4}}>
-        <Copy dark={dark}>{candidate.targetTransaction.kind} · {candidate.targetTransaction.status} · {candidate.targetTransaction.source}</Copy>
+        <Copy dark={dark}>{[candidate.targetTransaction.kind,transactionStatusLabel(candidate.targetTransaction.status,translateUi),candidate.targetTransaction.source].filter(Boolean).join(' · ')}</Copy>
         <Copy dark={dark}>{translateUi("Target")} {candidate.targetTransaction.id} {translateUi("· Candidate")} {candidate.candidateTransactionId} · {candidate.score}%</Copy>
         <Copy dark={dark}>{candidate.status} · {candidate.evidenceBasis} · {candidate.relation??'unsupported'} · {candidate.reasonCodes.join(', ')}</Copy>
       </View>)}

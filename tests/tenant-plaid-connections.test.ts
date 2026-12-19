@@ -107,6 +107,7 @@ it('keeps credentials fenced after provider revocation failure and permits a saf
  const {db,owners,env,provider}=await setup();const service=createConnectionService(env,provider);
  const pending=await service.exchangePublicToken(owners[0],{publicToken:'token',idempotencyKey:'exchange'});
  await service.selectPendingAccounts(owners[0],{pendingConnectionId:pending.pendingConnectionId!,accountIds:['same-account'],idempotencyKey:'select'});
+ await db.prepare("UPDATE sync_state SET last_success_at='2026-10-16 12:00:00' WHERE connection_id='plaid:same-item'").run();
  provider.removeItem=async()=>{throw new Error('synthetic provider failure');};
  await expect(service.disconnect(owners[0],pending.pendingConnectionId!,'disconnect',true)).rejects.toMatchObject({code:'provider_revoke_failed'});
  expect(await db.prepare('SELECT * FROM plaid_items').first()).not.toBeNull();
@@ -114,4 +115,19 @@ it('keeps credentials fenced after provider revocation failure and permits a saf
  provider.removeItem=async()=>{};
  await service.disconnect(owners[0],pending.pendingConnectionId!,'disconnect',true);
  expect(await db.prepare('SELECT * FROM plaid_items').first()).toBeNull();
+ expect(await db.prepare("SELECT status,last_synced_at FROM accounts WHERE id='plaid-same-account'").first())
+   .toEqual({status:'import_only',last_synced_at:'2026-10-16 12:00:00'});
+});
+
+it('keeps native balances in scope and distinguishes zero from stale or unavailable',async()=>{
+ const {db,owners,env,provider}=await setup();
+ const service=createConnectionService(env,provider);
+ await db.prepare("INSERT INTO lunchflow_accounts(provider_account_id,connection_id,account_id,ledger_id,name,institution,currency,kind,enabled,revision) VALUES('42','lunchflow-personal-owner','owner-account','personal','Bank','Bank','CAD','chequing',1,1)").run();
+ await db.prepare("INSERT INTO lunchflow_account_balances VALUES('personal','owner-account','lunchflow-personal-owner',1,'42',1,'CAD',0,'2026-10-15T13:00:00Z',0)").run();
+ expect((await service.listAccounts(owners[0])).accounts[0]).toMatchObject({institution:'Bank',balanceMinor:'0',balanceStale:false,balanceObservedAt:'2026-10-15T13:00:00Z'});
+ expect((await service.listAccounts(owners[1])).accounts[0]).not.toHaveProperty('balanceMinor');
+ await db.prepare("UPDATE lunchflow_accounts SET enabled=0 WHERE account_id='owner-account'").run();
+ expect((await service.listAccounts(owners[0])).accounts[0]).toMatchObject({status:'import_only',balanceStale:true});
+ await db.prepare("UPDATE lunchflow_account_balances SET currency='USD' WHERE account_id='owner-account'").run();
+ expect((await service.listAccounts(owners[0])).accounts[0]).not.toHaveProperty('balanceMinor');
 });

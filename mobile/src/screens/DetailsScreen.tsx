@@ -1,7 +1,10 @@
+import {useRouteRefresh} from '../components/ui/RouteRefresh';
 import {useMobileLanguage} from '../i18n/mobile-language';
 import React,{useEffect,useMemo,useReducer,useRef,useState} from 'react';
 import {AppState,View} from 'react-native';
 import NativeRecurring from '../native/specs/NativeRecurring';
+import {Housekeeping} from '../features/details/Housekeeping';
+import NativeAnalysis from '../native/specs/NativeAnalysis';
 import NativeReview from '../native/specs/NativeReview';
 import NativeAccounts from '../native/specs/NativeAccounts';
 import NativeLedger from '../native/specs/NativeLedger';
@@ -10,6 +13,7 @@ import {DetailsController} from '../features/details/DetailsController';
 import type {Alert,DetailsPorts,LunchFlowAccountKind,LunchFlowAccounts} from '../features/details/contracts';
 import {AccountsView,RecurringDetailView,ReviewView} from '../features/details/DetailsViews';
 import {Action} from '../features/finance/FinanceViews';
+const sendReview=(body:string)=>NativeAnalysis.executePulse(body);
 const ports:DetailsPorts={
  recurring:{
   readDetail:(id,cursor,limit)=>NativeRecurring.readDetail({id,cursor,limit}),
@@ -61,16 +65,26 @@ const operationId=()=>`mobile_detail_${Date.now().toString(36)}_${(++sequence).t
 type Destination='review'|'accounts'|'recurring';
 type Controller=DetailsController;
 
-function ReviewPanel({dark,controller,selected,draft,setDraft,setSelected,finishReview}:{dark:boolean;controller:Controller;selected:Alert|null;draft:{category:string;note:string};setDraft(value:{category:string;note:string}):void;setSelected(value:Alert|null):void;finishReview(action:()=>Promise<void>):Promise<void>}) {
+function ReviewPanel({dark,controller,selected,draft,setDraft,setSelected,finishReview}:{dark:boolean;controller:Controller;selected:Alert|null;draft:{category:string;note:string};setDraft(value:{category:string;note:string}):void;setSelected:React.Dispatch<React.SetStateAction<Alert|null>>;finishReview(action:()=>Promise<void>):Promise<void>}) {
   const state=controller.review.current();
+  const refreshEvidence=async()=>{
+    if(!selected)return controller.loadReview();
+    const row=await controller.refreshReviewAlert(selected.eventId);
+    if(!row)return;
+    setSelected(current=>current===selected?row:current);
+    await controller.recover();
+  };
+  useRouteRefresh(selected||controller.mutation.current().blocked?undefined:()=>controller.loadReview());
   return <ReviewView dark={dark} state={state} mutation={controller.mutation.current()} selected={state.phase==='locked'?null:selected} draft={draft} onDraft={setDraft}
-    onRetry={()=>{void controller.loadReview();}} onLoadMore={()=>{void controller.loadReview(true);}}
+    housekeeping={<Housekeeping dark={dark} send={sendReview} refresh={()=>NativeLedger.refreshSnapshot()}/>}
+    onRetry={()=>{void refreshEvidence();}} onLoadMore={()=>{void controller.loadReview(true);}}
     onOpen={alert=>{setSelected(alert);setDraft({category:alert.annotation?.category??'',note:alert.annotation?.note??''});void controller.recover();}}
     onClose={()=>setSelected(null)} onResolve={(alert,decision)=>{void finishReview(()=>controller.resolve({operationId:operationId(),alert,decision}));}}
     onSave={alert=>{void finishReview(()=>controller.annotate({operationId:operationId(),alert,draft}));}}/>;
 }
 
 function AccountsPanel({dark,controller}:{dark:boolean;controller:Controller}) {
+  useRouteRefresh(controller.mutation.current().blocked?undefined:()=>controller.loadAccounts());
   return <AccountsView dark={dark} state={controller.accounts.current()} mutation={controller.mutation.current()} lunchFlowBusy={controller.lunchFlowBusy} lunchFlowMessage={controller.lunchFlowMessage}
     onRetry={()=>{void controller.loadAccounts();}} onLoadMore={()=>{void controller.loadAccounts(true);}}
     onConnect={reconnect=>{void controller.connect({operationId:operationId(),reconnect});}} onCancelConnect={()=>{void controller.cancelConnect();}}
@@ -88,7 +102,7 @@ function RecurringPanel({dark,controller,recurringId,onCloseRecurring}:{dark:boo
     onClose={()=>onCloseRecurring?.()} onClassify={classification=>{void controller.classify({operationId:operationId(),classification});}}/>;
 }
 
-function DetailsDestination({dark,destination,controller,selected,draft,setDraft,setSelected,finishReview,recurringId,onCloseRecurring}:{dark:boolean;destination:Destination;controller:Controller;selected:Alert|null;draft:{category:string;note:string};setDraft(value:{category:string;note:string}):void;setSelected(value:Alert|null):void;finishReview(action:()=>Promise<void>):Promise<void>;recurringId?:string|null;onCloseRecurring?():void}) {
+function DetailsDestination({dark,destination,controller,selected,draft,setDraft,setSelected,finishReview,recurringId,onCloseRecurring}:{dark:boolean;destination:Destination;controller:Controller;selected:Alert|null;draft:{category:string;note:string};setDraft(value:{category:string;note:string}):void;setSelected:React.Dispatch<React.SetStateAction<Alert|null>>;finishReview(action:()=>Promise<void>):Promise<void>;recurringId?:string|null;onCloseRecurring?():void}) {
   if(destination==='review')return <ReviewPanel dark={dark} controller={controller} selected={selected} draft={draft} setDraft={setDraft} setSelected={setSelected} finishReview={finishReview}/>;
   if(destination==='accounts')return <AccountsPanel dark={dark} controller={controller}/>;
   return <RecurringPanel dark={dark} controller={controller} recurringId={recurringId??null} onCloseRecurring={onCloseRecurring}/>;

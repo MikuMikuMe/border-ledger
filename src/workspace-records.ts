@@ -1,3 +1,4 @@
+import type {AccountBalance} from '../shared/i18n/pulse-accounts';
 import { parseAccountCurrencies } from './components/ManualTransactions';
 import type { CurrencyCode } from './domain/currencies';
 import type { ReportingTimezone } from './domain/reporting';
@@ -5,7 +6,7 @@ import type { Account, Transaction } from './domain/types';
 import { isRecord, mapRegisteredCurrency, nonNegativeSafeInteger, stringOrNull, type ApiRecord } from './workspace-api-values';
 
 type AccountProvider = 'plaid' | 'lunchflow' | null;
-export type AppAccount = Omit<Account, 'currency' | 'provider'> & { currency: CurrencyCode; provider: AccountProvider; currencies?: string[] };
+export type AppAccount = AccountBalance & Omit<Account, 'currency' | 'provider'> & { currency: CurrencyCode; provider: AccountProvider; currencies?: string[] };
 
 export interface ReportingPreferences {
   reportingTimezone: ReportingTimezone;
@@ -39,6 +40,9 @@ export function mapApiAccount(value: ApiRecord): AppAccount | null {
     kind,
     status: choice(['connected', 'needs_attention'], value.status) ?? 'import_only',
     lastSyncedAt: stringOrNull(value.last_synced_at),
+    balanceMinor:stringOrNull(value.balanceMinor),
+    balanceObservedAt:stringOrNull(value.balanceObservedAt),
+    balanceStale:value.balanceStale===true,
     plaidItemId: stringOrNull(value.plaid_item_id),
     provider: choice(['plaid', 'lunchflow'], value.provider),
   };
@@ -90,6 +94,7 @@ export function mapApiTransaction(value: ApiRecord): Transaction | null {
     currency,
     sourceTime: mapSourceTime(value.source_time),
     note: stringOrNull(value.note) ?? undefined,
+    editRevision: nonNegativeSafeInteger(value.override_revision) ?? undefined,
     annotationRevision: nonNegativeSafeInteger(value.annotation_revision) ?? undefined,
   };
 }

@@ -3,106 +3,225 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 const require = createRequire(new URL('../mobile/package.json', import.meta.url));
 const React = require('react');
 const {act, create} = require('react-test-renderer');
-const device = vi.hoisted(() => ({back: undefined as undefined | (() => boolean), focus:vi.fn(), fontScale: 1}));
+const device = vi.hoisted(() => ({back: undefined as undefined | (() => boolean), focus:vi.fn(), alert:vi.fn(), width: 411, fontScale: 1}));
 vi.mock('../mobile/node_modules/react-native/index.js', () => ({
-  Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView', Platform:{OS:'android'},NativeModules:{NativeAccessibilityFocus:{focus:device.focus}},AccessibilityInfo:{setAccessibilityFocus:vi.fn()},findNodeHandle:(node:any)=>node?.tag??null,
+  Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', Alert:{alert:device.alert}, Platform:{OS:'android'},NativeModules:{NativeAccessibilityFocus:{focus:device.focus}},AccessibilityInfo:{setAccessibilityFocus:vi.fn()},findNodeHandle:(node:any)=>node?.tag??null,
   StyleSheet: {create: (value: unknown) => value, hairlineWidth: 1},
-  useWindowDimensions: () => ({width: 411, fontScale: device.fontScale}),
+  useWindowDimensions: () => ({width: device.width, fontScale: device.fontScale}),
   BackHandler: {addEventListener: (_: string, handler: () => boolean) => {device.back = handler; return {remove() {device.back = undefined;}};}},
 }));
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView'}));
+const {useRouteRefresh} = await import('../mobile/src/components/ui/RouteRefresh');
 const {ShellNavigation} = await import('../mobile/src/screens/ShellNavigation');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 let tree: any;
-afterEach(() => {if (tree) act(() => tree.unmount());vi.useRealTimers();device.focus.mockClear();device.fontScale=1;});
+afterEach(() => {if (tree) act(() => tree.unmount());vi.useRealTimers();device.focus.mockClear();device.width=411;device.fontScale=1;});
 const label = (node: any): string => node.findAllByType('Text').map((text: any) => text.children.join('')).join(' ');
-const press = (name: string) => act(() => tree.root.findAllByType('Pressable').find((node: any) => label(node).startsWith(name)).props.onPress());
+const press = (name: string) => act(() => tree.root.findAllByType('Pressable').find((node: any) => node.props.accessibilityLabel === name || label(node).startsWith(name)).props.onPress());
 const addLabel = 'Add transaction';
 function mount(initialDestination = 'overview', onSignOut = async () => {}, onAbout = () => {}) {
-  act(() => {tree = create(React.createElement(ShellNavigation, {dark: false, initialDestination, onAbout, onSignOut, renderPage: (page: string, _open: unknown, addRequest: unknown) => React.createElement('Page', {page, addRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel===addLabel?88:1,scrollTo:()=>{}})});});
+  act(() => {tree = create(React.createElement(ShellNavigation, {dark: false, initialDestination, onAbout, onSignOut, renderPage: (page: string, open: unknown, addRequest: unknown, _: unknown, scope: unknown, visible: boolean) => React.createElement('Page', {page, open, addRequest, scope, visible})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel===addLabel?88:1,scrollTo:()=>{}})});});
 }
-const current = () => tree.root.findByType('Page').props.page;
+const activePage = () => tree.root.findAllByType('Page').find((node: any) => node.props.visible);
+const current = () => activePage().props.page;
 describe('Android shell navigation', () => {
-  it('offers exactly two ordered entry choices in Activity and none in Overview', () => {
-    mount('activity');
-    press(addLabel);
-    expect(tree.root.findAllByType('Pressable').map(label).filter((name: string) => ['Enter manually', 'Scan receipt'].includes(name))).toEqual(['Enter manually', 'Scan receipt']);
-    expect(tree.root.findByProps({accessibilityLabel: addLabel}).props.accessibilityState.expanded).toBe(true);
-    act(() => {device.back?.();});
-    press('Overview');
-    expect(tree.root.findAllByProps({accessibilityLabel: addLabel})).toHaveLength(0);
+  it('excludes the hidden Spending surface from keyboard and accessibility navigation', () => {
+    mount();
+    const report = activePage();
+    for (const tab of ['Activity', 'Review', 'More']) {
+      press(tab);
+      const hidden=tree.root.findAllByProps({importantForAccessibility:'no-hide-descendants'})
+        .find((node:any)=>node.findAllByType('Page').includes(report));
+      expect(hidden.props.style).toMatchObject({display:'none'});
+      expect(report.props.visible).toBe(false);
+    }
+    press('Pulse');
+    expect(activePage()).toBe(report);
+    expect(report.props.visible).toBe(true);
   });
-  it('anchors the Add control alongside the Activity heading above the scrolling records', () => {
-    mount('activity');
-    const heading = tree.root.findAllByType('Text').find((node: any) => node.props.accessibilityRole === 'header' && node.children.join('') === 'Activity');
-    const toolbar = heading.parent;
-    const add = toolbar.findByProps({accessibilityLabel: addLabel});
-    expect(label(add)).toBe(addLabel);
-    const touchTarget = add.props.style({pressed: false})[0];
-    expect(touchTarget.minWidth).toBeGreaterThanOrEqual(48);
-    expect(touchTarget.minHeight).toBeGreaterThanOrEqual(48);
-    expect(tree.root.findByType('ScrollView').findAllByProps({accessibilityLabel: addLabel})).toHaveLength(0);
+  it('keeps already hidden finance tabs idle across unrelated primary navigation', () => {
+    const renderPage=vi.fn((page:string,_open:unknown,_request:unknown,_scroll:unknown,_scope:unknown,visible:boolean)=>
+      React.createElement('Page',{page,visible}));
+    act(()=>{tree=create(React.createElement(ShellNavigation,{dark:false,initialDestination:'overview',onAbout(){},onSignOut:async()=>{},renderPage}));});
+    press('Activity');
+    press('Review');
+    renderPage.mockClear();
+    press('More');
+    expect(renderPage.mock.calls.map(([page])=>page)).toEqual([]);
+    press('Pulse');
+    expect(current()).toBe('overview');
+    expect(renderPage.mock.calls.map(([page])=>page)).toEqual(['overview']);
   });
-  it('gives the Activity heading its own line at 200% system text', () => {
-    device.fontScale = 2;
-    mount('activity');
-    const heading = tree.root.findByProps({accessibilityRole: 'header'});
-    expect(heading.props.style).toContainEqual({width: '100%'});
-  });
-  it('shows immediate pressed feedback on both quick-add controls', () => {
-    mount('activity');
-    const add = tree.root.findByProps({accessibilityLabel: addLabel});
-    expect(add.props.style({pressed: true})).not.toEqual(add.props.style({pressed: false}));
-    press(addLabel);
-    const manual = tree.root.findByProps({accessibilityLabel: 'Enter manually'});
-    expect(manual.props.style({pressed: true})).not.toEqual(manual.props.style({pressed: false}));
-  });
-  it('opens the Activity add menu and dismisses it with Back', () => {
-    mount('activity');
-    press(addLabel);
-    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Enter manually')).toBe(true);
-    act(() => {device.back?.();});
-    expect(current()).toBe('activity');
-    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Enter manually')).toBe(false);
-  });
-  it('returns screen-reader focus to Add after dismissing the menu', () => {
-    vi.useFakeTimers();mount('activity');press(addLabel);act(()=>{device.back?.();});
-    act(()=>vi.runAllTimers());expect(device.focus).toHaveBeenCalledWith(88);
-  });
-  it('does not return focus to Add while opening manual entry', () => {
-    vi.useFakeTimers();mount('activity');press(addLabel);press('Enter manually');
-    act(()=>vi.runAllTimers());expect(device.focus).not.toHaveBeenCalled();
-  });
-  it('returns focus to Add when the manual transaction dialog closes', () => {
+  it.each(['overview', 'activity'])('starts manual entry immediately on %s and restores the initiating button', (origin) => {
     vi.useFakeTimers();
-    function Page({addRequest}: {addRequest:{onClose():void}|null}) {return addRequest?React.createElement('Pressable',{accessibilityLabel:'Close synthetic form',onPress:addRequest.onClose}):null;}
-    act(()=>{tree=create(React.createElement(ShellNavigation,{dark:false,initialDestination:'activity',onAbout(){},onSignOut:async()=>{},renderPage:(_page:string,_open:unknown,addRequest: unknown)=>React.createElement(Page,{addRequest})}),{createNodeMock:(element:any)=>({tag:element.props.accessibilityLabel===addLabel?88:1,scrollTo:()=>{}})});});
-    press(addLabel);press('Enter manually');act(()=>tree.root.findByProps({accessibilityLabel:'Close synthetic form'}).props.onPress());
-    act(()=>vi.runAllTimers());expect(device.focus).toHaveBeenCalledWith(88);
+    mount(origin);
+    const page = tree.root.findByType('Page');
+    press(addLabel);
+    expect(page.props.addRequest.mode).toBe('manual');
+    expect(current()).toBe(origin);
+    expect(device.focus).not.toHaveBeenCalled();
+    act(() => {device.back?.();});
+    expect(tree.root.findByType('Page')).toBe(page);
+    expect(page.props.addRequest).toBeNull();
+    act(() => vi.runAllTimers());
+    expect(device.focus).toHaveBeenCalledWith(88);
   });
-  it('dismisses outside the add menu and sends a manual request when selected', () => {
-    mount('activity'); press(addLabel);
-    act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss add menu'}).props.onPress());
-    expect(tree.root.findAllByType('Pressable').some((node: any) => label(node) === 'Enter manually')).toBe(false);
-    press(addLabel); press('Enter manually');
+  it.each(['overview', 'activity'])('puts Add transaction in the wrapping %s header and gives four destinations equal space', (origin) => {
+    mount(origin);
+    const button = tree.root.findByProps({accessibilityLabel: addLabel});
+    const target = button.props.style({pressed: false})[0];
+    expect(target.minWidth).toBeGreaterThanOrEqual(48);
+    expect(target.minHeight).toBeGreaterThanOrEqual(48);
+    expect(button.props.style({pressed: true})).not.toEqual(button.props.style({pressed: false}));
+    expect(label(button)).toBe('');
+    expect(button.findAllByProps({accessible: false})).toHaveLength(1);
+    const header = tree.root.findByProps({accessibilityRole: 'header'}).parent;
+    expect(header.findByProps({accessibilityLabel: addLabel})).toBe(button);
+    expect(header.props.style[0].flexWrap).toBe('wrap');
+    const chrome = tree.root.findByProps({accessibilityRole: 'tablist'});
+    const tabs = chrome.findAllByType('Pressable');
+    expect(tabs.map((tab: any) => tab.props.accessibilityRole)).toEqual(Array(4).fill('tab'));
+    expect(tabs.map((tab: any) => tab.props.style({pressed: false})[0].flex)).toEqual(Array(4).fill(1));
+    expect(tree.root.findAllByType('ScrollView')).toHaveLength(0);
+  });
+  it('lets the heading wrap the action and gives the four tabs two wide columns at 360dp with 200% text', () => {
+    device.width = 360;
+    device.fontScale = 2;
+    mount();
+    const heading = tree.root.findByProps({accessibilityRole: 'header'});
+    expect(heading.props.style[0]).toMatchObject({flexShrink: 0, maxWidth: '100%'});
+    expect(heading.parent.props.style[0].flexWrap).toBe('wrap');
+    const chrome = tree.root.findByProps({accessibilityRole: 'tablist'});
+    expect(chrome.props.style[0].flexWrap).toBe('wrap');
+    const tabs = chrome.findAllByType('Pressable');
+    expect(tabs.map((tab: any) => tab.props.style({pressed: false})[1].flexBasis)).toEqual(Array(4).fill('50%'));
+    expect(tabs.map(label)).toEqual(['Pulse', 'Activity', 'Review', 'More']);
+    for (const tab of tabs) {
+      const style = Object.assign({}, ...tab.props.style({pressed: false}));
+      expect(style).toMatchObject({flexDirection: 'row', flexWrap: 'wrap'});
+      expect(style.minHeight).toBeGreaterThanOrEqual(48);
+      expect(tab.findByType('Text').props.numberOfLines).toBeUndefined();
+    }
+    press(addLabel);
     expect(tree.root.findByType('Page').props.addRequest.mode).toBe('manual');
   });
-  it('forwards Scan receipt to Activity and keeps the list mounted', () => {
-    mount('activity');
-    const before = tree.root.findByType('ScrollView');
-    press(addLabel);
-    press('Scan receipt');
-    expect(tree.root.findByType('Page').props.addRequest.mode).toBe('scan');
-    expect(tree.root.findByType('ScrollView')).toBe(before);
-    act(() => tree.root.findByType('Page').props.addRequest.onClose());
-    expect(tree.root.findByType('Page').props.addRequest).toBeNull();
+  it('retains report and analysis while opening scoped evidence and restores them on Back', () => {
+    mount();
+    const report = tree.root.findByType('Page');
+    const period = {from: '2026-01-01', to: '2026-01-31', widerScope: true};
+    act(() => report.props.open('analysis', {period}));
+    const analysis = tree.root.findAllByType('Page').find((node: any) => node.props.page === 'analysis');
+    expect(analysis.props.scope.period).toEqual(period);
+    expect(report.props.visible).toBe(false);
+    const category = {from: period.from, to: period.to, category: 'Groceries'};
+    act(() => analysis.props.open('activity', {category}));
+    expect(tree.root.findAllByType('Page').at(-1).props.scope.category).toEqual(category);
+    act(() => {device.back?.();});
+    expect(tree.root.findAllByType('Page').find((node: any) => node.props.page === 'analysis')).toBe(analysis);
+    act(() => {device.back?.();});
+    expect(tree.root.findByType('Page')).toBe(report);
+    expect(report.props.visible).toBe(true);
+    press('Activity');
+    expect(activePage().props.scope.category).toBeUndefined();
+  });
+  it('keeps primary routes mounted across tab changes and excludes hidden header actions', () => {
+    mount();
+    const home = activePage();
+    expect(label(tree.root.findByProps({accessibilityRole:'header'}).parent)).toContain('Border Ledger');
+    press('Activity');
+    const activity = activePage();
+    expect(tree.root.findAllByProps({accessibilityLabel:addLabel})).toHaveLength(1);
+    press('More');
+    expect(tree.root.findAllByProps({accessibilityLabel:addLabel})).toHaveLength(0);
+    press('Ask your ledger');
+    expect(current()).toBe('analysis');
+    press('Activity');
+    expect(activePage()).toBe(activity);
+    act(() => {device.back?.();});
+    expect(activePage()).toBe(home);
+  });
+  it('keeps Android’s native refresh wrapper mounted while a route enables or disables its read', () => {
+    let enable!: (next: boolean) => void;
+    function ConditionalRead() {
+      const [ready,setReady] = React.useState(false);
+      enable = setReady;
+      useRouteRefresh(ready ? () => {} : undefined);
+      return React.createElement('ConditionalRead');
+    }
+    act(() => {tree = create(React.createElement(ShellNavigation, {dark:false, initialDestination:'accounts', onAbout(){}, onSignOut:async () => {}, renderPage: () => React.createElement(ConditionalRead)}));});
+    const wrapper = () => tree.root.findByType('ScrollView').props.refreshControl;
+    const before = tree.root.findByType('ConditionalRead');
+    expect(wrapper().props.enabled).toBe(false);
+    act(() => enable(true));
+    expect(wrapper().type).toBe('RefreshControl');
+    expect(wrapper().props.enabled).toBe(true);
+    act(() => enable(false));
+    expect(wrapper().props.enabled).toBe(false);
+    expect(tree.root.findByType('ConditionalRead')).toBe(before);
+  });
+  it.each([
+    ['capture', 'Notification capture', 360, 2],
+    ['devices', 'Connected devices', 320, 1],
+    ['files', 'Import and export', 411, 1],
+    ['accounts', 'Accounts', 360, 2],
+  ] as const)('gives %s a full-width title below Back and refresh at %s, %idp × %i', (initialDestination, title, width, fontScale) => {
+    device.width = width;
+    device.fontScale = fontScale;
+    function Readable() {
+      useRouteRefresh(() => {});
+      return null;
+    }
+    act(() => {tree = create(React.createElement(ShellNavigation, {dark: true, initialDestination, onAbout(){},
+      onSignOut: async () => {}, renderPage: () => React.createElement(Readable)}));});
+    const heading = tree.root.findByProps({accessibilityRole:'header'});
+    expect(heading.children).toEqual([title]);
+    const titleStyle = Object.assign({}, ...heading.props.style);
+    expect(titleStyle).toMatchObject({width:'100%', flexShrink:0, fontSize:28, fontFamily:'Manrope-720'});
+    expect(titleStyle.lineHeight).toBeUndefined();
+    const header = heading.parent;
+    expect(Object.assign({}, ...header.props.style).flexWrap).toBe('wrap');
+    expect(header.findAllByType('Pressable').map((item:any) => item.props.accessibilityLabel)).toEqual(['Back to More', 'More options']);
+    expect(header.findAllByType('Text').at(-1)).toBe(heading);
+    press('More options');
+    expect(device.alert.mock.lastCall![2].map((item:any) => item.text)).toContain('Refresh');
+    press('Back');
+    expect(tree.root.findAllByType('Readable')).toHaveLength(0);
+  });
+  it('pull and overflow share one pending read without remounting or changing routes', async () => {
+    let finish!: () => void;
+    const read = vi.fn(() => new Promise<void>(resolve => {finish = resolve;}));
+    function Readable() {
+      useRouteRefresh(read);
+      return React.createElement('Readable');
+    }
+    act(() => {tree = create(React.createElement(ShellNavigation, {dark:false, initialDestination:'accounts', onAbout(){}, onSignOut:async () => {}, renderPage: () => React.createElement(Readable)}));});
+    const heading = tree.root.findByProps({accessibilityRole:'header'});
+    const header = heading.parent;
+    expect(Object.assign({},...header.props.style).flexWrap).toBe('nowrap');
+    expect(Object.assign({},...heading.props.style)).toMatchObject({flexGrow:1,flexShrink:1,flexBasis:0});
+    expect(header.findByProps({accessibilityLabel:'Back to More'})).toBeTruthy();
+    expect(header.findByProps({accessibilityLabel:'More options'})).toBeTruthy();
+    const before = tree.root.findByType('Readable');
+    const pull = () => tree.root.findByType('ScrollView').props.refreshControl.props;
+    await act(async () => {void pull().onRefresh();});
+    expect(pull().refreshing).toBe(true);
+    press('More options');
+    const menu = device.alert.mock.lastCall![2];
+    await act(async () => {void menu.find((item:any) => item.text === 'Refresh').onPress();});
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {finish();});
+    expect(pull().refreshing).toBe(false);
+    expect(tree.root.findByType('Readable')).toBe(before);
+    await act(async () => {void menu.find((item:any) => item.text === 'Refresh').onPress();});
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => {finish();});
   });
   it('keeps four primary destinations outside the scrolling content and exposes every secondary page', () => {
     mount();
     const tabs = tree.root.findAllByType('Pressable').filter((node: any) => node.props.accessibilityRole === 'tab');
-    expect(tabs.map(label)).toEqual(['Overview', 'Activity', 'Review', 'More']);
-    expect(tree.root.findByType('ScrollView').findAll((node: any) => node.props.accessibilityRole === 'tab')).toHaveLength(0);
-    for (const [name, page] of [['Accounts', 'accounts'], ['Recurring', 'recurring'], ['Wealth', 'wealth'], ['Import and export', 'files']]) {
+    expect(tabs.map(label)).toEqual(['Pulse', 'Activity', 'Review', 'More']);
+    expect(tree.root.findAllByType('ScrollView')).toHaveLength(0);
+    for (const [name, page] of [['Categories', 'categories'], ['Accounts', 'accounts'], ['Recurring', 'recurring'], ['Wealth', 'wealth'], ['Import and export', 'files']]) {
       press('More'); press(name); expect(current()).toBe(page);
       expect(tree.root.findAllByType('Pressable').find((node: any) => label(node) === 'More').props.accessibilityState.selected).toBe(true);
     }
@@ -120,7 +239,34 @@ describe('Android shell navigation', () => {
   it('retains notification deep links and supplies a return path', () => {
     mount('capture'); expect(current()).toBe('capture');
     press('Back'); expect(tree.root.findAllByType('Page')).toHaveLength(0);
-    press('Overview'); expect(current()).toBe('overview');
+    press('Pulse'); expect(current()).toBe('overview');
+  });
+  it.each(['Notification capture','Connected devices','Categories'])('returns to the original Settings scroll owner and %s control', name => {
+    mount('settings');
+    const settings = activePage();
+    const frame = tree.root.findByType('ScrollView');
+    press(name);
+    expect(current()).not.toBe('settings');
+    expect(device.focus).not.toHaveBeenCalled();
+    act(() => {device.back?.();});
+    expect(activePage()).toBe(settings);
+    expect(tree.root.findByType('ScrollView')).toBe(frame);
+    expect(device.focus).toHaveBeenCalledTimes(1);
+    expect(device.focus).toHaveBeenCalledWith(1);
+  });
+  it('does not publish a failed read after its registration is retired',async () => {
+    let reject!: () => void, disable!: () => void;
+    function Readable() {
+      const [enabled,setEnabled]=React.useState(true);
+      disable=()=>setEnabled(false);
+      useRouteRefresh(enabled ? ()=>new Promise<void>((_,fail)=>{reject=()=>fail(new Error('offline'));}) : undefined);
+      return null;
+    }
+    act(() => {tree=create(React.createElement(ShellNavigation,{dark:false,initialDestination:'settings',onAbout(){},onSignOut:async()=>{},renderPage:()=>React.createElement(Readable)}));});
+    await act(async()=>{void tree.root.findByType('ScrollView').props.refreshControl.props.onRefresh();});
+    act(disable);
+    await act(async()=>reject());
+    expect(tree.root.findAllByProps({accessibilityRole:'alert'})).toHaveLength(0);
   });
   it('opens the same About route from More and Settings', () => {
     const openAbout = vi.fn();

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 export const baseline = ['0021-hosted-users.sql', '0022-unbound-auth.sql', '0023-plaid-tenant-connections.sql', '0024-alert-raw-identities.sql', '0025-lunchflow-platform.sql', '0026-lunchflow-connection-mappings.sql', '0027-hosted-users-activation.sql'];
 const requiredTables = ['users', 'ledgers', 'user_identities', 'd1_migrations', 'hosted_users_activation'];
@@ -22,6 +23,77 @@ export function checkSchema(state) {
   requireGate(requiredTables.every(name => state.tables.includes(name)), 'cutover_required');
   requireGate(baseline.every(name => state.migrations.includes(name)), 'schema_baseline');
 }
+const featureMigrations = [
+  '0036-categories.sql', '0039-category-tree.sql', '0040-ai-provider-consent.sql', '0041-account-language.sql',
+  '0042-ai-analysis-preferences.sql', '0043-merchant-aliases.sql', '0044-pulse-storage.sql', '0045-pulse-sharing.sql',
+];
+const projections = {
+  account_languages: 'user_id,language,revision',
+  ai_credentials: 'ledger_id,user_id,provider,endpoint,model,ciphertext,iv,revision,sharing_confirmed',
+  ai_analysis_preferences: 'ledger_id,user_id,merchant_summary,transaction_details,revision',
+  merchant_aliases: 'ledger_id,alias,alias_key,canonical_key,canonical,source,created_at,updated_at',
+  categories: 'ledger_id,name,name_key,archived',
+  category_aliases: 'ledger_id,name,target',
+  category_tree_state: 'ledger_id,version',
+  category_layout: 'ledger_id,name,name_key,parent,position,archived,removal_token,inherited_removed_from',
+  category_identities: 'ledger_id,category_id,name,backfill_version',
+  category_icon_assets: 'ledger_id,category_id,asset_id,side,alpha_mask',
+  category_icons: 'ledger_id,category_id,fallback_key,choice,asset_id,revision',
+  pulse_sharing: 'ledger_id,user_id,provider,configuration_revision,merchant_summary,transaction_details',
+  pulse_settings: 'ledger_id,user_id,default_screen,learning_paused,reminders_disabled,forget_generation,revision',
+  pulse_memory: 'ledger_id,user_id,item_id,kind,origin,value_json,created_at,last_used_at,expires_at,revision',
+  pulse_permissions: 'ledger_id,user_id,provider,configuration_revision,purpose,decision_hash,expires_at,consumed_at',
+  pulse_review_operations: 'ledger_id,user_id,operation_id,kind,preview_hash,before_revision,after_revision,undo_json,applied_at,undone_at',
+};
+const featureIndexes = [
+  'CREATE INDEX category_layout_parent_order_idx ON category_layout(ledger_id,parent,position,name)',
+  'CREATE INDEX ai_analysis_preferences_user_idx ON ai_analysis_preferences(user_id,ledger_id)',
+  'CREATE INDEX merchant_aliases_canonical_idx ON merchant_aliases(ledger_id,canonical_key)',
+  'CREATE UNIQUE INDEX ledgers_owner_pair_idx ON ledgers(id,user_id)',
+  'CREATE UNIQUE INDEX ai_credentials_revision_idx ON ai_credentials(ledger_id,user_id,provider,revision)',
+];
+
+function requiredDefinitions() {
+  const migration = featureMigrations.filter(name => name.includes('-pulse-'))
+    .map(name => readFileSync(new URL('../worker/migrations/' + name, import.meta.url), 'utf8')).join('\n');
+  const triggers = [...migration.matchAll(/^CREATE TRIGGER (\w+) [^\n]+ ON (\w+)\s+[\s\S]*? END(?=;)/gm)];
+  requireGate(triggers.length === 8, 'feature_trigger_contract');
+  const sharing = migration.match(/^CREATE TABLE pulse_sharing [^;]+(?=;)/m)?.[0];
+  requireGate(sharing, 'feature_sharing_contract');
+  return { triggers, sharing };
+}
+
+export async function checkFeatureSchema(query) {
+  const migrations = await query('SELECT name FROM d1_migrations');
+  requireGate(featureMigrations.every(name => migrations.some(row => row.name === name)), 'feature_migrations');
+  // SQLite resolves every field at prepare time. No feature rows can leave D1.
+  const probes = Object.entries(projections).map(([table, fields]) =>
+    `NOT EXISTS (SELECT ${fields} FROM ${table} LIMIT 0)`);
+  const { triggers, sharing } = requiredDefinitions();
+  const names = triggers.map(([, name]) => `'${name}'`).join(',');
+  const rows = await query(`SELECT type,name,tbl_name,CASE WHEN type!='table' OR name='pulse_sharing' THEN sql END AS definition
+    FROM sqlite_master WHERE (type IN ('table','index') OR (type='trigger' AND name IN (${names})))
+    AND ${probes.join(' AND ')}`);
+  const tables = new Set(rows.filter(row => row.type === 'table').map(row => row.name));
+  requireGate(Object.keys(projections).every(name => tables.has(name)), 'feature_tables');
+  const normalize = sql => sql.toLowerCase().replace(/\s+/g, '');
+  const indexes = new Set(rows.filter(row => row.type === 'index' && row.definition).map(row => normalize(row.definition)));
+  requireGate(featureIndexes.every(sql => indexes.has(normalize(sql))), 'feature_indexes');
+  checkDefinitions(rows, triggers, sharing);
+}
+
+function checkDefinitions(rows, triggers, sharing) {
+  // Keep literal case significant, including the purpose checked by Forget.
+  const compact = sql => sql.replace(/\s+/g, ' ');
+  const table = rows.find(row => row.type === 'table' && row.name === 'pulse_sharing');
+  requireGate(compact(table.definition) === compact(sharing), 'feature_sharing');
+  const installed = new Map(rows.filter(row => row.type === 'trigger').map(row => [row.name, row]));
+  for (const [sql, name, table] of triggers) {
+    const trigger = installed.get(name);
+    requireGate(trigger?.tbl_name === table && compact(trigger.definition) === compact(sql), 'feature_triggers');
+  }
+}
+
 export function checkOwner(state, expectedHash, initial = false) {
   const owner = state.owner[0];
   requireGate(state.owner.length === 1 && owner.id === 'owner' && owner.status === 'active' && owner.ledger_id === 'personal', 'owner_mapping');
@@ -73,9 +145,24 @@ export async function financialSnapshot(query) {
   return { counts, totals, foreignKeys };
 }
 
+function compatibleBackend(health) {
+  return health?.ok === true && health.service === 'border-ledger-api'
+    && health.mobileAuthConfigured === true && health.mobileProtocol === 2
+    && typeof health.deploymentRevision === 'string' && /^[a-f0-9]{40}$/.test(health.deploymentRevision);
+}
+
+export function checkMigrationWriter(state, health, bridgeRevision) {
+  requireGate(compatibleBackend(health), 'writer_unavailable');
+  if (health.pulseMode === 'bridge') {
+    requireGate(health.deploymentRevision === bridgeRevision, 'writer_unreviewed');
+    return;
+  }
+  requireGate(state.migrations.includes('0045-pulse-sharing.sql')
+    && ['active', 'recovery'].includes(health.pulseMode), 'writer_incompatible');
+}
+
 export function checkAndroidPublication(state, target, health) {
   checkDeployment(state, target);
-  requireGate(health?.ok === true && health.service === 'border-ledger-api'
-    && health.mobileAuthConfigured === true && health.mobileProtocol === 2
+  requireGate(compatibleBackend(health) && health.pulseMode === 'active'
     && health.deploymentRevision === target.revision, 'android_backend_incompatible');
 }

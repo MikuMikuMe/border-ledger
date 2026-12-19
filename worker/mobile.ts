@@ -1,3 +1,4 @@
+import {originalTransaction,transactionErrors} from './transaction-activity';
 import {editTransaction,deleteTransaction,restoreTransaction,listDeletedTransactions} from './transaction-overrides';
 import {handleCategoryApi} from './category-http';
 import type {AiEgressBinding} from './ai-egress';
@@ -49,7 +50,7 @@ import { BodyTooLargeError, InvalidJsonBodyError, apiSecurityHeaders, readJsonBo
 import { ALERT_EVENT_ID, AlertBatchError, ingestAlertBatch, readCaptureStatus } from './alert-ingestion';
 import { MAX_ALERT_BATCH_BYTES } from './alert-store';
 import { readOwnerLedgerSnapshot } from './owner-ledger-snapshot';
-import { readLedgerReport } from './ledger-reports';
+import { readRequestedReport } from './ledger-reports';
 import { readMobileTransactionPage } from './mobile-transactions';
 import {
   cancelImportForOwner,
@@ -95,6 +96,8 @@ export interface MobileRouteEnv {
   PLAID_SECRET?: string;
   PLAID_ENV?: string;
   AI_CREDENTIAL_ENCRYPTION_KEY?: string;
+  PULSE_MERCHANT_SOURCES?: string;
+  PULSE_PROVIDER_MODE?: string;
   RECEIPT_AZURE_ENDPOINT?: string;
   RECEIPT_AZURE_KEY?: string;
   WEALTH_CREDENTIAL_ENCRYPTION_KEY?: string;
@@ -507,7 +510,7 @@ async function handleMobileCategories(request:Request,env:MobileRouteEnv,config:
   const scope=request.method==='GET'?'ledger:read':'ledger:review';
   const owner=await authenticateOwner(bearer(request),env.DB,config,scope);
   authorizeMobileRoute(owner,url.pathname,scope);
-  return handleCategoryApi(request,env.DB,owner,root);
+  return handleCategoryApi(request,env.DB,owner,{root,sessionKey:config.sessionEncryptionKey});
 }
 
 async function handleMobileBudgetRequest(request:Request,env:MobileRouteEnv,config:MobileAuthConfig,url:URL) {
@@ -518,13 +521,20 @@ async function handleMobileBudgetRequest(request:Request,env:MobileRouteEnv,conf
   authorizeMobileRoute(owner,url.pathname,scope);
   return handleBudgetApi(request,env.DB,owner,root);
 }
+function analysisScope(method:string,path:string):OwnerScope {
+  if(method==='GET') return 'ledger:read';
+  if(method!=='POST' || path==='/consent') return 'preferences:write';
+  if(path==='/preview' || path==='/pulse') return 'ledger:read';
+  return 'ledger:review';
+}
+
 async function handleMobileAiRequest(request:Request,env:MobileRouteEnv,config:MobileAuthConfig,url:URL) {
   const root='/api/mobile/v1/analysis';
   if(url.pathname!==root && !url.pathname.startsWith(`${root}/`)) return null;
-  const scope=request.method==='PUT' || request.method==='DELETE' || url.pathname===root+'/consent' ? 'preferences:write' : 'ledger:read';
+  const scope=analysisScope(request.method,url.pathname.slice(root.length));
   const owner=await authenticateOwner(bearer(request),env.DB,config,scope);
   authorizeMobileRoute(owner,url.pathname,scope);
-  return handleAiApi(request,{db:env.DB,context:owner,root,env:{secret:env.AI_CREDENTIAL_ENCRYPTION_KEY??'',origin:env.LEDGER_APP_ORIGIN??'',allowedHosts:env.AI_ALLOWED_ENDPOINT_HOSTS,egress:env.AI_EGRESS,egressSecret:env.AI_EGRESS_AUTH_KEY,azureEndpoint:env.RECEIPT_AZURE_ENDPOINT,azureKey:env.RECEIPT_AZURE_KEY}});
+  return handleAiApi(request,{db:env.DB,context:owner,root,sessionKey:config.sessionEncryptionKey,env:{secret:env.AI_CREDENTIAL_ENCRYPTION_KEY??'',origin:env.LEDGER_APP_ORIGIN??'',allowedHosts:env.AI_ALLOWED_ENDPOINT_HOSTS,merchantSources:env.PULSE_MERCHANT_SOURCES,providerMode:env.PULSE_PROVIDER_MODE,egress:env.AI_EGRESS,egressSecret:env.AI_EGRESS_AUTH_KEY,azureEndpoint:env.RECEIPT_AZURE_ENDPOINT,azureKey:env.RECEIPT_AZURE_KEY}});
 }
 async function handleMobilePlanRequest(request: Request, env: MobileRouteEnv, config: MobileAuthConfig, url: URL) {
   const root = '/api/mobile/v1/recurring-plans';
@@ -550,6 +560,12 @@ async function handleMobileWealthRequest(request: Request, env: MobileRouteEnv, 
 
 async function handleMobileManualTransactions(request: Request, env: MobileRouteEnv, config: MobileAuthConfig, url: URL) {
   const route = `${request.method} ${url.pathname}`;
+  if(route==='POST /api/mobile/v1/transactions/original'){
+    const owner=await authenticateOwner(bearer(request),env.DB,config,'ledger:read');
+    authorizeMobileRoute(owner,url.pathname,'ledger:read');
+    const row=await originalTransaction(env.DB,owner,await readJsonBody<unknown>(request,2048));
+    return row?json(row):json({error:transactionErrors.notFound},{status:404});
+  }
   if (!['POST /api/mobile/v1/transactions', 'GET /api/mobile/v1/transactions/manual-matches', 'POST /api/mobile/v1/transactions/manual-matches'].includes(route)) return null;
   const isCreate = route === 'POST /api/mobile/v1/transactions';
   const scope = request.method === 'GET' ? 'ledger:read' : 'ledger:review';
@@ -818,7 +834,8 @@ async function handleReportSummary(route: MobileRoute) {
   const startDate = url.searchParams.get('startDate');
   const endDate = url.searchParams.get('endDate');
   if (!startDate || !endDate) throw new MobileAuthError('invalid_request', 'startDate and endDate are required.', 400);
-  const report = await readLedgerReport(env.DB, owner, {
+  const report = await readRequestedReport(env.DB, owner, {
+    evidence: url.searchParams.getAll('evidence'),
     from: startDate,
     to: endDate,
     includeProvisional: url.searchParams.get('includeProvisional') === 'true',

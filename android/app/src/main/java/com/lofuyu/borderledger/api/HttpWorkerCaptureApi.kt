@@ -88,16 +88,18 @@ class HttpWorkerCaptureApi(
     }
 
     override suspend fun health(): CaptureApiHealth {
-        val boundary = com.lofuyu.borderledger.auth.CaptureWorkBoundary(captureCredentials, ownerCredentials::currentBinding)
-        return boundary.run(CaptureApiHealth.Unavailable) { healthBound() }
-    }
-    private suspend fun healthBound(): CaptureApiHealth {
+        if (ownerCredentials.currentBinding() == null) return CaptureApiHealth.OwnerSessionRequired
         val hasCredential = try {
             captureCredentials.current() != null
         } catch (_: Exception) {
             return CaptureApiHealth.Unavailable
         }
         if (!hasCredential) return CaptureApiHealth.NotPaired
+        val boundary = com.lofuyu.borderledger.auth.CaptureWorkBoundary(captureCredentials, ownerCredentials::currentBinding)
+        return boundary.run(CaptureApiHealth.Unavailable) { healthBound() }
+    }
+
+    private suspend fun healthBound(): CaptureApiHealth {
         return try {
             val request = captureInterceptor.intercept(
                 MobileRequest("GET", "$origin/api/mobile/v1/status"),

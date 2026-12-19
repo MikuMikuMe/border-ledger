@@ -1,12 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.BorderLedger" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:colorAccent">#1B6B5B</item>
+    <style name="Theme.BorderLedger" parent="Base.Theme.BorderLedger">
+        <item name="android:windowLightNavigationBar">@bool/pulse_light_bars</item>
     </style>
 </resources>

@@ -1,0 +1,52 @@
+.ledger-review { min-width: 0; overflow-wrap: anywhere; }
+.ledger-review h3, .review-comparison h3 { font-size: 1.25rem; margin: 1.5rem 0 .5rem; }
+.ledger-review .text-button, .ledger-review summary { min-height: var(--shape-target); }
+.review-alert, .review-payment, .review-facts, .review-options { display: flex; align-items: center; gap: .5rem; }
+.review-alert {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  padding: 1rem .25rem;
+  width: 100%;
+  gap: .75rem;
+  font: inherit;
+}
+.review-alert > svg { flex: none; color: var(--accent); }
+.review-alert:hover, .review-alert:active, .review-options button[aria-pressed="true"] { background: var(--selection); }
+.review-payment, .review-facts { flex-wrap: wrap; min-width: 0; flex: 1; gap: .25rem .75rem; }
+.review-payment strong, .review-number { overflow-wrap: anywhere; min-width: 0; }
+.review-payment small, .review-facts span, .review-optional p { color: var(--muted); font-size: .875rem; }
+.review-payment small { flex-basis: 100%; }
+.review-number { font-weight: 650; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.review-optional { margin-block-start: 1.5rem; border-block-start: 1px solid var(--rule); }
+.review-optional p, .review-facts p { margin: 0; }
+.review-facts strong { font-weight: 720; font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+.review-facts p { flex-basis: 100%; color: var(--attention); }
+.review-comparison h3 { margin-block-start: 0; }
+.review-comparison .review-payment { padding-block: .75rem; border-block-start: 1px solid var(--rule); }
+.review-options { flex-wrap: wrap; }
+.review-options:empty { display: none; }
+.review-options button {
+  min-height: var(--shape-target);
+  max-width: 100%;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--boundary);
+  border-radius: var(--shape-control);
+  padding: .5rem .75rem;
+}
+.review-options button[aria-pressed="true"] { font-weight: 720; color: var(--accent); }
+.review-options button:hover { background: var(--selection); }
+.review-options button:active { border-color: var(--accent); }
+.review-impact { border-radius: var(--shape-control); background: var(--selection); padding: 1rem; margin: 0; }
+.review-originals summary { cursor: pointer; color: var(--accent); padding-block: .75rem; }
+.review-originals p { margin: .5rem 0; font-size: .875rem; }
+.ledger-review .pulse-sheet [role="alert"] { display: grid; color: var(--danger); }
+.ledger-review .ledger-review-record { grid-template-columns: minmax(0,1fr) minmax(0,auto) 18px; }
+.ledger-review .record-amount { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 32rem) {
+  .review-payment .review-number { margin-inline-start: 0; flex-basis: 100%; }
+}

@@ -133,6 +133,26 @@ describe('recurring workspace view', () => {
     expect(calls.some((url) => url.includes('/api/recurring/item-1%3Astream-1'))).toBe(true);
   });
 
+  it('opens a changed charge beyond page one and compares only posted expenses', async () => {
+    const payment = { providerTransactionId: 'last', date: '2026-10-05', amountMinor: -1500, currency: 'CAD', status: 'posted', kind: 'expense' };
+    const history = [
+      { ...payment, providerTransactionId: 'pending', date: '2026-10-07', status: 'pending', amountMinor: -9000 },
+      payment, { ...payment, providerTransactionId: 'first', date: '2026-09-05', amountMinor: -1200 },
+    ];
+    await renderRecurringResponses({
+      '/api/recurring': { ...page, streams: [], nextCursor: 'more' },
+      '/api/recurring/summary': { ...summary, upcoming: [], latestPaymentChanges: [stream] },
+      '/api/recurring/item-1%3Astream-1': { stream, history, nextCursor: null, classification: 'unclassified' },
+    });
+    await clickButton('Transit pass');
+    const comparison = textAt('.recurring-comparison');
+    expect(comparison).toContain('+3.00 CAD');
+    expect(comparison).toContain('Sep 5, 2026');
+    expect(comparison).toContain('Oct 5, 2026');
+    expect(comparison).not.toContain('90.00');
+    expect(textAt('.recurring-history-list')).toContain('Pending source member');
+  });
+
   it('renders a private waiting state without inventing recurring data', async () => {
     await renderApp(async (input) => {
       const url = String(input);
@@ -201,6 +221,62 @@ describe('recurring workspace view', () => {
 
     await clickButton('Transit pass');
     expect(textAt('.recurring-detail-summary')).toContain('Typical amountUnavailable');
+  });
+
+  it('reveals the change before opening detail and loads the next page of linked history', async () => {
+    const current = {providerTransactionId:'latest',date:'2026-10-01',amountMinor:-1500,currency:'CAD',status:'posted',kind:'expense'};
+    const previous = {...current,providerTransactionId:'prior',date:'2026-09-01',amountMinor:-1200};
+    const changed = {...stream,memberships:[current,previous]};
+    await renderRecurringResponses({
+      '/api/recurring': page,
+      '/api/recurring/summary': {...summary, latestPaymentChanges:[changed]},
+      '/api/recurring/item-1%3Astream-1': (url:URL) => url.searchParams.get('cursor')==='older'
+        ? {stream:changed,history:[previous],nextCursor:null,classification:'unclassified'}
+        : {stream:changed,history:[current],nextCursor:'older',classification:'unclassified'},
+    });
+    expect(textAt('.recurring-changes')).toContain('+3.00 CAD');
+    await clickButton('Compare charges');
+    expect(textAt('.recurring-comparison')).toBe('');
+    await clickButton('Load more history');
+    expect(textAt('.recurring-comparison')).toContain('+3.00 CAD');
+    expect(container?.querySelectorAll('.recurring-history-row')).toHaveLength(2);
+  });
+
+  it('retains the last authorized amounts while refreshing the same view', async () => {
+    let refresh!: (value:Response) => void;
+    const pending = new Promise<Response>(resolve => { refresh=resolve; });
+    let reads=0;
+    await renderApp(async input => {
+      const {pathname}=new URL(String(input),'https://fixture.test');
+      if(pathname==='/api/recurring')return ++reads===1?jsonResponse(page):pending;
+      if(pathname==='/api/recurring/summary')return jsonResponse(summary);
+      return jsonResponse({accounts:[],transactions:[],plans:[],occurrences:[]});
+    });
+    await clickButton('Refresh recurring feed');
+    expect(textAt('.recurring-stream-row')).toContain('Transit pass');
+    await act(async()=>{refresh(jsonResponse({...page,streams:[{...stream,merchantName:'Refreshed transit'}]}));});
+    expect(textAt('.recurring-stream-row')).toContain('Refreshed transit');
+    expect(reads).toBe(2);
+  });
+
+  it('drops a delayed next page after the currency filter changes', async () => {
+    let resolvePage!: (value:Response) => void;
+    const late = new Promise<Response>(resolve => { resolvePage=resolve; });
+    const cny = {...stream,id:'other',merchantName:'Current CNY',currency:'CNY'};
+    await renderApp(async input => {
+      const url = new URL(String(input),'https://fixture.test');
+      if (url.searchParams.has('cursor')) return late;
+      if (url.pathname==='/api/recurring') return jsonResponse(url.searchParams.get('currency')==='CNY'
+        ? {...page,streams:[cny]} : {...page,nextCursor:'active'});
+      if (url.pathname==='/api/recurring/summary') return jsonResponse({...summary,upcoming:[]});
+      return jsonResponse({accounts:[],transactions:[],plans:[],occurrences:[]});
+    });
+    await clickButton('Load more streams');
+    const filter=container?.querySelector<HTMLSelectElement>('select[aria-label="Recurring currency"]');
+    await act(async()=>{if(filter){filter.value='CNY'; filter.dispatchEvent(new Event('change',{bubbles:true}));}});
+    expect(textAt('.recurring-stream-list')).toContain('Current CNY');
+    await act(async()=>{resolvePage(jsonResponse({...page,streams:[{...stream,id:'late',merchantName:'Former CAD'}]}));});
+    expect(container?.textContent).not.toContain('Former CAD');
   });
 
   it('loads the next bounded page without replacing the first page', async () => {

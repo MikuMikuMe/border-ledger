@@ -1,3 +1,4 @@
+import {PulseMark} from '../PulseMark';
 import { useWebLanguage } from '../i18n/web-language';
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { ledgerSession, type LedgerApi } from '../domain/api';
@@ -25,7 +26,12 @@ export function PrivateSession({ children }: { children: ReactNode }) {
       window.removeEventListener('pageshow', resume);
     };
   }, []);
-  if (!session.identity) return <main role="status"><p>{session.error ? t("Could not load your private ledger") : t("Loading your private ledger")}</p>{session.error && <><p>{session.error}</p><button type="button" onClick={() => { void ledgerSession.bootstrap(); }}>{t("Retry loading data")}</button></>}</main>;
+  if (!session.identity) return <main role="status" className="private-entry">
+    <div className="brand-lockup"><PulseMark/><strong>{t('Border Ledger')}</strong></div>
+    <h1>{session.error ? t("Could not load your private ledger") : t("Loading your private ledger")}</h1>
+    {session.error && <><p>{session.error}</p><button type="button" className="primary-button"
+      onClick={() => { void ledgerSession.bootstrap(); }}>{t("Retry loading data")}</button></>}
+  </main>;
   return <>
     {session.checking && <p role="status">{t("Verifying your private session…")}</p>}
     <div hidden={session.checking} inert={session.checking} aria-hidden={session.checking}>

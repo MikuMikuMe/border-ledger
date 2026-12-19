@@ -38,6 +38,7 @@ export interface InstrumentMapping {
   readonly sourceProfileId: string;
   readonly approved: boolean;
   readonly allowedCurrencies: readonly CurrencyCode[];
+  readonly reportingZone?: string;
   readonly instrumentHint?: InstrumentHint | null;
   readonly ledgerId?: string;
 }
@@ -155,11 +156,11 @@ function sameInstrument(left: InstrumentIdentity, right: InstrumentIdentity): bo
     left.instrumentHint?.value === right.instrumentHint?.value;
 }
 
-function liveNotificationTime(event: BankAlertEventInput) {
+function liveNotificationTime(event: BankAlertEventInput, reportingZone?: string) {
   const live = event.completeness.individualTimestamp && event.eventTimeBasis === 'notification_posted';
   if (!live || !event.notificationPostedAt) return null;
   try {
-    return resolveEventTime({ mode: 'live', notificationPostedAt: event.notificationPostedAt, individualTimestamp: true });
+    return resolveEventTime({ mode: 'live', notificationPostedAt: event.notificationPostedAt, individualTimestamp: true, reportingZone });
   } catch {
     return null;
   }
@@ -340,7 +341,7 @@ function deriveMappedProjection({ event, mapping, links, lifecycleEvents, canoni
   const preliminary = preliminaryResult(event, cancellations);
   if (preliminary) return preliminary;
 
-  const reportingDate = liveNotificationTime(event)?.reportingDate;
+  const reportingDate = liveNotificationTime(event, mapping.reportingZone)?.reportingDate;
   if (!reportingDate) return result('needs_review', 'unresolved_time');
   const projection = projectedMoney(event, mapping);
   if ('reason' in projection) return result('needs_review', projection.reason);
