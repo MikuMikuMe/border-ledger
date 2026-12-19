@@ -313,64 +313,85 @@ function AnalysisSetupBody({dark,resolved,ask,scoped,scope,valid,selection,confi
   </View>;
 }
 
-export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),scope,onCategoryActivity,active=true,scrollToTop=()=>{},execute=NativeAnalysis.execute}:ContextProps & {dark:boolean;active?:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
-  const localeState=useMobileLanguage(), {t:translateUi}=localeState;
+async function runLockedAction({pending,setBusy,setError,work,fallback}:{pending:{current:boolean};setBusy:(busy:boolean)=>void;setError:(message:string)=>void;work:()=>Promise<void>;fallback:string}){
+  if(pending.current) return;
+  pending.current=true;
+  setBusy(true);
+  setError('');
+  try {await work();}
+  catch(error) {setError(error instanceof Error ? error.message : fallback);}
+  finally {pending.current=false;setBusy(false);}
+}
 
-  const [resolved,setSettings]=useState<AnalysisSettings|null>(),[selectedProvider,setProvider]=useState<Provider|null>(null),[model,setModel]=useState(''),[credential,setCredential]=useState('');
-  const settings=resolved??null;
-  const start=scope?.from??month+'-01', end=scope?.to??through;
-  const [from,setFrom]=useState(start),[to,setTo]=useState(end);
-  const [shareMerchants,setShareMerchants]=useState(false);
-  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
-  const detailRef=useRef(false),merchantSharingRef=useRef(false);
-  const preferencesRef=useRef<AnalysisPreferences|null>(null),preferenceWriteRef=useRef(Promise.resolve()),preferenceIntentRef=useRef(0);
-  const pending=useRef(false);
-  const {remember:rememberSettings}=useAccessibilityReturnFocus(expanded);
-  const call=useCallback(async<T=unknown,>(action:string,body:unknown={}):Promise<T>=>JSON.parse(await execute(action,JSON.stringify(body))) as T,[execute]);
-  const {result,reset,run,cancel}=useAnalysisRequest(call,scrollToTop,authorize);
-  useEffect(()=>{setFrom(start);setTo(end);reset();},[start,end,reset]);
+function isRefreshCurrent(generation:number,settingsRead:{current:number},preferenceIntentAtStart:number|undefined,preferenceIntentRef:{current:number}){
+  return generation===settingsRead.current&&(preferenceIntentAtStart===undefined||preferenceIntentAtStart===preferenceIntentRef.current);
+}
+
+async function waitForPreferenceWrites({preferenceIntentAtStart,retainEditor,generation,settingsRead,preferenceWriteRef,setSettings}:{preferenceIntentAtStart?:number;retainEditor:boolean;generation:number;settingsRead:{current:number};preferenceWriteRef:{current:Promise<void>};setSettings:React.Dispatch<React.SetStateAction<AnalysisSettings|null|undefined>>}){
+  if(preferenceIntentAtStart!==undefined)return true;
+  if(!retainEditor)setSettings(undefined);
+  await preferenceWriteRef.current;
+  return generation===settingsRead.current;
+}
+
+function useAnalysisRefresh({call,reset,translateUi,setSettings,setDetail,setShareMerchants,setError,preferencesRef,detailRef,merchantSharingRef,preferenceWriteRef,preferenceIntentRef}:{call:AnalysisCall;reset:()=>void;translateUi:ReturnType<typeof useMobileLanguage>['t'];setSettings:React.Dispatch<React.SetStateAction<AnalysisSettings|null|undefined>>;setDetail:(value:boolean)=>void;setShareMerchants:(value:boolean)=>void;setError:(message:string)=>void;preferencesRef:{current:AnalysisPreferences|null};detailRef:{current:boolean};merchantSharingRef:{current:boolean};preferenceWriteRef:{current:Promise<void>};preferenceIntentRef:{current:number}}){
   const settingsRead=useRef(0);
   const refresh=useCallback(async({preferenceIntentAtStart,retainEditor=false}:{preferenceIntentAtStart?:number;retainEditor?:boolean}={})=>{
     const generation=++settingsRead.current;
-    const isCurrent=()=>generation===settingsRead.current&&(preferenceIntentAtStart===undefined||preferenceIntentAtStart===preferenceIntentRef.current);
-    if(preferenceIntentAtStart===undefined){
-      if(!retainEditor)setSettings(undefined);
-      await preferenceWriteRef.current;
-      if(generation!==settingsRead.current)return;
-    }
+    const ready=await waitForPreferenceWrites({preferenceIntentAtStart,retainEditor,generation,settingsRead,preferenceWriteRef,setSettings});
+    if(!ready)return;
     try {
-      const value=await call<AnalysisSettings>('settings');
-      if(!isCurrent())return;
+      const value=await call<AnalysisSettings>('settings',{});
+      if(!isRefreshCurrent(generation,settingsRead,preferenceIntentAtStart,preferenceIntentRef))return;
       applyLoadedSettings(value,{setSettings,setDetail,setShareMerchants,preferencesRef,detailRef,merchantSharingRef});
       setError('');
     } catch(error) {
-      if(!isCurrent())return;
+      if(!isRefreshCurrent(generation,settingsRead,preferenceIntentAtStart,preferenceIntentRef))return;
       reset();
       setSettings(null);
       setError(translateUi('Analysis settings are unavailable.'));
       throw error;
     }
-  },[call,reset,translateUi]);
-  useLayoutEffect(()=>{
-    if(active)void refresh().catch(()=>{});
-    return ()=>{
-      settingsRead.current++;
-      cancel();
-      setSettings(undefined);
-    };
-  },[active,cancel,refresh]);
-  useRouteRefresh(active && !busy && !expanded ? ()=>refresh({retainEditor:true}) : undefined);
-  useEffect(()=>()=>{pending.current=false;},[]);
-  const action=async(work:()=>Promise<void>)=>{
-    if(pending.current) return;
-    pending.current=true;
-    setBusy(true);
-    setError('');
-    try {await work();}
-    catch(error) {setError(error instanceof Error ? error.message : translateUi("The request could not be completed. Check the settings and try again."));}
-    finally {pending.current=false;setBusy(false);}
+  },[call,detailRef,merchantSharingRef,preferenceIntentRef,preferenceWriteRef,preferencesRef,reset,setDetail,setError,setSettings,setShareMerchants,translateUi]);
+  return {settingsRead,refresh};
+}
+
+function initialPeriod(scope:SpendingAnalysisScope|undefined,month:string,through:string){
+  return {start:scope?.from??month+'-01',end:scope?.to??through};
+}
+
+function findConfiguration(settings:AnalysisSettings|null,provider:Provider){
+  return settings?.configurations.find(item=>item.provider===provider);
+}
+
+function updateAuthorizedConfiguration(settings:AnalysisSettings|null,provider:Provider,revision:string){
+  return settings&&{
+    ...settings,configurations:settings.configurations.map(item=>item.provider===provider&&item.revision===revision?{...item,sharingConfirmed:true}:item),
   };
-  const persistAnalysisPreferences=useCallback(async(intent:number)=>{
+}
+
+async function saveProviderConfiguration({configuration,provider,endpoint,model,credential,localeState,call,pending,setCredential,reset,refresh}:{configuration?:AnalysisConfiguration;provider:Provider;endpoint:string;model:string;credential:string;localeState:ReturnType<typeof useMobileLanguage>;call:AnalysisCall;pending:{current:boolean};setCredential:React.Dispatch<React.SetStateAction<string>>;reset:()=>void;refresh:()=>Promise<void>}){
+  const needsConsent=!configuration?.sharingConfirmed;
+  if(needsConsent) {
+    if(!await confirmProviderSharing(provider,localeState)) return;
+    if(!pending.current) return;
+  }
+  await call('configuration',{provider,endpoint,model,credential,...(needsConsent?{sharingConfirmed:true}:{})});
+  setCredential(current=>current===credential?'':current);
+  reset();
+  await refresh();
+}
+
+async function authorizeProviderSharing({item,current,localeState,call,setSettings}:{item:AnalysisConfiguration;current:()=>boolean;localeState:ReturnType<typeof useMobileLanguage>;call:AnalysisCall;setSettings:React.Dispatch<React.SetStateAction<AnalysisSettings|null|undefined>>}){
+  if(!await confirmProviderSharing(item.provider,localeState) || !current()) return false;
+  await call('consent',{provider:item.provider,configurationRevision:item.revision});
+  if(!current())return false;
+  setSettings(settings=>updateAuthorizedConfiguration(settings??null,item.provider,item.revision));
+  return true;
+}
+
+function useAnalysisPreferences({call,refresh,reset,translateUi,setSettings,setDetail,setShareMerchants,setError,preferencesRef,detailRef,merchantSharingRef,preferenceWriteRef,preferenceIntentRef}:{call:AnalysisCall;refresh:(opts:{preferenceIntentAtStart?:number})=>Promise<void>;reset:()=>void;translateUi:ReturnType<typeof useMobileLanguage>['t'];setSettings:React.Dispatch<React.SetStateAction<AnalysisSettings|null|undefined>>;setDetail:(value:boolean)=>void;setShareMerchants:(value:boolean)=>void;setError:(message:string)=>void;preferencesRef:{current:AnalysisPreferences|null};detailRef:{current:boolean};merchantSharingRef:{current:boolean};preferenceWriteRef:{current:Promise<void>};preferenceIntentRef:{current:number}}){
+  const persist=useCallback(async(intent:number)=>{
     const saved=preferencesRef.current;
     if(!saved)return;
     const value=await call<AnalysisPreferences>('preferences',{
@@ -381,14 +402,14 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
     preferencesRef.current=value;
     setSettings(current=>current?{...current,preferences:value}:current);
     if(intent===preferenceIntentRef.current)setError('');
-  },[call]);
-  const recoverAnalysisPreferences=useCallback(async(intent:number)=>{
+  },[call,detailRef,merchantSharingRef,preferenceIntentRef,preferencesRef,setError,setSettings]);
+  const recover=useCallback(async(intent:number)=>{
     if(intent!==preferenceIntentRef.current)return;
     const message=translateUi('Analysis preferences could not be saved.');
     try {await refresh({preferenceIntentAtStart:intent});} catch {}
     if(intent===preferenceIntentRef.current)setError(message);
-  },[refresh,translateUi]);
-  const updateAnalysisPreferences=({transactionDetails:detailValue=detailRef.current,merchantSummary:merchantSummaryValue=merchantSharingRef.current}:Partial<AnalysisPreferences>)=>{
+  },[preferenceIntentRef,refresh,setError,translateUi]);
+  return ({transactionDetails:detailValue=detailRef.current,merchantSummary:merchantSummaryValue=merchantSharingRef.current}:Partial<AnalysisPreferences>)=>{
     const intent=++preferenceIntentRef.current;
     detailRef.current=detailValue;
     merchantSharingRef.current=merchantSummaryValue;
@@ -398,46 +419,83 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
     reset();
     if(!preferencesRef.current)return;
     preferenceWriteRef.current=preferenceWriteRef.current.catch(()=>undefined)
-      .then(()=>persistAnalysisPreferences(intent)).catch(()=>recoverAnalysisPreferences(intent));
+      .then(()=>persist(intent)).catch(()=>recover(intent));
   };
+}
+
+function resolveRouteRefresh({active,busy,expanded,refresh}:{active:boolean;busy:boolean;expanded:boolean;refresh:(opts?:{retainEditor?:boolean})=>Promise<void>}){
+  if(!active)return undefined;
+  if(busy)return undefined;
+  if(expanded)return undefined;
+  return ()=>refresh({retainEditor:true});
+}
+
+function useAnalysisLifecycle({active,busy,expanded,cancel,refresh,settingsRead,setSettings,pending}:{active:boolean;busy:boolean;expanded:boolean;cancel:()=>void;refresh:(opts?:{retainEditor?:boolean})=>Promise<void>;settingsRead:{current:number};setSettings:React.Dispatch<React.SetStateAction<AnalysisSettings|null|undefined>>;pending:{current:boolean}}){
+  useLayoutEffect(()=>{
+    if(active)void refresh().catch(()=>{});
+    return ()=>{
+      settingsRead.current++;
+      cancel();
+      setSettings(undefined);
+    };
+  },[active,cancel,refresh,setSettings,settingsRead]);
+  useRouteRefresh(resolveRouteRefresh({active,busy,expanded,refresh}));
+  useEffect(()=>()=>{pending.current=false;},[pending]);
+}
+
+function useVerifiedReset(settings:AnalysisSettings|null,result:(Preview & AnalysisRun)|null,verifiedResult:boolean,reset:()=>void){
+  useLayoutEffect(()=>{
+    if(!settings)return;
+    if(!result)return;
+    if(!verifiedResult)reset();
+  },[settings,result,verifiedResult,reset]);
+}
+
+function removeProvider(call:AnalysisCall,selected:Provider,reset:()=>void,refresh:()=>Promise<void>){
+  return async()=>{await call('remove',{provider:selected});reset();await refresh();};
+}
+
+function toggleProviderSharing(call:AnalysisCall,enabled:boolean,setDetail:(value:boolean)=>void,reset:()=>void,refresh:()=>Promise<void>){
+  return async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();};
+}
+
+export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),scope,onCategoryActivity,active=true,scrollToTop=()=>{},execute=NativeAnalysis.execute}:ContextProps & {dark:boolean;active?:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
+  const localeState=useMobileLanguage(), {t:translateUi}=localeState;
+  const [resolved,setSettings]=useState<AnalysisSettings|null>(),[selectedProvider,setProvider]=useState<Provider|null>(null),[model,setModel]=useState(''),[credential,setCredential]=useState('');
+  const settings=resolved??null;
+  const {start,end}=initialPeriod(scope,month,through);
+  const [from,setFrom]=useState(start),[to,setTo]=useState(end);
+  const [shareMerchants,setShareMerchants]=useState(false);
+  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
+  const detailRef=useRef(false),merchantSharingRef=useRef(false);
+  const preferencesRef=useRef<AnalysisPreferences|null>(null),preferenceWriteRef=useRef(Promise.resolve()),preferenceIntentRef=useRef(0);
+  const pending=useRef(false);
+  const {remember:rememberSettings}=useAccessibilityReturnFocus(expanded);
+  const call=useCallback(async<T=unknown,>(action:string,body:unknown={}):Promise<T>=>JSON.parse(await execute(action,JSON.stringify(body))) as T,[execute]);
+  const authorize=(item:AnalysisConfiguration,current:()=>boolean)=>authorizeProviderSharing({item,current,localeState,call,setSettings});
+  const {result,reset,run,cancel}=useAnalysisRequest(call,scrollToTop,authorize);
+  useEffect(()=>{setFrom(start);setTo(end);reset();},[start,end,reset]);
+  const {settingsRead,refresh}=useAnalysisRefresh({call,reset,translateUi,setSettings,setDetail,setShareMerchants,setError,preferencesRef,detailRef,merchantSharingRef,preferenceWriteRef,preferenceIntentRef});
+  useAnalysisLifecycle({active,busy,expanded,cancel,refresh,settingsRead,setSettings,pending});
+  const action=(work:()=>Promise<void>)=>runLockedAction({pending,setBusy,setError,work,fallback:translateUi("The request could not be completed. Check the settings and try again.")});
+  const updateAnalysisPreferences=useAnalysisPreferences({call,refresh,reset,translateUi,setSettings,setDetail,setShareMerchants,setError,preferencesRef,detailRef,merchantSharingRef,preferenceWriteRef,preferenceIntentRef});
   const provider=resolveProvider({selected:selectedProvider,settings});
   const endpoint=endpoints[provider];
-  const configuration=settings?.configurations.find(item=>item.provider===provider);
+  const configuration=findConfiguration(settings,provider);
   const needsProvider=settings!==null&&!configuration;
   const selectProvider=(next:Provider)=>{setProvider(next);setModel('');setCredential('');reset();};
-  const save=()=>void action(async()=>{
-    const needsConsent=!configuration?.sharingConfirmed;
-    if(needsConsent) {
-      if(!await confirmProviderSharing(provider,localeState)) return;
-      if(!pending.current) return;
-    }
-    await call('configuration',{provider,endpoint,model,credential,...(needsConsent?{sharingConfirmed:true}:{})});
-    setCredential(current=>current===credential?'':current);
-    reset();
-    await refresh();
-  });
-  async function authorize({provider,revision}:AnalysisConfiguration,current:()=>boolean) {
-    if(!await confirmProviderSharing(provider,localeState) || !current()) return false;
-    await call('consent',{provider,configurationRevision:revision});
-    if(!current())return false;
-    setSettings(settings=>settings&&{
-      ...settings,configurations:settings.configurations.map(item=>item.provider===provider&&item.revision===revision?{...item,sharingConfirmed:true}:item),
-    });
-    return true;
-  }
+  const save=()=>void action(()=>saveProviderConfiguration({configuration,provider,endpoint,model,credential,localeState,call,pending,setCredential,reset,refresh}));
   const merchantPatterns:MerchantPatterns=shareMerchants?'share':'local';
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const valid=validAnalysisPeriod(selection);
   const categoryLink=resolveCategoryLink(mode,onCategoryActivity,from,to);
   const verifiedResult=isVerifiedResult({result,configuration,settings});
-  useLayoutEffect(()=>{
-    if(settings && result && !verifiedResult)reset();
-  },[settings,result,verifiedResult,reset]);
+  useVerifiedReset(settings,result,verifiedResult,reset);
   if(verifiedResult&&result) return <VerifiedAnalysisView dark={dark} result={result} categoryLink={categoryLink} error={error} call={call} onError={setError} onReset={reset} scrollToTop={scrollToTop}/>;
   const settingsModal=<ProviderSettingsModal dark={dark} expanded={expanded} busy={busy} error={error} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential}
     onClose={()=>setExpanded(busy)} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={save}
-    onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})}
-    onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/>;
+    onRemove={selected=>void action(removeProvider(call,selected,reset,refresh))}
+    onSharing={enabled=>void action(toggleProviderSharing(call,enabled,setDetail,reset,refresh))}/>;
   return <AnalysisSetupBody dark={dark} resolved={resolved} ask={ask} scoped={scoped} scope={scope} valid={valid} selection={selection}
     configuration={configuration} settings={settings} needsProvider={needsProvider} busy={busy} error={error} expanded={expanded}
     rememberSettings={rememberSettings} call={call} categoryLink={categoryLink} mode={mode} setMode={setMode} from={from} setFrom={setFrom}
