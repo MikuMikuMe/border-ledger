@@ -137,10 +137,14 @@ type Publication={
   review:ReviewDisclosure;retryKey:string;undoId?:string;signal:AbortSignal;
 };
 
+function assertCheckpointSize(checkpointJson:string) {
+  if(new TextEncoder().encode(checkpointJson).byteLength>65400) throw analysisInputError('Invalid request body');
+}
+
 async function journalStatements({db,context}:Route,{review,proof,retryKey,undoId}:Publication,stamp:string):Promise<D1Statement[]> {
   const {ledgerId,userId}=context;
   const checkpointJson=checkpoint(review);
-  if(new TextEncoder().encode(checkpointJson).byteLength>65400) throw analysisInputError('Invalid request body');
+  assertCheckpointSize(checkpointJson);
   if(undoId) return [
     reviewStateGuard(db,context,`EXISTS(SELECT 1 FROM pulse_review_operations
       WHERE ledger_id=? AND user_id=? AND operation_id=? AND undone_at IS NULL AND undo_json=?)`,

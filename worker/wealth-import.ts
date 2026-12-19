@@ -187,30 +187,43 @@ async function existingRecordMap(db: D1Database, context: FinancialContext) {
   ], recordTools);
 }
 
-function applyValidationErrors(rows: readonly CsvPreviewRow[], validationErrors: readonly string[]): CsvPreviewRow[] {
-  if (!validationErrors.length) return [...rows];
-  const labels = rows.map(rowValidationSubject);
-  const subjects = new Set(labels);
+interface MatchedValidationIssues {
+  readonly issues: Map<string, string>;
+  readonly assigned: Set<number>;
+  readonly unmatched: string[];
+}
+
+function collectMatchedValidationIssues(labels: readonly string[], subjects: ReadonlySet<string>, validationErrors: readonly string[]): MatchedValidationIssues {
   const issues = new Map<string, string>();
   const assigned = new Set<number>();
   const unmatched: string[] = [];
   for (const message of validationErrors) {
     const subject = validationSubject(message, subjects);
     if (!subject) { unmatched.push(message); continue; }
-    if (!issues.has(subject)) {
-      issues.set(subject, message);
-      const index = labels.indexOf(subject);
-      if (index >= 0) assigned.add(index);
-    }
+    if (issues.has(subject)) continue;
+    issues.set(subject, message);
+    const index = labels.indexOf(subject);
+    if (index >= 0) assigned.add(index);
   }
+  return { issues, assigned, unmatched };
+}
+
+function attachUnmatchedErrors(rows: readonly CsvPreviewRow[], labels: readonly string[], issues: Map<string, string>, assigned: Set<number>, unmatched: readonly string[]): void {
   for (const message of unmatched) {
     const index = rows.findIndex((row, i) => row.record && !row.error && !row.duplicateOf && !assigned.has(i));
     if (index < 0) break;
     assigned.add(index);
     issues.set(labels[index], message);
   }
+}
+
+function applyValidationErrors(rows: readonly CsvPreviewRow[], validationErrors: readonly string[]): CsvPreviewRow[] {
+  if (!validationErrors.length) return [...rows];
+  const labels = rows.map(rowValidationSubject);
+  const matched = collectMatchedValidationIssues(labels, new Set(labels), validationErrors);
+  attachUnmatchedErrors(rows, labels, matched.issues, matched.assigned, matched.unmatched);
   return rows.map((row, index) => {
-    const error = issues.get(labels[index]);
+    const error = matched.issues.get(labels[index]);
     return error ? { ...row, error } : row;
   });
 }
