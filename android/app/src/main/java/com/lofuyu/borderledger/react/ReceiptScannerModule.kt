@@ -108,16 +108,19 @@ class ReceiptScannerModule(private val context: ReactApplicationContext): ReactC
             requestScanIntent(scanner, activity, request)
             return
         }
-        ModuleInstall.getClient(context).areModulesAvailable(scanner).addOnCompleteListener { task ->
-            if (!task.isSuccessful) lifecycle.handleStartFailure(request)
-            else lifecycle.handleOfflineAvailability(request, task.result.areModulesAvailable()) {
-                requestScanIntent(scanner, activity, request)
+        ModuleInstall.getClient(context).areModulesAvailable(scanner)
+            .addOnCanceledListener { lifecycle.handleStartFailure(request) }
+            .addOnCompleteListener { task ->
+                if (!task.isSuccessful) lifecycle.handleStartFailure(request)
+                else lifecycle.handleOfflineAvailability(request, task.result.areModulesAvailable()) {
+                    requestScanIntent(scanner, activity, request)
+                }
             }
-        }
     }
 
     private fun requestScanIntent(scanner: GmsDocumentScanner, activity: Activity, request: ReceiptScanRequest) {
         scanner.getStartScanIntent(activity)
+            .addOnCanceledListener { lifecycle.handleStartFailure(request) }
             .addOnSuccessListener { sender ->
                 lifecycle.handleStartSuccess(request) {
                     activity.startIntentSenderForResult(sender, REQUEST_CODE, null, 0, 0, 0)

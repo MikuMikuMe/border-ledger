@@ -3,6 +3,8 @@ import { createSqliteD1Fixture } from './helpers/sqlite-d1';
 import { handleWealthApi } from '../worker/wealth-http';
 import { BodyTooLargeError } from '../worker/security';
 import { createWealthImportPreview, upsertWealthAccount } from '../worker/wealth-store';
+import { previewDiagnostics } from '../worker/wealth-import-preview';
+import type { CsvPreviewRow } from '../worker/wealth-import-types';
 
 const fixtures: Array<ReturnType<typeof createSqliteD1Fixture>> = [];
 const context = { userId: 'owner', ledgerId: 'personal' };
@@ -23,6 +25,29 @@ describe('Wealth CSV HTTP payload boundaries', () => {
     expect(preview.rows.map(row => row.error)).toEqual([null, error]);
     expect(preview.errors).toEqual([{ rowId: 'row-2', rowIndex: 1, error }]);
     expect(await createWealthImportPreview(f.db, context, input)).toEqual(preview);
+  });
+
+  it('surfaces an unmatched global validation error on the first eligible row', async () => {
+    const f = createSqliteD1Fixture();
+    fixtures.push(f);
+    await upsertWealthAccount(f.db, context, { id: 'maple', name: 'Maple', kind: 'manual_asset', mode: 'aggregate', currency: 'CAD' });
+    const csv = [
+      'record_type,id,name,account_kind,account_mode,currency,active,linked_bank_account_id',
+      'account,ghost,Ghost,manual_asset,aggregate,CAD,1,missing-bank',
+      'valuation,price,maple,2026-03-09,700',
+    ].join('\n');
+    const preview = await createWealthImportPreview(f.db, context, { operationId: 'global-error', csv });
+    expect(preview.rows[0].error).toBeTruthy();
+    expect(preview.errors).toContainEqual(expect.objectContaining({ rowId: 'row-1' }));
+  });
+
+  it('keeps a portfolio copy when a row error has identical wording', () => {
+    const row = { rowId: 'row-1', rowIndex: 0, record: null, event: null, duplicateOf: null, error: 'same message' } as unknown as CsvPreviewRow;
+    const result = previewDiagnostics([row], ['same message', 'same message']);
+    expect(result.errors).toEqual([
+      { rowId: 'row-1', rowIndex: 0, error: 'same message' },
+      { rowId: '__portfolio__', rowIndex: -1, error: 'same message' },
+    ]);
   });
 
   it.each([{ remap: false }, { remap: true }])('previews a full-size escaped CSV with remap=$remap', async ({ remap }) => {

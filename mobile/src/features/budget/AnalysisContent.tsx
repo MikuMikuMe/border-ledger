@@ -142,11 +142,23 @@ async function askAnalysisChat({call,request,messages,message,emptyReply}:{call:
   if(!reply?.analysis)throw new Error(emptyReply);
   return reply.analysis;
 }
+async function runAnalysisChat({call,request,history,message,emptyReply,fallbackReply,isMounted,onAnswer,onFailure,onSettled}:{call:AnalysisCall;request:Preview & AnalysisRun;history:ChatMessage[];message:string;emptyReply:string;fallbackReply:string;isMounted:()=>boolean;onAnswer:(answer:string)=>void;onFailure:(message:string)=>void;onSettled:()=>void}) {
+  try {
+    const answer=await askAnalysisChat({call,request,messages:history,message,emptyReply});
+    if(!isMounted())return;
+    onAnswer(answer);
+  } catch(error) {
+    if(!isMounted())return;
+    onFailure(error instanceof Error?error.message:fallbackReply);
+  } finally {if(isMounted())onSettled();}
+}
 function AnalysisChat({dark,call,request,onError}:{dark:boolean;call:AnalysisCall;request:Preview & AnalysisRun;onError(message:string):void}) {
   const {t:translateUi}=useMobileLanguage();
   const [draft,setDraft]=useState('');
   const [messages,setMessages]=useState<ChatMessage[]>([]);
   const [busy,setBusy]=useState(false);
+  const mountedRef=useRef(true);
+  useEffect(()=>{mountedRef.current=true;return ()=>{mountedRef.current=false;};},[]);
   const send=async()=>{
     const message=draft.trim();
     if(!message||busy)return;
@@ -154,15 +166,14 @@ function AnalysisChat({dark,call,request,onError}:{dark:boolean;call:AnalysisCal
     setDraft('');
     setBusy(true);
     onError('');
-    try {
-      const answer=await askAnalysisChat({call,request,messages:history,message,emptyReply:translateUi('The AI reply was empty.')});
+    await runAnalysisChat({call,request,history,message,emptyReply:translateUi('The AI reply was empty.'),fallbackReply:translateUi('The conversation could not be completed.'),isMounted:()=>mountedRef.current,onAnswer:answer=>{
       const nextMessages:ChatMessage[]=[...history,{role:'user',content:message},{role:'assistant',content:answer}];
       setMessages(nextMessages.slice(-12));
       onError('');
-    } catch(error) {
+    },onFailure:errorMessage=>{
       setDraft(message);
-      onError(error instanceof Error?error.message:translateUi('The conversation could not be completed.'));
-    } finally {setBusy(false);}
+      onError(errorMessage);
+    },onSettled:()=>setBusy(false)});
   };
   return <View style={{gap:10}} accessibilityLabel={translateUi('Ask about this spending')}>
     <Copy dark={dark} heading>{translateUi('Ask about this spending')}</Copy>

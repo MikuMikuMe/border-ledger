@@ -6,6 +6,8 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.lofuyu.borderledger.BorderLedgerApplication
 import com.lofuyu.borderledger.api.CaptureScopeConsent
+import com.lofuyu.borderledger.auth.CaptureOnboardingCoordinator
+import com.lofuyu.borderledger.auth.SessionBinding
 import com.lofuyu.borderledger.parser.ParseResult
 import com.lofuyu.borderledger.parser.SourceParserRegistry
 import com.lofuyu.borderledger.sync.CaptureUploadScheduler
@@ -88,15 +90,31 @@ class BankNotificationListenerService : NotificationListenerService() {
         val profile = runtime.profiles.sourceProfileForPackage(sbn.packageName) ?: return
         val snapshot = copier.copy(sbn, profile, origin) ?: return
         val ready = connectionReady ?: return
-        val onboarding = runtime.onboarding ?: return
-        val owner = onboarding.owner() ?: return
+        val onboarding = runtime.onboarding
+        // Intake is owner-independent: CaptureWorkBoundary.prepareOwner restores
+        // a Restoring owner session before capturing the credential, and
+        // process() falls back to INTAKE_PAUSED when no credential is current.
+        // Gating on owner() here would drop cold background wakes.
+        val owner = onboarding?.owner()
         serviceScope.launch {
             ready.await()
-            if (connectionReady !== ready || onboarding.owner() != owner) return@launch
-            onboarding.observeNotification(snapshot, profile)
+            if (connectionReady !== ready) return@launch
+            observeIfOwnerUnchanged(onboarding, owner, snapshot, profile)
             val result = runtime.intake.process(snapshot)
             tryReconcile(runtime) { CaptureUploadReconciler(runtime.uploadScheduler).afterIntake(result) }
         }
+    }
+
+    private fun observeIfOwnerUnchanged(
+        onboarding: CaptureOnboardingCoordinator?,
+        owner: SessionBinding?,
+        snapshot: AndroidNotificationSnapshot,
+        profile: SourceProfile,
+    ) {
+        val coordinator = onboarding ?: return
+        val expected = owner ?: return
+        if (coordinator.owner() != expected) return
+        coordinator.observeNotification(snapshot, profile)
     }
 
     private suspend fun tryReconcile(

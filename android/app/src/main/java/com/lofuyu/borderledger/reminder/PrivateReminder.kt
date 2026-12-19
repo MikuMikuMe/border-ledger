@@ -83,8 +83,8 @@ internal class PrivateReminder(
     private val remoteEnabled: suspend (SessionBinding) -> RemoteReminder,
 ) {
     private val lock = Mutex()
-    private var visible = false
-    private var visit = 0L
+    @Volatile private var visible = false
+    @Volatile private var visit = 0L
     private var request: Pair<String, SessionBinding>? = null
 
     private suspend fun read(): Grant? = withContext(Dispatchers.IO) {

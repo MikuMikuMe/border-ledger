@@ -199,7 +199,7 @@ function whereFor(context: LedgerContext, query: ReturnType<typeof validateQuery
     bindings.push(query.currency);
   }
   if(query.category) {
-    clauses.push(`COALESCE((SELECT a.category FROM annotation_revisions a WHERE a.ledger_id=t.ledger_id AND a.transaction_id=t.id AND a.revision>t.override_annotation_revision ORDER BY a.revision DESC LIMIT 1),t.category) = ?`);
+    clauses.push('t.category = ?');
     bindings.push(query.category);
   }
   return { where: clauses.join(' AND '), bindings };
@@ -233,7 +233,7 @@ function reportRows(db: D1Database, selection: ReturnType<typeof selectionFor>, 
       t.date, COALESCE(t.fx_lock_date, t.date) AS lock_date, t.amount_minor AS sourceMinorUnits, t.currency, t.kind, t.status, t.source,
       COALESCE(a.institution, '') AS institution
     FROM effective_transactions t
-    JOIN accounts a ON a.id = t.account_id AND a.ledger_id = t.ledger_id
+    LEFT JOIN accounts a ON a.id = t.account_id AND a.ledger_id = t.ledger_id
     WHERE ${selection.where}
     ORDER BY t.date, t.id`).bind(...selection.bindings);
 }
@@ -247,8 +247,15 @@ async function readInputs(db: D1Database, context: LedgerContext, selection: Ret
   return { accountIds: Object.freeze(accounts.results.map(account => account.id)), rows: rows.results };
 }
 
+export class ReportChangedError extends Error {
+  constructor() {
+    super('The report changed. Refresh and retry.');
+    this.name = 'ReportChangedError';
+  }
+}
+
 function assertStable(original: unknown, current: unknown) {
-  if (JSON.stringify(current) !== JSON.stringify(original)) throw new Error('The report changed. Refresh and retry.');
+  if (JSON.stringify(current) !== JSON.stringify(original)) throw new ReportChangedError();
 }
 
 async function reportScope(context: LedgerContext, query: ReportQuery, accountIds: readonly string[], report: Omit<LedgerReport, 'scope'>): Promise<ReportScope> {

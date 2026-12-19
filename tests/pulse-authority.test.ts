@@ -91,7 +91,7 @@ describe('Pulse authority happy',()=>{
     const preview=await request('owner',selection,'/analysis/preview');
     expect(preview.status).toBe(200);
     const {configurationRevision}=await preview.json() as {configurationRevision:string};
-    expect((await request('owner',{...selection,configurationRevision,confirmed:true},'/analysis/run')).status).toBe(200);
+    expect((await request('owner',{...selection,configurationRevision,confirmed:true,consentMode:'provider'},'/analysis/run')).status).toBe(200);
     expect(outgoing).toHaveBeenCalledOnce();
   });
 });

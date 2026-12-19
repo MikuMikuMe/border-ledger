@@ -137,12 +137,18 @@ type Publication={
   review:ReviewDisclosure;retryKey:string;undoId?:string;signal:AbortSignal;
 };
 
+function assertCheckpointSize(checkpointJson:string) {
+  if(new TextEncoder().encode(checkpointJson).byteLength>65400) throw analysisInputError('Invalid request body');
+}
+
 async function journalStatements({db,context}:Route,{review,proof,retryKey,undoId}:Publication,stamp:string):Promise<D1Statement[]> {
   const {ledgerId,userId}=context;
+  const checkpointJson=checkpoint(review);
+  assertCheckpointSize(checkpointJson);
   if(undoId) return [
     reviewStateGuard(db,context,`EXISTS(SELECT 1 FROM pulse_review_operations
       WHERE ledger_id=? AND user_id=? AND operation_id=? AND undone_at IS NULL AND undo_json=?)`,
-      [ledgerId,userId,undoId,checkpoint(review)]),
+      [ledgerId,userId,undoId,checkpointJson]),
     db.prepare(`UPDATE pulse_review_operations SET undone_at=unixepoch(),undo_json=json_set(undo_json,'$.undoKey',?)
       WHERE ledger_id=? AND user_id=? AND operation_id=?`).bind(retryKey,ledgerId,userId,undoId),
   ];
@@ -151,7 +157,7 @@ async function journalStatements({db,context}:Route,{review,proof,retryKey,undoI
   const kind=review.choice.decision==='keep_separate'?'keep_separate':review.proposal.kind;
   return [db.prepare(`INSERT INTO pulse_review_operations
     (ledger_id,user_id,operation_id,kind,preview_hash,before_revision,after_revision,undo_json) VALUES(?,?,?,?,?,?,?,?)`)
-    .bind(ledgerId,userId,proof.nonce,kind,proof.previewHash,review.revision,after,checkpoint(review))];
+    .bind(ledgerId,userId,proof.nonce,kind,proof.previewHash,review.revision,after,checkpointJson)];
 }
 
 export async function publishHousekeeping(route:Route,publication:Publication) {
