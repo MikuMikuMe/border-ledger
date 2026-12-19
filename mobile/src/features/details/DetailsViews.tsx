@@ -29,12 +29,15 @@ const reviewReasons=new Map([
 ]);
 const reviewStates=new Map([['provisional','Pending confirmation'],['non_spending','Not counted as spending'],['voided','Voided'],['superseded','Replaced by newer activity']]);
 
+function formatReviewReason(alert:Alert,t:ReturnType<typeof useMobileLanguage>['t']){
+  const reasons=alert.reasonCodes.map(code=>systemMessage(t,reviewReasons.get(code.toLowerCase())??'Check the alert details'));
+  return [...new Set(reasons)].join(' · ')||systemMessage(t,reviewStates.get(alert.state)??'Check the alert details');
+}
+
 function reviewContext(alert:Alert,t:ReturnType<typeof useMobileLanguage>['t'],locale:string) {
   const source=alert.sourceEvidence?.merchant?.trim()||t('Bank alert');
   const amount=alert.affectedMoney??alert.countedMoney??alert.sourceEvidence?.eventMoney??null;
-  const reasons=alert.reasonCodes.map(code=>systemMessage(t,reviewReasons.get(code.toLowerCase())??'Check the alert details'));
-  const reason=[...new Set(reasons)].join(' · ')||systemMessage(t,reviewStates.get(alert.state)??'Check the alert details');
-  return {source,amount:amount?money(amount,locale):t('unavailable'),date:alert.reportingDate??t('Date unavailable'),reason};
+  return {source,amount:amount?money(amount,locale):t('unavailable'),date:alert.reportingDate??t('Date unavailable'),reason:formatReviewReason(alert,t)};
 }
 
 export {RecurringDetailView} from './RecurringDetailView';
@@ -53,8 +56,17 @@ function ReviewCount({dark,page,count}:Theme&{page:ReviewPage|null;count:number}
   return <Copy dark={dark} heading>{reviewCopy(language,'urgent')} · {count}{page.nextCursor?'+':''}</Copy>;
 }
 
-function ReviewList({dark,state,onOpen,onLoadMore,onActivate}:{dark:boolean;state:LoadState<ReviewPage>;onOpen(alert:Alert):void;onLoadMore():void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
+function ReviewItem({dark,alert,showHistory,focusRef,onPress}:{dark:boolean;alert:Alert;showHistory:boolean;focusRef?:React.RefObject<React.ComponentRef<typeof View>|null>;onPress():void}){
   const {t:translateUi,language:locale}=useMobileLanguage();
+  const context=reviewContext(alert,translateUi,locale);
+  return <>
+    {showHistory?<Copy dark={dark} heading>{reviewCopy(locale,'history')}</Copy>:null}
+    <LedgerRow dark={dark} label={translateUi("Review {value1}", {value1: String(context.source)})} title={context.source} amount={context.amount} details={[context.date,context.reason]} focusRef={focusRef} onPress={onPress}/>
+  </>;
+}
+
+function ReviewList({dark,state,onOpen,onLoadMore,onActivate}:{dark:boolean;state:LoadState<ReviewPage>;onOpen(alert:Alert):void;onLoadMore():void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
+  const {t:translateUi}=useMobileLanguage();
 
   const [origin,setOrigin]=React.useState({id:'',index:0});
   const focus=React.useRef<React.ComponentRef<typeof View>|null>(null);
@@ -62,12 +74,7 @@ function ReviewList({dark,state,onOpen,onLoadMore,onActivate}:{dark:boolean;stat
   return <>
     <ReviewCount dark={dark} page={state.data} count={pending.length}/>
     {state.data&&!state.data.items.length?<View ref={focus} accessible accessibilityLabel={translateUi("No alerts to review.")}><Copy dark={dark}>{translateUi("No alerts to review.")}</Copy></View>:null}
-    {items.map((alert,index)=>{
-      const context=reviewContext(alert,translateUi,locale);
-      return <React.Fragment key={alert.eventId}>
-        {index===pending.length?<Copy dark={dark} heading>{reviewCopy(locale,'history')}</Copy>:null}
-        <LedgerRow dark={dark} label={translateUi("Review {value1}", {value1: String(context.source)})} title={context.source} amount={context.amount} details={[context.date,context.reason]} focusRef={index===returnIndex?focus:undefined} onPress={()=>{setOrigin({id:alert.eventId,index});onActivate(focus);onOpen(alert);}}/></React.Fragment>;
-    })}
+    {items.map((alert,index)=><ReviewItem key={alert.eventId} dark={dark} alert={alert} showHistory={index===pending.length} focusRef={index===returnIndex?focus:undefined} onPress={()=>{setOrigin({id:alert.eventId,index});onActivate(focus);onOpen(alert);}}/>)}
     {state.data?.nextCursor?<Action dark={dark} label={translateUi("Load more Review")} onPress={onLoadMore} disabled={state.phase==='loading'}/>:null}
   </>;
 }
@@ -88,6 +95,14 @@ function closeReviewEvidence(translateUi:ReturnType<typeof useMobileLanguage>['t
   }
   onClose();
 }
+function ReviewMutationFeedback({dark,mutation,onRetry}:{dark:boolean;mutation:MutationState;onRetry():void}){
+  const {language:locale}=useMobileLanguage();
+  if(mutation.status!=='revision_conflict')return <MutationStatus dark={dark} mutation={mutation}/>;
+  return <>
+    <View accessibilityLiveRegion="polite"><Copy dark={dark} error>{reviewCopy(locale,'conflict')}</Copy></View>
+    <Action dark={dark} label={reviewCopy(locale,'reload')} onPress={onRetry} disabled={mutation.blocked}/>
+  </>;
+}
 function ReviewEvidence({dark,selected,original,draft,mutation,disabled,onRetry,onClose,onResolve,onSave,onDraft}:{dark:boolean;selected:Alert;original?:Alert;draft:Draft;mutation:MutationState;disabled:boolean;onRetry():void;onClose():void;onResolve(alert:Alert,decision:ReviewDecision):void;onSave(alert:Alert):void;onDraft(value:Draft):void}){
   const {t:translateUi,language:locale}=useMobileLanguage();
 
@@ -106,10 +121,7 @@ function ReviewEvidence({dark,selected,original,draft,mutation,disabled,onRetry,
     {sourceAmount&&money(sourceAmount, locale)!==context.amount?<Copy dark={dark}>{translateUi("Source amount:")} {money(sourceAmount, locale)}</Copy>:null}
     <CandidateEvidence dark={dark} selected={selected}/>
     <DecisionActions original={original} dark={dark} selected={selected} disabled={disabled} onResolve={onResolve}/>
-    {mutation.status==='revision_conflict'?<>
-      <View accessibilityLiveRegion="polite"><Copy dark={dark} error>{reviewCopy(locale,'conflict')}</Copy></View>
-      <Action dark={dark} label={reviewCopy(locale,'reload')} onPress={onRetry} disabled={mutation.blocked}/>
-    </>:<MutationStatus dark={dark} mutation={mutation}/>}
+    <ReviewMutationFeedback dark={dark} mutation={mutation} onRetry={onRetry}/>
     <ReviewTechnicalDetails dark={dark} selected={selected}/>
     <AnnotationEditor dark={dark} selected={selected} draft={draft} input={input} mutation={mutation} disabled={disabled} onSave={onSave} onDraft={onDraft}/>
   </DetailModal>;

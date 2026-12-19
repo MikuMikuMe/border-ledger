@@ -1,4 +1,4 @@
-import {parseProof,type PulseBridgeResponse,type PulseRequest} from './pulse-operations';
+import {isPreview,matches,parseProof,type PulseBridgeResponse,type PulseRequest} from './pulse-operations';
 import {invalidPreference} from './pulse-preferences';
 import {publicEvidence,publicName,publicPrompt,purposes,regions,validUntil,type PublicEvidence,type PublicQuery,type Topic} from './public-shop';
 import {toolMessages,type PulseToolDisclosure} from './pulse-tools';
@@ -11,10 +11,6 @@ type Status='waiting'|'changed'|'unverified'|keyof typeof toolMessages;
 type Input={name:string;region:string;topic:Topic;offerConsent:boolean};
 const model='gpt-6-luna';
 
-function matches(actual:object,expected:object){
-  const values=actual as Record<string,unknown>;
-  return Object.entries(expected).every(([key,value])=>values[key]===value);
-}
 function verifyOptions(plan:PulseToolDisclosure,change:Change){
   const expected={...change,model,endpoint:'https://api.openai.com/v1/responses',prompt:publicPrompt(change),
     maxToolCalls:1,maxOutputTokens:1024,deadlineMs:30000,mayCharge:true,accountAccess:'unverified'};
@@ -22,7 +18,7 @@ function verifyOptions(plan:PulseToolDisclosure,change:Change){
   if(!matches(plan.options,{type:'web_search',search_context_size:'low'}))invalidPreference();
 }
 function verifyPreview(reply:PulseBridgeResponse,change:Change,owner?:Owner){
-  if(reply.operation!=='preview'||'error' in reply)invalidPreference();
+  if(!isPreview(reply))invalidPreference();
   const {disclosure:plan,userId,ledgerId}=reply;
   if(!userId||!ledgerId)invalidPreference();
   if(owner&&!matches(reply,{userId:owner.userId,ledgerId:owner.ledgerId}))invalidPreference();
@@ -36,7 +32,10 @@ function finding(reply:PulseBridgeResponse,{plan,change}:Review){
   const result=reply.result;
   if(!matches(result,{tool:'web_search',accountAccess:'verified',model,configurationRevision:plan.configurationRevision}))invalidPreference();
   if(!('evidence' in result))invalidPreference();
-  const {topic,url,checkedAt,...data}=result.evidence;
+  return checkedEvidence(result.evidence,plan,change);
+}
+function checkedEvidence(evidence:PublicEvidence,plan:PulseToolDisclosure,change:Change){
+  const {topic,url,checkedAt,...data}=evidence;
   if(topic!==change.topic)invalidPreference();
   if(checkedAt>Date.now()+30000)invalidPreference();
   if(topic==='offers'&&url!==plan.officialUrl)invalidPreference();

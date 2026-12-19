@@ -35,11 +35,12 @@ function evidenceRow(row,target,missing){
   const converted=target==='CAD'&&row.currency==='CNY'&&!missing;
   const native=target===row.currency;
   const reason=conversionReason(target,native,converted);
+  const convertedAmounts={original:null,identity:amount,converted:Math.round(amount*19/100),rate_unavailable:null};
   return {id:row.id,accountId:row.accountId,merchant:row.merchant,category:row.category,kind:row.kind,status:row.status,
     date,source:row.sourceLabel,revision:row.editRevision??0,annotationRevision:row.revision,currency:row.currency,
     spendingMinorUnits:amount,sourceMinorUnits:Number(row.sourceAmountMinor),requestedDate:date,reason,
     effectiveDate:converted?date:null,snapshotDigest:converted?'a'.repeat(64):null,
-    convertedMinorUnits:native?amount:converted?Math.round(amount*19/100):null};
+    convertedMinorUnits:convertedAmounts[reason]};
 }
 
 function aggregate(rows,key){
@@ -59,12 +60,17 @@ function eligible(row,query){
   if(row.status==='confirmed')return true;
   return query.includeProvisional&&row.status==='provisional';
 }
+function coverageLabel(reportingCurrency,coveredCount,total){
+  if(!reportingCurrency)return 'original';
+  if(coveredCount===total)return 'complete';
+  return coveredCount?'partial':'unavailable';
+}
 export function homeReport(seed,query,owner=homeOwner){
   const {startDate:from,endDate:to,includeProvisional,reportingCurrency,timeZone,category=null,currency=null}=query;
   const rows=seed.transactions.filter(row=>eligible(row,query))
     .map(row=>evidenceRow(row,reportingCurrency,seed.missing));
   const covered=rows.filter(row=>row.convertedMinorUnits!==null);
-  const coverage=!reportingCurrency?'original':covered.length===rows.length?'complete':covered.length?'partial':'unavailable';
+  const coverage=coverageLabel(reportingCurrency,covered.length,rows.length);
   const currencies=[...new Set(rows.map(row=>row.currency))];
   const source=unit=>rows.filter(row=>row.currency===unit);
   const common={ledgerId:owner.ledgerId,from,to,timeZone,timeBasis:'accounting_date',reportingCurrency};
@@ -76,7 +82,7 @@ export function homeReport(seed,query,owner=homeOwner){
     dailyTotals:currencies.flatMap(currency=>byDay(source(currency),'spendingMinorUnits').map(day=>({...day,currency}))),
     convertedTotals:reportingCurrency?aggregate(covered,'convertedMinorUnits'):null,
     convertedDailyTotals:byDay(covered,'convertedMinorUnits'),
-    fx:{provider:'frankfurter',complete:coverage==='complete'||coverage==='original',
+    fx:{provider:'frankfurter',complete:['complete','original'].includes(coverage),
       unavailableSourceCurrencies:currencies.filter(unit=>source(unit).some(row=>row.reason==='rate_unavailable')),
       lockedDateCount:covered.filter(row=>row.reason==='converted').length,
       observedDateRange:{earliest:null,latest:null},chineseBankBand:null}};

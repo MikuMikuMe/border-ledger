@@ -96,48 +96,67 @@ function untouched(row:ReviewPayment) {
   return row.category==='Uncategorized' && row.annotationRevision===0 && row.revision===0;
 }
 
+function acceptedCategory(payments:ReviewPayment[],active:Map<string,string|undefined>) {
+  const accepted=new Set(payments.filter(row=>row.annotationRevision>0).map(row=>row.category));
+  const [category]=accepted;
+  const categoryId=active.get(category);
+  if(accepted.size!==1 || !categoryId) return null;
+  return category==='Uncategorized'?null:{category,categoryId};
+}
+
 function categoryProposals(rows:ReviewPayment[],tree:CategoryTree) {
   const proposals:HousekeepingProposal[]=[];
   const active=new Map(tree.categories.filter(item=>!item.archived).map(item=>[item.name,item.categoryId]));
   const groups=groupBy(rows,row=>JSON.stringify([merchantKey(row.merchant),row.accountId,row.currency]));
   for(const payments of groups.values()){
-    const accepted=new Set(payments.filter(row=>row.annotationRevision>0).map(row=>row.category));
-    const [category]=accepted;
-    const categoryId=active.get(category);
-    if(accepted.size!==1 || !categoryId) continue;
-    if(category==='Uncategorized') continue;
+    const match=acceptedCategory(payments,active);
+    if(!match) continue;
     proposals.push(...payments.filter(untouched).map((row):HousekeepingProposal=>({
-      id:JSON.stringify(['category',row.id,categoryId]),kind:'category',
-      reason:'previous_correction',selected:false,category,categoryId,rows:[row],
+      id:JSON.stringify(['category',row.id,match.categoryId]),kind:'category',
+      reason:'previous_correction',selected:false,...match,rows:[row],
     })));
   }
   return proposals;
+}
+
+const bankSources=new Set(['statement','plaid','lunchflow']);
+function duplicatePair(payments:ReviewPayment[]) {
+  if(payments.length!==2) return null;
+  const manual=payments.find(row=>row.source==='manual');
+  const bank=payments.find(row=>bankSources.has(row.source));
+  if(!manual || !bank) return null;
+  return merchantKey(manual.merchant)===merchantKey(bank.merchant)?{manual,bank}:null;
 }
 
 function duplicateProposals(rows:ReviewPayment[],matches:Match[]) {
   const proposals:HousekeepingProposal[]=[];
   const groups=groupBy(rows,row=>JSON.stringify([merchantKey(row.originalMerchant),row.accountId,row.currency,row.amountMinor,row.date]));
   for(const payments of groups.values()){
-    if(payments.length!==2) continue;
-    const manual=payments.find(row=>row.source==='manual');
-    const bank=payments.find(row=>['statement','plaid','lunchflow'].includes(row.source));
-    if(!manual || !bank) continue;
-    if(merchantKey(manual.merchant)!==merchantKey(bank.merchant)) continue;
-    const manualId=manual.id,bankId=bank.id;
-    if(matches.some(pair=>pair.manualId===manualId && pair.bankId===bankId)) continue;
-    proposals.push({id:JSON.stringify(['duplicate',manualId,bankId]),kind:'duplicate',
-      reason:'same_payment_details',selected:false,manualId,bankId,rows:[manual,bank]});
+    const pair=duplicatePair(payments);
+    if(!pair) continue;
+    const {manual,bank}=pair;
+    if(matches.some(item=>item.manualId===manual.id && item.bankId===bank.id)) continue;
+    proposals.push({id:JSON.stringify(['duplicate',manual.id,bank.id]),kind:'duplicate',
+      reason:'same_payment_details',selected:false,manualId:manual.id,bankId:bank.id,rows:[manual,bank]});
   }
   return proposals;
 }
 
-export async function proposals({facts,tree}:Evidence,suggestionIds:string[]=[]) {
+function byRank(suggestionIds:string[]) {
+  const ranking=new Map(suggestionIds.map((id,index)=>[id,index]));
+  const rank=(id:string)=>ranking.get(id)??ranking.size;
+  return (left:HousekeepingProposal,right:HousekeepingProposal)=>rank(left.id)-rank(right.id);
+}
+
+function eligibleRows(facts:Facts) {
   const linked=new Set(facts.matches.filter(item=>item.decision==='confirmed').flatMap(item=>[item.manualId,item.bankId]));
-  const rows=facts.payments.filter(row=>!linked.has(row.id) && row.merchant.trim() && row.merchant.length<=120);
+  return facts.payments.filter(row=>!linked.has(row.id) && row.merchant.trim() && row.merchant.length<=120);
+}
+
+export async function proposals({facts,tree}:Evidence,suggestionIds:string[]=[]) {
+  const rows=eligibleRows(facts);
   const offered=[...nameProposals(rows,facts),...categoryProposals(rows,tree),...duplicateProposals(rows,facts.matches)];
   const result=await Promise.all(offered.map(async row=>({...row,id:await categoryDigest(row.id)})));
   const rejected=new Set(facts.rejections);
-  const ranking=new Map(suggestionIds.map((id,index)=>[id,index]));
-  const rank=(id:string)=>ranking.get(id)??ranking.size;
-  return result.filter(row=>!rejected.has(row.id)).sort((left,right)=>rank(left.id)-rank(right.id));
+  return result.filter(row=>!rejected.has(row.id)).sort(byRank(suggestionIds));
 }

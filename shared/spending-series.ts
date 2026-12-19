@@ -5,12 +5,14 @@ import { chartBuckets } from './spending-periods';
 
 export type ChartSeries = NonNullable<ReturnType<typeof chartSeries>>;
 
+function hasSnapshot({effectiveDate, requestedDate, snapshotDigest}: ReportEvidenceRow) {
+  return effectiveDate && validDateRange(effectiveDate, requestedDate)
+    && snapshotDigest && /^[a-f0-9]{64}$/.test(snapshotDigest);
+}
+
 export function evidenceAmount(row: ReportEvidenceRow) {
   if (row.reason === 'original') return row.spendingMinorUnits;
-  if (row.reason === 'converted') {
-    if (!row.effectiveDate || !validDateRange(row.effectiveDate, row.requestedDate)) return null;
-    if (!row.snapshotDigest || !/^[a-f0-9]{64}$/.test(row.snapshotDigest)) return null;
-  }
+  if (row.reason === 'converted' && !hasSnapshot(row)) return null;
   return row.convertedMinorUnits;
 }
 
@@ -46,24 +48,26 @@ function boundary(rows: readonly ReportEvidenceRow[], date: string, inclusive: b
 
 type Evidence = NonNullable<ReturnType<typeof chartEvidence>>;
 
+function chartPoint(rows: Evidence['rows'], {sums, gaps}: ReturnType<typeof prefixSums>, date: string, end: string) {
+  const first = boundary(rows, date, false);
+  const next = boundary(rows, end, true);
+  return {
+    date, end, rows: rows.slice(first, next),
+    amountMinor: gaps[next] === gaps[first] ? minor(sums[next] - sums[first]) : null,
+    throughMinor: gaps[next] === 0 ? minor(sums[next]) : null,
+  };
+}
+
 function chartLane({scope, rows}: Evidence, currency: string) {
-  const { sums, gaps, coveredMinor, totalMinor } = prefixSums(rows);
-  function point(date: string, end: string) {
-    const first = boundary(rows, date, false);
-    const next = boundary(rows, end, true);
-    return {
-      date, end, rows: rows.slice(first, next),
-      amountMinor: gaps[next] === gaps[first] ? minor(sums[next] - sums[first]) : null,
-      throughMinor: gaps[next] === 0 ? minor(sums[next]) : null,
-    };
-  }
+  const totals = prefixSums(rows);
+  const { coveredMinor, totalMinor } = totals;
   function range(date: string, end: string) {
     if (date < scope.from || end > scope.to) return null;
     if (!validDateRange(date, end)) return null;
-    return point(date, end);
+    return chartPoint(rows, totals, date, end);
   }
   const select = (date: string) => range(date, date);
-  const points = chartBuckets(scope).map(({ date, end }) => point(date, end));
+  const points = chartBuckets(scope).map(({ date, end }) => chartPoint(rows, totals, date, end));
   return { currency, rows, points, select, range, coveredMinor, totalMinor };
 }
 

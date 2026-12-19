@@ -20,11 +20,16 @@ function validInput(input) {
     && changedRevision(input) && changedResult(input);
 }
 
+const firstIssue = checks => checks.find(([bad]) => bad)?.[1];
+const check = (ok, message) => { if (!ok) throw Error(message); };
+
 function eventError(input, event, last) {
-  if (event.route !== input.route) return 'wrong route';
-  if (event.revision !== input.revision) return 'wrong revision';
-  if (!validTime(event.at) || event.at < last) return 'invalid timestamp';
-  if (event.kind === 'cancel') return 'cancelled';
+  return firstIssue([
+    [event.route !== input.route, 'wrong route'],
+    [event.revision !== input.revision, 'wrong revision'],
+    [!validTime(event.at) || event.at < last, 'invalid timestamp'],
+    [event.kind === 'cancel', 'cancelled'],
+  ]);
 }
 
 function validateEvents(input, events, sample) {
@@ -40,9 +45,11 @@ function validateEvents(input, events, sample) {
 }
 
 function validateRow(input, row) {
-  if (row.selectable !== true) return 'missing selectable row';
-  if (row.content !== input.expected) return 'wrong content';
-  if (['picker', 'query'].includes(input.action) && row.focused !== true) return 'missing focus';
+  return firstIssue([
+    [row.selectable !== true, 'missing selectable row'],
+    [row.content !== input.expected, 'wrong content'],
+    [['picker', 'query'].includes(input.action) && row.focused !== true, 'missing focus'],
+  ]);
 }
 
 function joinedFrame(row, frames) {
@@ -52,19 +59,26 @@ function joinedFrame(row, frames) {
   if (validTime(frame.at) && frame.at >= row.at) return frame;
 }
 
-function measure(input, events, frames, next) {
-  const id = validId(input.id) ? input.id : null;
-  const action = actions.includes(input.action) ? input.action : null;
-  const sample = { id, action };
-  const fail = reason => ({ ...sample, status: 'failed', reason });
-  if (!validInput(input)) return fail('invalid input');
+function verifiedSample(input, events, frames, sample) {
+  if (!validInput(input)) return { reason: 'invalid input' };
   const error = validateEvents(input, events, sample);
-  if (error) return fail(error);
+  if (error) return { reason: error };
   const row = events.find(event => event.kind === 'usable');
   const mismatch = validateRow(input, row);
-  if (mismatch) return fail(mismatch);
+  if (mismatch) return { reason: mismatch };
   const frame = joinedFrame(row, frames.get(row.frameId));
-  if (!frame) return fail('unmatched frame');
+  return frame ? { row, frame } : { reason: 'unmatched frame' };
+}
+
+function measure(input, events, frames, next) {
+  const sample = {
+    id: validId(input.id) ? input.id : null,
+    action: actions.includes(input.action) ? input.action : null,
+  };
+  const fail = reason => ({ ...sample, status: 'failed', reason });
+  const verified = verifiedSample(input, events, frames, sample);
+  if (verified.reason) return fail(verified.reason);
+  const { row, frame } = verified;
   if (next && next.at <= frame.at) return fail('superseded');
   return completed({ ...sample, frameId: frame.frameId, usableMs: row.at - input.at }, frame, input.at);
 }
@@ -75,11 +89,11 @@ function completed(sample, frame, start) {
 }
 
 function orderedInputs({ host, events, frames }) {
-  if (!hosts.includes(host)) throw Error('Invalid host');
-  if (![events, frames].every(Array.isArray)) throw Error('Invalid trace');
+  check(hosts.includes(host), 'Invalid host');
+  check([events, frames].every(Array.isArray), 'Invalid trace');
   const inputs = events.filter(event => event.kind === 'input');
-  if (!inputs.length) throw Error('No inputs');
-  if (inputs.slice(1).some((input, i) => input.at < inputs[i].at)) throw Error('Input order');
+  check(inputs.length > 0, 'No inputs');
+  check(!inputs.slice(1).some((input, i) => input.at < inputs[i].at), 'Input order');
   return inputs;
 }
 

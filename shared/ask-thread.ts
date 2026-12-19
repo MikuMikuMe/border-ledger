@@ -1,6 +1,6 @@
-import {askAnswer,askFacts,type AskAnswer,type AskIdentity,type AskReader} from './pulse-ask';
+import {askAnswer,askFacts,ownsSelection,type AskAnswer,type AskIdentity,type AskReader} from './pulse-ask';
 import type {EvidenceScope} from './pulse-navigation';
-import {parseProof,type PulseBridgeResponse,type PulseProof,type PulseRequest,type PulseText} from './pulse-operations';
+import {isPreview,matches,parseProof,type PulseBridgeResponse,type PulseProof,type PulseRequest,type PulseText} from './pulse-operations';
 import type {PulseSettings,PulseSharing} from './pulse-preferences';
 import {PulsePreferenceSession} from './pulse-preference-session';
 import {discoveryScope} from './ask-discovery';
@@ -17,18 +17,13 @@ const disabled={merchantSummary:false,transactionDetails:false};
 
 export function askContext(identity:AskIdentity|null|undefined,evidence:EvidenceScope|undefined,config:Provider|undefined,detailsAllowed:boolean):AskContext|null{
   if(!identity || !evidence?.selection)return null;
-  if(identity.userId!==evidence.selection.ownerId || identity.ledgerId!==evidence.selection.ledgerId)return null;
+  if(!ownsSelection(identity,evidence.selection))return null;
   return {identity,evidence,config:evidence.budgetMode?undefined:config,detailsAllowed};
 }
 
-function matchesProvider(config:Provider,review:Provider){
-  return config.provider===review.provider && config.model===review.model && config.revision===review.revision;
-}
-
-function authorizedPreview(result:PulseBridgeResponse,identity:AskIdentity){
-  if(result.version!==1 || result.operation!=='preview')throw Error('failed');
-  if('error' in result)throw Error('failed');
-  if(result.userId!==identity.userId || result.ledgerId!==identity.ledgerId)throw Error('scope');
+function authorizedPreview(result:PulseBridgeResponse,{userId,ledgerId}:AskIdentity){
+  if(!isPreview(result))throw Error('failed');
+  if(!matches(result,{userId,ledgerId}))throw Error('scope');
   return result;
 }
 
@@ -37,10 +32,14 @@ function checkedReview(result:PulseBridgeResponse,context:AskContext,change:Puls
   const {config}=context;
   if(!config || disclosure.kind!=='text')throw Error('scope');
   const {configurationRevision,model,endpoint,prompt,...reviewed}=disclosure;
-  if(!matchesProvider(config,{...reviewed,model,revision:configurationRevision}))throw Error('scope');
+  if(!matches(disclosure,{provider:config.provider,model:config.model,configurationRevision:config.revision}))throw Error('scope');
   if(JSON.stringify(change)!==JSON.stringify(reviewed))throw Error('scope');
-  if(!prompt || !endpoint.startsWith('https://'))throw Error('scope');
+  checkDestination(endpoint,prompt);
   return {change,proof:parseProof(proof),endpoint,model,prompt,answer};
+}
+
+function checkDestination(endpoint:string,prompt:string){
+  if(!prompt || !endpoint.startsWith('https://'))throw Error('scope');
 }
 
 function checkedAnalysis(reply:PulseBridgeResponse){
@@ -91,7 +90,7 @@ export class AskThread {
   private applySharing(profile:PulseSettings){
     const {config,detailsAllowed}=this.context;
     if(!config||this.busy)return;
-    const saved=profile.sharing.find(item=>item.provider===config.provider && item.configurationRevision===config.revision);
+    const saved=profile.sharing.find(item=>matches(item,{provider:config.provider,configurationRevision:config.revision}));
     if(!saved)return;
     this.saved=this.fields={merchantSummary:saved.merchantSummary,transactionDetails:saved.transactionDetails&&detailsAllowed};
     this.render();
@@ -101,7 +100,7 @@ export class AskThread {
     const profile=await prefs.read();
     if(signal.aborted||this.review)return;
     const {identity}=this.context;
-    if(profile.userId!==identity.userId||profile.ledgerId!==identity.ledgerId)return;
+    if(!matches(profile,{userId:identity.userId,ledgerId:identity.ledgerId}))return;
     this.applySharing(profile);
     const scope=discoveryScope(this.context);
     if(!scope)return;
@@ -145,6 +144,17 @@ export class AskThread {
     this.review=null;
     this.render();
   }
+  private failed(error:unknown,status:'reading'|'waiting'){
+    const reason=error instanceof Error?error.message:'';
+    this.review=null;
+    if(reason==='scope'){
+      this.turns=[];
+      this.discoveries?.close();
+      this.discoveries=undefined;
+    }
+    const known=(['scope','budget','coverage','merchant'] as const).find(code=>code===reason);
+    this.status=known??(status==='waiting'?'unknown':'failed');
+  }
   private async run(status:'reading'|'waiting',work:(signal:AbortSignal)=>Promise<void>){
     if(this.busy)return;
     const controller=this.pending=new AbortController();
@@ -153,15 +163,7 @@ export class AskThread {
     try{await work(controller.signal);}
     catch(error){
       if(controller.signal.aborted)return;
-      const reason=error instanceof Error?error.message:'';
-      this.review=null;
-      if(reason==='scope'){
-        this.turns=[];
-        this.discoveries?.close();
-        this.discoveries=undefined;
-      }
-      if(reason==='scope'||reason==='budget'||reason==='coverage'||reason==='merchant')this.status=reason;
-      else this.status=status==='waiting'?'unknown':'failed';
+      this.failed(error,status);
     }finally{
       if(this.pending===controller){
         this.pending=undefined;
@@ -191,6 +193,9 @@ export class AskThread {
       if(!signal.aborted)this.publish({question,answer},question);
     });
   }
+  private stale(signal:AbortSignal,draft:string){
+    return signal.aborted || this.draft!==draft;
+  }
   preview(){
     const {config,evidence}=this.context;
     const draft=this.draft;
@@ -198,27 +203,30 @@ export class AskThread {
     if(!draft.trim()||this.busy)return;
     return this.run('reading',async signal=>{
       const answer=await this.facts(signal,draft);
-      if(signal.aborted || this.draft!==draft)return;
+      if(this.stale(signal,draft))return;
       const {from,to}=answer.scope;
       const change:PulseText={kind:'text',provider:config.provider,from,to,ask:{
         selection:answer.scope,periodKey:evidence.periodKey??'custom',question:draft,...this.fields,
         day:evidence.day,paymentId:evidence.paymentId,
       }};
       const result=await this.services.send({version:1,operation:'preview',change},signal);
-      if(signal.aborted || this.draft!==draft)return;
+      if(this.stale(signal,draft))return;
       this.review=checkedReview(result,this.context,change,answer);
       this.status=null;
     });
+  }
+  private confirmReview({proof,change}:Review,signal:AbortSignal){
+    if(proof.expiresAt*1000<=Date.now())throw Error('scope');
+    return this.services.send({version:1,operation:'confirm',change,proof,consent:true},signal);
   }
   confirm(){
     const review=this.review;
     if(!review || this.busy)return;
     this.review=null;
-    const {change,proof,answer}=review;
+    const {change,answer}=review;
     const question=change.ask!.question;
     return this.run('waiting',async signal=>{
-      if(proof.expiresAt*1000<=Date.now())throw Error('scope');
-      const reply=await this.services.send({version:1,operation:'confirm',change,proof,consent:true},signal);
+      const reply=await this.confirmReview(review,signal);
       if(signal.aborted)return;
       const explanation=checkedAnalysis(reply);
       const fresh=await this.facts(signal,question);

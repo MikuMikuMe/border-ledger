@@ -12,16 +12,20 @@ const identity={userId:march.ownerId,ledgerId:march.ledgerId};
 const config={provider:'openai',revision:'c1',endpoint:'https://api.openai.com/v1/chat/completions',model:'synthetic',sharingConfirmed:true};
 const settings={...identity,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,memory:[],
   sharing:[{provider:'openai',configurationRevision:'c1',merchantSummary:true,transactionDetails:true}]};
+function pulseReply(init?:RequestInit){
+  const data=JSON.parse(String(init?.body));
+  if(data.operation==='read')return {version:1,operation:'read',settings};
+  if(data.operation==='preview')return {version:1,operation:'preview',...identity,
+    proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300},
+    disclosure:{...data.change,configurationRevision:'c1',endpoint:config.endpoint,model:config.model,prompt:'Reviewed payload'}};
+  throw Error('Unexpected send');
+}
 function mockApi(provider=false){
+  const configurations=provider?[config]:[];
   return vi.fn(async(path:string,init?:RequestInit):Promise<unknown>=>{
-    if(path==='/api/analysis')return {configurations:provider?[config]:[],detailedTransactions:true};
+    if(path==='/api/analysis')return {configurations,detailedTransactions:true};
     if(path.startsWith('/api/reports/'))return path.includes(march.from)?report(march,today):report(february,prior);
-    const data=JSON.parse(String(init?.body));
-    if(data.operation==='read')return {version:1,operation:'read',settings};
-    if(data.operation==='preview')return {version:1,operation:'preview',...identity,
-      proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300},
-      disclosure:{...data.change,configurationRevision:'c1',endpoint:config.endpoint,model:config.model,prompt:'Reviewed payload'}};
-    throw Error('Unexpected send');
+    return pulseReply(init);
   });
 }
 async function mount(api:LedgerApi){

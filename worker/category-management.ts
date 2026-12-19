@@ -62,8 +62,8 @@ async function prepareCleanup(db: D1Database, context: FinancialContext, input: 
   return { preview, tree, source, merge, impact, children };
 }
 
-export async function previewCategoryCleanup(db: D1Database, context: FinancialContext, source: unknown, target: unknown, hints: CleanupHints = {}) {
-  return (await prepareCleanup(db, context, { ...hints, from: nameValue(source), to: categoryName(target) })).preview;
+export async function previewCategoryCleanup(db: D1Database, context: FinancialContext, input: CleanupHints & { from?: unknown; to?: unknown }) {
+  return (await prepareCleanup(db, context, { ...input, from: nameValue(input.from), to: categoryName(input.to) })).preview;
 }
 
 function requireCategory(category:Category|undefined): asserts category is Category { if(!category)throw new RangeError('Category not found'); }

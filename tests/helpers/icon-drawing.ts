@@ -5,13 +5,16 @@ function chunk(type:string,data:Buffer){
   bytes.writeUInt32BE(crc32(bytes.subarray(4,-4)),bytes.length-4);
   return bytes;
 }
+function isDrawnPixel(style:string,x:number,y:number){
+  if(style==='opaque')return true;
+  if(style==='dense'&&x%6<2)return true;
+  const r=(x-512)**2+(y-512)**2;
+  return r>300**2&&r<390**2;
+}
 export function drawing(style='ring'){
   const pixels=Buffer.alloc(4097*1024);
   for(let y=0;y<1024;y++)for(let x=0;x<1024;x++){
-    const r=(x-512)**2+(y-512)**2;
-    const ring=r>300**2&&r<390**2;
-    const striped=style==='dense'&&x%6<2;
-    if(style==='opaque'||ring||striped)pixels[y*4097+4*x+4]=255;
+    if(isDrawnPixel(style,x,y))pixels[y*4097+4*x+4]=255;
   }
   if(style==='clipped')pixels[512*4097+4]=255;
   return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',Buffer.from('00000400000004000806000000','hex')),

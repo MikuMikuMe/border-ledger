@@ -44,12 +44,15 @@ export async function settings({db,context}:Route,guard:Guard):Promise<PulseSett
     memory:activeMemory(row.memory),sharing:JSON.parse(row.sharing)});
 }
 
+function validExpiry(expiresAt:number){
+  const now=Math.floor(Date.now()/1000);
+  if(expiresAt<=now || expiresAt>now+366*86400) throw analysisInputError('Choose an expiry within one year.');
+}
 function activeItem(current:PulseSettings,change:PulseEdit){
   if('useItem' in change) return current.memory.some(item=>item.itemId===change.useItem);
   if(!('remember' in change)) return true;
   const {itemId,expiresAt}=change.remember;
-  const now=Math.floor(Date.now()/1000);
-  if(expiresAt<=now || expiresAt>now+366*86400) throw analysisInputError('Choose an expiry within one year.');
+  validExpiry(expiresAt);
   return !itemId || current.memory.some(item=>item.itemId===itemId);
 }
 async function prepareEdit(route:Route,change:PulseEdit,current:PulseSettings):Promise<PreferenceDecision|null>{
@@ -59,16 +62,17 @@ async function prepareEdit(route:Route,change:PulseEdit,current:PulseSettings):P
   const configuration=await pulseConfiguration(route,change.sharing.provider);
   return configuration?.revision===change.sharing.configurationRevision?{...decision,configuration}:null;
 }
-export async function preparePreference(route:Route,change:PulseEdit|PulseForget,current:PulseSettings):Promise<PreferenceDecision|null>{
-  if(change.expectedRevision!==current.revision) return null;
-  if(change.expectedGeneration!==undefined && change.expectedGeneration!==current.forgetGeneration) return null;
-  if(change.kind==='edit') return prepareEdit(route,change,current);
+async function prepareForget({db,context}:Route,change:PulseForget):Promise<PreferenceDecision|null>{
   const decision={kind:'local',disclosure:change} as const;
   if(!('itemId' in change)) return decision;
-  const {db,context}=route;
   const fingerprint=await db.prepare(`SELECT revision,created_at,value_json FROM pulse_memory WHERE ${scope} AND item_id=?`)
     .bind(context.ledgerId,context.userId,change.itemId).first<Fingerprint>();
   return fingerprint?{...decision,fingerprint}:null;
+}
+export async function preparePreference(route:Route,change:PulseEdit|PulseForget,current:PulseSettings):Promise<PreferenceDecision|null>{
+  if(change.expectedRevision!==current.revision) return null;
+  if(change.expectedGeneration!==undefined && change.expectedGeneration!==current.forgetGeneration) return null;
+  return change.kind==='edit'?prepareEdit(route,change,current):prepareForget(route,change);
 }
 
 function memoryGuard({itemId,expiresAt}:PulseMemoryInput):Guard{
@@ -78,13 +82,13 @@ function memoryGuard({itemId,expiresAt}:PulseMemoryInput):Guard{
   return {sql:`SELECT count(*) FROM pulse_memory WHERE ${scope} AND expires_at>unixepoch()
     HAVING count(*)<64 AND ?>unixepoch()`,bindings:[expiresAt]};
 }
+function sharingGuard(provider:string,{endpoint,model,ciphertext,iv,revision}:NonNullable<PreferenceDecision['configuration']>):Guard{
+  return {sql:`SELECT 1 FROM ai_credentials WHERE ${scope} AND provider=? AND revision=?
+    AND endpoint=? AND model=? AND ciphertext=? AND iv=?`,bindings:[provider,revision,endpoint,model,ciphertext,iv]};
+}
 function unchangedItem(decision:PreferenceDecision):Guard|null{
   const {disclosure:change,fingerprint}=decision;
-  if('sharing' in change && decision.configuration){
-    const {endpoint,model,ciphertext,iv,revision}=decision.configuration;
-    return {sql:`SELECT 1 FROM ai_credentials WHERE ${scope} AND provider=? AND revision=?
-      AND endpoint=? AND model=? AND ciphertext=? AND iv=?`,bindings:[change.sharing.provider,revision,endpoint,model,ciphertext,iv]};
-  }
+  if('sharing' in change && decision.configuration) return sharingGuard(change.sharing.provider,decision.configuration);
   if('itemId' in change && fingerprint){
     return {sql:`SELECT 1 FROM pulse_memory WHERE ${scope} AND item_id=? AND revision=? AND created_at=? AND value_json=?`,
       bindings:[change.itemId,fingerprint.revision,fingerprint.created_at,fingerprint.value_json]};
@@ -109,13 +113,16 @@ function remember({db,context}:Route,input:PulseMemoryInput){
   return db.prepare(`INSERT INTO pulse_memory(ledger_id,user_id,item_id,kind,origin,value_json,expires_at)
     VALUES(?,?,lower(hex(randomblob(16))),?,?,?,?)`).bind(...ids,...data);
 }
+function profileStatement({db,context:{ledgerId,userId}}:Route,change:PulseEdit){
+  return db.prepare(`UPDATE pulse_settings SET revision=revision+1,default_screen=COALESCE(?,default_screen),
+    learning_paused=COALESCE(?,learning_paused),reminders_disabled=COALESCE(?,reminders_disabled) WHERE ${scope}`)
+    .bind('defaultScreen' in change?change.defaultScreen:null,'learningPaused' in change?Number(change.learningPaused):null,
+      'remindersDisabled' in change?Number(change.remindersDisabled):null,ledgerId,userId);
+}
 function editStatements(route:Route,change:PulseEdit){
   const {db,context:{ledgerId,userId}}=route;
   const ids=[ledgerId,userId];
-  const profile=db.prepare(`UPDATE pulse_settings SET revision=revision+1,default_screen=COALESCE(?,default_screen),
-    learning_paused=COALESCE(?,learning_paused),reminders_disabled=COALESCE(?,reminders_disabled) WHERE ${scope}`)
-    .bind('defaultScreen' in change?change.defaultScreen:null,'learningPaused' in change?Number(change.learningPaused):null,
-      'remindersDisabled' in change?Number(change.remindersDisabled):null,...ids);
+  const profile=profileStatement(route,change);
   if('sharing' in change){
     const {provider,configurationRevision,merchantSummary,transactionDetails}=change.sharing;
     return [profile,db.prepare(`INSERT INTO pulse_sharing(ledger_id,user_id,provider,configuration_revision,merchant_summary,transaction_details)

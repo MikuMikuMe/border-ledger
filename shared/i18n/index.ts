@@ -42,30 +42,18 @@ export function translatorFor(feature: Feature, locale: Locale) {
 type CountKey = Extract<MessageKey, `${string}{count}${string}`>
 type Forms<K extends CountKey> = Readonly<Partial<Record<Intl.LDMLPluralRule, K>> & { other: K }>
 
-function roundedPluralCount(count: number): number {
-  if (typeof Intl === "undefined") return Math.round(Math.abs(count) * 1000) / 1000
-  return Number(new Intl.NumberFormat("en", {useGrouping:false}).format(Math.abs(count)))
-}
-
 // Hermes can provide localized number formatting without implementing PluralRules.
 function cardinalCategory(locale: Locale, count: number): Intl.LDMLPluralRule {
   if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function") return new Intl.PluralRules(locale).select(count)
-  return fallbackCategory(locale, roundedPluralCount(count))
+  const value = typeof Intl === "undefined" ? Math.round(Math.abs(count) * 1000) / 1000
+    : Number(new Intl.NumberFormat("en", {useGrouping:false}).format(Math.abs(count)))
+  return fallbackCategory(locale, value)
 }
 
 function fallbackCategory(locale: Locale, value: number): Intl.LDMLPluralRule {
-  switch (locale) {
-    case "fr":
-      if (value < 2) return "one"
-      return millionCategory(value)
-    case "es":
-      return value === 1 ? "one" : millionCategory(value)
-    case "en": return value === 1 ? "one" : "other"
-    default: return "other"
-  }
-}
-
-function millionCategory(value: number): Intl.LDMLPluralRule {
+  if (locale === "en") return value === 1 ? "one" : "other"
+  if (!["fr", "es"].includes(locale)) return "other"
+  if (locale === "fr" ? value < 2 : value === 1) return "one"
   return value > 0 && value % 1_000_000 === 0 ? "many" : "other"
 }
 

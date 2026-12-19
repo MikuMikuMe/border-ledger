@@ -13,20 +13,24 @@ import {AskLedger} from '../features/budget/AskLedger';
 
 type Props={dark:boolean;isFocused?:boolean;scrollToTop():void;scope?:SpendingAnalysisScope;onCategoryActivity?:(scope:CategoryEvidence)=>void;
   identity?:HomeNavigation['identity'];evidence?:EvidenceScope;onEvidence?:(scope:EvidenceScope)=>void};
+async function loadReporting(target:{identity?:HomeNavigation['identity'];hasSelection:boolean;active:()=>boolean;setTimezone:(tz:ReportingTimezone)=>void;setDefaults:(value:AskDefaults|null)=>void}){
+  const preferences=await NativePreferences.readReporting();
+  if(!target.active())return;
+  const timeZone=preferences.reportingTimezone==='Asia/Shanghai'?'Asia/Shanghai':'America/Toronto';
+  target.setTimezone(timeZone);
+  if(target.hasSelection||!target.identity)return;
+  const snapshot=await NativeLedger.getSnapshot();
+  if(snapshot&&target.active())target.setDefaults({timeZone,accountIds:snapshot.accounts.map(item=>item.id).sort(),currency:preferences.preferredCurrency});
+}
+
 function useReporting({identity,evidence}:Props){
   const [timezone,setTimezone]=useState<ReportingTimezone|null>(null);
   const [defaults,setDefaults]=useState<AskDefaults|null>(null);
   useEffect(()=>{
     let active=true;
     setDefaults(null);
-    void NativePreferences.readReporting().then(async preferences=>{
-      if(!active)return;
-      const timeZone=preferences.reportingTimezone==='Asia/Shanghai'?'Asia/Shanghai':'America/Toronto';
-      setTimezone(timeZone);
-      if(evidence?.selection||!identity)return;
-      const snapshot=await NativeLedger.getSnapshot();
-      if(snapshot&&active)setDefaults({timeZone,accountIds:snapshot.accounts.map(item=>item.id).sort(),currency:preferences.preferredCurrency});
-    }).catch(()=>{if(active)setTimezone('America/Toronto');});
+    void loadReporting({identity,hasSelection:Boolean(evidence?.selection),active:()=>active,setTimezone,setDefaults})
+      .catch(()=>{if(active)setTimezone('America/Toronto');});
     return ()=>{active=false;};
   },[identity?.userId,identity?.ledgerId,evidence?.selection]);
   return {timezone,defaults};

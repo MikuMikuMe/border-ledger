@@ -1,5 +1,6 @@
 import {budgetSum} from '../src/domain/budget-tracking';
-import {isRecord} from './chart-evidence';
+import {isAmount,isRecord} from './chart-evidence';
+import {matches} from './pulse-operations';
 import type {EvidenceScope} from './pulse-navigation';
 import type {ReportEvidenceRow} from './report-evidence';
 
@@ -7,7 +8,15 @@ export type BudgetReader=(month:string,mode:'tracking'|'envelope',signal?:AbortS
 
 function invalid():never{throw Error('budget');}
 function amount(value:unknown){
-  return typeof value==='number' && Number.isSafeInteger(value)?value:invalid();
+  return isAmount(value)?value:invalid();
+}
+
+function record(value:unknown){
+  return isRecord(value)?value:invalid();
+}
+function records(value:unknown){
+  if(!Array.isArray(value)||!value.every(isRecord))invalid();
+  return value;
 }
 
 function counted(item:Record<string,unknown>,month:string,category:string){
@@ -15,18 +24,22 @@ function counted(item:Record<string,unknown>,month:string,category:string){
   return item.category===category && item.kind!=='income' && item.date.startsWith(month+'-');
 }
 
-function activityTotal(activity:unknown[],rows:readonly ReportEvidenceRow[],month:string,category:string){
+function checkedPayment(item:Record<string,unknown>,values:Map<string,ReportEvidenceRow>){
+  if(typeof item.id!=='string')invalid();
+  const row=values.get(item.id);
+  if(!row)invalid();
+  const activity=-amount(row.convertedMinorUnits);
+  if(!matches(item,{date:row.date,activityMinor:activity}))invalid();
+  values.delete(row.id);
+  return activity;
+}
+
+function activityTotal(activity:Record<string,unknown>[],rows:readonly ReportEvidenceRow[],month:string,category:string){
   const values=new Map(rows.map(row=>[row.id,row]));
   const payments:number[]=[];
   for(const item of activity){
-    if(!isRecord(item))invalid();
     if(!counted(item,month,category))continue;
-    if(typeof item.id!=='string')invalid();
-    const row=values.get(item.id);
-    if(!row||item.date!==row.date)invalid();
-    if(item.activityMinor!==-amount(row.convertedMinorUnits))invalid();
-    values.delete(row.id);
-    payments.push(item.activityMinor);
+    payments.push(checkedPayment(item,values));
   }
   if(values.size)invalid();
   return budgetSum(payments);
@@ -45,9 +58,9 @@ function budgetRow(mode:'tracking'|'envelope',row:Record<string,unknown>,activit
 
 function checkedMode(evidence:EvidenceScope,view:Record<string,unknown>){
   const {budgetMode,selection,budgetRevision}=evidence;
-  if(!budgetMode||!isRecord(view.settings))invalid();
-  if((view.mode??'envelope')!==budgetMode||view.settings.preferredMode!==budgetMode)invalid();
-  if(view.settings.revision!==amount(budgetRevision)||view.settings.currency!==selection?.reportingCurrency)invalid();
+  if(!budgetMode)invalid();
+  if((view.mode??'envelope')!==budgetMode)invalid();
+  if(!matches(record(view.settings),{preferredMode:budgetMode,revision:amount(budgetRevision),currency:selection?.reportingCurrency}))invalid();
   return budgetMode;
 }
 
@@ -58,13 +71,17 @@ function checkedCategory(evidence:EvidenceScope,month:unknown){
   return {month,category};
 }
 
+function categoryRow(categories:Record<string,unknown>[],mode:'tracking'|'envelope',category:string){
+  const eligible=categories.filter(row=>row.category===category && (mode==='envelope'||row.direction==='expense'));
+  if(eligible.length!==1)invalid();
+  return eligible[0];
+}
+
 export function budgetFacts(evidence:EvidenceScope,input:unknown,rows:readonly ReportEvidenceRow[]){
-  if(!isRecord(input)||!isRecord(input.summary))invalid();
-  const mode=checkedMode(evidence,input);
-  const {categories}=input.summary;
-  const {month,category}=checkedCategory(evidence,input.summary.month);
-  if(!Array.isArray(categories)||!Array.isArray(input.activity))invalid();
-  const matches=categories.filter(row=>row.category===category && (mode==='envelope'||row.direction==='expense'));
-  if(matches.length!==1)invalid();
-  return budgetRow(mode,matches[0],activityTotal(input.activity,rows,month,category));
+  const view=record(input);
+  const mode=checkedMode(evidence,view);
+  const summary=record(view.summary);
+  const {month,category}=checkedCategory(evidence,summary.month);
+  const row=categoryRow(records(summary.categories),mode,category);
+  return budgetRow(mode,row,activityTotal(records(view.activity),rows,month,category));
 }

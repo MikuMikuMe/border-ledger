@@ -56,7 +56,7 @@ const postHandlers:Record<string,(input:PostContext)=>Promise<Response>>={
  restore:async({db,context,body})=>{await restoreCategory(db,context,body.name,body.treeVersion);return json({ok:true});},
  'purge-preview':async({db,context,body})=>json(await previewCategoryPurge(db,context,body)),
  purge:async({db,context,body})=>{await purgeCategory(db,context,body);return json({ok:true});},
- preview:async({db,context,body})=>json(await previewCategoryCleanup(db,context,body.from,body.to,body)),
+ preview:async({db,context,body})=>json(await previewCategoryCleanup(db,context,body)),
  cleanup:cleanupRequest,
  icon:async({db,context,body,auth})=>{
   if('readAsset' in body)return json(await readCategoryIcon(db,context,body));
@@ -85,16 +85,18 @@ function categoryError(error:unknown) {
  if(error instanceof Error&&error.message.startsWith('Category cleanup conflict'))return json({code:'category_conflict',message:'Categories or budgets changed. Refresh categories or preview and retry.'},409);
  throw error;
 }
+async function categoryGet(db:D1Database,context:FinancialContext,url:URL,root:string) {
+ if(url.pathname===root+'/resolve')return resolveCategory(db,context,url.searchParams);
+ if(url.pathname===root)return json(categoryResponse(await listCategoryTree(db,context)));
+ return json({code:'not_found',message:'Not found'},404);
+}
 export async function handleCategoryApi(request:Request,db:D1Database,context:FinancialContext,route:string|{root:string;sessionKey?:string}):Promise<Response|null> {
  const {root,sessionKey}=typeof route==='string'?{root:route}:route;
  const url=new URL(request.url),path=url.pathname;
  context=immutableFinancialContext(context);
  if(path!==root&&!path.startsWith(`${root}/`))return null;
  try {
-  if(request.method==='GET'){
-   if(path===root+'/resolve')return await resolveCategory(db,context,url.searchParams);
-   if(path===root)return json(categoryResponse(await listCategoryTree(db,context)));
-  }
+  if(request.method==='GET')return await categoryGet(db,context,url,root);
   if(request.method==='POST')return await categoryPost(request,db,iconSession(request,context,sessionKey),path.slice(root.length+1));
   return json({code:'not_found',message:'Not found'},404);
  } catch(error) {

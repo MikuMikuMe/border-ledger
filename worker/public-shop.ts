@@ -13,21 +13,26 @@ function publicQuery(fields:Record<string,unknown>){
   return {name,region,topic:topic as Topic};
 }
 
-export function parseSearch(fields:Record<string,unknown>):PulseTool{
-  if(fields.tool!=='web_search')invalid();
-  const query=publicQuery(fields);
-  const {topic}=query;
+function parseSearchWithPurpose(fields:Record<string,unknown>,query:ReturnType<typeof publicQuery>):PulseTool{
   const base={kind:'tool',provider:'openai',tool:'web_search',...query} as const;
-  const count=Object.keys(fields).length;
-  if(count===6&&topic!=='offers')return {...base,topic};
-  const purpose=purposes[topic];
+  const purpose=purposes[query.topic];
   if(fields.purpose!==purpose)invalid();
-  if(topic!=='offers'){
+  const count=Object.keys(fields).length;
+  if(query.topic!=='offers'){
     if(count!==7)invalid();
     return {...base,purpose};
   }
   if(count!==8||fields.offerConsent!==true)invalid();
   return {...base,purpose,offerConsent:true};
+}
+
+export function parseSearch(fields:Record<string,unknown>):PulseTool{
+  if(fields.tool!=='web_search')invalid();
+  const query=publicQuery(fields);
+  if(Object.keys(fields).length===6&&query.topic!=='offers'){
+    return {kind:'tool',provider:'openai',tool:'web_search',...query,topic:query.topic};
+  }
+  return parseSearchWithPurpose(fields,query);
 }
 
 function sourceData(text:string){

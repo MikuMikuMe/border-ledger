@@ -29,74 +29,88 @@ describe('button interactions', () => {
     vi.useRealTimers();
   });
 
+  function mockAccountsResponse() {
+    return new Response(JSON.stringify({ accounts: demoAccounts.map((account) => ({
+      id: account.id,
+      name: account.name,
+      institution: account.institution,
+      currency: account.currency,
+      kind: account.kind,
+      status: account.status,
+      last_synced_at: account.lastSyncedAt,
+      plaid_item_id: account.plaidItemId ?? null,
+    })) }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+
+  function mockPreferencesResponse(init?: RequestInit) {
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as { expectedRevision: number; reportingTimezone: string; weekStart: 0 | 1; preferredCurrency: string | null };
+      return new Response(JSON.stringify({ reportingTimezone: body.reportingTimezone, weekStart: body.weekStart, preferredCurrency: body.preferredCurrency, revision: body.expectedRevision + 1 }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ reportingTimezone: 'America/Toronto', weekStart: 1, preferredCurrency: null, revision: 0 }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+
+  function mockSummaryResponse(url: URL) {
+    reportCalls.push(url);
+    const target = url.searchParams.get('reportingCurrency');
+    return new Response(JSON.stringify({
+      ledgerId: 'personal',
+      from: '2026-10-01',
+      to: '2026-10-14',
+      includeProvisional: false,
+      currencyTotals: [
+        { currency: 'CAD', confirmedMinorUnits: 10000, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
+        { currency: 'CNY', confirmedMinorUnits: 20000, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
+      ],
+      dailyTotals: [
+        { date: '2026-10-12', currency: 'CAD', confirmedMinorUnits: 10000, provisionalMinorUnits: 0 },
+        { date: '2026-10-11', currency: 'CNY', confirmedMinorUnits: 20000, provisionalMinorUnits: 0 },
+      ],
+      reportingCurrency: target,
+      convertedTotals: target ? { confirmedMinorUnits: 30000, provisionalMinorUnits: 0, confirmedCount: 2, provisionalCount: 0 } : null,
+      convertedDailyTotals: target ? [{ date: '2026-10-12', confirmedMinorUnits: 30000, provisionalMinorUnits: 0 }] : [],
+      fx: { provider: 'frankfurter', complete: true, unavailableSourceCurrencies: [], lockedDateCount: 1, observedDateRange: { earliest: '2026-10-12', latest: '2026-10-12' }, chineseBankBand: null },
+      reviewCount: 1,
+      excludedCount: 0,
+      sourceCoverage: { plaid: 1, statement: 1 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+
+  function mockTransactionsResponse() {
+    return new Response(JSON.stringify({ transactions: transactions.map((transaction) => ({
+      id: transaction.id,
+      account_id: transaction.accountId,
+      date: transaction.date,
+      merchant: transaction.merchant,
+      amount_minor: transaction.amountMinor,
+      currency: transaction.currency,
+      category: transaction.category,
+      kind: transaction.kind,
+      status: transaction.status,
+      source: transaction.source,
+      fingerprint: transaction.fingerprint,
+      note: transaction.note,
+    })) }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+
+  async function mockWorkspaceFetch(input: RequestInfo | URL, init?: RequestInit) {
+    const url = new URL(String(input), 'https://ledger.example.test');
+    const handlers = new Map<string, () => Response>([
+      ['/api/accounts', mockAccountsResponse],
+      ['/api/review/alerts', () => new Response(JSON.stringify({ items: [], page: { nextCursor: null, limit: 50 }, reviewCount: 1 }))],
+      ['/api/preferences', () => mockPreferencesResponse(init)],
+      ['/api/reports/summary', () => mockSummaryResponse(url)],
+    ]);
+    return (handlers.get(url.pathname) ?? mockTransactionsResponse)();
+  }
+
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date('2026-10-14T16:00:00Z'));
     reportCalls = [];
     transactions = demoTransactions;
     fetchSpy = privateFetchSpy();
-    fetchSpy.mockImplementation(async (input, init) => {
-      const url = new URL(String(input), 'https://ledger.example.test');
-      if (url.pathname === '/api/accounts') {
-        return new Response(JSON.stringify({ accounts: demoAccounts.map((account) => ({
-          id: account.id,
-          name: account.name,
-          institution: account.institution,
-          currency: account.currency,
-          kind: account.kind,
-          status: account.status,
-          last_synced_at: account.lastSyncedAt,
-          plaid_item_id: account.plaidItemId ?? null,
-        })) }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      if(url.pathname==='/api/review/alerts')return new Response(JSON.stringify({items:[],page:{nextCursor:null,limit:50},reviewCount:1}));
-      if (url.pathname === '/api/preferences') {
-        if (init?.method === 'PATCH') {
-          const body = JSON.parse(String(init.body)) as { expectedRevision: number; reportingTimezone: string; weekStart: 0 | 1; preferredCurrency: string | null };
-          return new Response(JSON.stringify({ reportingTimezone: body.reportingTimezone, weekStart: body.weekStart, preferredCurrency: body.preferredCurrency, revision: body.expectedRevision + 1 }), { status: 200, headers: { 'content-type': 'application/json' } });
-        }
-        return new Response(JSON.stringify({ reportingTimezone: 'America/Toronto', weekStart: 1, preferredCurrency: null, revision: 0 }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      if (url.pathname === '/api/reports/summary') {
-        reportCalls.push(url);
-        const target = url.searchParams.get('reportingCurrency');
-        return new Response(JSON.stringify({
-          ledgerId: 'personal',
-          from: '2026-10-01',
-          to: '2026-10-14',
-          includeProvisional: false,
-          currencyTotals: [
-            { currency: 'CAD', confirmedMinorUnits: 10000, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
-            { currency: 'CNY', confirmedMinorUnits: 20000, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
-          ],
-          dailyTotals: [
-            { date: '2026-10-12', currency: 'CAD', confirmedMinorUnits: 10000, provisionalMinorUnits: 0 },
-            { date: '2026-10-11', currency: 'CNY', confirmedMinorUnits: 20000, provisionalMinorUnits: 0 },
-          ],
-          reportingCurrency: target,
-          convertedTotals: target ? { confirmedMinorUnits: 30000, provisionalMinorUnits: 0, confirmedCount: 2, provisionalCount: 0 } : null,
-          convertedDailyTotals: target ? [{ date: '2026-10-12', confirmedMinorUnits: 30000, provisionalMinorUnits: 0 }] : [],
-          fx: { provider: 'frankfurter', complete: true, unavailableSourceCurrencies: [], lockedDateCount: 1, observedDateRange: { earliest: '2026-10-12', latest: '2026-10-12' }, chineseBankBand: null },
-          reviewCount: 1,
-          excludedCount: 0,
-          sourceCoverage: { plaid: 1, statement: 1 },
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      return new Response(JSON.stringify({ transactions: transactions.map((transaction) => ({
-        id: transaction.id,
-        account_id: transaction.accountId,
-        date: transaction.date,
-        merchant: transaction.merchant,
-        amount_minor: transaction.amountMinor,
-        currency: transaction.currency,
-        category: transaction.category,
-        kind: transaction.kind,
-        status: transaction.status,
-        source: transaction.source,
-        fingerprint: transaction.fingerprint,
-        note: transaction.note,
-      })) }), { status: 200, headers: { 'content-type': 'application/json' } });
-    });
+    fetchSpy.mockImplementation(mockWorkspaceFetch);
   });
 
   async function renderApp() {

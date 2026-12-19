@@ -99,6 +99,14 @@ function useReports(props:Props,window:ReportWindow){
   return {result:result?.key===key?result:undefined,busy,refresh:()=>retry(n=>n+1)};
 }
 
+function HomeModeButton({mode,text,onToggle}:{mode:HomeNavigation['state']['mode'];text:ReturnType<typeof homeCopy>['text'];onToggle():void}){
+  const next=mode==='chart'?'quick':'chart';
+  const current=mode==='chart'?'chart':'quick';
+  return <button type="button" className="home-mode" data-focus="home-mode" onClick={onToggle}>
+    <span data-alternate={text(current)}>{text(next)}</span>
+  </button>;
+}
+
 function HomeTools({home,reportingWindows,window,scope}:Props&{window:ReportWindow;scope?:ChartSelection}){
   const {mode}=home.state;
   const {t,language}=useWebLanguage();
@@ -114,9 +122,7 @@ function HomeTools({home,reportingWindows,window,scope}:Props&{window:ReportWind
           onApply={(start,end)=>home.update({preset:'custom',custom:{key:'custom',label:t('Custom'),start,end},day:undefined})}/>
       </div>
       <div className="home-actions">
-        <button type="button" className="home-mode" data-focus="home-mode" onClick={()=>home.update({mode:mode==='chart'?'quick_look':'chart',defaultApplied:true})}>
-          <span data-alternate={text(mode==='chart'?'chart':'quick')}>{text(mode==='chart'?'quick':'chart')}</span>
-        </button>
+        <HomeModeButton mode={mode} text={text} onToggle={()=>home.update({mode:mode==='chart'?'quick_look':'chart',defaultApplied:true})}/>
         <button type="button" data-focus="home-ask" disabled={!scope} onClick={()=>scope&&home.ask(scope,{periodKey:window.key,day})}>
           {label} <MessageCircle size={18}/>
         </button>
@@ -125,44 +131,68 @@ function HomeTools({home,reportingWindows,window,scope}:Props&{window:ReportWind
   );
 }
 
+function reportCurrencyList(report?:Report|null){
+  const summary=report?.summary?.currencyTotals.map(row=>row.currency)??[];
+  return [...(report?.currencies??[]),...summary];
+}
+
 function useCurrencies({accounts,transactions}:Props,report?:Report|null){
   return useMemo(()=>orderedCurrencies([
-    ...accounts.flatMap(a=>a.currencies??[a.currency]),...transactions.map(row=>row.currency),
-    ...report?.currencies??[],...report?.summary?.currencyTotals.map(row=>row.currency)??[],
+    ...accounts.flatMap(a=>a.currencies??[a.currency]),
+    ...transactions.map(row=>row.currency),
+    ...reportCurrencyList(report),
   ].filter(Boolean)),[accounts,transactions,report]);
+}
+
+function SourceCurrencySelect({value,currencies,text,onChange}:{
+  value?:string;currencies:string[];text:ReturnType<typeof homeCopy>['text'];onChange(currency:string|undefined):void;
+}){
+  return <label>{text('source')}<select value={value??''} onChange={e=>onChange(e.target.value||undefined)}>
+    <option value="">{text('any')}</option>{currencies.map(unit=><option key={unit}>{unit}</option>)}</select></label>;
+}
+
+function RefreshStatus({busy,time,text,retry}:{busy:boolean;time?:string;text:ReturnType<typeof homeCopy>['text'];retry():void}){
+  const label=busy?text('loading'):time&&text('updated',time);
+  return <div className="home-refresh">
+    <small role="status">{label}</small>
+    <button type="button" onClick={retry} disabled={busy}><RefreshCw size={16}/>{text('refresh')}</button>
+  </div>;
+}
+
+function filterSummaryParts(state:HomeNavigation['state'],text:ReturnType<typeof homeCopy>['text']){
+  const {currency,includeProvisional,grouping}=state;
+  return [text('filters'),currency,includeProvisional&&text('pending'),grouping!=='daily'&&text(grouping)].filter(Boolean).join(' · ');
+}
+
+function OriginalToggle({preferredCurrency,original,text,onToggle}:{
+  preferredCurrency:string|null;original?:boolean;text:ReturnType<typeof homeCopy>['text'];onToggle():void;
+}){
+  if(!preferredCurrency)return null;
+  return <button onClick={onToggle}>{original?text('convert',preferredCurrency):text('original')}</button>;
 }
 
 function ReportOptions(props:Props&{hasChart:boolean;currencies:string[];busy:boolean;retry():void;time?:string}){
   const {home,currencies,busy,retry,time,preferredCurrency}=props;
   const {includeProvisional,grouping}=home.state;
-  const {language}=useWebLanguage();
-  const {text}=homeCopy(language);
-  const current=[home.state.currency,includeProvisional&&text('pending'),grouping!=='daily'&&text(grouping)].filter(Boolean);
-
+  const {text}=homeCopy(useWebLanguage().language);
   return <div className="home-options">
     <details>
-      <summary>{[text('filters'),...current].join(' · ')}</summary>
+      <summary>{filterSummaryParts(home.state,text)}</summary>
       <div className="home-controls">
       <label><input type="checkbox" checked={includeProvisional}
         onChange={event=>home.update({includeProvisional:event.target.checked,day:undefined})}/>{text('provisional')}</label>
-      <label>{text('source')}<select value={home.state.currency??''} onChange={e=>home.update({currency:e.target.value||undefined,day:undefined})}>
-        <option value="">{text('any')}</option>{currencies.map(unit=><option key={unit}>{unit}</option>)}</select></label>
-      {preferredCurrency&&<button onClick={()=>home.update({original:!home.state.original,day:undefined})}>
-        {home.state.original?text('convert',preferredCurrency):text('original')}</button>}
-      {props.hasChart&&<ChartRangePicker range={home.state.grouping} onChange={grouping=>home.update({grouping,day:undefined})}/>}
+      <SourceCurrencySelect value={home.state.currency} currencies={currencies} text={text} onChange={currency=>home.update({currency,day:undefined})}/>
+      <OriginalToggle preferredCurrency={preferredCurrency} original={home.state.original} text={text} onToggle={()=>home.update({original:!home.state.original,day:undefined})}/>
+      {props.hasChart&&<ChartRangePicker range={grouping} onChange={next=>home.update({grouping:next,day:undefined})}/>}
       </div>
     </details>
-    <div className="home-refresh">
-      <small role="status">{busy?text('loading'):time&&text('updated',time)}</small>
-      <button type="button" onClick={retry} disabled={busy}><RefreshCw size={16}/>{text('refresh')}</button>
-    </div>
+    <RefreshStatus busy={busy} time={time} text={text} retry={retry}/>
   </div>;
 }
 
 function HomeBody(props:Props&{currencies:string[];window:ReportWindow;report?:Report|null;retry():void}){
   const {home,report,window,retry}=props;
-  const {language}=useWebLanguage();
-  const {text}=homeCopy(language);
+  const {text}=homeCopy(useWebLanguage().language);
   const [explanation,explain]=useState(()=>home.state.focus?.startsWith('comparison-')??false);
   if(props.workspaceStatus==='error'||report===null)
     return <div role="alert">{text('error')} <button onClick={retry}>{text('retry')}</button></div>;
@@ -184,9 +214,16 @@ function RefreshFailure({result,busy,retry}:{result?:ReportRead;busy:boolean;ret
   return <div role="alert">{t('Refresh failed. Try again.')} <button type="button" onClick={retry}>{t('Retry')}</button></div>;
 }
 
+function HomeFooterLinks({onNavigate}:{onNavigate:Props['onNavigate']}){
+  const {t}=useWebLanguage();
+  return <div className="home-controls">
+    <button onClick={()=>onNavigate('wealth')}>{t('Open Wealth')} <BarChart3 size={16}/></button>
+    <button onClick={()=>onNavigate('accounts')}>{t('Set reporting rules')} <Settings2 size={16}/></button>
+  </div>;
+}
+
 export function HomeOutlet(props:Props){
   const {home,workspaceStatus}=props;
-  const {t}=useWebLanguage();
   const window=periodWindow(props);
   const {result,busy,refresh}=useReports(props,window);
   const report=result?.report,scope=report?.data?.current.scope;
@@ -199,10 +236,7 @@ export function HomeOutlet(props:Props){
     <HomeBody {...props} currencies={currencies} window={window} report={report} retry={retry}/>
     <ReportOptions {...props} hasChart={!!scope} currencies={currencies} busy={busy} retry={retry} time={result?.time}/>
     <Breakdown {...props} report={report} scope={scope}/>
-    <div className="home-controls">
-      <button onClick={()=>props.onNavigate('wealth')}>{t('Open Wealth')} <BarChart3 size={16}/></button>
-      <button onClick={()=>props.onNavigate('accounts')}>{t('Set reporting rules')} <Settings2 size={16}/></button>
-    </div>
+    <HomeFooterLinks onNavigate={props.onNavigate}/>
   </div>;
 }
 
@@ -215,14 +249,25 @@ function Breakdown({report,home,accounts,scope,ledgerApi,refreshWorkspace}:Props
   </>;
 }
 
-function ReportNotes({report,home,showCoverage}:{report:OverviewReport;home:HomeNavigation;showCoverage:boolean}){
+function ReviewCallout({count,onClick}:{count:number;onClick():void}){
   const {t}=useWebLanguage();
+  if(count<=0)return null;
+  return <button className="review-callout" onClick={onClick}>
+    {t(count===1?'{count} record needs review':'{count} records need review',{count})}</button>;
+}
+
+function CoverageNote({report,includeProvisional,show}:{report:OverviewReport;includeProvisional:boolean;show:boolean}){
+  const {t}=useWebLanguage();
+  if(!show||!report.reportingCurrency)return null;
+  return <details><summary>{t('Rate coverage')}</summary>
+    <SourceConversionNote report={report} includeProvisional={includeProvisional}/></details>;
+}
+
+function ReportNotes({report,home,showCoverage}:{report:OverviewReport;home:HomeNavigation;showCoverage:boolean}){
   return <>
-    {report.reviewCount>0&&<button className="review-callout" onClick={home.review}>
-      {t(report.reviewCount===1?'{count} record needs review':'{count} records need review',{count:report.reviewCount})}</button>}
+    <ReviewCallout count={report.reviewCount} onClick={home.review}/>
     {report.fx.chineseBankBand&&<ChineseBankBandView band={report.fx.chineseBankBand}/>}
-    {showCoverage&&report.reportingCurrency&&<details><summary>{t('Rate coverage')}</summary>
-      <SourceConversionNote report={report} includeProvisional={home.state.includeProvisional}/></details>}
+    <CoverageNote report={report} includeProvisional={home.state.includeProvisional} show={showCoverage}/>
   </>;
 }
 

@@ -10,23 +10,46 @@ import {reviewStateGuard} from './review-publication';
 
 export class InvalidCategoryIcon extends Error {}
 
+function requireString(value:unknown){
+  if(typeof value!=='string')throw new InvalidCategoryIcon();
+  return value;
+}
+
+function requireSafeInteger(value:unknown){
+  if(typeof value!=='number'||!Number.isSafeInteger(value))throw new InvalidCategoryIcon();
+  return value;
+}
+
+function symbolKey(key:unknown){
+  if(key===null)return null;
+  const value=requireString(key);
+  if(!getSymbol(value))throw new InvalidCategoryIcon();
+  return value;
+}
+
 function parseChoice({categoryId,key,revision}:Record<string,unknown>){
-  if(typeof categoryId!=='string'||!categoryId)throw new InvalidCategoryIcon();
-  const version=iconRevision(revision);
-  if(key===null)return {categoryId,key,revision:version};
-  if(typeof key!=='string'||!getSymbol(key))throw new InvalidCategoryIcon();
-  return {categoryId,key,revision:version};
+  const id=requireString(categoryId);
+  if(!id)throw new InvalidCategoryIcon();
+  return {categoryId:id,key:symbolKey(key),revision:iconRevision(revision)};
 }
 
 function iconRevision(revision:unknown){
-  if(typeof revision!=='number'||!Number.isSafeInteger(revision))throw new InvalidCategoryIcon();
-  if(revision<0||revision>=Number.MAX_SAFE_INTEGER)throw new InvalidCategoryIcon();
-  return revision;
+  const value=requireSafeInteger(revision);
+  if(value<0||value>=Number.MAX_SAFE_INTEGER)throw new InvalidCategoryIcon();
+  return value;
+}
+
+function encodeMask(mask:ArrayBuffer|number[]){
+  return btoa(String.fromCharCode(...new Uint8Array(mask)));
+}
+
+function decodeMask(draft:string){
+  return Uint8Array.from(atob(draft),char=>char.charCodeAt(0));
 }
 
 export async function readCategoryIcon(db:D1Database,context:FinancialContext,body:Record<string,unknown>){
-  const {categoryId,readAsset}=body;
-  if(typeof categoryId!=='string'||typeof readAsset!=='string')throw new InvalidCategoryIcon();
+  const categoryId=requireString(body.categoryId);
+  const readAsset=requireString(body.readAsset);
   const revision=iconRevision(body.revision);
   await assertFinancialAuthority(db,context,'ledger:read');
   const row=await db.prepare(`SELECT a.alpha_mask AS mask FROM category_icon_assets a
@@ -35,29 +58,35 @@ export async function readCategoryIcon(db:D1Database,context:FinancialContext,bo
     .bind(context.ledgerId,categoryId,readAsset,revision).first<{mask:ArrayBuffer|number[]}>();
   await assertFinancialAuthority(db,context,'ledger:read');
   if(!row)throw new Error('Category cleanup conflict: refresh icon');
-  return {draft:btoa(String.fromCharCode(...new Uint8Array(row.mask)))};
+  return {draft:encodeMask(row.mask)};
+}
+
+function sessionGuardStatements(db:D1Database,context:FinancialContext){
+  if(!('credentialType' in context))return [];
+  return [reviewStateGuard(db,context,
+    'EXISTS (SELECT 1 FROM owner_session_families WHERE id=? AND device_id IS ?)',[context.familyId,context.deviceId])];
 }
 
 function approvedAsset(db:D1Database,context:FinancialContext,{approval,draft}:CustomIcon,categoryId:string){
   const {ledgerId,userId}=context;
   const {expiresAt,previewHash,settingsRevision}=approval;
   const assetId=crypto.randomUUID();
-  const statements=[
+  return {assetId,statements:[
+    ...sessionGuardStatements(db,context),
     reviewStateGuard(db,context,`EXISTS (SELECT 1 FROM pulse_permissions p LEFT JOIN pulse_settings s USING(ledger_id,user_id)
       WHERE p.ledger_id=? AND p.user_id=? AND p.provider='openai' AND p.purpose='image_generation'
       AND p.decision_hash=? AND p.consumed_at IS NOT NULL AND p.expires_at=? AND p.expires_at>unixepoch()
       AND COALESCE(s.revision,1)=?)`,[ledgerId,userId,previewHash,expiresAt,settingsRevision]),
     db.prepare('INSERT INTO category_icon_assets(ledger_id,category_id,asset_id,side,alpha_mask) VALUES(?,?,?,48,?)')
-      .bind(ledgerId,categoryId,assetId,Uint8Array.from(atob(draft),char=>char.charCodeAt(0))),
-  ];
-  if('credentialType' in context)statements.unshift(reviewStateGuard(db,context,
-    'EXISTS (SELECT 1 FROM owner_session_families WHERE id=? AND device_id IS ?)',[context.familyId,context.deviceId]));
-  return {assetId,statements};
+      .bind(ledgerId,categoryId,assetId,decodeMask(draft)),
+  ]};
 }
 
 function validateApproval({signature,previewHash,expiresAt,settingsRevision}:CustomIcon['approval']){
-  if(!Number.isSafeInteger(expiresAt)||!Number.isSafeInteger(settingsRevision))throw new InvalidCategoryIcon();
-  if(typeof signature!=='string'||typeof previewHash!=='string')throw new InvalidCategoryIcon();
+  requireSafeInteger(expiresAt);
+  requireSafeInteger(settingsRevision);
+  requireString(signature);
+  requireString(previewHash);
 }
 
 async function verifiedDraft(auth:IconSession,target:Parameters<typeof signIcon>[1],value:unknown){
@@ -68,13 +97,22 @@ async function verifiedDraft(auth:IconSession,target:Parameters<typeof signIcon>
   return custom;
 }
 
+function findActiveCategory(categories:Awaited<ReturnType<typeof listCategoryTree>>['categories'],categoryId:string){
+  return categories.find(item=>item.categoryId===categoryId&&!item.archived);
+}
+
 async function currentCategory(db:D1Database,context:FinancialContext,{categoryId,revision}:ReturnType<typeof parseChoice>){
   await assertFinancialAuthority(db,context,'ledger:review');
   const tree=await listCategoryTree(db,context);
-  const category=tree.categories.find(item=>item.categoryId===categoryId&&!item.archived);
+  const category=findActiveCategory(tree.categories,categoryId);
   if(!category||revision!==(category.icon?.revision??0))throw new Error('Category cleanup conflict: refresh icon');
   const parent=tree.categories.find(item=>item.name===category.parent);
   return {category,parent,treeVersion:tree.treeVersion};
+}
+
+function iconSource(custom:CustomIcon|null,key:string|null){
+  if(custom)return 'custom';
+  return key===null?'suggested':'manual';
 }
 
 export async function changeCategoryIcon(db:D1Database,context:FinancialContext,body:Record<string,unknown>,auth:IconSession){
@@ -87,7 +125,7 @@ export async function changeCategoryIcon(db:D1Database,context:FinancialContext,
   const {assetId,statements}=custom?approvedAsset(db,context,custom,categoryId):{assetId:null,statements:[]};
   // A reset keeps the concurrency token but lets future names and parents choose the glyph.
   const fallback=key??'automatic';
-  const source=custom?'custom':key===null?'suggested':'manual';
+  const source=iconSource(custom,key);
   const {ledgerId}=context;
   await db.batch([
     financialAuthorityGuard(db,context,'ledger:read'),financialAuthorityGuard(db,context,'ledger:review'),

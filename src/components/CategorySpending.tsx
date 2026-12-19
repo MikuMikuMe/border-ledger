@@ -28,23 +28,45 @@ function DailyTotals({report,includeProvisional}:{report:Report;includeProvision
   </div>)}
  </details>;
 }
-function CategoryTotals({report,includeProvisional}:{report:Report;includeProvisional:boolean}) {
-  const { formatMoney } = useWebFormats();
-  const { t } = useWebLanguage();
- const {convertedTotals:converted,reportingCurrency,fx}=report;
+function totalAmount(row:Pick<Total,'confirmedMinorUnits'|'provisionalMinorUnits'>,includeProvisional:boolean){
+ return row.confirmedMinorUnits+(includeProvisional?row.provisionalMinorUnits:0);
+}
+function CategoryTotalRow({total,includeProvisional}:{total:Total;includeProvisional:boolean}){
+ const {formatMoney}=useWebFormats();
+ return <p><strong className="category-total">{total.currency}: {formatMoney(totalAmount(total,includeProvisional),total.currency)}</strong></p>;
+}
+function ConvertedSummary({report,includeProvisional}:{report:Report;includeProvisional:boolean}){
+ const {formatMoney}=useWebFormats();
+ const {t}=useWebLanguage();
+ const {convertedTotals:converted,reportingCurrency}=report;
  const state=reportConversionState(report,includeProvisional);
- const missing=fx?.unavailableSourceCurrencies;
+ if(state==='unavailable')return <p>{t("Converted total unavailable.")}</p>;
+ if(!converted||!reportingCurrency)return null;
  const label=state==='partial'?t('Partial conversion'):t('Converted');
+ return <p>{label}: {formatMoney(totalAmount(converted,includeProvisional),reportingCurrency,{currencyDisplay:'code'})}</p>;
+}
+function CategoryTotals({report,includeProvisional}:{report:Report;includeProvisional:boolean}) {
+  const { t } = useWebLanguage();
+ const missing=report.fx?.unavailableSourceCurrencies;
  return <div aria-live="polite">
-  {report.currencyTotals.length?report.currencyTotals.map(total=><p key={total.currency}><strong className="category-total">{total.currency}: {formatMoney(total.confirmedMinorUnits+(includeProvisional?total.provisionalMinorUnits:0),total.currency)}</strong></p>):<p>{t("No spending in this period.")}</p>}
-  {state==='unavailable'?<p>{t("Converted total unavailable.")}</p>:converted&&reportingCurrency?<p>{label}: {formatMoney(converted.confirmedMinorUnits+(includeProvisional?converted.provisionalMinorUnits:0),reportingCurrency,{currencyDisplay:'code'})}</p>:null}
+  {report.currencyTotals.length?report.currencyTotals.map(total=><CategoryTotalRow key={total.currency} total={total} includeProvisional={includeProvisional}/>):<p>{t("No spending in this period.")}</p>}
+  <ConvertedSummary report={report} includeProvisional={includeProvisional}/>
   {missing?.length?<p>{t("Excluded entries without rates in")} {missing.join(', ')}.</p>:null}
  </div>;
 }
+function activitySign(kind:Transaction['kind']){
+ if(kind==='income'||kind==='refund')return '+';
+ return kind==='transfer'?'↔ ':'− ';
+}
+function CategoryActivityRow({item,category,parent,setSelected}:{item:Item;category?:Category;parent?:Category;setSelected(value:Transaction):void}){
+ const {formatDate,formatMoney}=useWebFormats();
+ const {t}=useWebLanguage();
+ const status=item.status!=='confirmed'?' · '+systemMessage(t,item.status):'';
+ return <li className="category-evidence">{category&&<CategoryTile category={category} parent={parent}/>}<div><button type="button" className="text-button" onClick={()=>setSelected({...item,note:item.note??undefined,fingerprint:'',annotationRevision:item.revision})}>{item.merchant}</button><p>{formatDate(item.date)} · {systemMessage(t,item.kind)}{status}</p></div><strong>{activitySign(item.kind)}{formatMoney(Math.abs(item.amountMinor),item.currency,{signDisplay:'never',currencyDisplay:'code'})}</strong></li>;
+}
 function CategoryActivity({items,cursor,busy,load,setSelected,category,parent}:{category?:Category;parent?:Category;items:Item[];cursor:string|null;busy:boolean;load(next:string|null):Promise<void>;setSelected(value:Transaction):void}) {
-  const { formatDate, formatMoney } = useWebFormats();
   const { t } = useWebLanguage();
- return <><p>{t("All activity in this category and period, including items excluded from spending.")}</p><ul>{items.map(item=><li className="category-evidence" key={item.id}>{category&&<CategoryTile category={category} parent={parent}/>}<div><button type="button" className="text-button" onClick={()=>setSelected({...item,note:item.note??undefined,fingerprint:'',annotationRevision:item.revision})}>{item.merchant}</button><p>{formatDate(item.date)} · {systemMessage(t,item.kind)}{item.status!=='confirmed'&&' · '+systemMessage(t,item.status)}</p></div><strong>{item.kind==='income'||item.kind==='refund'?'+':item.kind==='transfer'?'↔ ':'− '}{formatMoney(Math.abs(item.amountMinor),item.currency,{signDisplay:'never',currencyDisplay:'code'})}</strong></li>)}</ul>{cursor?<button type="button" className="outline-button" disabled={busy} onClick={()=>{void load(cursor);}}>{t("Load more")}</button>:null}</>;
+ return <><p>{t("All activity in this category and period, including items excluded from spending.")}</p><ul>{items.map(item=><CategoryActivityRow key={item.id} item={item} category={category} parent={parent} setSelected={setSelected}/>)}</ul>{cursor?<button type="button" className="outline-button" disabled={busy} onClick={()=>{void load(cursor);}}>{t("Load more")}</button>:null}</>;
 }
 function SpendingPicker({categories,choice,onChange}:{categories:Category[];choice?:Category;onChange(name:string):void}){
  const {t}=useWebLanguage();

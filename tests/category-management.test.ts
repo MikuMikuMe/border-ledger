@@ -13,7 +13,7 @@ describe('category management',()=>{
    await seedTenants(f.db);await configureBudget(f.db,OWNER_LEDGER,'CAD','2026-01');
    await setBudgetAllocation(f.db,OWNER_LEDGER,{month:'2026-10',category:'Food',assignedMinor:100});
    await setBudgetAllocation(f.db,OWNER_LEDGER,{month:'2026-10',category:'Dining',assignedMinor:200});
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    expect(preview.transactions).toBe(2);expect(preview.budget.allocations).toBe(1);expect(preview.conflicts).toContain('allocations');
    expect(await f.db.prepare("SELECT category FROM transactions WHERE id='owner-tx-1'").first()).toEqual({category:'Food'});
   }finally{f.close();}
@@ -38,7 +38,7 @@ describe('category management',()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);
    await f.db.prepare("INSERT INTO annotation_revisions(id,ledger_id,transaction_id,author_subject_hash,revision,category,note) VALUES('annotation','personal','owner-tx-1','hash',1,'Travel','note')").run();
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Travel','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Travel',to:'Dining'});
    expect(preview.transactions).toBe(1);
   }finally{f.close();}
  });
@@ -46,7 +46,7 @@ describe('category management',()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);await configureBudget(f.db,OWNER_LEDGER,'CAD','2026-01');
    await setBudgetAllocation(f.db,OWNER_LEDGER,{month:'2026-10',category:'Food',assignedMinor:100});
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version});
    expect(await f.db.prepare("SELECT category FROM transactions WHERE id='owner-tx-1'").first()).toEqual({category:'Dining'});
    expect(await f.db.prepare("SELECT category FROM transactions WHERE id='second-tx-1'").first()).toEqual({category:'Food'});
@@ -57,11 +57,11 @@ describe('category management',()=>{
  it('rejects a stale preview and budget collisions atomically',async()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);await configureBudget(f.db,OWNER_LEDGER,'CAD','2026-01');
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await setBudgetAllocation(f.db,OWNER_LEDGER,{month:'2026-10',category:'Food',assignedMinor:100});
    await expect(applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version})).rejects.toThrow();
    await setBudgetAllocation(f.db,OWNER_LEDGER,{month:'2026-10',category:'Dining',assignedMinor:200});
-   const conflict=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const conflict=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await expect(applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:conflict.version})).rejects.toThrow();
    expect(await f.db.prepare("SELECT category FROM transactions WHERE id='owner-tx-1'").first()).toEqual({category:'Food'});
   }finally{f.close();}
@@ -70,7 +70,7 @@ describe('category management',()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);
    await f.db.prepare("INSERT INTO annotation_revisions(id,ledger_id,transaction_id,author_subject_hash,revision,category,note) VALUES('old-note','personal','owner-tx-1','hash',1,'Food','updated note')").run();
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version});
    expect(await f.db.prepare("SELECT category,note FROM transactions WHERE id='owner-tx-1'").first()).toEqual({category:'Dining',note:'updated note'});
    expect(await listCategories(f.db,OWNER_LEDGER)).toContainEqual({name:'Food',archived:true});
@@ -79,7 +79,7 @@ describe('category management',()=>{
  it('rolls back if activity changes between preview and publication',async()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    const batch=f.db.batch.bind(f.db);let changed=false;
    f.db.batch=async statements=>{if(!changed){changed=true;await f.db.prepare("UPDATE transactions SET note='concurrent edit' WHERE id='owner-tx-1'").run();}return batch(statements);};
    await expect(applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version})).rejects.toThrow();
@@ -90,7 +90,7 @@ describe('category management',()=>{
  it('maps future imported transactions to a merged category and rejects stale annotations',async()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version});
    await f.db.prepare("INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint) VALUES('imported','personal','owner-account','2026-10-24','Store',-1,'CAD','Food','expense','confirmed','statement','imported-fp')").run();
    expect(await f.db.prepare("SELECT category FROM transactions WHERE id='imported'").first()).toEqual({category:'Dining'});
@@ -102,7 +102,7 @@ describe('category management',()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);
    for(const [from,to] of [['Food','Dining'],['Dining','Restaurants'],['Restaurants','Food']]) {
-    const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,from,to);
+    const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from,to});
     await applyCategoryCleanup(f.db,OWNER_LEDGER,{from,to,version:preview.version});
    }
    await f.db.prepare("INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint) VALUES('new-dining','personal','owner-account','2026-10-24','Store',-1,'CAD','Dining','expense','confirmed','statement','dining-fp')").run();
@@ -113,7 +113,7 @@ describe('category management',()=>{
  it('redirects old budget category names and refuses collisions without losing amounts',async()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);await configureBudget(f.db,OWNER_LEDGER,'CAD','2026-01');
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version});
    await setBudgetAllocation(f.db,OWNER_LEDGER,{month:'2026-10',category:'Food',assignedMinor:100});
    expect(await f.db.prepare("SELECT category,assigned_minor FROM budget_allocations WHERE ledger_id='personal'").first()).toEqual({category:'Dining',assigned_minor:100});
@@ -124,14 +124,14 @@ describe('category management',()=>{
  it('rejects invalid rename targets before preview',async()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);
-   await expect(previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Travel\nOther')).rejects.toThrow();
-   await expect(previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','x'.repeat(81))).rejects.toThrow();
+   await expect(previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Travel\nOther'})).rejects.toThrow();
+   await expect(previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'x'.repeat(81)})).rejects.toThrow();
   }finally{f.close();}
  });
  it('reports stale budget category collisions as a conflict',async()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);await configureBudget(f.db,OWNER_LEDGER,'CAD','2026-01');
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version});
    await setBudgetAllocation(f.db,OWNER_LEDGER,{month:'2026-10',category:'Dining',assignedMinor:100});
    const request=new Request('https://example.test/api/budget/allocations',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({month:'2026-10',category:'Food',assignedMinor:200})});
@@ -141,7 +141,7 @@ describe('category management',()=>{
  it('rejects confirmation when a category is archived after the preview',async()=>{
   const f=createSqliteD1Fixture();try{
    await seedTenants(f.db);await createCategory(f.db,OWNER_LEDGER,'Dining');
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await archiveCategory(f.db,OWNER_LEDGER,'Dining');
    await expect(applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version})).rejects.toThrow();
    expect(await listCategories(f.db,OWNER_LEDGER)).toContainEqual({name:'Dining',archived:true});
@@ -158,7 +158,7 @@ describe('category management',()=>{
   const f=createSqliteD1Fixture();try {
    await seedTenants(f.db);
    await f.db.prepare("UPDATE transactions SET category=' Food ' WHERE id='owner-tx-1'").run();
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,' Food ','Food');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:' Food ',to:'Food'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:' Food ',to:'Food',version:preview.version});
    expect(await f.db.prepare("SELECT category FROM transactions WHERE id='owner-tx-1'").first()).toEqual({category:'Food'});
   }finally{f.close();}
@@ -168,7 +168,7 @@ describe('category management',()=>{
    await seedTenants(f.db);await archiveCategory(f.db,OWNER_LEDGER,'Food');
    await restoreCategory(f.db,OWNER_LEDGER,'Food');
    expect(await listCategories(f.db,OWNER_LEDGER)).toContainEqual({name:'Food',archived:false});
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Food','Dining');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Food',to:'Dining',version:preview.version});
    await expect(restoreCategory(f.db,OWNER_LEDGER,'Food')).rejects.toThrow();
   }finally{f.close();}

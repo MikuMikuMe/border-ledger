@@ -28,7 +28,7 @@ export type SpendingAnalysisScope={from:string;to:string;widerScope?:boolean};
 export type CategoryEvidence={from:string;to:string;category:string};
 type ContextProps={ask?:(config:AnalysisConfiguration|undefined,detailsAllowed:boolean)=>React.ReactNode;scoped?:boolean;scope?:SpendingAnalysisScope;onCategoryActivity?:(evidence:CategoryEvidence)=>void};
 
-function validAnalysisPeriod(from:string,to:string) {
+function validAnalysisPeriod({from,to}:SpendingAnalysisScope) {
   return validDateRange(from,to) && Date.parse(to)-Date.parse(from)<=366*86400000;
 }
 type AnalysisCall = <T>(action:string,body:unknown)=>Promise<T>;
@@ -71,9 +71,9 @@ function matchesAnalysisScope(preview:Preview,selection:AnalysisScope & {merchan
   return (['provider','from','to','detail','mode','merchantPatterns'] as const).every(key=>preview[key]===selection[key]);
 }
 
-function providerRunBody(request:Preview,revision:string,selection:Selection) {
+function providerRunBody(request:Preview,configuration:AnalysisConfiguration,selection:Selection) {
   const {provider,from,to,detail,mode,configurationRevision,comparison,reportingCurrency,merchantPatterns}=request;
-  if(configurationRevision!==revision) throw new Error('Provider settings changed. Reopen analysis and try again.');
+  if(configurationRevision!==configuration.revision) throw new Error('Provider settings changed. Reopen analysis and try again.');
   if(!matchesAnalysisScope(request,selection)) throw new Error('Analysis scope changed. Review the dates and sharing options.');
   requireBudgetPreview(mode,request);
   return {
@@ -99,7 +99,7 @@ function useAnalysisRequest(call:AnalysisCall,scrollToTop:()=>void,authorize:(co
       if(!authorized||!current()) return;
       const request=await call<Preview>('preview',selection);
       if(!current()) return;
-      const analysis=await call<AnalysisRun>('run',providerRunBody(request,configuration.revision,selection));
+      const analysis=await call<AnalysisRun>('run',providerRunBody(request,configuration,selection));
       if(!current()) return;
       setResult({...request,...analysis});
       scrollToTop();
@@ -120,7 +120,7 @@ function MerchantSharing({dark,enabled,onChange}:{dark:boolean;enabled:boolean;o
 }
 
 type ChatMessage={role:'user'|'assistant';content:string};
-function conversation(analysis:string,history:ChatMessage[],question:string):ChatMessage[]{
+function conversation({analysis,history,question}:{analysis:string;history:ChatMessage[];question:string}):ChatMessage[]{
   const messages:ChatMessage[]=[{role:'user',content:question}];
   // Reserve room for the selection and headers inside the native 16 KiB request cap.
   const context:ChatMessage[]=[{role:'assistant',content:analysis},...history];
@@ -137,7 +137,7 @@ async function askAnalysisChat({call,request,messages,message,emptyReply}:{call:
     provider:request.provider,from:request.from,to:request.to,detail:request.detail,mode:request.mode,
     comparePreviousMonth:Boolean(request.comparison),usePreferredCurrency:true,reportingCurrency:request.reportingCurrency,
     merchantPatterns:request.merchantPatterns,budgetRevision:request.budgetRevision,configurationRevision:request.configurationRevision,confirmed:true,consentMode:'provider',
-    messages:conversation(request.analysis,messages,message),
+    messages:conversation({analysis:request.analysis,history:messages,question:message}),
   });
   if(!reply?.analysis)throw new Error(emptyReply);
   return reply.analysis;
@@ -193,6 +193,81 @@ function applyLoadedSettings(value:AnalysisSettings,target:SettingsRefs){
   target.setShareMerchants(value.preferences.merchantSummary);
 }
 
+function resolveProvider({selected,settings}:{selected:Provider|null;settings:AnalysisSettings|null}):Provider{
+  return selected
+    ??settings?.configurations.find(item=>item.provider==='openai')?.provider
+    ??settings?.configurations[0]?.provider
+    ??'openai';
+}
+
+function isVerifiedResult({result,configuration,settings}:{result:(Preview & AnalysisRun)|null;configuration?:AnalysisConfiguration;settings:AnalysisSettings|null}){
+  return Boolean(result && configuration?.sharingConfirmed && configuration.revision===result.configurationRevision &&
+    configuration.provider===result.provider && (!result.detail || settings?.detailedTransactions));
+}
+
+function VerifiedAnalysisView({dark,result,categoryLink,error,call,onError,onReset,scrollToTop}:{dark:boolean;result:Preview & AnalysisRun;categoryLink?:(category:string)=>void;error:string;call:AnalysisCall;onError:(message:string)=>void;onReset:()=>void;scrollToTop:()=>void}){
+  const {t:translateUi}=useMobileLanguage();
+  return <View style={{gap:20}}>
+    <SpendingChanges dark={dark} preview={result} onCategory={categoryLink}/>
+    <AnalysisContext dark={dark} preview={result}/>
+    <AnalysisResult dark={dark} answer={result.analysis}/>
+    <AnalysisError dark={dark} message={error}/>
+    <AnalysisChat dark={dark} call={call} request={result} onError={onError}/>
+    <Action dark={dark} label={translateUi("New analysis")} variant="primary" onPress={()=>{onReset();onError('');scrollToTop();}}/>
+  </View>;
+}
+
+function PeriodPreview({dark,call,configuration,period,onCategory}:Omit<EvidenceProps,'configuration'>&{configuration?:AnalysisConfiguration}){
+  if(!configuration)return null;
+  const key=JSON.stringify([configuration.provider,configuration.revision,period.from,period.to]);
+  return <SpendingPreview key={key} dark={dark} call={call} configuration={configuration} period={period} onCategory={onCategory}/>;
+}
+
+function AnalysisSummary({dark,scope,valid,selection,configuration,call,categoryLink}:{dark:boolean;scope?:SpendingAnalysisScope;valid:boolean;selection:Selection;configuration?:AnalysisConfiguration;call:AnalysisCall;categoryLink?:(category:string)=>void}){
+  const localeState=useMobileLanguage(),{t:translateUi}=localeState;
+  const {from,to,detail,mode}=selection;
+  return <>
+    <Copy dark={dark}>{translateUi("Compare confirmed spending with the previous month and get a short AI explanation. Your provider may charge for requests.")}</Copy>
+    {scope?.widerScope&&<Copy dark={dark}>{translateUi("Analysis includes confirmed activity across all categories and source currencies.")}</Copy>}
+    {valid?<Copy dark={dark}>{analysisPeriodLabel(from,to,localeState.language)}</Copy>
+      :<Copy dark={dark} error>{translateUi("Choose a valid period of up to one year.")}</Copy>}
+    {configuration&&<Copy dark={dark}>{translateUi("Provider:")} {configuration.provider} · {configuration.model} · {translateUi(detail?"Transaction details":"Transaction summaries")}</Copy>}
+    {scope&&valid&&mode==='ledger'&&<PeriodPreview dark={dark} call={call} configuration={configuration}
+      period={{from,to}} onCategory={categoryLink}/>}
+  </>;
+}
+
+function AnalysisControls({dark,configuration,call,mode,setMode,from,setFrom,to,setTo,detail,detailedTransactions,shareMerchants,updatePreferences,reset}:{dark:boolean;configuration:AnalysisConfiguration;call:AnalysisCall;mode:'budget'|'ledger';setMode:(mode:'budget'|'ledger')=>void;from:string;setFrom:(value:string)=>void;to:string;setTo:(value:string)=>void;detail:boolean;detailedTransactions?:boolean;shareMerchants:boolean;updatePreferences:(next:Partial<AnalysisPreferences>)=>void;reset:()=>void}){
+  const localeState=useMobileLanguage(),{t:translateUi}=localeState;
+  return <>
+    <MerchantAlignment dark={dark} configuration={configuration} call={call} onChanged={reset}/>
+    <Copy dark={dark}>{translateUi("Analysis:")} {translateUi(scopeLabels[mode])}</Copy>
+    <Action dark={dark} label={translateUi("Switch to ")+translateUi(scopeLabels[alternateScope[mode]]).toLocaleLowerCase(localeState.language)} onPress={()=>{setMode(alternateScope[mode]);reset();}}/>
+    <DateField dark={dark} label={translateUi("From (YYYY-MM-DD)")} title={translateUi("Choose analysis start date")} value={from} onChange={value=>{setFrom(value);reset();}}/>
+    <DateField dark={dark} label={translateUi("To (YYYY-MM-DD)")} title={translateUi("Choose analysis end date")} value={to} onChange={value=>{setTo(value);reset();}}/>
+    <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
+      <View style={{flex:1}}><Copy dark={dark}>{translateUi("Include transaction details")}</Copy></View>
+      <Switch accessibilityLabel={translateUi("Include transaction details")} value={detail} disabled={!detailedTransactions} onValueChange={value=>updatePreferences({transactionDetails:value})}/>
+    </View>
+    <MerchantSharing dark={dark} enabled={shareMerchants} onChange={value=>updatePreferences({merchantSummary:value})}/>
+  </>;
+}
+
+function ProviderSettingsAction({dark,scoped,needsProvider,busy,rememberSettings,onOpen}:{dark:boolean;scoped?:boolean;needsProvider:boolean;busy:boolean;rememberSettings:ReturnType<typeof useAccessibilityReturnFocus>['remember'];onOpen:()=>void}){
+  const {t:translateUi}=useMobileLanguage();
+  const variant=scoped?'disclosure':needsProvider?'primary':undefined;
+  return <Action dark={dark}
+    label={needsProvider?translateUi("Set up an AI provider"):translateUi("Show provider and privacy settings")}
+    text={needsProvider?translateUi("Set up an AI provider"):translateUi("Provider and privacy settings")}
+    variant={variant} onActivate={rememberSettings} disabled={busy} onPress={onOpen}/>;
+}
+
+function AnalysisProgress({dark,busy,expanded}:{dark:boolean;busy:boolean;expanded:boolean}){
+  const {t}=useMobileLanguage();
+  if(!busy||expanded)return null;
+  return <View accessibilityLiveRegion="polite"><Copy dark={dark}>{t("Preparing analysis…")}</Copy></View>;
+}
+
 export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),scope,onCategoryActivity,active=true,scrollToTop=()=>{},execute=NativeAnalysis.execute}:ContextProps & {dark:boolean;active?:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
   const localeState=useMobileLanguage(), {t:translateUi}=localeState;
 
@@ -210,7 +285,7 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
   const {result,reset,run,cancel}=useAnalysisRequest(call,scrollToTop,authorize);
   useEffect(()=>{setFrom(start);setTo(end);reset();},[start,end,reset]);
   const settingsRead=useRef(0);
-  const refresh=useCallback(async(preferenceIntentAtStart?:number,retainEditor=false)=>{
+  const refresh=useCallback(async({preferenceIntentAtStart,retainEditor=false}:{preferenceIntentAtStart?:number;retainEditor?:boolean}={})=>{
     const generation=++settingsRead.current;
     const isCurrent=()=>generation===settingsRead.current&&(preferenceIntentAtStart===undefined||preferenceIntentAtStart===preferenceIntentRef.current);
     if(preferenceIntentAtStart===undefined){
@@ -239,7 +314,7 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
       setSettings(undefined);
     };
   },[active,cancel,refresh]);
-  useRouteRefresh(active && !busy && !expanded ? ()=>refresh(undefined,true) : undefined);
+  useRouteRefresh(active && !busy && !expanded ? ()=>refresh({retainEditor:true}) : undefined);
   useEffect(()=>()=>{pending.current=false;},[]);
   const action=async(work:()=>Promise<void>)=>{
     if(pending.current) return;
@@ -265,10 +340,10 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
   const recoverAnalysisPreferences=useCallback(async(intent:number)=>{
     if(intent!==preferenceIntentRef.current)return;
     const message=translateUi('Analysis preferences could not be saved.');
-    try {await refresh(intent);} catch {}
+    try {await refresh({preferenceIntentAtStart:intent});} catch {}
     if(intent===preferenceIntentRef.current)setError(message);
   },[refresh,translateUi]);
-  const updateAnalysisPreferences=(detailValue:boolean,merchantSummaryValue:boolean)=>{
+  const updateAnalysisPreferences=({transactionDetails:detailValue=detailRef.current,merchantSummary:merchantSummaryValue=merchantSharingRef.current}:Partial<AnalysisPreferences>)=>{
     const intent=++preferenceIntentRef.current;
     detailRef.current=detailValue;
     merchantSharingRef.current=merchantSummaryValue;
@@ -280,10 +355,7 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
     preferenceWriteRef.current=preferenceWriteRef.current.catch(()=>undefined)
       .then(()=>persistAnalysisPreferences(intent)).catch(()=>recoverAnalysisPreferences(intent));
   };
-  const provider=selectedProvider
-    ??settings?.configurations.find(item=>item.provider==='openai')?.provider
-    ??settings?.configurations[0]?.provider
-    ??'openai';
+  const provider=resolveProvider({selected:selectedProvider,settings});
   const endpoint=endpoints[provider];
   const configuration=settings?.configurations.find(item=>item.provider===provider);
   const needsProvider=settings!==null&&!configuration;
@@ -310,51 +382,30 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
   }
   const merchantPatterns:MerchantPatterns=shareMerchants?'share':'local';
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
-  const valid=validAnalysisPeriod(from,to);
-  const previewKey=JSON.stringify([configuration?.provider,configuration?.revision,from,to]);
+  const valid=validAnalysisPeriod(selection);
   const categoryLink=mode==='ledger'&&onCategoryActivity?(category:string)=>onCategoryActivity({category,from,to}):undefined;
-  const verifiedResult=result && configuration?.sharingConfirmed && configuration.revision===result.configurationRevision &&
-    configuration.provider===result.provider && (!result.detail || settings?.detailedTransactions);
+  const verifiedResult=isVerifiedResult({result,configuration,settings});
   useLayoutEffect(()=>{
     if(settings && result && !verifiedResult)reset();
   },[settings,result,verifiedResult,reset]);
-  if(verifiedResult) return <View style={{gap:20}}>
-    <SpendingChanges dark={dark} preview={result} onCategory={categoryLink}/>
-    <AnalysisContext dark={dark} preview={result}/>
-    <AnalysisResult dark={dark} answer={result.analysis}/>
-    <AnalysisError dark={dark} message={error}/>
-    <AnalysisChat dark={dark} call={call} request={result} onError={setError}/>
-    <Action dark={dark} label={translateUi("New analysis")} variant="primary" onPress={()=>{reset();setError('');scrollToTop();}}/>
-  </View>;
+  if(verifiedResult&&result) return <VerifiedAnalysisView dark={dark} result={result} categoryLink={categoryLink} error={error} call={call} onError={setError} onReset={reset} scrollToTop={scrollToTop}/>;
+  const showOptions=!scoped&&configuration;
   return <View style={{gap:12,marginTop:20}}>
     {resolved===undefined?<Copy dark={dark}>{translateUi('Loading analysis…')}</Copy>:ask?.(configuration,Boolean(settings?.detailedTransactions))}
-    {!scoped&&<><Copy dark={dark}>{translateUi("Compare confirmed spending with the previous month and get a short AI explanation. Your provider may charge for requests.")}</Copy>
-    {scope?.widerScope&&<Copy dark={dark}>{translateUi("Analysis includes confirmed activity across all categories and source currencies.")}</Copy>}
-    {valid&&<Copy dark={dark}>{analysisPeriodLabel(from,to,localeState.language)}</Copy>}
-    {configuration&&<Copy dark={dark}>{translateUi("Provider:")} {configuration.provider} · {configuration.model} · {translateUi(detail?"Transaction details":"Transaction summaries")}</Copy>}
-    {!valid&&<Copy dark={dark} error>{translateUi("Choose a valid period of up to one year.")}</Copy>}
-    {scope&&valid&&configuration&&mode==='ledger'&&<SpendingPreview key={previewKey} dark={dark} call={call} configuration={configuration}
-      period={{from,to}} onCategory={categoryLink}/>}</>}
+    {!scoped&&<AnalysisSummary dark={dark} scope={scope} valid={valid} selection={selection} configuration={configuration} call={call} categoryLink={categoryLink}/>}
     <AnalysisError dark={dark} message={error}/>
-    {!scoped&&configuration&&<Action dark={dark} label={translateUi("Run analysis")} variant="primary" disabled={busy||!valid} onPress={()=>valid&&void action(()=>run(selection,configuration))}/>}
-    <Action dark={dark}
-      label={needsProvider?translateUi("Set up an AI provider"):translateUi("Show provider and privacy settings")}
-      text={needsProvider?translateUi("Set up an AI provider"):translateUi("Provider and privacy settings")}
-      variant={scoped?'disclosure':needsProvider?'primary':undefined}
-      onActivate={rememberSettings} disabled={busy} onPress={()=>setExpanded(true)}/>
-    {expanded?<DetailModal dark={dark} title={translateUi("Provider and privacy settings")} onClose={()=>setExpanded(busy)} dismissOutside compactClose closeLabel="Close provider and privacy settings"><AnalysisError dark={dark} message={error}/><AnalysisSettingsView expanded={expanded} dark={dark} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential} busy={busy} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={save} onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})} onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/></DetailModal>:null}
-    {!scoped&&configuration&&<>
-      <MerchantAlignment dark={dark} configuration={configuration} call={call} onChanged={reset}/>
-      <Copy dark={dark}>{translateUi("Analysis:")} {translateUi(scopeLabels[mode])}</Copy>
-      <Action dark={dark} label={translateUi("Switch to ")+translateUi(scopeLabels[alternateScope[mode]]).toLocaleLowerCase(localeState.language)} onPress={()=>{setMode(alternateScope[mode]);reset();}}/>
-      <DateField dark={dark} label={translateUi("From (YYYY-MM-DD)")} title={translateUi("Choose analysis start date")} value={from} onChange={value=>{setFrom(value);reset();}}/>
-      <DateField dark={dark} label={translateUi("To (YYYY-MM-DD)")} title={translateUi("Choose analysis end date")} value={to} onChange={value=>{setTo(value);reset();}}/>
-      <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
-        <View style={{flex:1}}><Copy dark={dark}>{translateUi("Include transaction details")}</Copy></View>
-        <Switch accessibilityLabel={translateUi("Include transaction details")} value={detail} disabled={!settings?.detailedTransactions} onValueChange={value=>updateAnalysisPreferences(value,merchantSharingRef.current)}/>
-      </View>
-      <MerchantSharing dark={dark} enabled={shareMerchants} onChange={value=>updateAnalysisPreferences(detailRef.current,value)}/>
-    </>}
-    {busy&&!expanded&&<View accessibilityLiveRegion="polite"><Copy dark={dark}>{translateUi("Preparing analysis…")}</Copy></View>}
+    {showOptions&&<Action dark={dark} label={translateUi("Run analysis")} variant="primary" disabled={busy||!valid} onPress={()=>valid&&void action(()=>run(selection,configuration))}/>}
+    <ProviderSettingsAction dark={dark} scoped={scoped} needsProvider={needsProvider} busy={busy} rememberSettings={rememberSettings} onOpen={()=>setExpanded(true)}/>
+    {expanded&&<DetailModal dark={dark} title={translateUi("Provider and privacy settings")} onClose={()=>setExpanded(busy)} dismissOutside compactClose closeLabel="Close provider and privacy settings">
+      <AnalysisError dark={dark} message={error}/>
+      <AnalysisSettingsView expanded={expanded} dark={dark} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential} busy={busy}
+        onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={save}
+        onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})}
+        onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/>
+    </DetailModal>}
+    {showOptions&&<AnalysisControls dark={dark} configuration={configuration} call={call} mode={mode} setMode={setMode}
+      from={from} setFrom={setFrom} to={to} setTo={setTo} detail={detail} detailedTransactions={settings?.detailedTransactions}
+      shareMerchants={shareMerchants} updatePreferences={updateAnalysisPreferences} reset={reset}/>}
+    <AnalysisProgress dark={dark} busy={busy} expanded={expanded}/>
   </View>;
 }

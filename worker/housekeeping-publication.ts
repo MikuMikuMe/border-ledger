@@ -41,23 +41,31 @@ export async function readHistory({db,context}:Route,offset=0):Promise<ReviewHis
   return rows.results.map(({operationId,appliedAt,undoneAt,payload})=>({operationId,appliedAt,undoneAt,disclosure:restore(payload,context)}));
 }
 
-function aliasStatements({db,context}:Route,review:ReviewDisclosure,undo:boolean,stamp:string) {
+function futureAliasStatements({db,context}:Route,proposal:Extract<ReviewDisclosure['proposal'],{kind:'alias'}>,undo:boolean,stamp:string) {
+  const alias=merchantKey(proposal.alias);
+  const permission=financialAuthorityGuard(db,context,'preferences:write');
+  const statement=undo
+    ?db.prepare('DELETE FROM merchant_aliases WHERE ledger_id=? AND alias_key=? AND canonical=?')
+      .bind(context.ledgerId,alias,proposal.canonical)
+    :db.prepare(`INSERT INTO merchant_aliases(ledger_id,alias,alias_key,canonical,canonical_key,source,created_at)
+      VALUES(?,?,?,?,?,'user',?)`).bind(context.ledgerId,proposal.alias,alias,proposal.canonical,merchantKey(proposal.canonical),stamp);
+  return [permission,statement];
+}
+
+function aliasStatements(route:Route,review:ReviewDisclosure,undo:boolean,stamp:string) {
   const {proposal}=review;
   if(proposal.kind!=='alias') throw analysisInputError('Invalid request body');
+  if(review.choice.decision==='future') return futureAliasStatements(route,proposal,undo,stamp);
   const alias=merchantKey(proposal.alias);
-  if(review.choice.decision==='future'){
-    const permission=financialAuthorityGuard(db,context,'preferences:write');
-    const statement=undo
-      ?db.prepare('DELETE FROM merchant_aliases WHERE ledger_id=? AND alias_key=? AND canonical=?')
-        .bind(context.ledgerId,alias,proposal.canonical)
-      :db.prepare(`INSERT INTO merchant_aliases(ledger_id,alias,alias_key,canonical,canonical_key,source,created_at)
-        VALUES(?,?,?,?,?,'user',?)`).bind(context.ledgerId,proposal.alias,alias,proposal.canonical,merchantKey(proposal.canonical),stamp);
-    return [permission,statement];
-  }
+  const {db,context}=route;
   return proposal.rows.filter(row=>merchantKey(row.merchant)===alias).map(row=>
     db.prepare(`INSERT INTO transaction_overrides(ledger_id,transaction_id,revision,merchant) VALUES(?,?,1,?)
       ON CONFLICT(ledger_id,transaction_id) DO UPDATE SET merchant=excluded.merchant,revision=transaction_overrides.revision+1`)
       .bind(context.ledgerId,row.id,undo?null:proposal.canonical));
+}
+
+async function authorFor(context:Route['context']) {
+  return 'subjectHash' in context?context.subjectHash:hashSecret(context.userId);
 }
 
 async function categoryStatements({db,context}:Route,review:ReviewDisclosure,undo:boolean) {
@@ -65,7 +73,7 @@ async function categoryStatements({db,context}:Route,review:ReviewDisclosure,und
   if(proposal.kind!=='category') throw analysisInputError('Invalid request body');
   const row=proposal.rows[0];
   const category=undo?row.category:proposal.category;
-  const author='subjectHash' in context?context.subjectHash:await hashSecret(context.userId);
+  const author=await authorFor(context);
   const revision=row.annotationRevision+(undo?2:1);
   return [
     db.prepare(`INSERT INTO annotation_revisions(id,ledger_id,transaction_id,author_subject_hash,revision,category,note)

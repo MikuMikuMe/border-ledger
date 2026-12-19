@@ -1,4 +1,5 @@
 import {compareCharts} from './chart-comparison';
+import {matches} from './pulse-operations';
 import {matchesSelection,type ChartSelection} from './chart-evidence';
 import type {HomeCopy} from './i18n/pulse-home';
 import type {HomeNavigation,HomeState} from './pulse-navigation';
@@ -27,7 +28,7 @@ export function readDefault(home:HomeNavigation,session:PulsePreferenceSession){
   let active=true;
   void session.read().then(value=>{
     if(!active||!owner)return;
-    if(value.userId===owner.userId&&value.ledgerId===owner.ledgerId)
+    if(matches(value,{userId:owner.userId,ledgerId:owner.ledgerId}))
       home.update({mode:value.defaultScreen,defaultApplied:true});
   }).catch(()=>{ /* The chart remains usable offline. */ });
   return ()=>{active=false;session.close();};
@@ -39,10 +40,14 @@ function sameReports(current:ChartSeries,previous:ChartSeries|null,cached?:HomeD
   return matchesSelection(previous.scope,cached.previous.scope);
 }
 
+function canCompare(current:ChartSeries){
+  return current.totalMinor!==null && current.lanes[0]?.rows.length;
+}
+
 export async function comparisonFor(current:ChartSeries,key:PeriodKey,read:Read,cached?:HomeData|null):Promise<HomeData>{
   const prior=previousChartPeriod(current.scope,key);
   const {revision,coverage,...selection}=current.scope;
-  const previous=prior&&current.totalMinor!==null&&current.lanes[0]?.rows.length
+  const previous=prior&&canCompare(current)
     ?await read({...selection,...prior}).catch(()=>null):null;
   // Revalidate both periods before reusing the comparison. Remote edits need not emit a local event.
   if(sameReports(current,previous,cached))return cached;
@@ -51,7 +56,8 @@ export async function comparisonFor(current:ChartSeries,key:PeriodKey,read:Read,
 
 export function originalLane(chart:ChartSeries){
   if(chart.scope.reportingCurrency||chart.scope.filters.currency)return;
-  return chart.lanes.find(lane=>lane.currency==='CAD')?.currency??chart.lanes[0]?.currency;
+  if(chart.lanes.some(lane=>lane.currency==='CAD'))return 'CAD';
+  return chart.lanes[0]?.currency;
 }
 
 const dayMs=86400000;
@@ -94,11 +100,15 @@ export function selectedPoint(points:Point[],day?:string){
   return index<0?points.length-1:index;
 }
 
+function rowsById(lane:Lane){
+  return new Map(lane.rows.map(row=>[row.id,row]));
+}
+
 export function evidenceGroups(data:HomeData){
   if(!data.comparison||!data.previous)return [];
   const {changes,remainderMinor,remainderCurrentIds,remainderPreviousIds}=data.comparison.categories;
-  const current=new Map(data.current.lanes[0].rows.map(row=>[row.id,row]));
-  const previous=new Map(data.previous.lanes[0].rows.map(row=>[row.id,row]));
+  const current=rowsById(data.current.lanes[0]);
+  const previous=rowsById(data.previous.lanes[0]);
   const items=changes.map(({name,deltaMinor,currentIds,previousIds})=>({name,deltaMinor,currentIds,previousIds}));
   if(remainderCurrentIds.length||remainderPreviousIds.length)
     items.push({name:'',deltaMinor:remainderMinor,currentIds:remainderCurrentIds,previousIds:remainderPreviousIds});
@@ -118,25 +128,26 @@ export function pointIndex(x:number,width:number,count:number,inset=0){
   return Math.round(fraction*(count-1));
 }
 
+function chartPath(series:Point[],x:(index:number)=>number,y:(value:number)=>number){
+  let d='',previous:number|null=null;
+  for(const [i,point] of series.entries()){
+    if(point.throughMinor===null){previous=null;continue;}
+    const end=y(point.throughMinor);
+    const mid=(x(i)+x(i-1))/2;
+    d+=previous===null?'M'+x(i)+' '+end:'C'+mid+' '+previous+' '+mid+' '+end+' '+x(i)+' '+end;
+    previous=end;
+  }
+  return d;
+}
+
 export function plot(points:Point[],prior:Point[],width:number,height:number){
   const samples=[...points,...prior].map(p=>p.throughMinor).filter(value=>value!==null);
   const max=Math.max(0,...samples),min=Math.min(0,...samples);
   const y=(value:number)=>height-8-(height-24)*(value-min)/(max-min||1);
   const x=(i:number)=>points.length===1?width/2:chartInset+(width-2*chartInset)*i/(points.length-1);
-  function path(series:Point[]){
-    let d='',previous:number|null=null;
-    for(const [i,point] of series.entries()){
-      if(point.throughMinor===null){previous=null;continue;}
-      const end=y(point.throughMinor);
-      const mid=(x(i)+x(i-1))/2;
-      d+=previous===null?'M'+x(i)+' '+end:'C'+mid+' '+previous+' '+mid+' '+end+' '+x(i)+' '+end;
-      previous=end;
-    }
-    return d;
-  }
-  const current=path(points),last=points.filter(p=>p.throughMinor!==null).length-1;
+  const current=chartPath(points,x,y),last=points.filter(p=>p.throughMinor!==null).length-1;
   const fill=current?current+'L'+x(last)+' '+y(0)+'L'+x(0)+' '+y(0)+'Z':'';
-  return {x,y,current,prior:path(prior),fill,baseline:y(0)};
+  return {x,y,current,prior:chartPath(prior,x,y),fill,baseline:y(0)};
 }
 
 function comparisonPoints(data:HomeData,points:Point[]){

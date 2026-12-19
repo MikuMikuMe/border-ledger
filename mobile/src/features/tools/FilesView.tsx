@@ -34,37 +34,54 @@ function ChooseStatement({dark,controller,accounts,account,snapshot,canUse,opera
  return <Action dark={dark} variant="primary" label={translateUi("Choose CSV statement")} disabled={disabled} onPress={()=>{void controller.pickImport(operationId(),account);}}/>;
 }
 
-function ImportRows({dark,controller,rows,draftReady}:{dark:boolean;controller:ToolsController;rows:RowsState;draftReady:boolean}){
+function ImportRow({dark,controller,row,disabled}:{dark:boolean;controller:ToolsController;row:NonNullable<RowsState['data']>['items'][number];disabled:boolean}){
  const {language,t}=useMobileLanguage();
+ const p=palette(dark);
+ const amount=formatMoney(row.amountMinor,row.currency,'code',language);
+ const label=t('Select import row {value1} · {value2} · {value3} · {value4} · {value5} · {value6} · {value7} · {value8} · Account {value9}', {
+   value1:String(row.rowIndex),value2:row.merchant,value3:amount,value4:row.currency,value5:row.date,
+   value6:row.category,value7:row.kind,value8:row.status,value9:row.accountId,
+ });
+ return <Pressable accessibilityRole="checkbox" accessibilityLabel={label}
+   accessibilityState={{checked:row.selected,disabled}} disabled={disabled} onPress={()=>{void controller.selectRow(row.rowId,!row.selected);}}
+   android_ripple={{color:p.ripple}} style={{paddingVertical:12,borderBottomWidth:1,borderColor:p.rule,gap:4}}>
+   <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'baseline',gap:8}}>
+    <Text style={[pulseText.amount,{color:p.ink,flexShrink:1}]}>{row.merchant}</Text>
+    <Text style={[pulseText.amount,{color:p.ink,flexShrink:1,textAlign:'right'}]}>{amount}</Text>
+   </View>
+   <Text style={[pulseText.support,{color:p.muted}]}>{row.date} · {row.category}</Text>
+   <Text style={[pulseText.support,{color:p.accent}]}>{row.selected?'✓ '+t("Selected"):t("Not selected")}</Text>
+ </Pressable>;
+}
+
+function ImportRows({dark,controller,rows,draftReady}:{dark:boolean;controller:ToolsController;rows:RowsState;draftReady:boolean}){
+ const {t}=useMobileLanguage();
  const data=rows.data;
  if(!data)return null;
- const p=palette(dark),disabled=!draftReady||!ready(rows.phase);
+ const disabled=!draftReady||!ready(rows.phase);
  return <>
-  {data.items.map(row=>{
-    const amount=formatMoney(row.amountMinor,row.currency,'code',language);
-    const label=t('Select import row {value1} · {value2} · {value3} · {value4} · {value5} · {value6} · {value7} · {value8} · Account {value9}', {
-      value1:String(row.rowIndex),value2:row.merchant,value3:amount,value4:row.currency,value5:row.date,
-      value6:row.category,value7:row.kind,value8:row.status,value9:row.accountId,
-    });
-    return <Pressable key={row.rowId} accessibilityRole="checkbox" accessibilityLabel={label}
-      accessibilityState={{checked:row.selected,disabled}} disabled={disabled} onPress={()=>{void controller.selectRow(row.rowId,!row.selected);}}
-      android_ripple={{color:p.ripple}} style={{paddingVertical:12,borderBottomWidth:1,borderColor:p.rule,gap:4}}>
-      <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'baseline',gap:8}}>
-       <Text style={[pulseText.amount,{color:p.ink,flexShrink:1}]}>{row.merchant}</Text>
-       <Text style={[pulseText.amount,{color:p.ink,flexShrink:1,textAlign:'right'}]}>{amount}</Text>
-      </View>
-      <Text style={[pulseText.support,{color:p.muted}]}>{row.date} · {row.category}</Text>
-      <Text style={[pulseText.support,{color:p.accent}]}>{row.selected?'✓ '+t("Selected"):t("Not selected")}</Text>
-    </Pressable>;
-  })}
+  {data.items.map(row=><ImportRow key={row.rowId} dark={dark} controller={controller} row={row} disabled={disabled}/>)}
   {data.items.length<data.total?<Action dark={dark} label={t("Load more import rows")} disabled={rows.phase==='loading'} onPress={()=>{void controller.loadRows(true);}}/>:null}
  </>;
 }
 
-function DuplicateCards({dark,controller,snapshot,draftReady,operationId}:{dark:boolean;controller:ToolsController;snapshot:FileSnapshot;draftReady:boolean;operationId():string}){
-  const {t:translateUi}=useMobileLanguage();
+function DuplicateAction({dark,controller,duplicate,decision,draftReady,operationId}:{dark:boolean;controller:ToolsController;duplicate:FileSnapshot['duplicates'][number];decision:'resolve'|'keep_separate';draftReady:boolean;operationId():string}){
+ const {t:translateUi}=useMobileLanguage();
+ return <Action dark={dark} label={translateUi("{value1} duplicate {value2}", {value1: translateUi(decision==='resolve'?'Resolve':'Keep separate'), value2: String(duplicate.id)})} disabled={!draftReady||duplicate.status!=='open'} onPress={()=>{void controller.duplicate(operationId(),duplicate.id,decision);}}/>;
+}
 
- return <>{snapshot.duplicates.map(duplicate=><Card dark={dark} key={duplicate.id}><Copy dark={dark} heading>{translateUi("Duplicate comparison")}</Copy><Copy dark={dark}>{translateUi("Uploaded")} {duplicate.statementTransactionId} {translateUi("↔ Existing")} {duplicate.candidateTransactionId}</Copy><Copy dark={dark}>{translateUi("Score")} {duplicate.score}/100 · {duplicate.status} · {duplicate.reasonCodes.join(', ')}</Copy>{['resolve','keep_separate'].map(decision=><Action dark={dark} key={decision} label={translateUi("{value1} duplicate {value2}", {value1: translateUi(decision==='resolve'?'Resolve':'Keep separate'), value2: String(duplicate.id)})} disabled={!draftReady||duplicate.status!=='open'} onPress={()=>{void controller.duplicate(operationId(),duplicate.id,decision);}}/>)}</Card>)}</>;
+function DuplicateCard({dark,controller,duplicate,draftReady,operationId}:{dark:boolean;controller:ToolsController;duplicate:FileSnapshot['duplicates'][number];draftReady:boolean;operationId():string}){
+ const {t:translateUi}=useMobileLanguage();
+ return <Card dark={dark}><Copy dark={dark} heading>{translateUi("Duplicate comparison")}</Copy><Copy dark={dark}>{translateUi("Uploaded")} {duplicate.statementTransactionId} {translateUi("↔ Existing")} {duplicate.candidateTransactionId}</Copy><Copy dark={dark}>{translateUi("Score")} {duplicate.score}/100 · {duplicate.status} · {duplicate.reasonCodes.join(', ')}</Copy>{(['resolve','keep_separate'] as const).map(decision=><DuplicateAction key={decision} dark={dark} controller={controller} duplicate={duplicate} decision={decision} draftReady={draftReady} operationId={operationId}/>)}</Card>;
+}
+
+function DuplicateCards({dark,controller,snapshot,draftReady,operationId}:{dark:boolean;controller:ToolsController;snapshot:FileSnapshot;draftReady:boolean;operationId():string}){
+ return <>{snapshot.duplicates.map(duplicate=><DuplicateCard key={duplicate.id} dark={dark} controller={controller} duplicate={duplicate} draftReady={draftReady} operationId={operationId}/>)}</>;
+}
+
+function PreviewExpiry({dark,expiresAt}:{dark:boolean;expiresAt:string}){
+ const {t:translateUi,language}=useMobileLanguage();
+ return <Text style={[pulseText.support,{color:palette(dark).muted}]}>{translateUi("Expires")} {new Date(expiresAt).toLocaleString(language,{dateStyle:'medium',timeStyle:'short'})}</Text>;
 }
 
 function PreviewSummary({dark,controller,snapshot,rows}:Pick<PreviewProps,'dark'|'controller'|'snapshot'|'rows'>){
@@ -75,7 +92,7 @@ function PreviewSummary({dark,controller,snapshot,rows}:Pick<PreviewProps,'dark'
     <Text accessibilityRole="header" style={[pulseText.section,{color:p.ink}]}>{translateUi("Import preview")}</Text>
     {destination&&<Text style={[pulseText.body,{color:p.ink}]}>{destination.displayName} · {destination.currencies.join(' / ')}</Text>}
     <Text style={[pulseText.amount,{color:p.accent}]}>{snapshot.selectedRowCount} {translateUi("selected")} · {snapshot.rowCount} {translateUi(snapshot.rowCount===1?'row':'rows')}</Text>
-    {snapshot.expiresAt?<Text style={[pulseText.support,{color:p.muted}]}>{translateUi("Expires")} {new Date(snapshot.expiresAt).toLocaleString(language,{dateStyle:'medium',timeStyle:'short'})}</Text>:null}
+    {snapshot.expiresAt?<PreviewExpiry dark={dark} expiresAt={snapshot.expiresAt}/>:null}
   </View>
   {!destination&&ready(rows.phase)&&ready(controller.accounts.current().phase)?<Copy dark={dark} error>{fileCopy(language,'stale')}</Copy>:null}
  </>;
@@ -122,6 +139,11 @@ function ExportSection({dark,controller,operationId,canUse}:{dark:boolean;contro
  </ToolSection>;
 }
 
+function issueMessage({snapshot,importing}:{snapshot:FileSnapshot;importing:boolean}){
+ if(!importing)return 'Try saving the ledger CSV again.';
+ return snapshot.previewId?'Review the issue below or cancel the staged import to start again.':'Check the file or choose another CSV statement.';
+}
+
 function FileIssues({dark,snapshot,importing}:{dark:boolean;snapshot:FileSnapshot;importing:boolean}){
  const {t:translateUi}=useMobileLanguage();
  const state=importing?snapshot.importState:snapshot.exportState;
@@ -129,9 +151,7 @@ function FileIssues({dark,snapshot,importing}:{dark:boolean;snapshot:FileSnapsho
  // The native snapshot appends an export failure after all import issues.
  const importIssues=exportFailed?snapshot.errors.slice(0,-1):snapshot.errors;
  const exportIssues=exportFailed?snapshot.errors.slice(-1):[];
- const message=importing
-  ? (snapshot.previewId?'Review the issue below or cancel the staged import to start again.':'Check the file or choose another CSV statement.')
-  : 'Try saving the ledger CSV again.';
+ const message=issueMessage({snapshot,importing});
  return <>
   {state==='error'?<Copy dark={dark} error>{systemMessage(translateUi,message)}</Copy>:null}
   {(importing?importIssues:exportIssues).map((error,index)=><Copy dark={dark} error key={`${error}-${index}`}>{error}</Copy>)}
@@ -178,6 +198,23 @@ function useConfirmGuard(snapshot:FileSnapshot|null,controller:ToolsController,s
  useEffect(()=>setConfirm(false),[expired,destination?.id,snapshot?.previewId,snapshot?.revision,snapshot?.selectedRowCount]);
 }
 
+function ImportExportToggle({dark,importing,onImport,onExport}:{dark:boolean;importing:boolean;onImport():void;onExport():void}){
+ const {t:translateUi}=useMobileLanguage();
+ return <View accessibilityRole="radiogroup" style={choices}>
+  <Action dark={dark} label={translateUi("Import")} radio selected={importing} onPress={onImport}/>
+  <Action dark={dark} label={translateUi("Export")} radio selected={!importing} onPress={onExport}/>
+ </View>;
+}
+
+function ImportSection({dark,showReadyRefresh,controller,accounts,account,setAccount,snapshot,canUse,operationId}:{dark:boolean;showReadyRefresh:boolean;controller:ToolsController;accounts:AccountState;account:string;setAccount(value:string):void;snapshot:FileSnapshot|null;canUse:boolean;operationId():string}){
+ const {t:translateUi}=useMobileLanguage();
+ return <ToolSection dark={dark} title={translateUi("Import statement")}>
+  <Copy dark={dark}>{translateUi("Choose a UTF-8 CSV up to 10 MiB. You’ll review the rows before importing.")}</Copy>
+  <FileAccounts showReadyRefresh={showReadyRefresh} dark={dark} controller={controller} accounts={accounts} account={account} setAccount={setAccount}/>
+  <ChooseStatement dark={dark} controller={controller} accounts={accounts} account={account} snapshot={snapshot} canUse={canUse} operationId={operationId}/>
+ </ToolSection>;
+}
+
 export function FilesView({dark,controller,operationId,onReview}:Props&{onReview?():void}){
  const {t:translateUi}=useMobileLanguage();
  const state=controller.files.current(),snapshot=state.data;
@@ -189,16 +226,9 @@ export function FilesView({dark,controller,operationId,onReview}:Props&{onReview
  const showReadyRefresh=!useToolsRefresh(controller,confirm,()=>Promise.all([controller.loadFiles(true),controller.loadAccounts(true)]));
  useConfirmGuard(snapshot,controller,setConfirm);
  return <View style={stack}>
-  <View accessibilityRole="radiogroup" style={choices}>
-   <Action dark={dark} label={translateUi("Import")} radio selected={importing} onPress={()=>setImporting(true)}/>
-   <Action dark={dark} label={translateUi("Export")} radio selected={!importing} onPress={()=>{setConfirm(false);setImporting(false);}}/>
-  </View>
+  <ImportExportToggle dark={dark} importing={importing} onImport={()=>setImporting(true)} onExport={()=>{setConfirm(false);setImporting(false);}}/>
   {snapshot?<FileReadback openReview={onReview} showReadyRefresh={showReadyRefresh} dark={dark} controller={controller} snapshot={snapshot} rows={rows} ready={canUse} draftReady={draftReady} operationId={operationId} onReview={()=>setConfirm(true)} importing={importing}/>:null}
-  {importing?<ToolSection dark={dark} title={translateUi("Import statement")}>
-   <Copy dark={dark}>{translateUi("Choose a UTF-8 CSV up to 10 MiB. You’ll review the rows before importing.")}</Copy>
-   <FileAccounts showReadyRefresh={showReadyRefresh} dark={dark} controller={controller} accounts={accounts} account={account} setAccount={setAccount}/>
-   <ChooseStatement dark={dark} controller={controller} accounts={accounts} account={account} snapshot={snapshot} canUse={canUse} operationId={operationId}/>
-  </ToolSection>:<ExportSection dark={dark} controller={controller} operationId={operationId} canUse={canUse}/>}
+  {importing?<ImportSection showReadyRefresh={showReadyRefresh} dark={dark} controller={controller} accounts={accounts} account={account} setAccount={setAccount} snapshot={snapshot} canUse={canUse} operationId={operationId}/>:<ExportSection dark={dark} controller={controller} operationId={operationId} canUse={canUse}/>}
   <Status dark={dark} state={state} label={translateUi("documents")} showReadyRefresh={showReadyRefresh} onRetry={()=>{void controller.loadFiles(true);}}/>
 
   <CommitModal dark={dark} controller={controller} snapshot={snapshot} canUse={canUse&&!!controller.previewAccount()} confirm={confirm} setConfirm={setConfirm} operationId={operationId}/>

@@ -36,6 +36,13 @@ export type PulseToolError = {
   retryAfterSeconds?:number;
 };
 export type PulseBridgeResponse = PulseResponse | {version:1;operation:'preview'|'confirm';error:PulseToolError};
+export function matches(actual:object,expected:object){
+  const values=actual as Record<string,unknown>;
+  return Object.entries(expected).every(([key,value])=>values[key]===value);
+}
+export function isPreview(reply:PulseBridgeResponse):reply is Extract<PulseResponse,{operation:'preview'}>{
+  return reply.version===1 && reply.operation==='preview' && !('error' in reply);
+}
 export type PulseRequest = {version:1} & (
   | HousekeepingRequest
   | {operation:'read'}

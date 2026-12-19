@@ -163,12 +163,38 @@ function askScope({evidence,identity,accountIds,reportingTimezone,preferredCurre
   if(reportingTimezone)return defaultAsk(identity,{accountIds,timeZone:reportingTimezone,currency:preferredCurrency??null},from,to);
 }
 
+function AnalysisIntro(){
+  const { t } = useWebLanguage();
+  return <><h2>{t("Prepare an analysis")}</h2><p>{t("Compare confirmed spending with the previous month. Your provider may charge for requests.")}</p></>;
+}
+
+function MerchantSharing({checked,busy,onChange}:{checked:boolean;busy:boolean;onChange(value:boolean):void}){
+  const {t}=useWebLanguage();
+  const description=useId();
+  return <>
+    <label className="analysis-check"><input type="checkbox" checked={checked} disabled={busy} aria-describedby={description} onChange={e=>onChange(e.target.checked)}/> {t("Share merchant summaries with AI")}</label>
+    <p id={description}>{t("Merchant names, totals and payment counts for this request.")}</p>
+  </>;
+}
+
+function periodBounds(month:string,period?:PanelProps['period'],through=monthEnd(month)){
+  return {start:period?.from??month+'-01',end:period?.to??through};
+}
+
+function AnalysisSetupBody({context,hasSelection,onEvidence,api}:{
+  context:ReturnType<typeof askContext>;hasSelection:boolean;onEvidence?:PanelProps['onEvidence'];api:LedgerApi;
+}){
+  return <>
+    {context&&<AskLedger key={JSON.stringify([context.identity,context.evidence])} api={api} context={context} onEvidence={onEvidence}/>}
+    {!hasSelection&&<AnalysisIntro/>}
+  </>;
+}
+
 export function AnalysisPanel(props:PanelProps) {
-  const {api,month,through=monthEnd(month),period,identity,evidence,onEvidence}=props;
+  const {api,month,through,period,identity,evidence,onEvidence}=props;
   const { t, language } = useWebLanguage();
   const confirmProvider:ConfirmProvider = provider => window.confirm(`${t('Allow AI analysis?')}\n\n${providerSharingNotice(provider, language)}`);
-  const start=period?.from??month+'-01',end=period?.to??through;
-  const merchantDescription=useId();
+  const {start,end}=periodBounds(month,period,through);
   const {preview,answer,invalidate,run}=useAnalysisRequest(api,confirmProvider);
   const {operation,error,action}=useAnalysisAction();
   const {settings,pending,unavailable,refresh,rememberConsent}=useAnalysisSettings(api);
@@ -185,9 +211,9 @@ export function AnalysisPanel(props:PanelProps) {
   const newAnalysis=()=>{setShareMerchants(false);invalidate();};
   if(answer)return <AnalysisResults preview={preview} answer={answer} onNew={newAnalysis}/>;
   const context=askContext(identity,askScope(props,from,to,pending),configuration,detailsAllowed);
+  const hasSelection=Boolean(evidence?.selection);
   return <section className="budget-section analysis-setup">
-    {context&&<AskLedger key={JSON.stringify([context.identity,context.evidence])} api={api} context={context} onEvidence={onEvidence}/>}
-    {!evidence?.selection&&<><h2>{t("Prepare an analysis")}</h2><p>{t("Compare confirmed spending with the previous month. Your provider may charge for requests.")}</p></>}
+    <AnalysisSetupBody context={context} hasSelection={hasSelection} onEvidence={onEvidence} api={api}/>
     <AnalysisError message={settingsError(error,unavailable)}/>
     <AnalysisSettings provider={provider} setProvider={next=>{setProvider(next);invalidate();}} configurations={configurations}
       busy={busy} detailsAllowed={detailsAllowed} sharingDisabled={sharingDisabled} sharing={sharing}
@@ -196,7 +222,14 @@ export function AnalysisPanel(props:PanelProps) {
         clear();invalidate();await refresh();
       })}
       onRemove={name=>void action(async()=>{await send(api,'/configuration/'+name,'DELETE');invalidate();await refresh();})}/>
-    {!evidence?.selection&&<div className="budget-form"><label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label><DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/><DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/><label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label><label className="analysis-check"><input type="checkbox" checked={shareMerchants} disabled={busy} aria-describedby={merchantDescription} onChange={e=>{setShareMerchants(e.target.checked);invalidate();}}/> {t("Share merchant summaries with AI")}</label><p id={merchantDescription}>{t("Merchant names, totals and payment counts for this request.")}</p><button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button></div>}
+    {!hasSelection&&<div className="budget-form">
+      <label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label>
+      <DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/>
+      <DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/>
+      <label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label>
+      <MerchantSharing checked={shareMerchants} busy={busy} onChange={value=>{setShareMerchants(value);invalidate();}}/>
+      <button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button>
+    </div>}
     {operation==='analysis'&&<p role="status">{t("Running analysis…")}</p>}
   </section>;
 }

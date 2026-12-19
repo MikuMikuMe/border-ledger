@@ -46,7 +46,7 @@ async function sample(ctx, {action, selector, event='pointerdown', failed=null},
     const active = document.querySelector('.nav-item[aria-current]')?.textContent === label;
     const target = document.querySelector(selector);
     const ready = target?.getClientRects().length && !target.matches(':disabled');
-    const error = failed || (!active || !ready ? 'wrong destination or missing control' : null);
+    const error = failed ?? (active && ready ? null : 'wrong destination or missing control');
     const end = performance.now();
     return {press:m.start,release:m.release??null,frames:m.frames,feedbackMs:m.feedback == null ? null : m.feedback-m.start,
       usableMs:error ? null : end-m.start,error};
@@ -197,16 +197,24 @@ async function transactions(ctx) {
   await page.getByRole('button',{name:'Cancel',exact:true}).click();
 }
 
+async function recurringStep(ctx) {
+  if (ctx.trial<=10) await refresh(ctx);
+}
+
+async function overviewChart(ctx) {
+  const chart = await sample(ctx,{action:'chart',selector:'.chart-data-table tbody tr'},()=>ctx.page.click('.chart-data-details summary'));
+  await record(ctx,'chart',chart);
+}
+
+const routeSteps = {recurring:recurringStep,transactions,overview:overviewChart};
+
 export async function journeys(ctx) {
-  for (ctx.trial=0;ctx.trial<=(ctx.smoke?1:20);ctx.trial++) {
+  const lastTrial = ctx.smoke?1:20;
+  for (ctx.trial=0;ctx.trial<=lastTrial;ctx.trial++) {
     for (ctx.route of Object.keys(routes)) {
       await tab(ctx);
-      if (ctx.route==='recurring' && ctx.trial<=10) await refresh(ctx);
-      if (ctx.route==='transactions') await transactions(ctx);
-      if (ctx.route==='overview') {
-        const chart = await sample(ctx,{action:'chart',selector:'.chart-data-table tbody tr'},()=>ctx.page.click('.chart-data-details summary'));
-        await record(ctx,'chart',chart);
-      }
+      const step = routeSteps[ctx.route];
+      if (step) await step(ctx);
     }
   }
 }

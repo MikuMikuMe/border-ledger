@@ -16,11 +16,12 @@ function requiredText(value:unknown,limit=2000):string{
   return value;
 }
 
+const validLenses=new Set<unknown>(['confirmed','with_provisional']);
+const validCoverage=new Set<unknown>(['complete','original']);
 function validateBounds(scope:Record<string,unknown>,from:string,to:string){
   if(scope.from!==from||scope.to!==to)invalidPreference();
   if(scope.timeBasis!=='accounting_date'||scope.transferPolicy!=='exclude')invalidPreference();
-  if(scope.lens!=='confirmed' && scope.lens!=='with_provisional')invalidPreference();
-  if(scope.coverage!=='complete' && scope.coverage!=='original')invalidPreference();
+  if(!validLenses.has(scope.lens)||!validCoverage.has(scope.coverage))invalidPreference();
 }
 
 function selection(input:unknown,from:string,to:string){

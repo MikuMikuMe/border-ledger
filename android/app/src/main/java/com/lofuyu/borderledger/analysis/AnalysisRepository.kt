@@ -25,25 +25,32 @@ private fun toolName(pulse: JSONObject?): String? {
     return change.optString("tool").takeIf { it in setOf("web_search", "image_generation", "icon_suggestion") }
 }
 
+private fun jsonLong(value: Any?): Long? {
+    return if (value is Int || value is Long) (value as Number).toLong() else null
+}
+
 private fun completeProof(proof: JSONObject): Boolean {
-    val expiry = proof.opt("expiresAt")
-    if (expiry !is Int && expiry !is Long) return false
-    if ((expiry as Number).toLong() <= System.currentTimeMillis() / 1000) return false
+    val expiry = jsonLong(proof.opt("expiresAt")) ?: return false
+    if (expiry <= System.currentTimeMillis() / 1000) return false
     return proof.length() == 3 && proof.optString("previewHash").matches(Regex("[0-9a-f]{64}")) &&
         proof.optString("nonce").matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))
 }
 
 private fun validIconRevision(revision: Any?): Boolean {
-    if (revision !is Int && revision !is Long) return false
-    return (revision as Number).toLong() in 0L..9007199254740990L
+    val value = jsonLong(revision) ?: return false
+    return value in 0L..9007199254740990L
+}
+
+private fun validIconTarget(target: JSONObject): Boolean {
+    val id = target.opt("categoryId") as? String ?: return false
+    return target.length() == 2 && id.length in 1..64 &&
+        validIconRevision(target.opt("revision"))
 }
 
 private fun validTarget(change: JSONObject): Boolean {
     if (!change.has("target")) return change.length() == 4
     val target = change.optJSONObject("target") ?: return false
-    val id = target.opt("categoryId") as? String ?: return false
-    return change.length() == 5 && target.length() == 2 && id.length in 1..64 &&
-        validIconRevision(target.opt("revision"))
+    return change.length() == 5 && validIconTarget(target)
 }
 
 private fun validConcept(change: JSONObject): Boolean {
@@ -53,10 +60,14 @@ private fun validConcept(change: JSONObject): Boolean {
     return concept.length <= 80 && concept == concept.trim() && label.matches(concept)
 }
 
-private fun imageConfirmation(pulse: JSONObject): Boolean {
+private fun confirmedImageRequest(pulse: JSONObject): Boolean {
     if (pulse.length() != 5 || pulse.opt("version") != 1) return false
     if (pulse.opt("operation") != "confirm" || pulse.opt("consent") != true) return false
-    if (toolName(pulse) != "image_generation") return false
+    return toolName(pulse) == "image_generation"
+}
+
+private fun imageConfirmation(pulse: JSONObject): Boolean {
+    if (!confirmedImageRequest(pulse)) return false
     if (!validConcept(pulse.getJSONObject("change"))) return false
     return completeProof(pulse.optJSONObject("proof") ?: return false)
 }
@@ -82,20 +93,25 @@ private val reasonPattern = Regex(
         "permission denied|invalid api key|you exceeded your current quota)[.]?", RegexOption.IGNORE_CASE
 )
 
+private fun safeReason(input: JSONObject): String? =
+    (input.opt("reason") as? String)?.takeIf { it.length <= 150 && reasonPattern.matches(it) }
+
 private fun JSONObject.copyProviderDetails(input: JSONObject) {
-    val reason = (input.opt("reason") as? String)?.takeIf { it.length <= 150 && reasonPattern.matches(it) }
-    put("reason", reason ?: JSONObject.NULL)
+    put("reason", safeReason(input) ?: JSONObject.NULL)
     (input.opt("providerCode") as? String)?.takeIf { it in providerCodes }?.let { put("providerCode", it) }
     (input.opt("requestId") as? String)?.takeIf { it.matches(Regex("req_[0-9a-f]{8,64}", RegexOption.IGNORE_CASE)) }
         ?.let { put("requestId", it) }
     (input.opt("retryAfterSeconds") as? Int)?.takeIf { it in 0..999999 }?.let { put("retryAfterSeconds", it) }
 }
 
-private fun safeFailure(status: Int, body: JSONObject, dispatched: Boolean): JSONObject? {
+private fun safeFailure(response: RecurringHttpResponse, pulse: JSONObject): JSONObject? {
+    val status = response.status
+    val body = parseJsonObject(response.body)
     val code = body.opt("code") as? String ?: return null
     if (code !in toolCodes[status].orEmpty()) return null
     val error = JSONObject().put("code", code)
-    if (status == 400 || status == 409) {
+    if (status in setOf(400, 409)) {
+        val dispatched = pulse.opt("operation") == "confirm"
         return error.put("source", "local").put("mayHaveBeenCharged", dispatched && status == 409)
     }
     return providerFailure(body, error)
@@ -103,18 +119,24 @@ private fun safeFailure(status: Int, body: JSONObject, dispatched: Boolean): JSO
 
 private fun providerFailure(body: JSONObject, error: JSONObject): JSONObject? {
     val source = body.opt("source")
-    if (source != "local" && source != "provider") return null
+    if (source !in setOf("local", "provider")) return null
     val charged = body.opt("mayHaveBeenCharged") as? Boolean ?: return null
     if (source == "provider") error.copyProviderDetails(body)
     return error.put("source", source).put("mayHaveBeenCharged", charged)
 }
 
-private fun toolFailure(pulse: JSONObject, status: Int, text: String): String {
+private fun parseJsonObject(bytes: ByteArray): JSONObject =
+    try { JSONObject(bytes.toString(Charsets.UTF_8)) } catch (_: org.json.JSONException) { JSONObject() }
+
+private fun unknownToolFailure(pulse: JSONObject): JSONObject {
     val dispatched = pulse.opt("operation") == "confirm"
-    val body = try { JSONObject(text) } catch (_: org.json.JSONException) { JSONObject() }
-    val error = safeFailure(status, body, dispatched) ?: JSONObject()
+    return JSONObject()
         .put("code", if (dispatched) "unknown_completion" else "unavailable")
         .put("source", "local").put("mayHaveBeenCharged", dispatched)
+}
+
+private fun toolFailure(pulse: JSONObject, response: RecurringHttpResponse?): String {
+    val error = response?.let { safeFailure(it, pulse) } ?: unknownToolFailure(pulse)
     return JSONObject().put("version", 1).put("operation", pulse.getString("operation")).put("error", error).toString()
 }
 
@@ -126,55 +148,77 @@ private fun validatePulseResponse(request: JSONObject, response: JSONObject) {
     val field = if (operation == "confirm") "result" else "disclosure"
     val data = response.getJSONObject(field)
     require(data.opt("tool") == tool)
-    if (operation == "confirm") requireCompletedTool(data, tool, request.getJSONObject("change").has("target"))
+    if (operation == "confirm") requireCompletedTool(data, request)
 }
 
-private fun requireCompletedTool(result: JSONObject, tool: String, targeted: Boolean) {
+private fun requireImageDraft(result: JSONObject, request: JSONObject) {
+    if (request.getJSONObject("change").has("target")) {
+        require(result.opt("format") == "alpha48")
+        require(result.getString("draft").matches(Regex("[A-Za-z0-9+/]{3072}")))
+    } else {
+        require(result.opt("format") == "png")
+        require(((result.opt("draft") as? String)?.length ?: 0) in 1..4 * 1024 * 1024)
+    }
+}
+
+private fun requireCompletedTool(result: JSONObject, request: JSONObject) {
     require(result.opt("accountAccess") == "verified")
     require(result.optString("configurationRevision").isNotBlank())
     require(result.optString("model").isNotBlank())
+    val tool = result.getString("tool")
     if (tool == "icon_suggestion") {
         require(result.getString("key").length in 1..64)
         require(result.getString("reason").length in 1..120)
-    } else if (tool == "image_generation" && targeted) {
-        require(result.opt("format") == "alpha48")
-        require(result.getString("draft").matches(Regex("[A-Za-z0-9+/]{3072}")))
     } else if (tool == "image_generation") {
-        require(result.opt("format") == "png")
-        require(((result.opt("draft") as? String)?.length ?: 0) in 1..4 * 1024 * 1024)
+        requireImageDraft(result, request)
     } else {
         require(!(result.opt("text") as? String).isNullOrBlank())
         require(result.getJSONArray("citations").length() > 0)
     }
 }
 
+private val simpleRoutes = mapOf(
+    "settings" to ("GET" to ROOT),
+    "configuration" to ("PUT" to "$ROOT/configuration"),
+    "sharing" to ("PUT" to "$ROOT/sharing"),
+    "preferences" to ("PUT" to "$ROOT/preferences"),
+    "consent" to ("POST" to "$ROOT/consent"),
+    "preview" to ("POST" to "$ROOT/preview"),
+    "run" to ("POST" to "$ROOT/run"),
+    "receipt" to ("POST" to "$ROOT/receipt"),
+    "chat" to ("POST" to "$ROOT/chat"),
+    "merchants" to ("GET" to "$ROOT/merchants"),
+    "merchant_update" to ("PUT" to "$ROOT/merchants"),
+    "merchant_suggest" to ("POST" to "$ROOT/merchants/suggest"),
+    "ocr_settings" to ("GET" to "$ROOT/ocr/configuration"),
+    "ocr_configuration" to ("PUT" to "$ROOT/ocr/configuration"),
+    "ocr_remove" to ("DELETE" to "$ROOT/ocr/configuration"),
+    "ocr_scan" to ("POST" to "$ROOT/ocr/scan"),
+)
+
 internal fun analysisRoute(action:String, body:String):Pair<String,String> {
     val limit=if(action=="ocr_scan") 6*1024*1024 else 16384
     require(body.toByteArray(Charsets.UTF_8).size <= limit)
-    return when(action) {
-        "pulse" -> {
-            pulseOperation(JSONObject(body))
-            "POST" to "$ROOT/pulse"
-        }
-        "settings" -> "GET" to ROOT
-        "configuration", "sharing", "preferences" -> "PUT" to "$ROOT/$action"
-        "consent", "preview", "run", "receipt", "chat" -> "POST" to "$ROOT/$action"
-        "merchants" -> "GET" to "$ROOT/merchants"
-        "merchant_update" -> "PUT" to "$ROOT/merchants"
-        "merchant_suggest" -> "POST" to "$ROOT/merchants/suggest"
-        "ocr_settings" -> "GET" to "$ROOT/ocr/configuration"
-        "ocr_configuration" -> "PUT" to "$ROOT/ocr/configuration"
-        "ocr_remove" -> "DELETE" to "$ROOT/ocr/configuration"
-        "ocr_scan" -> "POST" to "$ROOT/ocr/scan"
-        "remove" -> {
-            val provider=JSONObject(body).getString("provider")
-            require(provider in setOf("openai","anthropic","deepseek"))
-            "DELETE" to "$ROOT/configuration/$provider"
-        }
-        else -> throw IllegalArgumentException("Invalid analysis action")
+    simpleRoutes[action]?.let { return it }
+    if (action == "pulse") {
+        pulseOperation(JSONObject(body))
+        return "POST" to "$ROOT/pulse"
     }
+    if (action == "remove") {
+        val provider=JSONObject(body).getString("provider")
+        require(provider in setOf("openai","anthropic","deepseek"))
+        return "DELETE" to "$ROOT/configuration/$provider"
+    }
+    throw IllegalArgumentException("Invalid analysis action")
 }
 private val uncertainFailures = setOf(TransportFailure.Offline, TransportFailure.Unavailable, TransportFailure.Retryable)
+private val statusFailures = mapOf<Int, () -> Exception>(
+    422 to { AnalysisFailure("provider_authentication") },
+    429 to { AnalysisFailure("provider_rate_limit") },
+    400 to { TransportFailure.Unavailable },
+    404 to { TransportFailure.Unavailable },
+    409 to { TransportFailure.Unavailable },
+)
 
 class HttpWorkerAnalysisApi(
     private val origin: String, environment: String, credentials: OwnerCredentialProvider,
@@ -184,7 +228,7 @@ class HttpWorkerAnalysisApi(
 
     suspend fun execute(action: String, body: String): String {
         val (method, path) = analysisRoute(action, body)
-        val payload = if (method == "PUT" || method == "POST") JSONObject(body) else null
+        val payload = if (method in setOf("PUT", "POST")) JSONObject(body) else null
         val pulse = payload.takeIf { action == "pulse" }
         val request = MobileRequest(method, "$origin$path",
             headers = mapOf("Accept" to "application/json", "Content-Type" to "application/json; charset=utf-8"),
@@ -198,21 +242,21 @@ class HttpWorkerAnalysisApi(
             (transport ?: analysisTransport(pulse)).execute(request)
         } catch (error: TransportFailure) {
             if (tool == null || error !in uncertainFailures) throw error
-            return toolFailure(tool, 0, "")
+            return toolFailure(tool, null)
         }
         return decode(response, pulse, tool)
     }
 
     private fun decode(response: RecurringHttpResponse, pulse: JSONObject?, tool: JSONObject?): String {
         val status = response.status
-        if (status == 401 || status == 403) throw TransportFailure.Unauthorized
-        val text = response.body.toString(Charsets.UTF_8)
-        if (status in 200..299) return checkedResponse(pulse, text)
-        if (tool != null) return toolFailure(tool, status, text)
-        throw failureFor(status, pulse)
+        if (status in setOf(401, 403)) throw TransportFailure.Unauthorized
+        if (status in 200..299) return checkedResponse(pulse, response)
+        if (tool != null) return toolFailure(tool, response)
+        throw failureFor(response, pulse)
     }
 
-    private fun checkedResponse(pulse: JSONObject?, text: String): String {
+    private fun checkedResponse(pulse: JSONObject?, response: RecurringHttpResponse): String {
+        val text = response.body.toString(Charsets.UTF_8)
         if (pulse == null) return text
         try {
             validatePulseResponse(pulse, JSONObject(text))
@@ -220,17 +264,14 @@ class HttpWorkerAnalysisApi(
         } catch (error: Exception) {
             if (error !is org.json.JSONException && error !is IllegalArgumentException) throw error
             if (toolName(pulse) == null) throw error
-            return toolFailure(pulse, 0, "")
+            return toolFailure(pulse, null)
         }
     }
 
-    private fun failureFor(status: Int, pulse: JSONObject?): Exception = when (status) {
-        422 -> AnalysisFailure("provider_authentication")
-        429 -> AnalysisFailure("provider_rate_limit")
-        409 -> if (pulse?.opt("operation") == "housekeeping") {
-            com.lofuyu.borderledger.review.ReviewRevisionConflict(null)
-        } else TransportFailure.Unavailable
-        400, 404 -> TransportFailure.Unavailable
-        else -> TransportFailure.Retryable
+    private fun failureFor(response: RecurringHttpResponse, pulse: JSONObject?): Exception {
+        if (response.status == 409 && pulse?.opt("operation") == "housekeeping") {
+            return com.lofuyu.borderledger.review.ReviewRevisionConflict(null)
+        }
+        return statusFailures[response.status]?.invoke() ?: TransportFailure.Retryable
     }
 }

@@ -1,5 +1,5 @@
 import {getSymbol,resolveIcon,type IconCategory} from './category-symbols';
-import {parseProof,type PulseRequest,type PulseBridgeResponse,type PulseToolError,type PulseProof} from './pulse-operations';
+import {isPreview,matches,parseProof,type PulseRequest,type PulseBridgeResponse,type PulseToolError,type PulseProof} from './pulse-operations';
 import type {CustomIcon,PulseToolDisclosure,PulseToolResult} from './pulse-tools';
 import type {IconEditorProps} from './icon-chooser';
 import {validAlpha} from './icon-png';
@@ -24,12 +24,10 @@ function sameTarget(plan:PulseToolDisclosure,change:Change){
 }
 function checkDestination(plan:PulseToolDisclosure){
   if(!plan.prompt||!plan.configurationRevision)throw Error();
-  if(plan.endpoint!=='https://api.openai.com/v1/responses'||plan.model!=='gpt-6-luna')throw Error();
-  if(plan.mayCharge!==true||plan.maxToolCalls!==1)throw Error();
+  if(!matches(plan,{endpoint:'https://api.openai.com/v1/responses',model:'gpt-6-luna',mayCharge:true,maxToolCalls:1}))throw Error();
 }
 function checkedReview(response:PulseBridgeResponse,change:Change):Review{
-  if(response.version!==1||response.operation!=='preview')throw Error();
-  if('error' in response)throw Error();
+  if(!isPreview(response))throw Error();
   const {disclosure:plan,proof}=response;
   if(plan.kind!=='tool'||!sameTarget(plan,change))throw Error();
   if(plan.options.type!==change.tool)throw Error();
@@ -42,11 +40,14 @@ function checkedSuggestion({key,reason}:Extract<PulseToolResult,{tool:'icon_sugg
   if(!reason.trim()||reason.length>120)throw Error();
   return {suggestion:{key,reason}};
 }
+function approved(approval:CustomIcon['approval']|undefined,proof:PulseProof):approval is CustomIcon['approval']{
+  return !!approval && matches(approval,{previewHash:proof.previewHash,expiresAt:proof.expiresAt});
+}
 function checkedImage(value:PulseToolResult,proof:PulseProof){
   if(value.tool!=='image_generation'||value.format!=='alpha48')throw Error();
   const {draft,approval}=value;
-  if(!validAlpha(draft)||!approval)throw Error();
-  if(approval.previewHash!==proof.previewHash||approval.expiresAt!==proof.expiresAt)throw Error();
+  if(!validAlpha(draft))throw Error();
+  if(!approved(approval,proof))throw Error();
   return {custom:{draft,approval}};
 }
 function checkedResult(value:PulseToolResult,{change,disclosure,proof}:Review){

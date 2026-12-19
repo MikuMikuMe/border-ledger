@@ -16,12 +16,25 @@ function toolReply(change,proof){
   return {...common,format:'alpha48',draft:ring(),approval:{signature:'b'.repeat(64),previewHash:proof.previewHash,expiresAt:proof.expiresAt,settingsRevision:1}};
 }
 
+const imagePreview={
+    options:{model:'gpt-image-2.5-flare',action:'generate',output_format:'png',size:'1024x1024',quality:'low',background:'transparent'},
+    deadlineMs:90000,
+    prefix:'Draw one centered monochrome outline icon with round joins and wide gaps on transparent background. No words, brands, gradients or shadows. Concept: ',
+};
+const defaultPreviewConfig={options:{},deadlineMs:30000,prefix:'Choose a catalog key for '};
+
 function preview(change){
-  const image=change.tool==='image_generation';
-  const options=image?{type:change.tool,model:'gpt-image-2.5-flare',action:'generate',output_format:'png',size:'1024x1024',quality:'low',background:'transparent'}:{type:change.tool};
+  const config=change.tool==='image_generation'?imagePreview:defaultPreviewConfig;
+  const options={type:change.tool,...config.options};
   return {...change,model:'gpt-6-luna',endpoint:'https://api.openai.com/v1/responses',configurationRevision:'qa',
-    options,mayCharge:true,maxToolCalls:1,maxOutputTokens:1024,deadlineMs:image?90000:30000,accountAccess:'unverified',
-    prompt:(image?'Draw one centered monochrome outline icon with round joins and wide gaps on transparent background. No words, brands, gradients or shadows. Concept: ':'Choose a catalog key for ')+change.concept};
+    options,mayCharge:true,maxToolCalls:1,maxOutputTokens:1024,deadlineMs:config.deadlineMs,accountAccess:'unverified',
+    prompt:config.prefix+change.concept};
+}
+
+function iconChoice(input,draft){
+  const icon={fallbackKey:input.key??'automatic',revision:input.revision+1};
+  if(draft)return {...icon,choice:'custom',assetId:'qa-mask'};
+  return {...icon,choice:input.key?'manual':'suggested',assetId:null};
 }
 
 export function iconProbe(data,base,settings){
@@ -62,9 +75,7 @@ export function iconProbe(data,base,settings){
     check(input);
     if(input.readAsset)return read(input);
     chosen=input.custom?.draft;
-    const preset=input.key?'manual':'suggested';
-    rent.icon={choice:chosen?'custom':preset,fallbackKey:input.key??'automatic',
-      revision:input.revision+1,assetId:chosen?'qa-mask':null};
+    rent.icon=iconChoice(input,chosen);
     return '{"ok":true}';
   }
   return {...base,categoryAction,executePulse};

@@ -43,14 +43,7 @@ const summary=()=>readAiLedgerSummary(fixture.db,owner,{...period,detail:true,in
 const records=()=>readBudgetActivity(fixture.db,owner,period);
 async function ok<T>(body:object):Promise<T> {
   const result=await call({...base,...body});
-  if(result.status!==200){
-    const route={db:fixture.db,context:owner,root:'/api/analysis',web:true,sessionKey:'synthetic-session',env:{secret:'',origin,providerMode:'active'}};
-    const {readEvidence,proposals}=await import('../worker/housekeeping-evidence');
-    let diag='';
-    try{const ev=await readEvidence(route as never);await proposals(ev);diag='readEvidence+proposals succeeded';}
-    catch(err){diag=err instanceof Error?(err.stack??err.message):String(err);}
-    expect(result.status,`status ${result.status}; diag: ${diag}`).toBe(200);
-  }
+  expect(result.status).toBe(200);
   return await result.json() as T;
 }
 const list=async()=>(await ok<{proposals:HousekeepingProposal[]}>({action:'list'})).proposals;

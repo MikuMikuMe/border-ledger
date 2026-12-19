@@ -38,7 +38,8 @@ export function ReminderSettings({dark,editor,identity:{userId,ledgerId},request
   const mounted=useRef(false);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   useEffect(()=>{
-    if(requesting.current||(!expanded&&disabled!==true))return;
+    if(requesting.current)return;
+    if(!expanded&&disabled!==true)return;
     let current=true;
     setEnabled(undefined);
     local.read(userId,ledgerId,disabled===true).then(value=>{

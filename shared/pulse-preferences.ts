@@ -43,7 +43,7 @@ function flag(value:unknown){
 function identifier(value:unknown){
   return typeof value==='string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value)?value:invalidPreference();
 }
-function choice<T extends string>(value:unknown,...options:T[]):T{
+export function choice<T extends string>(value:unknown,...options:T[]):T{
   return options.find(option=>option===value)??invalidPreference();
 }
 function screen(value:unknown){return choice(value,'chart','quick_look');}

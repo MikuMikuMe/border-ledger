@@ -81,36 +81,45 @@ function backFromChooser(busy:boolean,close:()=>void){
   else if(!busy)close();
 }
 
+function ChooserBody({props,editor,selection,busy,error,setChoice,query,setQuery}:{
+  props:Props;editor:IconGeneration;selection:ReturnType<typeof iconSelection>;busy:boolean;error:boolean;
+  setChoice(key:string|null):void;query:string;setQuery(value:string):void;
+}){
+  const {dark,category}=props;
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:space.inset,paddingVertical:space.inset}}>
+    <Preview {...props} category={editor.active?category:selection.preview} current={editor.stage==='result'}/>
+    {editor.active?<IconPanel dark={dark} editor={editor} busy={busy}/>:<Catalog dark={dark} category={category} editor={editor} busy={busy} error={error} selection={selection} setChoice={setChoice} query={query} setQuery={setQuery}/>}
+  </ScrollView>;
+}
+
+function useChooserSave({props,choice,close}:{props:Props;choice:string|null|undefined;close():void}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState(false),pending=useRef(false);
+  async function confirm(){
+    if(pending.current||choice===undefined)return;
+    pending.current=true;setBusy(true);
+    try{await saveChoice(props,choice);close();}
+    catch{setError(true);}
+    finally{pending.current=false;setBusy(false);}
+  }
+  return {busy,error,confirm};
+}
+
 function Chooser(props:Props&{close():void}){
   const text=iconCopy(useMobileLanguage().language);
-  const {dark,parent,close}=props;
-  const category=props.category;
+  const {dark,parent,close,category}=props;
   const colors=dark?night:light;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
-  const [busy,setBusy]=useState(false),[error,setError]=useState(false),pending=useRef(false);
   const [,notify]=useReducer(n=>n+1,0);
   const [editor]=useState(()=>new IconGeneration({...props,notify,setChoice,send:nativeTool}));
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
-  const {preview,changed}=selection;
-  async function confirm(){
-    if(pending.current||choice===undefined)return;
-    pending.current=true;setBusy(true);
-    try{await saveChoice({...props,category},choice);close();}
-    catch{setError(true);}
-    finally{pending.current=false;setBusy(false);}
-  }
-  const action=(label:string,onPress:()=>void,disabled=false)=>
-    <IconAction {...{label,onPress,dark}} disabled={disabled||busy}/>;
+  const {busy,error,confirm}=useChooserSave({props,choice,close});
   const back=()=>editor.active?editor.keep():close();
   return <Modal visible onRequestClose={()=>backFromChooser(busy||editor.saving,back)}>
     <SafeAreaView style={{flex:1,backgroundColor:colors.canvas,paddingHorizontal:space.gutter}}>
-      <Header dark={dark} back={action(text('Back'),back,editor.saving)}
-        done={!editor.active&&action(text(busy?'Saving…':'Done'),confirm,!changed||error)}/>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:space.inset,paddingVertical:space.inset}}>
-        <Preview {...props} category={editor.active?category:preview} current={editor.stage==='result'}/>
-        {editor.active?<IconPanel {...{dark,editor,busy}}/>:<Catalog {...{dark,category,editor,busy,error,selection,setChoice,query,setQuery}}/>}
-      </ScrollView>
+      <Header dark={dark} back={<IconAction label={text('Back')} onPress={back} dark={dark} disabled={editor.saving||busy}/>}
+        done={!editor.active&&<IconAction label={text(busy?'Saving…':'Done')} onPress={confirm} dark={dark} disabled={!selection.changed||error||busy}/>}/>
+      <ChooserBody props={props} editor={editor} selection={selection} busy={busy} error={error} setChoice={setChoice} query={query} setQuery={setQuery}/>
     </SafeAreaView>
   </Modal>;
 }
@@ -142,28 +151,38 @@ async function nativeTool(body:PulseRequest,signal:AbortSignal){
   return JSON.parse(await analysis.executePulse(JSON.stringify(body)));
 }
 
+function MaskPair({uri,colors}:{uri:string;colors:typeof light}){
+  return <View style={{flexDirection:'row',gap:space.inset,padding:space.inset,
+    borderRadius:shape.tile,backgroundColor:colors.selection,alignItems:'center'}}>
+    {[20,24].map(side=><Image key={side} accessible={false} source={{uri}} style={{width:side,height:side,tintColor:colors.accent}}/>)}
+  </View>;
+}
+
 function NativeMasks({draft}:{draft:string}){
   const uri=maskUri(draft);
   return <View style={{flexDirection:'row',flexWrap:'wrap',gap:space.related}}>
-    {[light,night].map(colors=><View key={colors.canvas} style={{flexDirection:'row',gap:space.inset,padding:space.inset,
-      borderRadius:shape.tile,backgroundColor:colors.selection,alignItems:'center'}}>
-      {[20,24].map(side=><Image key={side} accessible={false} source={{uri}} style={{width:side,height:side,tintColor:colors.accent}}/>)}
-    </View>)}
+    {[light,night].map(colors=><MaskPair key={colors.canvas} uri={uri} colors={colors}/>)}
   </View>;
+}
+
+function ConceptInput({dark,editor}:{dark:boolean;editor:IconGeneration}){
+  const text=iconCopy(useMobileLanguage().language);
+  const colors=dark?night:light;
+  const ring=useRing(dark);
+  return <>
+    <Text style={{...pulseText.support,color:colors.muted}}>{text('Icon concept')}</Text>
+    <TextInput {...ring} accessibilityLabel={text('Icon concept')} value={editor.concept} maxLength={80} onChangeText={v=>editor.edit(v)}
+      style={{...pulseText.body,...ring.style,color:colors.ink,minHeight:shape.target,borderWidth:1,borderColor:colors.boundary,borderRadius:shape.control,padding:12}}/>
+  </>;
 }
 
 function IconPanel({dark,editor,busy,custom=false}:Theme&{editor:IconGeneration;busy:boolean;custom?:boolean}){
   const text=iconCopy(useMobileLanguage().language);
   const colors=dark?night:light;
-  const ring=useRing(dark);
   return <View style={{gap:space.related}}>
     {panelLines(editor,text).map((line,index)=><Text key={index} accessibilityLiveRegion={index?'none':'polite'} selectable
       style={{...pulseText.body,color:editor.error?colors.danger:colors.ink}}>{line}</Text>)}
-    {editor.stage==='concept'&&<>
-      <Text style={{...pulseText.support,color:colors.muted}}>{text('Icon concept')}</Text>
-      <TextInput {...ring} accessibilityLabel={text('Icon concept')} value={editor.concept} maxLength={80} onChangeText={v=>editor.edit(v)}
-        style={{...pulseText.body,...ring.style,color:colors.ink,minHeight:shape.target,borderWidth:1,borderColor:colors.boundary,borderRadius:shape.control,padding:12}}/>
-    </>}
+    {editor.stage==='concept'&&<ConceptInput dark={dark} editor={editor}/>}
     {editor.stage==='review'&&<TechnicalDetails {...{dark,editor}}/>}
     {editor.stage==='result'&&<GeneratedResult {...{dark,editor}}/>}
     {panelActions(editor,text,custom).map(item=><IconAction key={item.label} dark={dark} label={item.label} primary={item.primary}
@@ -258,6 +277,15 @@ function Option({dark,busy,selected,setChoice,item}:Options&{item:Sections['sugg
   </Pressable>;
 }
 
+function PreviewDetails({dark,merchant,name,amountLabel,stacked}:{dark:boolean;merchant?:string;name:string;amountLabel?:string;stacked:boolean}){
+  const colors=dark?night:light;
+  return <>
+    <View style={{flexGrow:1,flexShrink:1}}>{merchant&&<Text style={{...pulseText.amount,color:colors.ink}}>{merchant}</Text>}
+      <Text style={{...pulseText.support,color:colors.muted}}>{name}</Text></View>
+    {amountLabel&&<Text style={{...pulseText.amount,color:colors.ink,width:stacked?'100%':undefined,textAlign:'right'}}>{amountLabel}</Text>}
+  </>;
+}
+
 function Preview({dark,category:preview,parent,merchant,amountLabel,current}:Props&{current:boolean}){
   const stacked=useStackedPreview();
   const text=iconCopy(useMobileLanguage().language);
@@ -266,9 +294,7 @@ function Preview({dark,category:preview,parent,merchant,amountLabel,current}:Pro
         <Text style={{...pulseText.support,color:colors.muted}}>{text(current?'Current icon':'Preview in Activity')}</Text>
         <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:space.grid*3,padding:space.inset,borderRadius:shape.sheet,backgroundColor:colors.surface}}>
           <CategoryTile dark={dark} category={preview} parent={parent}/>
-          <View style={{flexGrow:1,flexShrink:1}}>{merchant&&<Text style={{...pulseText.amount,color:colors.ink}}>{merchant}</Text>}
-            <Text style={{...pulseText.support,color:colors.muted}}>{preview.name}</Text></View>
-          {amountLabel&&<Text style={{...pulseText.amount,color:colors.ink,width:stacked?'100%':undefined,textAlign:'right'}}>{amountLabel}</Text>}
+          <PreviewDetails dark={dark} merchant={merchant} name={preview.name} amountLabel={amountLabel} stacked={stacked}/>
         </View>
   </>;
 }

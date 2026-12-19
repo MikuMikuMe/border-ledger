@@ -288,14 +288,36 @@ export async function readLedgerReport(
   return { ...report, scope };
 }
 
+function wantsEvidence(input: { evidence?: string[] }) {
+  return input.evidence?.length === 1 && input.evidence[0] === 'true';
+}
+
+function requireEvidenceRange(input: LedgerReportQuery) {
+  if (!input.from || !input.to) throw analysisInputError('Report evidence requires a date range.');
+}
+
+async function applyConvertedSummary(
+  db: D1Database,
+  report: LedgerReportSummary,
+  results: Selected<ConversionAmount>[],
+  statement: ReturnType<typeof reportRows>,
+  reportingCurrency: string,
+  dependencies: LedgerReportDependencies,
+) {
+  const selected = results.filter(row => row.counted === 1);
+  const { rows, ...converted } = await convertReportRows(db, selected, reportingCurrency, dependencies);
+  Object.assign(report, converted);
+  assertStable(results, (await statement.all()).results);
+}
+
 export async function readRequestedReport(
   db: D1Database,
   authority: LedgerContext,
   input: LedgerReportQuery & { evidence?: string[] },
   dependencies: LedgerReportDependencies = {},
 ): Promise<LedgerReportSummary> {
-  if (input.evidence?.length === 1 && input.evidence[0] === 'true') {
-    if (!input.from || !input.to) throw analysisInputError('Report evidence requires a date range.');
+  if (wantsEvidence(input)) {
+    requireEvidenceRange(input);
     return readLedgerReport(db, authority, input, dependencies);
   }
   const context = immutableFinancialContext(authority);
@@ -306,10 +328,7 @@ export async function readRequestedReport(
   const inputs = query.reportingCurrency ? await statement.all<Selected<ConversionAmount>>() : null;
   const report = await readSourceReport(db, context, query, selection);
   if (inputs && query.reportingCurrency) {
-    const selected = inputs.results.filter(row => row.counted === 1);
-    const { rows, ...converted } = await convertReportRows(db, selected, query.reportingCurrency, dependencies);
-    Object.assign(report, converted);
-    assertStable(inputs.results, (await statement.all()).results);
+    await applyConvertedSummary(db, report, inputs.results, statement, query.reportingCurrency, dependencies);
   }
   await assertFinancialAuthority(db, context, 'ledger:read');
   return { ...report, asOf: (dependencies.now?.() ?? new Date()).toISOString() };

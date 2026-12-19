@@ -34,16 +34,18 @@ function iconTarget(value:unknown){
   return {categoryId,revision:integer(revision,0)};
 }
 
+function parseIconTool(fields:Record<string,unknown>,tool:'icon_suggestion'|'image_generation'):PulseTool {
+  const common={kind:'tool',provider:'openai',tool,concept:label(fields.concept)} as const;
+  const count=Object.keys(fields).length;
+  if(tool==='image_generation' && count===4) return {...common,tool};
+  if(count!==5) throw invalid();
+  return {...common,target:iconTarget(fields.target)};
+}
+
 export function parsePulseTool(value:unknown):PulseTool {
   const fields=toolFields(value);
-  const common={kind:'tool',provider:'openai'} as const;
-  const count=Object.keys(fields).length;
-  if(fields.tool==='image_generation' && count===4) {
-    return {...common,tool:fields.tool,concept:label(fields.concept)};
-  }
-  if(fields.tool==='icon_suggestion'||fields.tool==='image_generation'){
-    if(count!==5)throw invalid();
-    return {...common,tool:fields.tool,concept:label(fields.concept),target:iconTarget(fields.target)};
+  if(fields.tool==='icon_suggestion' || fields.tool==='image_generation') {
+    return parseIconTool(fields,fields.tool);
   }
   return parseSearch(fields);
 }

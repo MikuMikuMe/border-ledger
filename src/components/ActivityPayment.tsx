@@ -33,9 +33,13 @@ function validMoney(row:Pick<Source,'amountMinor'|'currency'>){
   return getCurrencyMeta(row.currency)&&/^-?\d+$/.test(String(row.amountMinor))&&Number.isSafeInteger(Number(row.amountMinor));
 }
 
+function areStrings(values:unknown[]){
+  return values.every(value=>typeof value==='string');
+}
+
 function originalRow(row:Source){
   if(!validMoney(row)||!Object.hasOwn(transactionKinds,row.kind))throw Error();
-  for(const value of [row.merchant,row.date,row.accountId])if(typeof value!=='string')throw Error();
+  if(!areStrings([row.merchant,row.date,row.accountId]))throw Error();
   return row;
 }
 
@@ -55,6 +59,28 @@ function Original({transaction,accounts,api}:Props){
     <summary>{text('original')}</summary>
     {source?<Comparison row={source} accounts={accounts}/>:<p role="status">{failed?text('unavailable'):text('loading')}</p>}
   </details>;
+}
+
+function accountChoicesFor(accounts:AppAccount[],base:Transaction){
+  return accounts.map(account=>account.id===base.accountId
+    ?{...account,currencies:[...new Set([...(account.currencies??[account.currency]),base.currency])]}
+    :account);
+}
+
+function isPositiveAmount(amount:string,currency:Transaction['currency']){
+  try{return parseMoneyMinor(amount.trim(),currency)>0;}
+  catch{return false;}
+}
+
+function ConflictReview({latest,accounts,text,reviewRef,onChoose}:{
+  latest:Transaction;accounts:AppAccount[];text:ReturnType<typeof activityCopy>;reviewRef:React.RefObject<HTMLDivElement|null>;onChoose(keep:boolean):void;
+}){
+  return <div className="activity-review" role="alert" tabIndex={-1} ref={reviewRef}>
+    <strong>{text('changed')}</strong><p>{text('current')}</p>
+    <Comparison row={latest} accounts={accounts}/><p>{latest.category}</p><p>{latest.note}</p><p>{text('review')}</p>
+    <div className="activity-actions"><button className="primary-button" onClick={()=>onChoose(true)}>{text('keep')}</button>
+      <button className="text-button" onClick={()=>onChoose(false)}>{text('latest')}</button></div>
+  </div>;
 }
 
 type EditProps=Props&{cancel():void;busy:boolean;setBusy(value:boolean):void};
@@ -90,8 +116,9 @@ function EditPayment({transaction,accounts,api,onChanged,onClose,cancel,busy,set
   async function save(event:FormEvent){
     event.preventDefault();
     if(busy||disabled)return;
-    try{if(parseMoneyMinor(entry.amount.trim(),entry.currency)<=0)throw Error();}
-    catch{setMessage(t('Enter a positive amount with the correct decimal places for the currency.'));return;}
+    if(!isPositiveAmount(entry.amount,entry.currency)){
+      setMessage(t('Enter a positive amount with the correct decimal places for the currency.'));return;
+    }
     setBusy(true);setMessage('');
     let saved=false;
     try{
@@ -103,14 +130,9 @@ function EditPayment({transaction,accounts,api,onChanged,onClose,cancel,busy,set
   }
   const review=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(latest)review.current?.focus();},[latest]);
-  const choices=accounts.map(account=>account.id===base.accountId?{...account,currencies:[...new Set([...(account.currencies??[account.currency]),base.currency])]}:account);
+  const choices=accountChoicesFor(accounts,base);
   return <>
-    {latest&&<div className="activity-review" role="alert" tabIndex={-1} ref={review}>
-      <strong>{text('changed')}</strong><p>{text('current')}</p>
-      <Comparison row={latest} accounts={accounts}/><p>{latest.category}</p><p>{latest.note}</p><p>{text('review')}</p>
-      <div className="activity-actions"><button className="primary-button" onClick={()=>choose(true)}>{text('keep')}</button>
-        <button className="text-button" onClick={()=>choose(false)}>{text('latest')}</button></div>
-    </div>}
+    {latest&&<ConflictReview latest={latest} accounts={accounts} text={text} reviewRef={review} onChoose={choose}/>}
     {message&&<p role="alert">{message}</p>}
     <EntryForm api={api} accounts={choices} entry={entry} setEntry={setEntry} busy={busy} scanBusy={disabled}
       uncertain={false} message={message} onSubmit={save} onCancel={cancel}
@@ -133,10 +155,36 @@ function PaymentFacts(props:Props&{edit():void;remove():void}){
   </>;
 }
 
-export function ActivityPayment(props:Props){
-  const {transaction,onClose,api,onChanged}=props;
+function DeleteConfirmation({text,busy,error,onConfirm}:{
+  text:ReturnType<typeof activityCopy>;busy:boolean;error:string;onConfirm():void;
+}){
+  return <>
+    <p>{text('consequence')} {text('policy')}</p>
+    <button className="quiet-button activity-delete" disabled={busy} onClick={onConfirm}>{text('confirm')}</button>
+    {error&&<p role="alert">{error}</p>}
+  </>;
+}
+
+function PaymentSheetBody({mode,props,busy,setBusy,error,close,remove,setMode}:{
+  mode:'detail'|'edit'|'delete';props:Props;busy:boolean;setBusy(value:boolean):void;
+  error:string;close():void;remove():void;setMode(value:'detail'|'edit'|'delete'):void;
+}){
   const {language,t}=useWebLanguage(),text=activityCopy(language);
   const {formatOriginalAmount}=useWebFormats();
+  if(mode==='edit')return <EditPayment {...props} busy={busy} setBusy={setBusy} cancel={close}/>;
+  const {transaction}=props;
+  return <>
+    <bdi className="record-amount">{formatOriginalAmount(transaction.amountMinor,transaction.currency)}</bdi>
+    {mode==='delete'
+      ?<DeleteConfirmation text={text} busy={busy} error={error} onConfirm={remove}/>
+      :<PaymentFacts {...props} edit={()=>setMode('edit')} remove={()=>setMode('delete')}/>}
+    <button className="text-button" disabled={busy} onClick={close}>{mode==='detail'?t('Close'):t('Cancel')}</button>
+  </>;
+}
+
+export function ActivityPayment(props:Props){
+  const {transaction,onClose,api,onChanged}=props;
+  const text=activityCopy(useWebLanguage().language);
   const [mode,setMode]=useState<'detail'|'edit'|'delete'>('detail');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const requestId=useRef(crypto.randomUUID());
@@ -156,17 +204,7 @@ export function ActivityPayment(props:Props){
   }
   return <PulseSheet label={mode==='edit'?text('edit'):transaction.merchant} onClose={close}>
     <div className="activity-payment">
-      {mode==='edit'?<EditPayment {...props} busy={busy} setBusy={setBusy} cancel={close}/>:<>
-        <bdi className="record-amount">{formatOriginalAmount(transaction.amountMinor,transaction.currency)}</bdi>
-        {mode==='delete'?<>
-          <p>{text('consequence')} {text('policy')}</p>
-          <button className="quiet-button activity-delete" disabled={busy} onClick={()=>void remove()}>{text('confirm')}</button>
-          {error&&<p role="alert">{error}</p>}
-        </>:<>
-          <PaymentFacts {...props} edit={()=>setMode('edit')} remove={()=>setMode('delete')}/>
-        </>}
-        <button className="text-button" disabled={busy} onClick={close}>{mode==='detail'?t('Close'):t('Cancel')}</button>
-      </>}
+      <PaymentSheetBody mode={mode} props={props} busy={busy} setBusy={setBusy} error={error} close={close} remove={()=>void remove()} setMode={setMode}/>
     </div>
   </PulseSheet>;
 }
@@ -175,13 +213,29 @@ type Deleted={id:string;merchant:string;date:string;amountMinor:number;currency:
 function deletedRows({items}:{items:Deleted[]}){
   for(const row of items){
     if(!validMoney(row)||!Number.isSafeInteger(row.revision))throw Error();
-    for(const value of [row.id,row.merchant,row.date,row.accountName,row.deletedAt])if(typeof value!=='string')throw Error();
+    if(!areStrings([row.id,row.merchant,row.date,row.accountName,row.deletedAt]))throw Error();
   }
   return items;
 }
+
+function DeletedPaymentList({items,busy,error,text,onRefresh,onRestore}:{
+  items:Deleted[];busy:boolean;error:boolean;text:ReturnType<typeof activityCopy>;onRefresh():void;onRestore(row:Deleted):void;
+}){
+  const {formatOriginalAmount}=useWebFormats();
+  if(error)return <>
+    <p role="alert">{text('unavailable')}</p>
+    <button className="text-button" onClick={onRefresh}>{text('refresh')}</button>
+  </>;
+  return <>
+    {items.map(row=><div key={row.id} className="activity-actions">
+      <span>{row.merchant} · {row.date} · {row.accountName} · {formatOriginalAmount(row.amountMinor,row.currency)} · {row.deletedAt.slice(0,10)}</span>
+      <button className="text-button" disabled={busy} onClick={()=>onRestore(row)}>{text('restore')}</button>
+    </div>)}
+  </>;
+}
+
 export function DeletedPayments({api,onChanged,onClose}:Refresh){
   const {language,t}=useWebLanguage(),text=activityCopy(language);
-  const {formatOriginalAmount}=useWebFormats();
   const [items,setItems]=useState<Deleted[]>([]),[error,setError]=useState(false),[busy,setBusy]=useState(false);
   const [version,setVersion]=useState(0);
   useEffect(()=>{
@@ -200,15 +254,12 @@ export function DeletedPayments({api,onChanged,onClose}:Refresh){
       await onChanged();setVersion(value=>value+1);
     }catch{setError(true);setBusy(false);}
   }
+  const showEmpty=!busy&&!error&&!items.length;
   return <PulseSheet label={text('deleted')} onClose={onClose}>
     <div className="activity-payment">
       <p>{text('policy')}</p>
-      {error?<><p role="alert">{text('unavailable')}</p><button className="text-button" onClick={()=>setVersion(value=>value+1)}>{text('refresh')}</button></>:
-        items.map(row=><div key={row.id} className="activity-actions">
-          <span>{row.merchant} · {row.date} · {row.accountName} · {formatOriginalAmount(row.amountMinor,row.currency)} · {row.deletedAt.slice(0,10)}</span>
-          <button className="text-button" disabled={busy} onClick={()=>void restore(row)}>{text('restore')}</button>
-        </div>)}
-      {!busy&&!error&&!items.length&&<p role="status">{text('empty')}</p>}
+      <DeletedPaymentList items={items} busy={busy} error={error} text={text} onRefresh={()=>setVersion(value=>value+1)} onRestore={row=>void restore(row)}/>
+      {showEmpty&&<p role="status">{text('empty')}</p>}
       <button className="text-button" onClick={onClose}>{t('Close')}</button>
     </div>
   </PulseSheet>;

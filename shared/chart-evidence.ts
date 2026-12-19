@@ -1,6 +1,7 @@
 import { getCurrencyMeta } from '../src/domain/currencies';
 import { validDateRange } from '../src/domain/reporting';
 import type { ReportEvidenceRow, ReportScope } from './report-evidence';
+import { matches } from './pulse-operations';
 
 type ApiRecord = Record<string, unknown>;
 
@@ -11,23 +12,37 @@ export function isRecord(value: unknown): value is ApiRecord {
 type BoundedScope = ReportScope & { readonly from: string; readonly to: string };
 export type ChartSelection = Omit<BoundedScope, 'revision' | 'coverage'> & Partial<Pick<ReportScope, 'revision' | 'coverage'>>;
 
+export function isAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value);
+}
+
+function isRevision(value: unknown) {
+  return isAmount(value) && value >= 0;
+}
+
+function validCurrency(code: string | null) {
+  return code === null || getCurrencyMeta(code) !== null;
+}
+
 export function validChartSelection(selection: ChartSelection) {
   const units = [selection.reportingCurrency, selection.filters.currency];
   return validDateRange(selection.from, selection.to)
-    && Boolean(selection.ownerId && selection.ledgerId)
-    && units.every(code => code === null || getCurrencyMeta(code) !== null)
+    && [selection.ownerId, selection.ledgerId].every(Boolean)
+    && units.every(validCurrency)
     && ['America/Toronto', 'Asia/Shanghai', 'UTC'].includes(selection.timeZone);
 }
 
 function matchesRevision(scope: ApiRecord, selection: ChartSelection) {
-  return typeof scope.revision === 'string' && scope.revision.length > 0
-    && (selection.revision === undefined || scope.revision === selection.revision)
-    && (selection.coverage === undefined || scope.coverage === selection.coverage);
+  if (typeof scope.revision !== 'string' || !scope.revision.length) return false;
+  return (['revision', 'coverage'] as const).every(key => selection[key] === undefined || scope[key] === selection[key]);
+}
+
+function matchesAccounts(ids: unknown, expected: readonly string[]) {
+  return Array.isArray(ids) && ids.length === expected.length && ids.every((id, i) => id === expected[i]);
 }
 
 export function matchesSelection(scope: unknown, selection: ChartSelection): scope is BoundedScope {
   if (!isRecord(scope) || !isRecord(scope.filters)) return false;
-  if (!Array.isArray(scope.accountIds) || scope.accountIds.length !== selection.accountIds.length) return false;
   const keys = ['ownerId', 'ledgerId', 'from', 'to', 'timeZone', 'timeBasis', 'lens', 'transferPolicy', 'reportingCurrency'] as const;
   const filters = scope.filters;
   return [
@@ -36,16 +51,15 @@ export function matchesSelection(scope: unknown, selection: ChartSelection): sco
     matchesRevision(scope, selection),
     filters.currency === selection.filters.currency,
     filters.category === selection.filters.category,
-    scope.accountIds.every((id, i) => id === selection.accountIds[i]),
+    matchesAccounts(scope.accountIds, selection.accountIds),
   ].every(Boolean);
 }
 
 function signedAmount(row: ApiRecord) {
-  if (typeof row.sourceMinorUnits !== 'number' || !Number.isSafeInteger(row.sourceMinorUnits)) return false;
+  if (!isAmount(row.sourceMinorUnits)) return false;
   const sign = row.kind === 'refund' ? -1 : 1;
   return row.spendingMinorUnits === sign * Math.abs(row.sourceMinorUnits)
-    && (row.convertedMinorUnits === null || (typeof row.convertedMinorUnits === 'number'
-      && Number.isSafeInteger(row.convertedMinorUnits) && sign * row.convertedMinorUnits >= 0));
+    && (row.convertedMinorUnits === null || (isAmount(row.convertedMinorUnits) && sign * row.convertedMinorUnits >= 0));
 }
 
 function matchesCurrency(row: ApiRecord, target: string | null) {
@@ -57,8 +71,8 @@ function matchesCurrency(row: ApiRecord, target: string | null) {
 }
 
 function matchesFilters(row: ApiRecord, {filters, lens}: BoundedScope) {
-  if (filters.category !== null && filters.category !== row.category) return false;
-  if (filters.currency !== null && filters.currency !== row.currency) return false;
+  const keys = ['category', 'currency'] as const;
+  if (!keys.every(key => filters[key] === null || filters[key] === row[key])) return false;
   return row.status === 'confirmed' || (lens === 'with_provisional' && row.status === 'provisional');
 }
 
@@ -73,7 +87,7 @@ function matchesMetadata(row: ApiRecord) {
   const versions = [row.revision, row.annotationRevision];
   return fields.every(key => typeof row[key] === 'string') && Boolean(row.id)
     && [row.effectiveDate, row.snapshotDigest].every(value => value === null || typeof value === 'string')
-    && versions.every(value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+    && versions.every(isRevision);
 }
 
 function matchesRow(row: unknown, scope: BoundedScope, accounts: ReadonlySet<string>): row is ReportEvidenceRow {
@@ -104,7 +118,7 @@ function matchesTotals(actual: unknown, expected: Totals) {
   return (['confirmed', 'provisional'] as const).every(status => {
     const amount = actual[`${status}MinorUnits`];
     return actual[`${status}Count`] === expected[`${status}Count`]
-      && typeof amount === 'number' && Number.isSafeInteger(amount) && BigInt(amount) === expected[`${status}MinorUnits`];
+      && isAmount(amount) && BigInt(amount) === expected[`${status}MinorUnits`];
   });
 }
 
@@ -120,9 +134,8 @@ function matchesSourceTotals(values: unknown, byCurrency: Map<string, Totals>) {
 }
 
 function matchesReport(report: ApiRecord, scope: BoundedScope) {
-  return report.ledgerId === scope.ledgerId && report.timeZone === scope.timeZone && report.timeBasis === scope.timeBasis
-    && report.from === scope.from && report.to === scope.to && report.reportingCurrency === scope.reportingCurrency
-    && report.includeProvisional === (scope.lens === 'with_provisional');
+  const {ledgerId, timeZone, timeBasis, from, to, reportingCurrency, lens} = scope;
+  return matches(report, {ledgerId, timeZone, timeBasis, from, to, reportingCurrency, includeProvisional: lens === 'with_provisional'});
 }
 
 function matchesCoverage(scope: BoundedScope, converted: Totals, count: number) {
@@ -156,6 +169,15 @@ function reconciles(report: ApiRecord, scope: BoundedScope, data: NonNullable<Re
   return scope.reportingCurrency === null || matchesTotals(report.convertedTotals, data.converted);
 }
 
+function snapshot(scope: BoundedScope) {
+  const { ownerId, ledgerId, accountIds, from, to, timeZone, timeBasis, lens, transferPolicy, reportingCurrency, coverage, revision } = scope;
+  const { currency, category } = scope.filters;
+  return Object.freeze({
+    ownerId, ledgerId, accountIds: Object.freeze([...accountIds]), from, to, timeZone, timeBasis, lens, transferPolicy,
+    reportingCurrency, coverage, revision, filters: Object.freeze({ currency, category }),
+  });
+}
+
 // A truncated evidence response must not turn dropped payments into empty days.
 export function chartEvidence(report: unknown, selection: ChartSelection) {
   if (!isRecord(report) || !matchesSelection(report.scope, selection)) return null;
@@ -164,11 +186,5 @@ export function chartEvidence(report: unknown, selection: ChartSelection) {
   const data = readRows(report.rows, scope);
   if (!data || !reconciles(report, scope, data)) return null;
   const {rows} = data;
-  const { ownerId, ledgerId, accountIds, from, to, timeZone, timeBasis, lens, transferPolicy, reportingCurrency, coverage, revision } = scope;
-  const { currency, category } = scope.filters;
-  const snapshot = Object.freeze({
-    ownerId, ledgerId, accountIds: Object.freeze([...accountIds]), from, to, timeZone, timeBasis, lens, transferPolicy,
-    reportingCurrency, coverage, revision, filters: Object.freeze({ currency, category }),
-  });
-  return { scope: snapshot, rows: Object.freeze(rows.sort((a, b) => a.date.localeCompare(b.date))) };
+  return { scope: snapshot(scope), rows: Object.freeze(rows.sort((a, b) => a.date.localeCompare(b.date))) };
 }

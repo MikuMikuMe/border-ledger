@@ -35,6 +35,20 @@ function pageOptions({width,dir,fixture}){
   return {...options,hasTouch:width===320,recordVideo:{dir,size}};
 }
 
+function freezeClock(clock){
+  const fixed=Date.parse(clock);
+  window.Date=new Proxy(Date,{
+    apply:Original=>new Original(fixed).toString(),
+    construct:(Original,args)=>new Original(...(args.length?args:[fixed])),
+    get:(Original,key)=>key==='now'?()=>fixed:Original[key],
+  });
+  function tick(at){
+    window.lastPulseFrame=at;
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
 async function ready(cell,build){
   const {browser,fixture,origin,network}=cell;
   const state={network:'normal',requests:[],blocked:[],errors:[],count:0,revision:fixture.revision};
@@ -43,19 +57,7 @@ async function ready(cell,build){
   page.setDefaultTimeout(5000);
   await page.route('**/*',interception(cell,build,state));
   // Playwright's clock replaces rAF and performance.now too. Freeze only the ledger date.
-  await page.addInitScript(clock=>{
-    const fixed=Date.parse(clock);
-    window.Date=new Proxy(Date,{
-      apply:Original=>new Original(fixed).toString(),
-      construct:(Original,args)=>new Original(...(args.length?args:[fixed])),
-      get:(Original,key)=>key==='now'?()=>fixed:Original[key],
-    });
-    function tick(at){
-      window.lastPulseFrame=at;
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
-  },fixture.clock);
+  await page.addInitScript(freezeClock,fixture.clock);
   await page.goto(origin+'/app',{waitUntil:'domcontentloaded'});
   await page.locator('.overview-ledger .merchant-name,.home-primary .pulse-hero').first().waitFor();
   const cold=await page.evaluate(()=>({ms:performance.now(),date:new Date().toISOString(),
@@ -81,17 +83,19 @@ function summary(arms){
   }));
 }
 
+async function saveArm(dir,{page,state,cold,variant,observations}){
+  save(dir,variant,{state,cold,observations});
+  const video=page.video();
+  await page.close();
+  if(video){
+    await video.saveAs(join(dir,variant+'.webm'));
+    await video.delete();
+  }
+}
+
 async function finishCell(dir,meta,arms){
   save(dir,'meta',meta);
-  for(const {page,state,cold,variant,observations} of arms){
-    save(dir,variant,{state,cold,observations});
-    const video=page.video();
-    await page.close();
-    if(video){
-      await video.saveAs(join(dir,variant+'.webm'));
-      await video.delete();
-    }
-  }
+  for(const arm of arms)await saveArm(dir,arm);
   if(arms.length===2)save(dir,'report',summary(arms));
 }
 

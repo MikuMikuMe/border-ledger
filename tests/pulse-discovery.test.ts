@@ -31,15 +31,38 @@ async function visit(client:string){
   return thread;
 }
 
+async function seedInitialLedger(day:string){
+  await fixture.db.prepare("DELETE FROM transactions WHERE ledger_id='personal'").run();
+  await insert('a-Rail',7000,'Travel',day);
+  await insert('b-Stay',3000,'Travel',day);
+  await insert('c-Corner',8000,'Groceries',day);
+  await insert('d-Refund',-1000,'Groceries',day);
+  await insert('e-Market',5000,'Groceries',day);
+}
+
+async function expectHiddenDiscovery(client:string){
+  const thread=await visit(client);
+  try{
+    expect(thread.discoveries?.result).toBeUndefined();
+    return thread.discoveries?.saved;
+  }finally{thread.close();}
+}
+
+async function expectUpdatedTravelDiscovery(client:string){
+  const thread=await visit(client);
+  try{
+    const model=thread.discoveries;
+    const result=model?.result;
+    expect(model?.updated).toBe(true);
+    expect(result?.first).toEqual({name:'Travel',amount:14000});
+    expect(result?.rows.map(row=>row.id)).toEqual(['a-Rail','b-Stay','c-Corner','d-Refund','e-Market','f-Train']);
+  }finally{thread.close();}
+}
+
 describe('Pulse discovery happy',()=>{
   it('updates once from actual confirmed ledger rows across web and mobile',async()=>{
     const day=getReportWindows(new Date())[0].end;
-    await fixture.db.prepare("DELETE FROM transactions WHERE ledger_id='personal'").run();
-    await insert('a-Rail',7000,'Travel',day);
-    await insert('b-Stay',3000,'Travel',day);
-    await insert('c-Corner',8000,'Groceries',day);
-    await insert('d-Refund',-1000,'Groceries',day);
-    await insert('e-Market',5000,'Groceries',day);
+    await seedInitialLedger(day);
     const web=await visit('web');
     const model=web.discoveries!;
     await model.choose('question');
@@ -48,19 +71,11 @@ describe('Pulse discovery happy',()=>{
     await model.save();
     expect(model.saved?.lastUsedAt).toBeNull();
     web.close();
-    const unchanged=await visit('owner');
-    expect(unchanged.discoveries?.result).toBeUndefined();
-    unchanged.close();
+    await expectHiddenDiscovery('owner');
     await insert('f-Train',4000,'Travel',day);
-    const mobile=await visit('owner');
-    expect(mobile.discoveries?.updated).toBe(true);
-    expect(mobile.discoveries?.result?.first).toEqual({name:'Travel',amount:14000});
-    expect(mobile.discoveries?.result?.rows.map(row=>row.id)).toEqual(['a-Rail','b-Stay','c-Corner','d-Refund','e-Market','f-Train']);
-    mobile.close();
-    const replay=await visit('web');
-    expect(replay.discoveries?.saved?.lastUsedAt).toEqual(expect.any(Number));
-    expect(replay.discoveries?.result).toBeUndefined();
-    replay.close();
+    await expectUpdatedTravelDiscovery('owner');
+    const replay=await expectHiddenDiscovery('web');
+    expect(replay?.lastUsedAt).toEqual(expect.any(Number));
   });
   it('syncs only typed visibility and an opaque question checkpoint, then forgets it',async()=>{
     const {web,android}=fixture.clients();

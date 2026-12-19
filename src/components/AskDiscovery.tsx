@@ -66,23 +66,29 @@ function Saved({model,onForget,focus}:Props&{onForget():void;focus:boolean}){
   </div>;
 }
 
+function DiscoveryResultCard({model,result,focus,onSave}:{model:AskDiscoveries;result:DiscoveryResult;focus():void;onSave():void}){
+  const {label}=useCopy();
+  const showInvite=!model.updated&&model.mode==='question';
+  return <div className="discovery-result">
+    {showInvite&&<button type="button" aria-expanded={model.revealed}
+      onClick={()=>model.reveal()}>{label('invite')}</button>}
+    {model.revealed&&<Answer model={model} result={result} onSave={onSave}/>}
+    <div className="discovery-controls">
+      <button type="button" disabled={model.busy} onClick={()=>{model.dismiss();focus();}}>{label('dismiss')}</button>
+      {!model.saved&&<button type="button" disabled={model.busy} onClick={()=>{void model.choose('fewer');focus();}}>{label('less')}</button>}
+    </div>
+  </div>;
+}
+
 export function AskDiscovery({model}:{model?:AskDiscoveries}){
-  const {label,status}=useCopy();
+  const {status}=useCopy();
   const menu=useRef<HTMLDivElement>(null);
   const [saving,setSaving]=useState(false);
   if(!model)return null;
-  const {result,saved,busy}=model;
+  const {result,saved}=model;
   const focus=()=>menu.current?.querySelector('summary')?.focus();
   return <div className="ask-discovery">
-    {result&&<div className="discovery-result">
-      {!model.updated&&model.mode==='question'&&<button type="button" aria-expanded={model.revealed}
-        onClick={()=>model.reveal()}>{label('invite')}</button>}
-      {model.revealed&&<Answer model={model} result={result} onSave={()=>{setSaving(true);void model.save();}}/>}
-      <div className="discovery-controls">
-        <button type="button" disabled={busy} onClick={()=>{model.dismiss();focus();}}>{label('dismiss')}</button>
-        {!saved&&<button type="button" disabled={busy} onClick={()=>{void model.choose('fewer');focus();}}>{label('less')}</button>}
-      </div>
-    </div>}
+    {result&&<DiscoveryResultCard model={model} result={result} focus={focus} onSave={()=>{setSaving(true);void model.save();}}/>}
     {saved&&<Saved model={model} focus={saving} onForget={()=>{void model.forget();focus();}}/>}
     <div ref={menu}><Choices model={model}/></div>
     <small role="status" className={model.status==='saved'?'shell-sr':undefined}>{status(model)}</small>

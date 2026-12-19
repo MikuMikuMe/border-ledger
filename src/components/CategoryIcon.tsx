@@ -58,37 +58,54 @@ function preventDraftSubmit(event:KeyboardEvent){
   if(event.key==='Enter'&&event.target instanceof HTMLInputElement)event.preventDefault();
 }
 
+function ChooserActions({editor,busy,changed,error,back,confirm}:{
+  editor:IconGeneration;busy:boolean;changed:boolean;error:boolean;back():void;confirm():void;
+}){
+  const text=iconCopy(useWebLanguage().language);
+  return <div className="category-icon-actions">
+    <button type="button" disabled={busy||editor.saving} onClick={back}>{text('Back')}</button>
+    {!editor.active&&<button type="button" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>}
+  </div>;
+}
+
+function createIconEditor(props:IconEditorProps&{close():void},setChoice:(key:string|null)=>void,notify:()=>void){
+  const api=ledgerSession.bind();
+  return new IconGeneration({...props,setChoice,notify,
+    send:(body,signal)=>api('/api/analysis/pulse',{method:'POST',body:JSON.stringify(body),signal})});
+}
+
+function ChooserBody({props,editor,busy,error,selection,setChoice,query,setQuery}:{
+  props:IconEditorProps;editor:IconGeneration;busy:boolean;error:boolean;
+  selection:ReturnType<typeof iconSelection>;setChoice(key:string|null):void;query:string;setQuery(value:string):void;
+}){
+  const previewCategory=editor.active?props.category:selection.preview;
+  return <>
+    <Preview {...props} category={previewCategory} current={editor.stage==='result'}/>
+    {editor.active?<IconPanel {...{editor,busy}}/>:<Catalog {...{category:props.category,editor,busy,error,selection,setChoice,query,setQuery}}/>}
+  </>;
+}
+
 function Chooser(props:IconEditorProps&{close():void}){
   const text=iconCopy(useWebLanguage().language);
-  const {parent,close}=props;
-  const category=props.category;
+  const {category,parent,close}=props;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(false),pending=useRef(false);
   const [,notify]=useReducer(n=>n+1,0);
-  const [editor]=useState(()=>{
-    const api=ledgerSession.bind();
-    return new IconGeneration({...props,setChoice,notify,
-      send:(body,signal)=>api('/api/analysis/pulse',{method:'POST',body:JSON.stringify(body),signal})});
-  });
+  const [editor]=useState(()=>createIconEditor(props,setChoice,notify));
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
-  const {preview,changed}=selection;
   async function confirm(){
     if(pending.current||choice===undefined)return;
     pending.current=true;setBusy(true);
-    try{await saveChoice({...props,category},choice);close();}
+    try{await saveChoice(props,choice);close();}
     catch{setError(true);}
     finally{pending.current=false;setBusy(false);}
   }
   const back=()=>{if(!busy&&!editor.saving)editor.active?editor.keep():close();};
   return <PulseSheet label={text('Category icon')} onClose={back}>
     <div className="category-chooser" onKeyDown={preventDraftSubmit}>
-      <div className="category-icon-actions">
-        <button type="button" disabled={busy||editor.saving} onClick={back}>{text('Back')}</button>
-        {!editor.active&&<button type="button" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>}
-      </div>
-      <Preview {...props} category={editor.active?category:preview} current={editor.stage==='result'}/>
-      {editor.active?<IconPanel {...{editor,busy}}/>:<Catalog {...{category,editor,busy,error,selection,setChoice,query,setQuery}}/>}
+      <ChooserActions editor={editor} busy={busy} changed={selection.changed} error={error} back={back} confirm={confirm}/>
+      <ChooserBody props={props} editor={editor} busy={busy} error={error} selection={selection} setChoice={setChoice} query={query} setQuery={setQuery}/>
     </div>
   </PulseSheet>;
 }

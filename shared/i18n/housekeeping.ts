@@ -55,12 +55,12 @@ function description(proposal:HousekeepingProposal,reverse=false){
   return proposal.rows[0].merchant;
 }
 
+const consequences={future:'rule',keep_separate:'rejected',selected:'selected',link:'link'} as const;
 function consequence(choice:ReviewChoice['decision'],past?:ReviewHistory):Key{
-  if(choice==='future')return 'rule';
-  if(choice==='keep_separate')return 'rejected';
-  if(choice!=='undo')return choice;
-  if(past?.disclosure.choice.decision==='future')return 'removeRule';
-  return past?.disclosure.choice.decision==='keep_separate'?'restoreSuggestion':'restore';
+  if(choice!=='undo')return consequences[choice];
+  const original=past?.disclosure.choice.decision;
+  if(original==='future')return 'removeRule';
+  return original==='keep_separate'?'restoreSuggestion':'restore';
 }
 
 function sourceName(locale:Locale,source:string){
@@ -92,13 +92,17 @@ function spendingChange(locale:Locale,{proposal,budget,choice}:ReviewDisclosure,
   return local(locale,'impact')+' '+formatOriginalAmount(budget.spendingDeltaMinor??delta,row.currency,locale);
 }
 
-function effects(locale:Locale,review:ReviewDisclosure,past?:ReviewHistory){
-  const {proposal,budget,choice,reportingTimezone}=review;
-  const {currency,fromCategory,toCategory}=budget;
+function categoryMove(locale:Locale,{proposal,budget}:ReviewDisclosure){
+  const {fromCategory,toCategory}=budget;
+  if(!fromCategory||!toCategory)return '';
   const row=proposal.rows[0];
-  const move=fromCategory&&toCategory?[fromCategory+' → '+toCategory,formatOriginalAmount(row.amountMinor,row.currency,locale)].join(' · '):'';
-  return [local(locale,consequence(choice.decision,past)),groupedAmount(locale,review),move,spendingChange(locale,review,past),
-    budgetScope(locale,review),currency&&!budget.currencyCovered?local(locale,'unavailable'):'',reportingTimezone].filter(Boolean);
+  return [fromCategory+' → '+toCategory,formatOriginalAmount(row.amountMinor,row.currency,locale)].join(' · ');
+}
+
+function effects(locale:Locale,review:ReviewDisclosure,past?:ReviewHistory){
+  const {budget,choice,reportingTimezone}=review;
+  return [local(locale,consequence(choice.decision,past)),groupedAmount(locale,review),categoryMove(locale,review),spendingChange(locale,review,past),
+    budgetScope(locale,review),budget.currency&&!budget.currencyCovered?local(locale,'unavailable'):'',reportingTimezone].filter(Boolean);
 }
 
 function housekeepingCopy(locale:Locale){
@@ -139,11 +143,16 @@ function decision(session:HousekeepingSession,proposal:HousekeepingProposal,t:Re
 
 type Copy=ReturnType<typeof housekeepingCopy>;
 
+function spellingOptions(session:HousekeepingSession,proposal:HousekeepingProposal,copy:Copy){
+  if(proposal.kind!=='alias')return [];
+  return [proposal.canonical,proposal.alias].map((name,i)=>({
+    label:copy.t('spelling')+' · '+name,checked:session.reversed===(i===1),run:()=>{if(session.reversed!==(i===1))session.reverse();},
+  }));
+}
+
 function detailRows(session:HousekeepingSession,proposal:HousekeepingProposal,copy:Copy){
   const editable=session.preview?[]:session.editable;
-  const spelling=proposal.kind==='alias' && editable.length?[proposal.canonical,proposal.alias].map((name,i)=>({
-    label:copy.t('spelling')+' · '+name,checked:session.reversed===(i===1),run:()=>{if(session.reversed!==(i===1))session.reverse();},
-  })):[];
+  const spelling=editable.length?spellingOptions(session,proposal,copy):[];
   const rows=proposal.rows.map(row=>({
     id:row.id,name:row.originalMerchant,category:row.category,amount:copy.money(row.amountMinor,row.currency),
     detail:[row.date,sourceName(copy.locale,row.source),row.accountId,row.category].join(' · '),

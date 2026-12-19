@@ -38,6 +38,23 @@ function asset(route, path, assets) {
     headers:{'Content-Security-Policy':"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"}});
 }
 
+function layoutFor(width) {
+  return width === 320
+    ? {environment:'narrow-320x640',viewport:{width,height:640}}
+    : {environment:'desktop-1440x1080',viewport:{width,height:1080}};
+}
+
+async function handleApiRoute(route, url, state, lookup) {
+  const item = {path:url.pathname,network:state.network,started:performance.now()};
+  state.requests.push(item);
+  if (item.network === 'offline') return route.abort('internetdisconnected');
+  if (item.network === 'slow') await latency(180);
+  const json = lookup(url,state);
+  item.status = json ? 200 : 404;
+  item.response = performance.now();
+  return route.fulfill({headers,status:item.status,json:json ?? {}});
+}
+
 function interception({origin,assets,fixture,data,state}) {
   const lookup = responses(fixture,data);
   return async route => {
@@ -47,25 +64,25 @@ function interception({origin,assets,fixture,data,state}) {
       return route.abort();
     }
     if (!url.pathname.startsWith('/api/')) return asset(route,url.pathname,assets);
-    const item = {path:url.pathname,network:state.network,started:performance.now()};
-    state.requests.push(item);
-    if (item.network === 'offline') return route.abort('internetdisconnected');
-    if (item.network === 'slow') await latency(180);
-    const json = lookup(url,state);
-    item.status = json ? 200 : 404;
-    item.response = performance.now();
-    return route.fulfill({headers,status:item.status,json:json ?? {}});
+    return handleApiRoute(route,url,state,lookup);
   };
 }
 
+async function finishScenario(context, video, dir, state) {
+  await context.close();
+  await video.saveAs(join(root,dir,'journey.webm'));
+  await video.delete();
+  save(dir+'/network.json',state);
+  if (state.errors.length || state.blocked) throw Error('Unexpected page or egress failure');
+}
+
 async function scenario({browser,origin,assets,result},rows,width,network) {
-  const environment = width === 320 ? 'narrow-320x640' : 'desktop-1440x1080';
+  const {environment,viewport} = layoutFor(width);
   const fixture = createFixture({rows,seed:'baseline'}), data = projection(fixture);
   const dir = folder+'/'+width+'-'+rows+'-'+network;
   const path = join(root,dir);
   mkdirSync(path,{recursive:true});
   const state = {network:'normal',revision:fixture.revision,requests:[],blocked:0,errors:[]};
-  const viewport = {width,height:width === 320 ? 640 : 1080};
   const context = await browser.newContext({viewport,locale:'en-CA',timezoneId:fixture.reportingTimezone,
     serviceWorkers:'block',recordVideo:{dir:path,size:viewport}});
   const page = await context.newPage();
@@ -85,35 +102,32 @@ async function scenario({browser,origin,assets,result},rows,width,network) {
     if (recovery) await (await import('./web-baseline-recovery.mjs')).replay(ctx,result);
     else await journeys(ctx);
   } finally {
-    await context.close();
-    await video.saveAs(join(path,'journey.webm'));
-    await video.delete();
-    save(dir+'/network.json',state);
-    if (state.errors.length || state.blocked) throw Error('Unexpected page or egress failure');
+    await finishScenario(context,video,dir,state);
   }
+}
+
+function restoreCell(cell, previous, result) {
+  const data = projection(createFixture({rows:cell.rows,seed:'baseline'}));
+  assert.equal(cell.fixtureSha256,data.fixtureSha256);
+  const runs = previous.runs.filter(run=>run.rows===cell.rows && run.environment===cell.environment && run.network===cell.network);
+  assert.equal(runs.length,16);
+  for (const run of runs) {
+    assert.equal(run.fixtureSha256,cell.fixtureSha256);
+    assert.equal(run.samples.length,['scroll','refresh'].includes(run.action)?10:20);
+    result.runs.push({...run,origin:run.origin ?? previous.origin});
+  }
+  result.cold.push({...cell,origin:cell.origin ?? previous.origin});
 }
 
 function resume(result) {
   const previous = JSON.parse(readFileSync(join(root,folder,'progress.json'),'utf8'));
   for (const key of ['host','revision','buildSha256','browser','clock']) assert.equal(previous[key],result[key]);
-  for (const cell of previous.cold) {
-    const data = projection(createFixture({rows:cell.rows,seed:'baseline'}));
-    assert.equal(cell.fixtureSha256,data.fixtureSha256);
-    const runs = previous.runs.filter(run=>run.rows===cell.rows && run.environment===cell.environment && run.network===cell.network);
-    assert.equal(runs.length,16);
-    for (const run of runs) {
-      assert.equal(run.fixtureSha256,cell.fixtureSha256);
-      assert.equal(run.samples.length,['scroll','refresh'].includes(run.action)?10:20);
-      result.runs.push({...run,origin:run.origin ?? previous.origin});
-    }
-    result.cold.push({...cell,origin:cell.origin ?? previous.origin});
-  }
-
+  for (const cell of previous.cold) restoreCell(cell,previous,result);
 }
 
 function pending(cold,rows,width) {
   const networks = smoke ? ['normal','offline'] : ['normal','slow','offline'];
-  const environment = width === 320 ? 'narrow-320x640' : 'desktop-1440x1080';
+  const {environment} = layoutFor(width);
   const finished = cold.filter(cell=>cell.rows===rows && cell.environment===environment);
   return (recovery ? ['offline'] : networks).filter(name=>!finished.some(cell=>cell.network===name));
 }

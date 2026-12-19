@@ -20,6 +20,12 @@ function localIcon(category:IconCategory){
   return {...category,icon:{...category.icon,assetId:null}};
 }
 
+function createOption(createName:string,exists:boolean,language:ReturnType<typeof useWebLanguage>['language']):Option|null{
+  if(!createName||exists)return null;
+  const label=draftCopy(language,'create')+' “'+createName+'”';
+  return {name:createName,category:{name:createName},label,create:true};
+}
+
 function useOptions({snapshot,matches,createName,exists}:Picker){
   const {language}=useWebLanguage();
   const byName=useMemo(()=>new Map(snapshot?.categories.map(c=>[c.name,c])),[snapshot]);
@@ -27,11 +33,8 @@ function useOptions({snapshot,matches,createName,exists}:Picker){
   const options:Option[]=matches.map(({category,path})=>({
     name:category.name,label:path.join(' / '),category:localIcon(category),parent:byName.get(category.parent??''),
   }));
-  if(createName&&!exists){
-    const label=draftCopy(language,'create')+' “'+createName+'”';
-    options.push({name:createName,category:{name:createName},label,create:true});
-  }
-  return options;
+  const extra=createOption(createName,exists,language);
+  return extra?[...options,extra]:options;
 }
 type Picker=ReturnType<typeof useCategoryPicker>;
 
@@ -135,8 +138,13 @@ function CategoryResults({menu,busy,suggested}:{menu:Menu;busy:boolean;suggested
   </>;
 }
 
-export function DraftCategory({api,value,picker,disabled,merchant,amountLabel,suggested}:Props){
+function CategoryErrorNotice({error,onRetry}:{error:Picker['error'];onRetry():void}){
   const {t}=useWebLanguage();
+  if(!error)return null;
+  return <div role="alert">{systemMessage(t,error)} <button type="button" className="quiet-button" onClick={onRetry}>{t('Retry')}</button></div>;
+}
+
+export function DraftCategory({api,value,picker,disabled,merchant,amountLabel,suggested}:Props){
   const {snapshot,busy,error,selectedRow,load}=picker;
   const menu=useCategoryInput(picker,value);
   return <div className="category-picker draft-category">
@@ -145,6 +153,6 @@ export function DraftCategory({api,value,picker,disabled,merchant,amountLabel,su
       merchant={merchant} amountLabel={amountLabel} disabled={disabled} parent={snapshot?.categories.find(c=>c.name===selectedRow.category.parent)}
       save={async body=>{await api('/api/categories/icon',{method:'POST',body:JSON.stringify(body)});await load(false);}}/>}
     <CategoryResults menu={menu} busy={busy} suggested={suggested}/>
-    {error&&<div role="alert">{systemMessage(t,error)} <button type="button" className="quiet-button" onClick={()=>void load()}>{t('Retry')}</button></div>}
+    <CategoryErrorNotice error={error} onRetry={()=>void load()}/>
   </div>;
 }

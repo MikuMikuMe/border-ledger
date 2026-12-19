@@ -147,20 +147,26 @@ function useHeaderLayout(title: string, page: Page, previous?: Route, actions?: 
   if (width / fontScale < 320 || title.length > 12) return 'stacked';
   return actions && !primary.includes(page) ? 'inline' : 'wrap';
 }
+function HeaderBackButton({previous,dark,back}:{previous:Route;dark:boolean;back():void}){
+  const {t} = useMobileLanguage();
+  const p = palette(dark);
+  return <Pressable accessibilityRole="button" accessibilityLabel={t('Back to {value1}', {value1: t(titles[previous.page])})}
+    onPress={back} android_ripple={{color: p.ripple}} style={styles.back}><Text style={[styles.actionText, {color: p.accent}]}>{t('Back')}</Text></Pressable>;
+}
+function StackedHeader({dark,backButton,actions,title}:{dark:boolean;backButton:React.ReactNode;actions?:React.ReactNode;title:string}){
+  return <View style={[styles.header, styles.stackedHeader]}>
+    {backButton}{actions}
+    <Text accessibilityRole="header" style={[styles.stackedTitle, {color: palette(dark).text}]}>{title}</Text>
+  </View>;
+}
 function PageHeader({page, previous, dark, back, actions}: {page: Page; previous?: Route; dark: boolean; back(): void; actions?: React.ReactNode}) {
   const {t} = useMobileLanguage();
   const p = palette(dark);
   const spending = page === 'overview';
   const title = t(spending ? 'Border Ledger' : titles[page]);
   const layout = useHeaderLayout(title, page, previous, actions);
-  const backButton = previous && <Pressable accessibilityRole="button" accessibilityLabel={t('Back to {value1}', {value1: t(titles[previous.page])})}
-    onPress={back} android_ripple={{color: p.ripple}} style={styles.back}><Text style={[styles.actionText, {color: p.accent}]}>{t('Back')}</Text></Pressable>;
-  if (layout === 'stacked') {
-    return <View style={[styles.header, styles.stackedHeader]}>
-      {backButton}{actions}
-      <Text accessibilityRole="header" style={[styles.stackedTitle, {color: p.text}]}>{title}</Text>
-    </View>;
-  }
+  const backButton = previous ? <HeaderBackButton previous={previous} dark={dark} back={back}/> : null;
+  if (layout === 'stacked') return <StackedHeader dark={dark} backButton={backButton} actions={actions} title={title}/>;
   const secondaryMenu = layout === 'inline';
   return <View style={[styles.header, secondaryMenu && styles.secondaryHeader, spending && {backgroundColor: p.chartField}]}>
     {spending && <PulseMark color={p.accent}/>}
@@ -182,6 +188,19 @@ function PageBody({route, previous, back, dark, onOpen, onAbout, onSignOut, rend
   </RouteRefreshFrame>;
 }
 
+function useHardwareBack({isFocused,pathLength,selected,request,back}:{isFocused:boolean;pathLength:number;selected:Page;request:AddRequest|null;back():void}) {
+  useEffect(() => {
+    if (!isFocused) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (request) {request.onClose(); return true;}
+      if (pathLength === 1 && selected === 'overview') return false;
+      back();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [isFocused, pathLength, selected, request, back]);
+}
+
 function useShellNavigation(initialDestination: ShellDestination, isFocused: boolean) {
   const [path, setPath] = useState(() => initialPath(initialDestination));
   const [request, setRequest] = useState<AddRequest | null>(null);
@@ -190,16 +209,7 @@ function useShellNavigation(initialDestination: ShellDestination, isFocused: boo
   useEffect(() => setPath(initialPath(initialDestination)), [initialDestination]);
   useEffect(() => {setRequest(null);}, [path, isFocused]);
   const back = useCallback(() => setPath(backPath), []);
-  useEffect(() => {
-    if (!isFocused) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (request) {request.onClose(); return true;}
-      if (path.length === 1 && selected === 'overview') return false;
-      back();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [isFocused, path, selected, request, back]);
+  useHardwareBack({isFocused, pathLength: path.length, selected, request, back});
   const open: Open = (page, scope) => setPath(previous => [...previous, {page, ...scope}]);
   const choose = (ref: FocusTarget) => {
     remember(ref);

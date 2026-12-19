@@ -38,15 +38,19 @@ function presetChanged(category:IconCategory,parent:IconCategory|undefined,choic
 }
 
 export function iconSelection(category:IconCategory,parent:IconCategory|undefined,choice:string|null|undefined){
-  const saved=category.icon?.choice==='manual'||category.icon?.choice==='custom';
+  const saved=['manual','custom'].includes(category.icon?.choice??'');
   const changed=choice===null?saved:presetChanged(category,parent,choice);
   const preview=iconPreview(category,changed?choice:undefined);
   const current=resolveIcon(preview,parent);
   return {preview,current,changed,canReset:changed?choice!==null:saved};
 }
 
+function isOutgoing(kind:string,direction:string){
+  return ['expense','fee'].includes(kind) || (kind==='transfer'&&direction==='out');
+}
+
 export function amountPreview(entry:{amount:string;kind:string;direction:string;currency:string}){
-  const outgoing=entry.kind==='expense'||entry.kind==='fee'||(entry.kind==='transfer'&&entry.direction==='out');
+  const outgoing=isOutgoing(entry.kind,entry.direction);
   return entry.amount? (outgoing?'−':'+')+entry.amount+' '+entry.currency:'';
 }
 

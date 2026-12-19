@@ -64,10 +64,14 @@ function previewChoice(preview:Preview|null,selected:Alert){
   return preview.choice;
 }
 
+function decisionImpact({selected,choice,t,language}:{selected:Alert;choice:ReviewDecision;t:ReturnType<typeof useMobileLanguage>['t'];language:ReturnType<typeof useMobileLanguage>['language']}){
+  const consequences={keep_separate:'Keep this alert as a separate provisional transaction.',ignore:'Exclude this alert from spending.',classify:''} as const;
+  return choice==='link'?reviewCopy(language,linkImpact(selected.linkAction?.relation)):systemMessage(t,consequences[choice]);
+}
+
 function DecisionPreview({dark,selected,original,disabled,onResolve,choice}:Actions&{choice:ReviewDecision}){
   const {t,language}=useMobileLanguage();
-  const consequences={keep_separate:'Keep this alert as a separate provisional transaction.',ignore:'Exclude this alert from spending.',classify:''} as const;
-  const impact=choice==='link'?reviewCopy(language,linkImpact(selected.linkAction?.relation)):systemMessage(t,consequences[choice]);
+  const impact=decisionImpact({selected,choice,t,language});
   return <>
     <Copy dark={dark}>{impact}</Copy>
     {choice==='link' && <LinkedRecord dark={dark} alert={selected} original={original}/>}
@@ -81,20 +85,26 @@ function missingOriginal(selected:Alert,original?:Alert){
   return !original?.countedMoney||original.transactionId!==action.candidateTransactionId;
 }
 
+function DecisionOption({dark,selected,decision,selectedChoice,disabled,onChoose}:{dark:boolean;selected:Alert;decision:ReviewDecision;selectedChoice:ReviewDecision|null;disabled:boolean;onChoose():void}){
+  const {t}=useMobileLanguage();
+  const reason=reviewDisabledReason(selected,decision,t);
+  return <View style={{maxWidth:'100%'}}>
+    <Action dark={dark} label={t(decisionLabels[decision])} radio selected={selectedChoice===decision} disabled={disabled||!!reason} onPress={onChoose}/>
+    {reason?<Copy dark={dark} muted>{reason}</Copy>:null}
+  </View>;
+}
+
 export function DecisionActions(props:Actions){
   const {dark,selected,disabled,original}=props;
-  const {t}=useMobileLanguage();
   const [preview,setPreview]=React.useState<Preview|null>(null);
   const choose=(choice:ReviewDecision)=>setPreview({choice,revision:selected.revision,target:selected.linkAction?.targetId});
   const missing=missingOriginal(selected,original);
   const choice=previewChoice(preview,selected);
   const blocked=(decision:ReviewDecision)=>disabled||(decision==='link'&&missing);
   return <>
-    <View accessibilityRole="radiogroup" style={styles.wrap}>{decisions.map(decision=>{
-      const reason=reviewDisabledReason(selected,decision,t);
-      return <View key={decision} style={{maxWidth:'100%'}}><Action dark={dark} label={t(decisionLabels[decision])} radio selected={choice===decision} disabled={blocked(decision)||!!reason} onPress={()=>choose(decision)}/>
-        {reason?<Copy dark={dark} muted>{reason}</Copy>:null}</View>;
-    })}</View>
+    <View accessibilityRole="radiogroup" style={styles.wrap}>{decisions.map(decision=>
+      <DecisionOption key={decision} dark={dark} selected={selected} decision={decision} selectedChoice={choice} disabled={blocked(decision)} onChoose={()=>choose(decision)}/>
+    )}</View>
     {choice && <DecisionPreview {...props} choice={choice} disabled={blocked(choice)}/>}
   </>;
 }

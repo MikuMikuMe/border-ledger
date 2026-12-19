@@ -74,7 +74,7 @@ describe('Category identity happy', () => {
       await seed(db);
       const original = await db.prepare("SELECT category_id FROM category_identities WHERE ledger_id='personal'").first('category_id');
       for (const [from, to] of [['Food','Dining'], ['Dining','Restaurants'], ['Restaurants','Food']]) {
-        const { version } = await previewCategoryCleanup(db, OWNER_LEDGER, from, to);
+        const { version } = await previewCategoryCleanup(db, OWNER_LEDGER, { from, to });
         await applyCategoryCleanup(db, OWNER_LEDGER, { from, to, version });
         expect(await db.prepare(`SELECT name,category_id,fallback_key FROM category_identities
           JOIN category_icons USING(ledger_id,category_id) WHERE ledger_id='personal'`).first())

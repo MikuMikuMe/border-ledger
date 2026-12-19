@@ -18,14 +18,15 @@ const stale=()=>json({code:'preview_changed',message:'The server rejected this r
 const base={version:1,operation:'housekeeping'} as const;
 const success=(value:HousekeepingResponse)=>json({...base,...value});
 
+const allowedKinds:Record<ReviewChoice['decision'],readonly HousekeepingProposal['kind'][]>={
+  selected:['alias','category'],
+  link:['duplicate'],
+  future:['alias'],
+  keep_separate:['alias','category','duplicate'],
+  undo:[],
+};
 function allowed(kind:HousekeepingProposal['kind'],choice:ReviewChoice) {
-  switch(choice.decision){
-    case 'selected': return kind!=='duplicate';
-    case 'link': return kind==='duplicate';
-    case 'future': return kind==='alias';
-    case 'keep_separate': return true;
-    case 'undo': return false;
-  }
+  return allowedKinds[choice.decision].includes(kind);
 }
 
 function futureScope(proposal:Extract<HousekeepingProposal,{kind:'alias'}>,{facts}:Evidence) {
@@ -64,16 +65,21 @@ function categoryImpact(proposal:HousekeepingProposal,decision:string,undo:boole
   return undo?{fromCategory:proposal.category,toCategory:original}:{fromCategory:original,toCategory:proposal.category};
 }
 
+function spendingDeltaMinor(row:HousekeepingProposal['rows'][number],decision:string,undo:boolean,currencyCovered:boolean) {
+  if(!currencyCovered) return null;
+  if(decision!=='link') return 0;
+  return Math.abs(row.amountMinor)*(undo?1:-1);
+}
+
 function disclosure(evidence:Evidence,proposal:HousekeepingProposal,choice:ReviewChoice,prior?:ReviewDisclosure):ReviewDisclosure {
   const {revision,facts}=evidence;
   const {mode,currency,reportingTimezone}=facts;
   const row=proposal.rows[0], undo=Boolean(prior);
   const decision=prior?.choice.decision??choice.decision;
   const currencyCovered=currency===row.currency;
-  const delta=decision==='link'?Math.abs(row.amountMinor)*(undo?1:-1):0;
   return {proposal,choice,...evidence.scope,reportingTimezone,revision,budget:{mode,currency,revision:facts.revision,
     ...categoryImpact(proposal,decision,undo),startMonth:facts.startMonth,
-    spendingDeltaMinor:currencyCovered?delta:null,currencyCovered}};
+    spendingDeltaMinor:spendingDeltaMinor(row,decision,undo,currencyCovered),currencyCovered}};
 }
 
 async function prepareUndo(route:Route,choice:Extract<ReviewChoice,{decision:'undo'}>) {
@@ -142,11 +148,15 @@ async function decide(request:Request,route:Route,guard:Guard,command:Command) {
   return commit(route,command,{...decision,guard,proof,retryKey,signal:request.signal});
 }
 
+function isRetryableConflict(error:unknown) {
+  return isReviewStateConflict(error) || /UNIQUE constraint failed: (manual_transaction_matches|pulse_review_operations|merchant_aliases)/.test(String(error));
+}
+
 async function commit(route:Route,command:Command,publication:Parameters<typeof publishHousekeeping>[1]){
   try {
     await publishHousekeeping(route,publication);
   } catch(error) {
-    if(!isReviewStateConflict(error) && !/UNIQUE constraint failed: (manual_transaction_matches|pulse_review_operations|merchant_aliases)/.test(String(error))) throw error;
+    if(!isRetryableConflict(error)) throw error;
     return await retry(route,command,publication.retryKey)??stale();
   }
   return receipt(publication.undoId??publication.proof.nonce,Boolean(publication.undoId));

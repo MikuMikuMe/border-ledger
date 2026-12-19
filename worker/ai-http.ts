@@ -17,11 +17,7 @@ function providerSend(action:string,body:Record<string,unknown>) {
   if(action==='POST /pulse') return body.operation==='confirm';
   return ['POST /run','POST /chat','POST /merchants/suggest'].includes(action);
 }
-async function dispatch(request:Request,route:Route) {
-  const path=new URL(request.url).pathname.slice(route.root.length);
-  const read=await readRoute(request,path,route);
-  if(read) return read;
-  if(request.method!=='PUT' && request.method!=='POST') return json({code:'not_found',message:'Not found'},404);
+async function dispatchWrite(request:Request,route:Route,path:string) {
   const action=request.method+' '+path;
   const limit=action==='POST /ocr/scan'?6*1024*1024:16384;
   const body=record(await readJsonBody(request,limit));
@@ -31,6 +27,13 @@ async function dispatch(request:Request,route:Route) {
   if(action==='POST /pulse') return pulseOperation(request,route,body);
   const result=request.method==='PUT'?await putRoute(path,body,route):await postRoute(path,body,route);
   return result ?? json({code:'not_found',message:'Not found'},404);
+}
+async function dispatch(request:Request,route:Route) {
+  const path=new URL(request.url).pathname.slice(route.root.length);
+  const read=await readRoute(request,path,route);
+  if(read) return read;
+  if(request.method!=='PUT' && request.method!=='POST') return json({code:'not_found',message:'Not found'},404);
+  return dispatchWrite(request,route,path);
 }
 export async function handleAiApi(request:Request,route:Route):Promise<Response|null> {
   const path=new URL(request.url).pathname;

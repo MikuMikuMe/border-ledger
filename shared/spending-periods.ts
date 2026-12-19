@@ -64,19 +64,20 @@ export function spendingGrouping(from:string|null,to:string|null) {
 type Period = Readonly<{from:string; to:string}>;
 export type PeriodKey = 'today' | 'week' | 'month' | 'custom';
 
-function previousMonthStart(from: string, to: string) {
+function previousMonthStart({from,to}:Period) {
   if (!from.endsWith('-01') || monthIndex(from) !== monthIndex(to)) return null;
   return utc(isoDay(utc(from) - DAY_MS).slice(0, 7) + '-01');
 }
 
-function priorStart({from, to}:Period, key:PeriodKey) {
+function priorStart(period:Period, key:PeriodKey) {
+  const {from,to}=period;
   const start = utc(from);
   const elapsed = utc(to) - start;
   switch (key) {
     case 'today': return elapsed === 0 ? start - DAY_MS : null;
     case 'week': return elapsed < 7 * DAY_MS ? start - 7 * DAY_MS : null;
     case 'custom': return start - elapsed - DAY_MS;
-    case 'month': return previousMonthStart(from, to);
+    case 'month': return previousMonthStart(period);
   }
 }
 

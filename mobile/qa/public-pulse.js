@@ -34,18 +34,22 @@ function request(body){
   if(change.topic==='offers'&&!change.offerConsent)throw Error('Review required');
   return payload;
 }
+function assertConfirmation(pending,{change,proof,operation,consent}){
+  if(operation!=='confirm'||!consent)throw Error('Confirmation required');
+  if(JSON.stringify([change,proof])!==pending)throw Error('Invalid authorization');
+}
 export function createPublicProbe(seed){
   if(!seed.id.startsWith('comparison-'))throw Error('Comparison fixture required');
   let pending;
   return async body=>{
-    const {change,proof,operation,consent}=request(body);
+    const payload=request(body);
+    const {change,operation}=payload;
     if(operation==='preview'){
       const ticket={previewHash:'a'.repeat(64),nonce:'00000000-0000-4000-8000-000000000000',expiresAt:Math.floor(Date.now()/1000)+300};
       pending=JSON.stringify([change,ticket]);
       return preview(change,ticket);
     }
-    if(operation!=='confirm'||!consent)throw Error('Confirmation required');
-    if(JSON.stringify([change,proof])!==pending)throw Error('Invalid authorization');
+    assertConfirmation(pending,payload);
     pending=undefined;
     return confirmed(change);
   };

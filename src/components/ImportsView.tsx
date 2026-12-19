@@ -17,11 +17,31 @@ function statementIssue({t,language}:ReturnType<typeof useWebLanguage>,error:str
   return t('Row {row}: {reason}', {row:row[1],reason:row[2]==='unmatched quotation marks.'?fileCopy(language,'badCsv'):systemMessage(t,row[2])});
 }
 
+function PreviewStatus({language,rowCount,issueCount}:{language:ReturnType<typeof useWebLanguage>['language'];rowCount:number;issueCount:number}){
+  if(!issueCount)return <p role="status">{translatePlural(language, { one: '{count} row ready', other: '{count} rows ready' }, rowCount)}</p>;
+  return <p role="status">{[
+    translatePlural(language, { one: '{count} valid row', other: '{count} valid rows' }, rowCount),
+    translatePlural(language, { one: '{count} issue to fix', other: '{count} issues to fix' }, issueCount),
+  ].join(' · ')}</p>;
+}
+
+function PreviewBody({locale,preview,saving,onCommit}:{locale:ReturnType<typeof useWebLanguage>;preview:StatementPreview;saving:boolean;onCommit():void}){
+  const {t,language}=locale;
+  const rowCount=preview.transactions.length;
+  if(preview.errors.length)return <div className="statement-issues">
+    <p>{t("Correct the CSV and choose it again.")}</p>
+    <ul>{preview.errors.slice(0,100).map((error) => <li key={error}>{statementIssue(locale,error)}</li>)}</ul>
+  </div>;
+  if(!rowCount)return <p>{t("The CSV has no transactions. Choose a statement with data rows.")}</p>;
+  return <button type="button" className="primary-button" onClick={onCommit} disabled={saving}>
+    {saving ? t("Saving…") : translatePlural(language, { one: 'Commit {count} row', other: 'Commit {count} rows' }, rowCount)} <ArrowUpRight size={15} />
+  </button>;
+}
+
 function ImportPreviewPanel({preview,destination,saving,onClear,onCommit}: {preview:StatementPreview; destination:ImportAccount; saving:boolean; onClear:()=>void; onCommit:()=>void}) {
   const locale=useWebLanguage();
   const {t,language}=locale;
   const rowCount = preview.transactions.length;
-  const issueCount = preview.errors.length;
   const tooMany=rowCount>500;
   return <section className="panel table-panel statement-preview" aria-labelledby="statement-preview-title">
     <div className="table-heading">
@@ -32,18 +52,10 @@ function ImportPreviewPanel({preview,destination,saving,onClear,onCommit}: {prev
       <p className="statement-filename">{preview.filename}</p>
       <p>{accountName(destination)}</p>
       <p>{fileCopy(language,'expires')} {new Date(preview.expires).toLocaleString(language,{dateStyle:'medium',timeStyle:'short'})}</p>
-      {tooMany?<p role="alert">{fileCopy(language,'limit')}</p>:<p role="status">
-        {issueCount ? [
-          translatePlural(language, { one: '{count} valid row', other: '{count} valid rows' }, rowCount),
-          translatePlural(language, { one: '{count} issue to fix', other: '{count} issues to fix' }, issueCount),
-        ].join(' · ') : translatePlural(language, { one: '{count} row ready', other: '{count} rows ready' }, rowCount)}
-      </p>}
-      {tooMany?null:issueCount ? <div className="statement-issues">
-        <p>{t("Correct the CSV and choose it again.")}</p>
-        <ul>{preview.errors.slice(0,100).map((error) => <li key={error}>{statementIssue(locale,error)}</li>)}</ul>
-      </div> : rowCount ? <button type="button" className="primary-button" onClick={onCommit} disabled={saving}>
-        {saving ? t("Saving…") : translatePlural(language, { one: 'Commit {count} row', other: 'Commit {count} rows' }, rowCount)} <ArrowUpRight size={15} />
-      </button> : <p>{t("The CSV has no transactions. Choose a statement with data rows.")}</p>}
+      {tooMany?<p role="alert">{fileCopy(language,'limit')}</p>:<>
+        <PreviewStatus language={language} rowCount={rowCount} issueCount={preview.errors.length}/>
+        <PreviewBody locale={locale} preview={preview} saving={saving} onCommit={onCommit}/>
+      </>}
     </div>
     {rowCount&&!tooMany ? <TransactionTable transactions={preview.transactions} compact /> : null}
   </section>;
@@ -53,6 +65,36 @@ type ImportAccount=Pick<Account,'id'|'name'|'institution'|'currency'>;
 type Draft=ReturnType<typeof useStatementDraft>;
 const accountName=(account:ImportAccount)=>[account.institution,account.name,account.currency].join(' · ');
 
+function AccountPickerSelect({statement,accounts,onClearNotice}:{statement:Draft;accounts:ImportAccount[];onClearNotice():void}){
+  const {t}=useWebLanguage();
+  const {account,phase}=statement;
+  return <label className="account-select">
+    <span>{t("Import into")}</span>
+    <select value={account?.id ?? ''} disabled={!accounts.length||phase!==null} onChange={(event) => { statement.select(event.target.value); onClearNotice(); }}>
+      {!account ? <option value="">{t("No accounts available")}</option> : null}
+      {accounts.map((item) => <option key={item.id} value={item.id}>{accountName(item)}</option>)}
+    </select>
+  </label>;
+}
+
+function StatementDropzone({statementInput,disabled,onFile}:{
+  statementInput:RefObject<HTMLInputElement|null>;disabled:boolean;onFile(file:File):void;
+}){
+  const {t}=useWebLanguage();
+  const [dragActive,setDragActive]=useState(false);
+  return <label className={`dropzone${dragActive ? ' is-dragging' : ''}`}
+    onDragOver={(event) => { event.preventDefault(); if (!disabled) setDragActive(true); }}
+    onDragLeave={() => setDragActive(false)}
+    onDrop={(event) => { event.preventDefault(); setDragActive(false); const file = event.dataTransfer.files[0]; if (file) onFile(file); }}
+  >
+    <input ref={statementInput} type="file" accept=".csv,text/csv" aria-label={t("Statement CSV")} aria-describedby="statement-format" disabled={disabled}
+      onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) onFile(file); }} />
+    <UploadCloud size={20} aria-hidden="true" />
+    <strong>{t("Choose a statement CSV")}</strong>
+    <span>{t("or drop it here")}</span>
+  </label>;
+}
+
 function StatementPicker({statement,accounts,statementInput,onClearNotice}:{
   statement:Draft;
   accounts:ImportAccount[];
@@ -60,9 +102,7 @@ function StatementPicker({statement,accounts,statementInput,onClearNotice}:{
   onClearNotice():void;
 }){
   const {t}=useWebLanguage();
-  const {account,phase}=statement;
-  const [dragActive,setDragActive]=useState(false);
-  const fileInputDisabled=!account||phase!==null;
+  const fileInputDisabled=!statement.account||statement.phase!==null;
   function loadFile(file:File){
     onClearNotice();
     void statement.loadFile(file);
@@ -70,24 +110,8 @@ function StatementPicker({statement,accounts,statementInput,onClearNotice}:{
 
   return <section className="import-panel" id="statement-import" tabIndex={-1}>
     <h2>{t("Import a statement")}</h2>
-    <label className="account-select">
-      <span>{t("Import into")}</span>
-      <select value={account?.id ?? ''} disabled={!accounts.length||phase!==null} onChange={(event) => { statement.select(event.target.value); onClearNotice(); }}>
-        {!account ? <option value="">{t("No accounts available")}</option> : null}
-        {accounts.map((item) => <option key={item.id} value={item.id}>{accountName(item)}</option>)}
-      </select>
-    </label>
-    <label className={`dropzone${dragActive ? ' is-dragging' : ''}`}
-      onDragOver={(event) => { event.preventDefault(); if (!fileInputDisabled) setDragActive(true); }}
-      onDragLeave={() => setDragActive(false)}
-      onDrop={(event) => { event.preventDefault(); setDragActive(false); const file = event.dataTransfer.files[0]; if (file) void loadFile(file); }}
-    >
-      <input ref={statementInput} type="file" accept=".csv,text/csv" aria-label={t("Statement CSV")} aria-describedby="statement-format" disabled={fileInputDisabled}
-        onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void loadFile(file); }} />
-      <UploadCloud size={20} aria-hidden="true" />
-      <strong>{t("Choose a statement CSV")}</strong>
-      <span>{t("or drop it here")}</span>
-    </label>
+    <AccountPickerSelect statement={statement} accounts={accounts} onClearNotice={onClearNotice}/>
+    <StatementDropzone statementInput={statementInput} disabled={fileInputDisabled} onFile={loadFile}/>
     <p id="statement-format" className="import-format">{t("UTF-8 CSV up to 10 MiB. Include Date, Description and Amount. Currency defaults to the selected account when the column is omitted.")}</p>
     <PickerStatus statement={statement}/>
   </section>;
@@ -116,6 +140,14 @@ function ImportNotice({notice,complete,onDismiss}:{notice:string|null;complete:b
   </div>;
 }
 
+function canCompareStatement(transaction:Transaction,account:ImportAccount|undefined,statement:Draft):account is ImportAccount{
+  return transaction.source==='alert'&&Boolean(account)&&statement.phase===null;
+}
+
+function confirmPreviewSwitch(needsConfirm:boolean,t:ReturnType<typeof useWebLanguage>['t']){
+  return !needsConfirm||window.confirm(t('Clear the current statement preview and switch accounts?'));
+}
+
 function comparisonAction({transaction,account,statement,onSwitch,focusPicker,t}:{
   transaction:Transaction;
   account:ImportAccount|undefined;
@@ -124,17 +156,12 @@ function comparisonAction({transaction,account,statement,onSwitch,focusPicker,t}
   focusPicker():void;
   t:ReturnType<typeof useWebLanguage>['t'];
 }){
-  if(transaction.source!=='alert'||!account)return;
-  if(statement.phase!==null)return;
+  if(!canCompareStatement(transaction,account,statement))return;
   const changed=account.id!==statement.account?.id;
-  const clearsPreview=changed&&statement.preview;
+  const clearsPreview=changed&&Boolean(statement.preview);
   return (closeDetail:()=>boolean)=>{
-    if(clearsPreview&&!window.confirm(t('Clear the current statement preview and switch accounts?')))return;
-    if(!closeDetail())return;
-    if(changed){
-      statement.select(account.id);
-      onSwitch();
-    }
+    if(!confirmPreviewSwitch(clearsPreview,t)||!closeDetail())return;
+    if(changed){statement.select(account.id);onSwitch();}
     focusPicker();
   };
 }

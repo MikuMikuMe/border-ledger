@@ -56,8 +56,31 @@ function restore(entry: Entry) {
   if (entry.scroll !== window.scrollY) window.scrollTo(0, entry.scroll);
 }
 
+function shouldSkipNavigation(entry: Entry, view: View, evidence?: EvidenceScope) {
+  return entry.view === view && !entry.evidence && !evidence;
+}
+
+function nextNavigationEntry(entry: Entry, view: View, evidence?: EvidenceScope) {
+  const next = createEntry(view, entry.home, evidence && {...evidence, returnKey:entry.key});
+  if (view === 'transactions' && view === entry.view) next.filters = entry.filters;
+  return next;
+}
+
+function patchHomeEntry(active: Entry, key: string, change: Partial<HomeState>) {
+  return active.key === key ? {...active, home:{...active.home, ...change}} : active;
+}
+
+function restorePopEntry(event: PopStateEvent, entries: Map<string, Entry>, current: Entry, setEntry: (next: Entry) => void) {
+  const saved = entries.get(event.state?.key);
+  if (saved === current) return;
+  capture(current);
+  const next = saved ?? createEntry(directView());
+  if (!saved) recordEntry(next, true);
+  setEntry(next);
+}
+
 // Only opaque keys reach browser storage. All financial state dies with the session provider.
-export function useWorkspaceNavigation() {
+function useWorkspaceHistory() {
   const [entry, setEntry] = useState(() => createEntry(directView()));
   const entries = useRef(new Map<string, Entry>());
   const current = useRef(entry);
@@ -69,21 +92,14 @@ export function useWorkspaceNavigation() {
     history.scrollRestoration = 'manual';
     recordEntry(initial, true);
     entries.current.set(initial.key, initial);
-    const pop = (event: PopStateEvent) => {
-      const saved = entries.current.get(event.state?.key);
-      if (saved === current.current) return;
-      capture(current.current);
-      const next = saved ?? createEntry(directView());
-      if (!saved) recordEntry(next, true);
-      setEntry(next);
-    };
+    const pop = (event: PopStateEvent) => restorePopEntry(event, entries.current, current.current, setEntry);
     window.addEventListener('popstate', pop);
     return () => {
       window.removeEventListener('popstate', pop);
       history.scrollRestoration = policy;
       entries.current.clear();
     };
-  }, [hosted]);
+  }, [hosted, setEntry]);
   useLayoutEffect(() => {
     const changed = current.current.key !== entry.key;
     current.current = entry;
@@ -91,23 +107,28 @@ export function useWorkspaceNavigation() {
     entries.current.set(entry.key, entry);
     if (changed) restore(entry);
   }, [entry, hosted]);
-
-  function navigate(view: View, evidence?: EvidenceScope) {
-    if (current.current !== entry || !canOpen(evidence)) return;
-    const same = view === entry.view;
-    if (same && !(entry.evidence || evidence)) return;
-    capture(entry);
-    const next = createEntry(view, entry.home, evidence && {...evidence, returnKey:entry.key});
-    if (view === 'transactions' && same) next.filters = entry.filters;
+  function push(next: Entry) {
     if (hosted) recordEntry(next, false);
     setEntry(next);
-  }
-  function updateHome(change: Partial<HomeState>) {
-    setEntry(active => active.key === entry.key ? {...active, home:{...active.home, ...change}} : active);
   }
   function closePayment() {
     if (hosted && entry.evidence?.returnKey) history.back();
     else setEntry(active => ({...active, evidence:undefined}));
+  }
+  return {entry, setEntry, current, push, closePayment};
+}
+
+export function useWorkspaceNavigation() {
+  const {entry, setEntry, current, push, closePayment} = useWorkspaceHistory();
+
+  function navigate(view: View, evidence?: EvidenceScope) {
+    if (current.current !== entry || !canOpen(evidence)) return;
+    if (shouldSkipNavigation(entry, view, evidence)) return;
+    capture(entry);
+    push(nextNavigationEntry(entry, view, evidence));
+  }
+  function updateHome(change: Partial<HomeState>) {
+    setEntry(active => patchHomeEntry(active, entry.key, change));
   }
   return {entry, navigate, updateHome, closePayment};
 }

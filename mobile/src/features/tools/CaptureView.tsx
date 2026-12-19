@@ -70,26 +70,34 @@ function summaryStatus(snapshot:CaptureSnapshot,health:RuntimeHealth|null,connec
  return snapshot.health;
 }
 
-function Sources({dark,controller,snapshot}:Setup){
+function SourceCurrencyButton({dark,controller,snapshot,profile,currency,disabled}:Setup&{profile:CaptureSnapshot['profiles'][number];currency:string;disabled:boolean}){
  const {t}=useMobileLanguage();
+ const {sourceProfileId:id,displayName,accountId}=profile;
+ const unique=hasProfileCurrency(snapshot,id,currency);
+ const selected=unique&&id===snapshot.selectedSourceProfileId&&currency===snapshot.selectedCurrency;
+ return <Action dark={dark} radio text={currency} selected={selected}
+  label={t("Capture {value1}, {value2}",{value1:displayName,value2:currency})+' · '+accountId}
+  disabled={disabled||!unique} onPress={()=>{if(!selected)void controller.selectSource(id,currency);}}/>;
+}
+
+function SourceGroup({profile,disabled,...props}:Setup&{profile:CaptureSnapshot['profiles'][number];disabled:boolean}){
+ const {dark}=props,{t}=useMobileLanguage();
+ return <View style={{gap:8}}>
+  <Copy dark={dark}>{profile.displayName}</Copy>
+  <Copy muted dark={dark}>{profile.instrumentLabel} {t("· Account")} {profile.accountId}</Copy>
+  <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+   {profile.currencies.map(currency=><SourceCurrencyButton key={currency} {...props} profile={profile} currency={currency} disabled={disabled}/>)}
+  </View>
+ </View>;
+}
+
+function Sources(props:Setup){
+ const {dark,controller,snapshot}=props,{t}=useMobileLanguage();
  const disabled=blocked(controller)||!ready(controller.capture.current().phase);
  return <>
   <Copy dark={dark} heading>{t("Approved source")}</Copy>
   {!snapshot.profiles.length&&<Copy dark={dark}>{t("You can still import statements from Files.")}</Copy>}
-  {snapshot.profiles.map(({sourceProfileId:id,displayName,accountId,instrumentLabel,currencies})=>
-   <View key={JSON.stringify([id,accountId,instrumentLabel])} style={{gap:8}}>
-    <Copy dark={dark}>{displayName}</Copy>
-    <Copy muted dark={dark}>{instrumentLabel} {t("· Account")} {accountId}</Copy>
-    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-     {currencies.map(currency=>{
-      const unique=hasProfileCurrency(snapshot,id,currency);
-      const selected=unique&&id===snapshot.selectedSourceProfileId&&currency===snapshot.selectedCurrency;
-      return <Action dark={dark} key={currency} radio text={currency} selected={selected}
-       label={t("Capture {value1}, {value2}",{value1:displayName,value2:currency})+' · '+accountId}
-       disabled={disabled||!unique} onPress={()=>{if(!selected)void controller.selectSource(id,currency);}}/>;
-     })}
-    </View>
-   </View>)}
+  {snapshot.profiles.map(profile=><SourceGroup key={JSON.stringify([profile.sourceProfileId,profile.accountId,profile.instrumentLabel])} {...props} profile={profile} disabled={disabled}/>)}
  </>;
 }
 
@@ -113,6 +121,11 @@ function Verification({dark,controller,snapshot,setConsent}:Setup & {setConsent:
  </>;
 }
 
+function authorizationMessage({source,currency,t}:{source?:CaptureSnapshot['profiles'][number];currency:string|null|undefined;t:ReturnType<typeof useMobileLanguage>['t']}){
+ return source&&currency?t("Allow capture from {value1} in {value2}. Capture authorization is separate from sign-in.",
+  {value1:source.displayName+' · '+source.accountId,value2:currency}):t("Choose a source and currency before authorizing capture.");
+}
+
 function Authorization(props:Setup){
  const {dark,controller,snapshot,operationId}=props;
  const {t,language}=useMobileLanguage(),copy=captureCopy(language);
@@ -122,8 +135,7 @@ function Authorization(props:Setup){
  return <>
   <Verification {...props} setConsent={setConsent}/>
   <Copy dark={dark} heading>{t("Capture authorization")}</Copy>
-  <Copy dark={dark}>{source&&snapshot.selectedCurrency?t("Allow capture from {value1} in {value2}. Capture authorization is separate from sign-in.",
-   {value1:source.displayName+' · '+source.accountId,value2:snapshot.selectedCurrency}):t("Choose a source and currency before authorizing capture.")}</Copy>
+  <Copy dark={dark}>{authorizationMessage({source,currency:snapshot.selectedCurrency,t})}</Copy>
   <Copy dark={dark} muted>{copy('writeOnly')}</Copy>
   <Check dark={dark} label={t("Consent to this capture scope")} checked={consent} disabled={!enabled} onPress={()=>setConsent(!consent)}/>
   <Action dark={dark} label={t("Authorize capture")} variant="primary" disabled={!enabled||!consent}
@@ -168,6 +180,15 @@ function SetupSteps(props:Setup){
  </>;
 }
 
+function DiagnosticsPanel({dark,controller,snapshot,health,showReadyRefresh}:{dark:boolean;controller:Props['controller'];snapshot:CaptureSnapshot|null;health:ReturnType<Props['controller']['health']['current']>;showReadyRefresh:boolean}){
+ const {t}=useMobileLanguage();
+ return <>
+  {snapshot&&<Copy dark={dark} muted>{t("Capture:")} {snapshot.health} {t("· API:")} {snapshot.apiHealth} {t("· Source setup:")} {snapshot.sourceSetupStatus} {t("· Source test:")} {snapshot.sourceTest}</Copy>}
+  {health.data&&<Diagnostics dark={dark} health={health.data}/>}
+  <Status dark={dark} state={health} label={t("capture health")} showReadyRefresh={showReadyRefresh} onRetry={()=>void controller.loadHealth()}/>
+ </>;
+}
+
 export function CaptureView(props:Props){
  const {dark,controller}=props,{t}=useMobileLanguage();
  const [expanded,setExpanded]=useState(false);
@@ -178,10 +199,6 @@ export function CaptureView(props:Props){
   {snapshot&&<SetupSteps {...props} snapshot={snapshot}/>} 
   <Status dark={dark} state={state} label={t("capture")} showReadyRefresh={showReadyRefresh} onRetry={()=>void refresh()}/>
   <Action dark={dark} variant="disclosure" label={t("Diagnostics")} expanded={expanded} onPress={()=>setExpanded(!expanded)}/>
-  {expanded&&<>
-   {snapshot&&<Copy dark={dark} muted>{t("Capture:")} {snapshot.health} {t("· API:")} {snapshot.apiHealth} {t("· Source setup:")} {snapshot.sourceSetupStatus} {t("· Source test:")} {snapshot.sourceTest}</Copy>}
-   {health.data&&<Diagnostics dark={dark} health={health.data}/>}
-   <Status dark={dark} state={health} label={t("capture health")} showReadyRefresh={showReadyRefresh} onRetry={()=>void controller.loadHealth()}/>
-  </>}
+  {expanded&&<DiagnosticsPanel dark={dark} controller={controller} snapshot={snapshot} health={health} showReadyRefresh={showReadyRefresh}/>}
  </View>;
 }

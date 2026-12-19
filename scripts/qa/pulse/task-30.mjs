@@ -19,6 +19,23 @@ function contracts({output,check},scenario){
   for(const [i,result] of results.entries())check('Ask '+(i+1)+' '+result.title.replace(/[^\w -]/g,'').slice(0,65),result.status,'passed');
 }
 
+const routeOverrides={
+  '/api/transactions':()=>({transactions:[...today,...prior].map(row=>({
+    id:row.id,account_id:row.accountId,merchant:row.merchant,category:row.category,amount_minor:row.sourceMinorUnits,
+    currency:row.currency,kind:row.kind,status:row.status,source:row.source,annotation_revision:row.annotationRevision,
+    override_revision:row.revision,date:row.date,fingerprint:row.id,
+  }))}),
+  '/api/preferences':(_url,json)=>({...json,preferredCurrency:'CAD'}),
+  '/api/account/language':(_url,json,state)=>({...json,language:state.language,revision:state.revision}),
+  '/api/analysis/pulse':()=>({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,
+    forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,memory:[],sharing:[]}}),
+  '/api/reports/summary':(url,_json,state,accountIds)=>{
+    const current=url.searchParams.get('from')===march.from;
+    const scope=current?march:february;
+    return report({...scope,accountIds,revision:state.stale?'changed':scope.revision},current?today:prior);
+  },
+};
+
 function routes(page,ctx,state){
   const data=projection(ctx.fixture);
   const lookup=responses(ctx.fixture,data);
@@ -27,21 +44,8 @@ function routes(page,ctx,state){
   return page.route(ctx.origin+'/api/**',route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     state.requests.push({path,method:req.method(),operation:req.postDataJSON()?.operation});
-    let json=lookup(url,state)??{};
-    if(path==='/api/transactions')json={transactions:[...today,...prior].map(row=>({
-      id:row.id,account_id:row.accountId,merchant:row.merchant,category:row.category,amount_minor:row.sourceMinorUnits,
-      currency:row.currency,kind:row.kind,status:row.status,source:row.source,annotation_revision:row.annotationRevision,
-      override_revision:row.revision,date:row.date,fingerprint:row.id,
-    }))};
-    if(path==='/api/preferences')json={...json,preferredCurrency:'CAD'};
-    if(path==='/api/account/language')json={...json,language:state.language,revision:state.revision};
-    if(path==='/api/analysis/pulse')json={version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,
-      forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,memory:[],sharing:[]}};
-    if(path==='/api/reports/summary'){
-      const current=url.searchParams.get('from')===march.from;
-      const scope=current?march:february;
-      json=report({...scope,accountIds,revision:state.stale?'changed':scope.revision},current?today:prior);
-    }
+    const base=lookup(url,state)??{};
+    const json=Object.hasOwn(routeOverrides,path)?routeOverrides[path](url,base,state,accountIds):base;
     return route.fulfill({headers,json});
   });
 }

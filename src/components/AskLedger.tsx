@@ -84,6 +84,31 @@ function useThread(api:LedgerApi,context:AskContext){
   return {thread,approvalScope};
 }
 
+function AskActions({thread,hasConfig}:{thread:AskThread;hasConfig:boolean}){
+  const {t}=askCopy(useWebLanguage().language);
+  const empty=!thread.draft.trim();
+  if(thread.busy)return <div className="ask-actions"><button type="button" onClick={()=>thread.stop()}>{t('stop')}</button></div>;
+  if(thread.review)return <div className="ask-actions">
+    <button type="button" onClick={()=>void thread.confirm()}>{t('send')}</button>
+    <button type="button" onClick={()=>thread.stop()}>{t('cancel')}</button>
+  </div>;
+  return <div className="ask-actions">
+    <button type="button" disabled={empty} onClick={()=>void thread.ask()}>{t('ask')}</button>
+    {hasConfig&&<button type="button" disabled={empty} onClick={()=>void thread.preview()}>{t('preview')}</button>}
+  </div>;
+}
+
+function AskFields({thread,detailsAllowed}:{thread:AskThread;detailsAllowed:boolean}){
+  const {t}=askCopy(useWebLanguage().language);
+  return <div className="ask-fields">
+    {(['merchantSummary','transactionDetails'] as const).map(field=><label key={field}>
+      <input type="checkbox" checked={thread.fields[field]} disabled={thread.busy||!thread.saved[field]} onChange={()=>thread.toggle(field)}/>
+      {t(field==='merchantSummary'?'summary':'details')}
+    </label>)}
+    {!detailsAllowed&&<small>{t('global')}</small>}
+  </div>;
+}
+
 export function AskLedger({api,context,onEvidence}:Props){
   const {t,scope,details,suggestion}=askCopy(useWebLanguage().language);
   const prompt=suggestion(context.evidence);
@@ -95,23 +120,11 @@ export function AskLedger({api,context,onEvidence}:Props){
     {thread.turns.map((turn,index)=><Answer key={index+turn.question} turn={turn} thread={thread} onEvidence={onEvidence}/>)}
     {!thread.turns.length&&<button className="ask-suggestion" type="button" disabled={busy} onClick={()=>void thread.ask(prompt)}>{prompt}</button>}
     <label>{t('input')}<textarea rows={2} maxLength={2000} value={thread.draft} onChange={event=>thread.edit(event.target.value)}/></label>
-    {context.config&&<div className="ask-fields">
-      {(['merchantSummary','transactionDetails'] as const).map(field=><label key={field}>
-        <input type="checkbox" checked={thread.fields[field]} disabled={busy||!thread.saved[field]} onChange={()=>thread.toggle(field)}/>
-        {t(field==='merchantSummary'?'summary':'details')}
-      </label>)}
-      {!context.detailsAllowed&&<small>{t('global')}</small>}
-    </div>}
+    {context.config&&<AskFields thread={thread} detailsAllowed={context.detailsAllowed}/>}
     {review&&<div className="ask-disclosure">
       <strong>{review.model} · {review.endpoint}</strong><p>{t('charge')}</p><pre>{review.prompt}</pre>
     </div>}
-    <div className="ask-actions">
-      {busy?<button type="button" onClick={()=>thread.stop()}>{t('stop')}</button>:review?<><button type="button" onClick={()=>void thread.confirm()}>{t('send')}</button>
-        <button type="button" onClick={()=>thread.stop()}>{t('cancel')}</button></>:<>
-        <button type="button" disabled={!thread.draft.trim()} onClick={()=>void thread.ask()}>{t('ask')}</button>
-        {context.config&&<button type="button" disabled={!thread.draft.trim()} onClick={()=>void thread.preview()}>{t('preview')}</button>}
-      </>}
-    </div>
+    <AskActions thread={thread} hasConfig={Boolean(context.config)}/>
     <span role="status" className={status==='done'?'shell-sr':''}>{status&&t(status)}</span>
     <AskDiscovery model={thread.discoveries}/>
     <PublicShop api={api} owner={context.identity} approvalScope={approvalScope}/>

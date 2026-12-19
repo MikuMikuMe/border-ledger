@@ -35,16 +35,17 @@ const words={
   linkError:['Couldn’t open the source.','无法打开来源。','無法開啟來源。','情報源を開けません。','Impossible d’ouvrir la source.','No se pudo abrir la fuente.'],
 } as const;
 
+type ShopText=(key:keyof typeof words)=>string;
+function shopMessage(locale:Locale,{input,status}:PublicShopSession,t:ShopText){
+  if(!status)return input.name&&!publicName(input.name)?t('invalid'):'';
+  if(status==='unavailable'&&input.topic==='offers')return t('hidden');
+  if(status in words)return t(status as keyof typeof words);
+  return translate(locale,toolMessages[status as keyof typeof toolMessages]);
+}
+
 export function shopCopy(locale:Locale,session:PublicShopSession){
   const t=(key:keyof typeof words)=>words[key][localeTags.indexOf(locale)];
   const {topic}=session.input;
-  const status=session.status;
-  const message=()=>{
-    if(!status)return session.input.name&&!publicName(session.input.name)?t('invalid'):'';
-    if(status==='unavailable'&&topic==='offers')return t('hidden');
-    if(status in words)return t(status as keyof typeof words);
-    return translate(locale,toolMessages[status as keyof typeof toolMessages]);
-  };
   const date=(value:string|number)=>new Date(value).toLocaleString(locale,{timeZone:'UTC'})+' UTC';
   function finding(result:PublicEvidence){
     const checked=[result.name,result.region,t('checked')+' '+date(result.checkedAt)].join(' · ');
@@ -53,5 +54,5 @@ export function shopCopy(locale:Locale,session:PublicShopSession){
     const title=result.topic==='history'?t('founded')+' · '+result.founded:result.name;
     return {checked,host,title,dates:''};
   }
-  return {t,message:message(),finding,launch:t(topic==='identity'?'check':'open')};
+  return {t,message:shopMessage(locale,session,t),finding,launch:t(topic==='identity'?'check':'open')};
 }

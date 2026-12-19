@@ -12,18 +12,24 @@ import {Action,Copy} from '../finance/FinanceViews';
 type Props={dark:boolean;owner?:{userId:string;ledgerId:string};send(body:string):Promise<string>;identityOnly?:boolean;approvalScope?:string};
 type Content={dark:boolean;copy:ReturnType<typeof shopCopy>;session:PublicShopSession};
 
-function Source({dark,copy,result}:Omit<Content,'session'>&{result:PublicEvidence}){
+function SourceLink({dark,copy,host,url,checked}:Pick<Content,'dark'|'copy'>&{host:string;url:string;checked:string}){
   const [failed,setFailed]=useState(false);
+  return <>
+    <Pressable accessibilityRole="link" accessibilityLabel={host} style={{minHeight:48,justifyContent:'center'}}
+      onPress={()=>void Linking.openURL(url).catch(()=>setFailed(true))}>
+      <Text style={[pulseText.amount,{textDecorationLine:'underline',color:palette(dark).accent}]}>{host.replace(/\.(?=[^.]+\.)/g,'.\u200b')}</Text>
+    </Pressable>
+    <Copy dark={dark} muted>{failed?copy.t('linkError'):checked}</Copy>
+  </>;
+}
+
+function Source({dark,copy,result}:Omit<Content,'session'>&{result:PublicEvidence}){
   const {title,checked,host,dates}=copy.finding(result);
   const colors=palette(dark);
   return <View style={{gap:8,backgroundColor:colors.selection,borderRadius:20,padding:16}} accessibilityLiveRegion="polite">
     <Copy dark={dark} heading>{title}</Copy>
     {dates?<Copy dark={dark}>{dates}</Copy>:null}
-    <Pressable accessibilityRole="link" accessibilityLabel={host} style={{minHeight:48,justifyContent:'center'}}
-      onPress={()=>void Linking.openURL(result.url).catch(()=>setFailed(true))}>
-      <Text style={[pulseText.amount,{textDecorationLine:'underline',color:colors.accent}]}>{host.replace(/\.(?=[^.]+\.)/g,'.\u200b')}</Text>
-    </Pressable>
-    <Copy dark={dark} muted>{failed?copy.t('linkError'):checked}</Copy>
+    <SourceLink dark={dark} copy={copy} host={host} url={result.url} checked={checked}/>
   </View>;
 }
 
@@ -72,65 +78,91 @@ function useNameFocus(active:boolean){
   return {inset,reveal,input:{ref,onFocus,onBlur}};
 }
 
-function Fields(props:Content&{focus:ReturnType<typeof useNameFocus>['input']}){
-  const {dark,session,copy:{t}}=props;
-  const {name,topic,offerConsent}=session.input;
-  const {focus}=props;
+function OfferConsent({dark,session,copy:{t}}:Content){
+  const {offerConsent}=session.input;
   const colors=palette(dark);
+  return <>
+    <Pressable accessibilityLabel={t('consent')} accessibilityRole="switch" accessibilityState={{checked:offerConsent}}
+      onPress={()=>session.edit({offerConsent:!offerConsent})} style={{minHeight:48,flexDirection:'row',gap:12,alignItems:'center'}}>
+      <Text style={[pulseText.body,{flex:1,color:colors.ink}]}>{t('consent')}</Text>
+      <Switch accessible={false} importantForAccessibility="no" pointerEvents="none" value={offerConsent}/>
+    </Pressable>
+    <Copy dark={dark} muted>{t('follow')}</Copy>
+  </>;
+}
+
+type ShopFields=Content&{focus:ReturnType<typeof useNameFocus>['input']};
+function ShopName({dark,session,copy:{t},focus}:ShopFields){
+  const colors=palette(dark);
+  return <TextInput {...focus} accessibilityLabel={t('name')} placeholder={t('name')} placeholderTextColor={colors.muted}
+      maxLength={80} autoCorrect={false} value={session.input.name} onChangeText={value=>session.edit({name:value})}
+      style={[pulseText.body,{color:colors.ink,minHeight:48,borderWidth:1,borderColor:colors.boundary,borderRadius:12,padding:12,backgroundColor:colors.surface}]}/>;
+}
+
+function Fields(props:ShopFields){
+  const {dark,session,copy:{t}}=props;
+  const {topic}=session.input;
   return <>
     {topic!=='identity'&&(['history','offers'] as const).map(item=><Action dark={dark} key={item} label={t(item)}
       radio selected={topic===item} onPress={()=>session.edit({topic:item})}/>)}
     <Copy dark={dark} muted>{t('help')}</Copy>
-    <TextInput {...focus} accessibilityLabel={t('name')} placeholder={t('name')} placeholderTextColor={colors.muted}
-      maxLength={80} autoCorrect={false} value={name} onChangeText={value=>session.edit({name:value})}
-      style={[pulseText.body,{color:colors.ink,minHeight:48,borderWidth:1,borderColor:colors.boundary,borderRadius:12,padding:12,backgroundColor:colors.surface}]}/>
+    <ShopName {...props}/>
     <Region {...props}/>
-    {topic==='offers'?<>
-      <Pressable accessibilityLabel={t('consent')} accessibilityRole="switch" accessibilityState={{checked:offerConsent}}
-        onPress={()=>session.edit({offerConsent:!offerConsent})} style={{minHeight:48,flexDirection:'row',gap:12,alignItems:'center'}}>
-        <Text style={[pulseText.body,{flex:1,color:colors.ink}]}>{t('consent')}</Text>
-        <Switch accessible={false} importantForAccessibility="no" pointerEvents="none" value={offerConsent}/>
-      </Pressable>
-      <Copy dark={dark} muted>{t('follow')}</Copy>
-    </>:<Copy dark={dark} muted>{t(topic==='identity'?'corroborate':'learn')}</Copy>}
+    {topic==='offers'?<OfferConsent dark={dark} session={session} copy={props.copy}/>:<Copy dark={dark} muted>{t(topic==='identity'?'corroborate':'learn')}</Copy>}
   </>;
 }
 
-function Decision({session,dark,copy:{t}}:Content){
+function ReviewPlan({dark,copy:{t},plan}:{dark:boolean;copy:Content['copy'];plan:NonNullable<PublicShopSession['review']>['plan']}){
   const [expanded,setExpanded]=useState(false);
+  return <View style={{gap:8,backgroundColor:palette(dark).selection,borderRadius:20,padding:16}}>
+    <Copy dark={dark} heading>{t('model')} · {plan.model}</Copy>
+    <Copy dark={dark}>{plan.endpoint}</Copy>
+    <Copy dark={dark}>{t('charge')}</Copy>
+    <Action variant="disclosure" dark={dark} label={t('exact')} expanded={expanded} onPress={()=>setExpanded(!expanded)}/>
+    {expanded&&<Text selectable style={[pulseText.support,{color:palette(dark).ink}]}>{plan.prompt}</Text>}
+  </View>;
+}
+
+function Decision({session,dark,copy}:Content){
+  const {t}=copy;
   const plan=session.review?.plan;
   if(session.busy)return <Action dark={dark} label={t('stop')} onPress={()=>session.stop()}/>;
   return <>
-    {plan&&<View style={{gap:8,backgroundColor:palette(dark).selection,borderRadius:20,padding:16}}>
-      <Copy dark={dark} heading>{t('model')} · {plan.model}</Copy>
-      <Copy dark={dark}>{plan.endpoint}</Copy>
-      <Copy dark={dark}>{t('charge')}</Copy>
-      <Action variant="disclosure" dark={dark} label={t('exact')} expanded={expanded} onPress={()=>setExpanded(!expanded)}/>
-      {expanded&&<Text selectable style={[pulseText.support,{color:palette(dark).ink}]}>{plan.prompt}</Text>}
-    </View>}
+    {plan&&<ReviewPlan dark={dark} copy={copy} plan={plan}/>}
     {!session.result&&<Action dark={dark} variant="primary" disabled={!session.ready} label={t(plan?'send':'review')} onPress={()=>void session.submit()}/>}
     {plan&&<Action dark={dark} label={t('cancel')} onPress={()=>session.stop()}/>}
   </>;
 }
 
-export function PublicShop({dark,owner,send,identityOnly,approvalScope}:Props){
+function ShopPanel(props:ShopFields){
+  const {dark,copy,session}=props;
+  return <>
+    <Fields {...props}/>
+    <Decision dark={dark} copy={copy} session={session}/>
+    {copy.message?<Text accessibilityLiveRegion="polite" style={[pulseText.body,{color:palette(dark).ink}]}>{copy.message}</Text>:null}
+    {session.result&&<Source dark={dark} copy={copy} result={session.result}/>}
+  </>;
+}
+
+function useShopSession({owner,send,identityOnly,approvalScope}:Props){
   const [,render]=useReducer(n=>n+1,0);
-  const [open,setOpen]=useState(false);
   const [session]=useState(()=>new PublicShopSession(async body=>JSON.parse(await send(JSON.stringify(body))),render,owner,identityOnly));
   useLayoutEffect(()=>{
     if(approvalScope)session.edit({});
     return ()=>session.dispose();
   },[session,approvalScope]);
+  return session;
+}
+
+export function PublicShop(options:Props){
+  const {dark,identityOnly}=options;
+  const [open,setOpen]=useState(false);
+  const session=useShopSession(options);
   const copy=shopCopy(useMobileLanguage().language,session);
   const props={dark,copy,session};
   const {inset,reveal,input}=useNameFocus(open&&!identityOnly);
   return <View onLayout={()=>{if(inset)reveal();}} style={{gap:8,borderTopWidth:1,borderColor:palette(dark).rule,paddingTop:8,paddingBottom:inset}}>
     <Action dark={dark} variant="disclosure" label={copy.launch} expanded={open} onPress={()=>{if(open)session.stop();setOpen(!open);}}/>
-    {open&&<>
-      <Fields {...props} focus={input}/>
-      <Decision {...props}/>
-      {copy.message?<Text accessibilityLiveRegion="polite" style={[pulseText.body,{color:palette(dark).ink}]}>{copy.message}</Text>:null}
-      {session.result&&<Source dark={dark} copy={copy} result={session.result}/>}
-    </>}
+    {open&&<ShopPanel {...props} focus={input}/>}
   </View>;
 }

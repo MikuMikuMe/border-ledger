@@ -30,13 +30,16 @@ function parseText(value:unknown):PulseText {
   if(typeof from!=='string' || typeof to!=='string') invalidPreference();
   return {kind:'text',provider:pulseProvider(provider),from,to,...(ask===undefined?{}:{ask:parseQuestion(ask,from,to)})};
 }
+const changeParsers:Record<string,(value:unknown)=>PulseChange>={
+  tool:parsePulseTool,
+  text:parseText,
+  edit:preferenceChange,
+  forget:preferenceChange,
+};
 function parseChange(value:unknown):PulseChange {
-  switch((value as Fields)?.kind){
-    case 'tool': return parsePulseTool(value);
-    case 'text': return parseText(value);
-    case 'edit': case 'forget': return preferenceChange(value);
-    default: invalidPreference();
-  }
+  const kind=(value as Fields)?.kind;
+  if(typeof kind!=='string' || !Object.hasOwn(changeParsers,kind)) invalidPreference();
+  return changeParsers[kind](value);
 }
 function approval(body:Fields,change:PulseChange) {
   if(body.operation==='preview'){
@@ -49,16 +52,20 @@ function approval(body:Fields,change:PulseChange) {
   return parseProof(body.proof);
 }
 
-function authority({context,web}:Route,operation:unknown):Guard {
-  const guard=financialAuthorityPredicate(context,'ledger:read');
+function identityGuard({context,web}:Route):Guard {
   if('credentialType' in context){
-    guard.sql+=' AND EXISTS (SELECT 1 FROM owner_session_families WHERE id=? AND device_id IS ?)';
-    guard.bindings.push(context.familyId,context.deviceId);
-  } else {
-    if(!web) throw new LedgerAccessError();
-    guard.sql+=' AND EXISTS (SELECT 1 FROM user_identities WHERE user_id=? AND issuer=? AND subject=? AND (? IS NULL OR unixepoch()<?))';
-    guard.bindings.push(context.userId,web.issuer,web.subject,web.expiresAt??null,web.expiresAt??null);
+    return {sql:'EXISTS (SELECT 1 FROM owner_session_families WHERE id=? AND device_id IS ?)',bindings:[context.familyId,context.deviceId]};
   }
+  if(!web) throw new LedgerAccessError();
+  return {sql:'EXISTS (SELECT 1 FROM user_identities WHERE user_id=? AND issuer=? AND subject=? AND (? IS NULL OR unixepoch()<?))',
+    bindings:[context.userId,web.issuer,web.subject,web.expiresAt??null,web.expiresAt??null]};
+}
+
+function authority(route:Route,operation:unknown):Guard {
+  const {context}=route;
+  const read=financialAuthorityPredicate(context,'ledger:read');
+  const identity=identityGuard(route);
+  const guard={sql:`${read.sql} AND ${identity.sql}`,bindings:[...read.bindings,...identity.bindings]};
   if(operation==='read' || operation==='preview') return guard;
   const write=financialAuthorityPredicate(context,operation==='confirm'?'ledger:review':'preferences:write');
   return {sql:guard.sql+' AND '+write.sql,bindings:[...guard.bindings,...write.bindings]};
@@ -102,14 +109,14 @@ async function applyTool(route:Route,decision:Extract<Decision,{kind:'tool'}>,{p
   const result=await sendPulseTool(route,decision,{proof,guard,request,settingsRevision:current.revision});
   return result===null?stale():success({version:1,operation:'confirm',result});
 }
+async function applyText(route:Route,decision:Extract<Decision,{kind:'text'}>,{proof,guard}:Review){
+  const analysis=await sendPulseText(route,decision,proof,guard);
+  return analysis===null?stale():success({version:1,operation:'confirm',analysis});
+}
 async function apply(route:Route,review:Review) {
-  const {decision,proof,guard}=review;
+  const {decision,guard}=review;
   if(decision.kind==='tool')return applyTool(route,decision,review);
-  if(decision.kind==='text'){
-    const analysis=await sendPulseText(route,decision,proof,guard);
-    if(analysis===null) return stale();
-    return success({version:1,operation:'confirm',analysis});
-  }
+  if(decision.kind==='text')return applyText(route,decision,review);
   const result=await applyPreference(route,decision.disclosure,guard);
   if(!result) return stale();
   return success({version:1,operation:decision.disclosure.kind,settings:await settings(route,authority(route,decision.disclosure.kind))});

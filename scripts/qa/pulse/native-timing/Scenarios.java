@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import com.lofuyu.borderledger.probe.test.Surface.Search;
+import com.lofuyu.borderledger.probe.test.PulseTiming.Swipe;
 
 final class Scenarios {
     private final PulseTiming ui;
@@ -20,6 +21,9 @@ final class Scenarios {
     private static final Pattern ENTER=label("Enter manually");
     private static final Pattern MORE=label("More");
     private static final Pattern ACTIVITY=label("Activity");
+    private static final Swipe SCROLL_DOWN=new Swipe(.73,.32,260);
+    private static final Swipe SCROLL_UP=new Swipe(.32,.73,260);
+    private static final Swipe PULL_TO_REFRESH=new Swipe(.32,.77,330);
 
     private static Pattern label(String text){return Pattern.compile(text,Pattern.CASE_INSENSITIVE);}
 
@@ -79,7 +83,7 @@ final class Scenarios {
     private void tab(String route,Pattern trigger,int trial) throws Exception {
         Rect area=ui.locate(trigger);
         Pattern expected=expected(route,1);
-        ui.measure(route+"-tab",trial,()->ui.tap(area),s->s.lookup(expected));
+        ui.measure(new Observation(route+"-tab",trial,s->s.lookup(expected),s->null),()->ui.tap(area));
     }
 
     private void tabs() throws Exception {
@@ -139,7 +143,7 @@ final class Scenarios {
         query(i,Search.INITIAL);
         query(i,Search.COMPLETE);
         Rect rent=ui.locate(label("Rent"));
-        ui.measure("picker-return",i,()->ui.tap(rent),s->s.first("Choose category, Rent"));
+        ui.measure(new Observation("picker-return",i,s->s.first("Choose category, Rent"),s->null),()->ui.tap(rent));
         ui.await(s->s.ime?null:"dismissed",2000);
         SystemClock.sleep(250);
     }
@@ -156,7 +160,7 @@ final class Scenarios {
             if(!search.incomplete(value))throw error;
             ui.inspect("lost-input");
             ui.tap(label(Surface.FIELD));
-            ui.measure(name+"-recovery",i,()->ui.type(search.text.substring(value.length())),goal);
+            ui.measure(new Observation(name+"-recovery",i,goal,s->null),()->ui.type(search.text.substring(value.length())));
         }
     }
 
@@ -170,7 +174,7 @@ final class Scenarios {
                 String after=s.first(Surface.ACTIVITY);
                 return after==null||after.equals(before)?null:before+" -> "+after;
             },s->s.movement(start));
-            ui.measure(sample,()->ui.swipe(down?.73:.32,down?.32:.73,260));
+            ui.measure(sample,()->ui.swipe(down?SCROLL_DOWN:SCROLL_UP));
             SystemClock.sleep(700);
         }
     }
@@ -188,7 +192,7 @@ final class Scenarios {
             Function<Surface,String> goal=offline?s->s.lookup(cached)==null?null:s.lookup(OFFLINE):s->s.lookup(changed);
             Observation sample=new Observation(flow+"-refresh",i,goal,s->s.refreshSignal(REFRESH));
             sample.offline=offline;
-            ui.measure(sample,()->ui.swipe(.32,.77,330));
+            ui.measure(sample,()->ui.swipe(PULL_TO_REFRESH));
             SystemClock.sleep(650);
             if(offline)ui.await(goal,2000);
         }

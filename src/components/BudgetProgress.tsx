@@ -68,27 +68,35 @@ function useExpected(api:LedgerApi,period:BudgetContext['period']){
   },[api,period]);
   return items;
 }
+function ExpectedItem({item}:{item:ReturnType<typeof commitments>[number]}){
+  const {formatMoney}=useWebFormats();
+  return <div><span>{item.merchant}<small>{item.date}</small></span><strong>{formatMoney(item.amount,item.currency,{style:'decimal'})} {item.currency}</strong></div>;
+}
+
 function Expected({api,period}:{api:LedgerApi;period:BudgetContext['period']}){
   const {text}=budgetCopy(useWebLanguage().language);
-  const {formatMoney}=useWebFormats();
   const items=useExpected(api,period);
   if(items===null)return <p>{text('missing')}</p>;
   if(!items?.length)return null;
   return <details className="budget-expected" open={items.length<=2}>
     <summary>{text('upcoming')} · {items.length}</summary>
-    {items.map(item=><div key={item.id+item.date}>
-      <span>{item.merchant}<small>{item.date}</small></span><strong>{formatMoney(item.amount,item.currency,{style:'decimal'})} {item.currency}</strong>
-    </div>)}
+    {items.map(item=><ExpectedItem key={item.id+item.date} item={item}/>)}
   </details>;
+}
+
+function RemainingAmount({remaining,currency}:{remaining:number|null;currency:string}){
+  const {formatMoney,unavailable}=useWebFormats();
+  const value=remaining===null?unavailable:formatMoney(remaining,currency,{style:'decimal'});
+  return <div className="budget-amount">{value} <small>{currency}</small></div>;
 }
 
 function Progress({values,currency,period,category}:{category?:string;values:ReturnType<typeof categoryProgress>;currency:string;period?:BudgetContext['period']}){
   const {text,time,heading}=budgetCopy(useWebLanguage().language);
-  const {money,formatMoney,unavailable}=useWebFormats();
+  const {money}=useWebFormats();
   const {remaining,planned,spent,percent}=values;
   return <div className="budget-progress">
     <div>{heading(remaining,category)}{period&&' · '+time(period)}</div>
-    <div className="budget-amount">{remaining===null?unavailable:formatMoney(remaining,currency,{style:'decimal'})} <small>{currency}</small></div>
+    <RemainingAmount remaining={remaining} currency={currency}/>
     <div className="budget-progress-labels"><strong>{text('spent')} {money(spent,currency)}</strong><span>{text('planned')} {money(planned,currency)}</span></div>
     {percent!==null&&<div className="budget-meter" aria-hidden="true"><div style={{width:percent+'%'}}/></div>}
   </div>;
@@ -133,9 +141,14 @@ function BudgetQuestionButton({trigger,disabled,pending,ask}:{trigger:React.RefO
     <MessageCircle size={20} aria-hidden="true"/>{activityCopy(language)('ask')}
   </button>;
 }
+function AskError({visible}:{visible:boolean}){
+  const {language}=useWebLanguage();
+  if(!visible)return null;
+  return <p role="alert">{budgetCopy(language).text('failed')}</p>;
+}
+
 function AskBudget({category,busy}:{category:string;busy:boolean}){
   const context=useContext(BudgetScope)?.question;
-  const {language}=useWebLanguage();
   const [state,setState]=useState<'idle'|'pending'|'error'>('idle');
   const current=useRef(0),trigger=useReturnFocus(context,category);
   useEffect(()=>{setState('idle');return ()=>{current.current++;};},[context,category,busy]);
@@ -150,8 +163,12 @@ function AskBudget({category,busy}:{category:string;busy:boolean}){
   }
   return <>
     <BudgetQuestionButton trigger={trigger} pending={state==='pending'} disabled={busy||!canAsk(context)} ask={()=>void ask()}/>
-    {state==='error'&&<p role="alert">{budgetCopy(language).text('failed')}</p>}
+    <AskError visible={state==='error'}/>
   </>;
+}
+
+function guideKey(context:BudgetContext,revision:number|undefined){
+  return JSON.stringify([context.home.identity,context.accountIds,context.timeZone,revision]);
 }
 
 export function BudgetEvidence({row,busy}:{row:Row;busy:boolean}){
@@ -162,7 +179,7 @@ export function BudgetEvidence({row,busy}:{row:Row;busy:boolean}){
   const activity=categoryActivity(scope.activity,row.category,income);
   return <>
     {!income&&<><Progress category={row.category} values={categoryProgress(row)} currency={view.settings.currency} period={scope.question?.period}/>
-      {scope.question&&!busy&&<BudgetGuide key={JSON.stringify([scope.question.home.identity,scope.question.accountIds,scope.question.timeZone,view.settings.revision])} row={row} context={scope.question} source={scope.source}/>}
+      {scope.question&&!busy&&<BudgetGuide key={guideKey(scope.question,view.settings.revision)} row={row} context={scope.question} source={scope.source}/>}
       <AskBudget category={row.category} busy={busy}/></>}
     <BudgetTransactions activity={activity} currency={view.settings.currency} tracking={view.mode==='tracking'} category/>
   </>;

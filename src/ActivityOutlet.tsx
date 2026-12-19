@@ -137,6 +137,26 @@ export function ActivityOutlet(props:Props){
   return <ActivityPage {...props} scope={scope}/>;
 }
 
+function ActivityDialogs({deleted,api,onChanged,closeDeleted,selectedTransaction,accounts,closePayment,ask}:{
+  deleted:boolean;api:LedgerApi;onChanged():Promise<void>;closeDeleted():void;
+  selectedTransaction:Transaction|null|undefined;accounts:AppAccount[];closePayment():void;ask?:()=>void;
+}){
+  return <>
+    {deleted&&<DeletedPayments api={api} onChanged={onChanged} onClose={closeDeleted}/>}
+    {selectedTransaction&&<PaymentDialog key={selectedTransaction.id} transaction={selectedTransaction}
+      accounts={accounts} api={api} onChanged={onChanged} onClose={closePayment} onAsk={ask}/>}
+  </>;
+}
+
+function ActivityFooter({failed,unavailableText,canLoad,busy,moreText,onLoad}:{
+  failed:boolean;unavailableText:string;canLoad:boolean;busy:boolean;moreText:string;onLoad():void;
+}){
+  return <>
+    {failed&&<p role="alert">{unavailableText}</p>}
+    {canLoad&&<button type="button" className="text-button" disabled={busy} onClick={onLoad}>{moreText}</button>}
+  </>;
+}
+
 function ActivityPage({scope,onAsk,accounts,transactions,onExport,cancelExport,api,onChanged,entry,openPayment,closePayment}:Props&{scope:ActivityRows}) {
   const {t,language}=useWebLanguage(),text=activityCopy(language);
   const [deleted,setDeleted]=useState(false);
@@ -154,60 +174,94 @@ function ActivityPage({scope,onAsk,accounts,transactions,onExport,cancelExport,a
     <h1 className="compact-page-title">{t("Transactions")}</h1>
     <section className="transaction-entry" aria-label={t('Transaction records')}>
       <ActivityToolbar filters={filters} setFilters={setFilters} scoped={scoped} onExport={onExport} cancelExport={cancelExport}
-        filtered={()=>onExport(rows=>filterTransactions(rows.filter(row=>matchesPayment(row,scope)),filters))}
+        filtered={()=>onExport(list=>filterTransactions(list.filter(row=>matchesPayment(row,scope)),filters))}
         hasScope={scope instanceof Map}
         ask={paymentId?undefined:ask} showDeleted={()=>setDeleted(true)}/>
-      {selectedTransaction===null?<p role="alert">{text('stale')}</p>:null}
+      {selectedTransaction===null&&<p role="alert">{text('stale')}</p>}
       <ActivityRecords icons={icons} transactions={filtered} rows={rows} onOpen={onOpen} />
-      {pages.failed&&<p role="alert">{text('unavailable')}</p>}
-      {canLoad&&<button type="button" className="text-button" disabled={pages.busy} onClick={()=>void pages.load()}>{text('more')}</button>}
+      <ActivityFooter failed={pages.failed} unavailableText={text('unavailable')} canLoad={canLoad} busy={pages.busy} moreText={text('more')} onLoad={()=>void pages.load()}/>
     </section>
-    {deleted&&<DeletedPayments api={api} onChanged={onChanged} onClose={()=>setDeleted(false)}/>}
-    {selectedTransaction&&<PaymentDialog key={selectedTransaction.id} transaction={selectedTransaction}
-      accounts={accounts} api={api} onChanged={onChanged} onClose={closePayment} onAsk={ask}/>}
+    <ActivityDialogs deleted={deleted} api={api} onChanged={onChanged} closeDeleted={()=>setDeleted(false)}
+      selectedTransaction={selectedTransaction} accounts={accounts} closePayment={closePayment} ask={ask}/>
   </div>;
+}
+
+function SearchBox({query,update}:{query:string;update(change:Partial<ActivityFilters>):void}){
+  const {t}=useWebLanguage();
+  return <div className="filter-search">
+    <Search size={16} aria-hidden="true" />
+    <input data-focus="search" value={query} onChange={(event) => update({query:event.target.value})} placeholder={t("Search transactions")} aria-label={t("Search transactions")} />
+    {query ? <button type="button" className="clear-search" onClick={() => update({query:''})} aria-label={t("Clear search")}><X size={15} /></button> : null}
+  </div>;
+}
+
+function FilterSelect<T extends string>({label,value,ariaLabel,allLabel,options,onChange}:{
+  label:string;value:T;ariaLabel?:string;allLabel:string;options:readonly {value:T;label:string}[];onChange(value:T):void;
+}){
+  return <label><span>{label}</span><select value={value} aria-label={ariaLabel} onChange={(event)=>onChange(event.target.value as T)}>
+    <option value="all">{allLabel}</option>
+    {options.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
+  </select></label>;
+}
+
+function stringOptions(items:string[]){
+  return items.map(value=>({value,label:value}));
+}
+
+function FilterSelects({filters,scoped,update}:{filters:Filters;scoped:Transaction[];update(change:Partial<ActivityFilters>):void}){
+  const {t}=useWebLanguage();
+  const categories = Array.from(new Set(scoped.map((transaction) => transaction.category))).sort();
+  const currencies = orderedCurrencies(scoped.map((transaction) => transaction.currency));
+  const sources = (['plaid','statement','alert','manual','lunchflow'] as const).map(value=>({value,label:transactionSourceLabel(value,t)}));
+  const statuses = [
+    {value:'confirmed' as const,label:t("Confirmed")},
+    {value:'provisional' as const,label:t("Provisional")},
+    {value:'needs_review' as const,label:t("Needs review")},
+  ];
+  return <>
+    <FilterSelect label={t("Currency")} value={filters.currency} allLabel={t("All currencies")} options={stringOptions(currencies)} onChange={currency=>update({currency:currency as CurrencyCode | 'all'})}/>
+    <FilterSelect label={t("Category")} value={filters.category} allLabel={t("All categories")} options={stringOptions(categories)} onChange={category=>update({category})}/>
+    <FilterSelect label={t("State")} value={filters.status} allLabel={t("All states")} options={statuses} onChange={status=>update({status})}/>
+    <FilterSelect label={t("Source")} ariaLabel={t("Source")} value={filters.source} allLabel={t("All sources")} options={sources} onChange={source=>update({source})}/>
+  </>;
+}
+
+function ExportActions({cancelExport,showFiltered,filtered,onExport}:{
+  cancelExport?():void;showFiltered:boolean;filtered():void;onExport:Props['onExport'];
+}){
+  const {t,language}=useWebLanguage();
+  if(cancelExport)return <>
+    <span role="status">{fileCopy(language,'preparing')}</span>
+    <button type="button" className="text-button" onClick={cancelExport}>{t('Cancel')}</button>
+  </>;
+  return <>
+    {showFiltered&&<button type="button" className="outline-button" onClick={filtered}>{fileCopy(language,'filtered')}</button>}
+    <button type="button" className="outline-button" onClick={()=>onExport()}><FileCheck2 size={16} /> {t("Export ledger")}</button>
+  </>;
+}
+
+function activeFilterCount({currency,category,status,source}:Filters){
+  return [currency, category, status, source].filter((value) => value !== 'all').length;
 }
 
 function ActivityToolbar({filters,setFilters,scoped,onExport,cancelExport,filtered,hasScope,ask,showDeleted}:{
   filters:Filters;setFilters:React.Dispatch<React.SetStateAction<Filters>>;scoped:Transaction[];onExport:Props['onExport'];cancelExport?():void;filtered():void;hasScope:boolean;ask?:()=>void;showDeleted():void;
 }){
   const {t,language}=useWebLanguage(),text=activityCopy(language);
-  const {query,currency,category,status,source,expanded}=filters;
+  const {query,expanded}=filters;
   const update=(change:Partial<ActivityFilters>)=>setFilters(current=>({...current,visible:undefined,...change}));
-  const categories = Array.from(new Set(scoped.map((transaction) => transaction.category))).sort();
-  const currencies = orderedCurrencies(scoped.map((transaction) => transaction.currency));
-  const filterCount = [currency, category, status, source].filter((value) => value !== 'all').length;
-  const search = <div className="filter-search">
-    <Search size={16} aria-hidden="true" />
-    <input data-focus="search" value={query} onChange={(event) => update({query:event.target.value})} placeholder={t("Search transactions")} aria-label={t("Search transactions")} />
-    {query ? <button type="button" className="clear-search" onClick={() => update({query:''})} aria-label={t("Clear search")}><X size={15} /></button> : null}
-  </div>;
-
+  const filterCount = activeFilterCount(filters);
+  const summarySuffix = filterCount ? ` (${t('{value1} active', {value1: filterCount})})` : '';
   return <>
-      {search}
+      <SearchBox query={query} update={update}/>
       <div className="activity-actions"><details className="transaction-tools" open={expanded}>
-        <summary onClick={event=>{event.preventDefault();setFilters(current=>({...current,expanded:!expanded}));}}>{t("Filters and export")}{filterCount ? ` (${t('{value1} active', {value1: filterCount})})` : ''}</summary>
+        <summary onClick={event=>{event.preventDefault();setFilters(current=>({...current,expanded:!expanded}));}}>{t("Filters and export")}{summarySuffix}</summary>
         <div className="filter-selects">
-          <label><span>{t("Currency")}</span><select value={currency} onChange={(event) => update({currency:event.target.value as CurrencyCode | 'all'})}>
-            <option value="all">{t("All currencies")}</option>{currencies.map((item) => <option key={item} value={item}>{item}</option>)}
-          </select></label>
-          <label><span>{t("Category")}</span><select value={category} onChange={(event) => update({category:event.target.value})}>
-            <option value="all">{t("All categories")}</option>{categories.map((item) => <option key={item} value={item}>{item}</option>)}
-          </select></label>
-          <label><span>{t("State")}</span><select value={status} onChange={(event) => update({status:event.target.value as Transaction['status'] | 'all'})}>
-            <option value="all">{t("All states")}</option><option value="confirmed">{t("Confirmed")}</option><option value="provisional">{t("Provisional")}</option><option value="needs_review">{t("Needs review")}</option>
-          </select></label>
-          <label><span>{t("Source")}</span><select value={source} onChange={(event) => update({source:event.target.value as Transaction['source'] | 'all'})} aria-label={t("Source")}>
-            <option value="all">{t("All sources")}</option>{(['plaid','statement','alert','manual','lunchflow'] as const).map(item=><option key={item} value={item}>{transactionSourceLabel(item,t)}</option>)}
-          </select></label>
-          {cancelExport?<><span role="status">{fileCopy(language,'preparing')}</span>
-            <button type="button" className="text-button" onClick={cancelExport}>{t('Cancel')}</button></>:<>
-            {(query||filterCount>0||hasScope)&&<button type="button" className="outline-button" onClick={filtered}>{fileCopy(language,'filtered')}</button>}
-            <button type="button" className="outline-button" onClick={()=>onExport()}><FileCheck2 size={16} /> {t("Export ledger")}</button>
-          </>}
+          <FilterSelects filters={filters} scoped={scoped} update={update}/>
+          <ExportActions cancelExport={cancelExport} showFiltered={Boolean(query||filterCount>0||hasScope)} filtered={filtered} onExport={onExport}/>
         </div>
       </details>
-        {ask?<button className="text-button" onClick={ask}>{text('ask')}</button>:null}
+        {ask&&<button className="text-button" onClick={ask}>{text('ask')}</button>}
         <button className="text-button" data-focus="deleted" onClick={showDeleted}>{text('deleted')}</button>
       </div>
   </>;

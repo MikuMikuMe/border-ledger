@@ -24,14 +24,22 @@ function matches(stream,{classification,currency}){
   return (!currency||currency===stream.currency)&&(!classification||classification===stream.classification);
 }
 
+function summaryAmounts(amountMinor,excluded,missing){
+  const extra=missing?[{currency:'CNY',amountMinor:'0'}]:[];
+  return [{currency:'CAD',amountMinor:excluded?'0':amountMinor},...extra];
+}
+
 function summary(stream,meta,missing){
   const excluded=stream.classification==='excluded';
-  const amounts=amountMinor=>[{currency:'CAD',amountMinor:excluded?'0':amountMinor},...(missing?[{currency:'CNY',amountMinor:'0'}]:[])];
+  const amounts=amountMinor=>summaryAmounts(amountMinor,excluded,missing);
+  const subscription=stream.classification==='subscription'?'-1350':'0';
+  const active=excluded
+    ?{observedMonthlyEstimateCurrencies:[],upcoming:[],latestPaymentChanges:[]}
+    :{observedMonthlyEstimateCurrencies:['CAD'],upcoming:[{stream,nextExpectedAmountMinor:stream.predictedAmountMinor}],
+      latestPaymentChanges:missing?[]:[stream]};
   return {...meta,streamCount:1,monthlyByCurrency:amounts('-1350'),yearlyByCurrency:amounts('-16200'),
-    subscriptionByCurrency:amounts(stream.classification==='subscription'?'-1350':'0'),actualCostByCurrency:amounts('1500'),
-    observedMonthlyEstimateCurrencies:excluded?[]:['CAD'],missingMonthlyEstimateCurrencies:missing?['CAD','CNY']:[],
-    upcoming:excluded?[]:[{stream,nextExpectedAmountMinor:stream.predictedAmountMinor}],
-    latestPaymentChanges:missing||excluded?[]:[stream]};
+    subscriptionByCurrency:amounts(subscription),actualCostByCurrency:amounts('1500'),
+    missingMonthlyEstimateCurrencies:missing?['CAD','CNY']:[],...active};
 }
 
 export function recurringProbe({missing,recurringDates},complete){

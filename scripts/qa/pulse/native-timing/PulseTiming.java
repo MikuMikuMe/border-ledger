@@ -127,36 +127,41 @@ public final class PulseTiming extends Instrumentation {
         },3500);
         tap(current.match(target).area());
     }
+    record Swipe(double start,double end,int durationMs) {}
+    record Stroke(Point start,int endY,int durationMs) {}
+
     void tap(Rect area){
-        int x=area.centerX(),y=area.centerY();
-        pointer(x,y,y,0);
+        Point center=new Point(area.centerX(),area.centerY());
+        pointer(new Stroke(center,center.y,0));
     }
-    void swipe(double start,double end,int duration){
-        pointer(width/2,(int)(height*start),(int)(height*end),duration);
+    void swipe(Swipe swipe){
+        Point start=new Point(width/2,(int)(height*swipe.start));
+        pointer(new Stroke(start,(int)(height*swipe.end),swipe.durationMs));
     }
 
-    private void send(long downTime,int kind,float x,float y){
-        MotionEvent event=MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),kind,x,y,0);
+    private void send(MotionEvent event){
         event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         try{sendPointerSync(event);}finally{event.recycle();}
     }
 
-    private void pointer(int x,int y,int end,int duration){
+    private void pointer(Stroke stroke){
         assertFocused();
+        int x=stroke.start.x,y=stroke.start.y,end=stroke.endY,duration=stroke.durationMs;
         long downTime=SystemClock.uptimeMillis();
         if(action!=null){
-            if(duration==0)action.touch=new Point(x,y);
+            if(duration==0)action.touch=stroke.start;
             action.down=now();
         }else setupDown=now();
-        send(downTime,MotionEvent.ACTION_DOWN,x,y);
+        send(MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),MotionEvent.ACTION_DOWN,x,y,0));
         long elapsed=SystemClock.uptimeMillis()-downTime;
         while(elapsed<duration){
-            send(downTime,MotionEvent.ACTION_MOVE,x,y+(end-y)*elapsed/(float)duration);
+            float position=y+(end-y)*elapsed/(float)duration;
+            send(MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),MotionEvent.ACTION_MOVE,x,position,0));
             SystemClock.sleep(10);
             elapsed=SystemClock.uptimeMillis()-downTime;
         }
         if(action!=null)action.up=now();
-        send(downTime,MotionEvent.ACTION_UP,x,end);
+        send(MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,x,end,0));
     }
 
     void type(String text){
@@ -192,10 +197,6 @@ public final class PulseTiming extends Instrumentation {
         }
         expect(marker);
         SystemClock.sleep(120);
-    }
-
-    void measure(String name,int trial,Runnable input,Function<Surface,String> goal) throws Exception {
-        measure(new Observation(name,trial,goal,s->null),input);
     }
 
     void measure(Observation sample,Runnable input) throws Exception {

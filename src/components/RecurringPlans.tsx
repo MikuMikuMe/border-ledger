@@ -57,6 +57,10 @@ function usePlanFocus(locked:boolean) {
   return ()=>{ origin.current=document.activeElement as HTMLElement; };
 }
 
+function draftFor(plan:RecurringPlan|null,accounts:AccountOption[],today:string):Draft {
+  return plan?editDraft(plan):emptyDraft(accounts,today);
+}
+
 export function RecurringPlans({api,accounts,today}:{api:LedgerApi;accounts:AccountOption[];today:string}) {
   const { t } = useWebLanguage();
   const {plans,occurrences,accountCurrencies,error,setError,load}=usePlanSchedule(api,today);
@@ -69,7 +73,7 @@ export function RecurringPlans({api,accounts,today}:{api:LedgerApi;accounts:Acco
     operationId.current=null;
     setEditing(plan);
     setError(null);
-    setDraft(plan?editDraft(plan):emptyDraft(accounts,today));
+    setDraft(draftFor(plan,accounts,today));
   }
   function finish() {
     operationId.current=null;
