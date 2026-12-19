@@ -26,7 +26,16 @@ describe('Worker route boundaries', () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
-  it('revokes the Plaid Item before deleting local credentials', async () => {
+  it.each([
+    {status:200,body:{removed:true},confirmed:true},
+    {status:202,body:{pending:true},confirmed:false},
+    {status:200,body:{removed:false},confirmed:false},
+    {status:200,body:{pending:true},confirmed:false},
+    {status:200,body:{status:'pending'},confirmed:false},
+    {status:200,body:{removed:'false'},confirmed:false},
+    {status:200,body:null,confirmed:false},
+    {status:503,body:{},confirmed:false},
+  ])('deletes the Plaid credential only after confirmed removal $status $body', async ({status,body,confirmed}) => {
     const sealed = await encryptAccessToken('access-token', encryptionKey);
     const fixture=createSqliteD1Fixture();const db=fixture.db;
     await provisionWebOwner(db);
@@ -36,12 +45,12 @@ describe('Worker route boundaries', () => {
       if (url.endsWith('/item/remove')) {
         expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).not.toBeNull();
         expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnecting'});
-        return responseJson({ removed: true });
+        return responseJson(body,status);
       }
       return responseJson({});
     });
 
-    const response = await worker.fetch(new Request('https://pf.example.com/api/plaid/disconnect', {
+    const disconnect = () => worker.fetch(new Request('https://pf.example.com/api/plaid/disconnect', {
       method: 'POST',
       headers: { ...VERIFIED_WEB_HEADERS, origin: 'https://pf.example.com', 'content-type': 'application/json' },
       body: JSON.stringify({ itemId: 'item-1' }),
@@ -56,11 +65,25 @@ describe('Worker route boundaries', () => {
       PLAID_ENCRYPTION_KEY: encryptionKey,
     } as never);
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ disconnected: true, itemId: 'item-1' });
-    expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).toBeNull();
-    expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnected'});
-    expect(fetchMock).toHaveBeenCalled();
-    fetchMock.mockRestore();fixture.close();
+    try {
+      const response = await disconnect();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      if (!confirmed) {
+        expect(response.status).toBe(502);
+        expect(await response.json()).toMatchObject({ disconnected:false, code:'provider_revoke_failed' });
+        expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).not.toBeNull();
+        expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnecting'});
+        return;
+      }
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ disconnected: true, itemId: 'item-1' });
+      expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).toBeNull();
+      expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnected'});
+      expect((await disconnect()).status).toBe(404);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchMock.mockRestore();
+      fixture.close();
+    }
   });
 });

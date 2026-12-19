@@ -1,5 +1,6 @@
 import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
+import {BudgetEvidence,BudgetName} from './BudgetProgress';
 import {useState} from 'react';
 import {useBudgetDraft} from './useBudgetDraft';
 import {BudgetTransactions} from './BudgetTransactions';
@@ -11,14 +12,29 @@ type State=ReturnType<typeof useBudget>;
 function TrackingTotals({data}:{data:TrackingViewData}) {
   const { money } = useWebFormats();
   const { t } = useWebLanguage();
- const s=data.summary,c=data.settings.currency;
- return <section className="budget-section" aria-label={t("Tracking totals")}><table className="budget-totals-table"><thead><tr><th scope="col">{t("This month")}</th><th scope="col">{t("Planned")}</th><th scope="col">{t("Actual")}</th></tr></thead><tbody><tr><th scope="row">{t("Income")}</th><td>{money(s.plannedIncomeMinor,c)}</td><td>{money(s.actualIncomeMinor,c)}</td></tr><tr><th scope="row">{t("Expenses")}</th><td>{money(s.plannedExpenseMinor,c)}</td><td>{money(s.actualExpenseMinor,c)}</td></tr><tr className="budget-savings"><th scope="row">{t("Savings")}</th><td><span className="sr-only">{t("Planned savings")} </span>{money(s.plannedSavingsMinor,c)}</td><td><span className="sr-only">{t("Actual savings")} </span>{money(s.actualSavingsMinor,c)}</td></tr></tbody></table>{s.actualSavingsMinor===null?<p id="budget-tracking-fx">{t("Actual amounts and differences are unavailable where a dated exchange rate is missing.")}</p>:null}</section>;
+  const s=data.summary,c=data.settings.currency;
+  const values=[
+    {label:t('Income'),planned:s.plannedIncomeMinor,actual:s.actualIncomeMinor},
+    {label:t('Expenses'),planned:s.plannedExpenseMinor,actual:s.actualExpenseMinor},
+    {label:t('Savings'),planned:s.plannedSavingsMinor,actual:s.actualSavingsMinor,savings:true},
+  ];
+  return <section className="budget-section" aria-label={t('Tracking totals')}>
+    <table className="budget-totals-table budget-tracking-summary">
+      <thead><tr><th scope="col">{t('This month')}</th><th scope="col">{t('Planned')}</th><th scope="col">{t('Actual')}</th></tr></thead>
+      <tbody>{values.map(row=><tr key={row.label} className={row.savings?'budget-savings':undefined}>
+        <th scope="row">{row.label}</th>
+        <td><span aria-hidden="true">{t('Planned')}</span>{row.savings&&<span className="sr-only">{t('Planned savings')} </span>}<strong>{money(row.planned,c)}</strong></td>
+        <td><span aria-hidden="true">{t('Actual')}</span>{row.savings&&<span className="sr-only">{t('Actual savings')} </span>}<strong>{money(row.actual,c)}</strong></td>
+      </tr>)}</tbody>
+    </table>
+    {s.actualSavingsMinor===null?<p id="budget-tracking-fx">{t('Actual amounts and differences are unavailable where a dated exchange rate is missing.')}</p>:null}
+  </section>;
 }
 function TrackingRow({row,currency,busy,onSave}:{row:TrackingCategory;currency:string;busy:boolean;onSave(direction:'income'|'expense',category:string,amount:string):void}) {
   const { money } = useWebFormats();
   const { t } = useWebLanguage();
  const [amount,setAmount]=useBudgetDraft(decimalAmount(row.plannedMinor,currency));
- return <details className="budget-ledger-row"><summary aria-describedby={row.missingTransactionIds.length?'budget-tracking-fx':undefined}><span className="budget-row-name">{row.category}</span><span><span className="budget-cell-label">{t("Planned")} </span>{money(row.plannedMinor,currency)}</span><span><span className="budget-cell-label">{t("Actual")} </span>{money(row.actualMinor,currency)}</span><span><span className="budget-cell-label">{row.direction==='income'?t('Difference'):t('Remaining')} </span>{money(row.varianceMinor,currency)}</span></summary><div className="budget-row-editor"><form className="budget-inline-form" onSubmit={e=>{e.preventDefault();onSave(row.direction,row.category,amount);}}><label>{row.direction==='income'?t('Planned income'):t('Planned expense')}<input aria-label={t(row.direction==='income'?'Planned income for {category}':'Planned expense for {category}',{category:row.category})} inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></label><button disabled={busy}>{t('Save {category} plan',{category:row.category})}</button></form></div></details>;
+ return <details className="budget-ledger-row"><summary aria-describedby={row.missingTransactionIds.length?'budget-tracking-fx':undefined}><BudgetName name={row.category}/><span><span className="budget-cell-label">{t("Planned")} </span>{money(row.plannedMinor,currency)}</span><span><span className="budget-cell-label">{t("Actual")} </span>{money(row.actualMinor,currency)}</span><span><span className="budget-cell-label">{row.direction==='income'?t('Difference'):t('Remaining')} </span>{money(row.varianceMinor,currency)}</span></summary><div className="budget-row-editor"><BudgetEvidence row={row} busy={busy}/><form className="budget-inline-form" onSubmit={e=>{e.preventDefault();onSave(row.direction,row.category,amount);}}><label>{row.direction==='income'?t('Planned income'):t('Planned expense')}<input aria-label={t(row.direction==='income'?'Planned income for {category}':'Planned expense for {category}',{category:row.category})} inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></label><button disabled={busy}>{t('Save {category} plan',{category:row.category})}</button></form></div></details>;
 }
 function TrackingAdd({busy,onSave}:{busy:boolean;onSave(direction:'income'|'expense',category:string,amount:string):void}) {
   const { t } = useWebLanguage();

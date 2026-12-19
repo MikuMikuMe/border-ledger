@@ -42,12 +42,39 @@ export function translatorFor(feature: Feature, locale: Locale) {
 type CountKey = Extract<MessageKey, `${string}{count}${string}`>
 type Forms<K extends CountKey> = Readonly<Partial<Record<Intl.LDMLPluralRule, K>> & { other: K }>
 
+function roundedPluralCount(count: number): number {
+  if (typeof Intl === "undefined") return Math.round(Math.abs(count) * 1000) / 1000
+  return Number(new Intl.NumberFormat("en", {useGrouping:false}).format(Math.abs(count)))
+}
+
+// Hermes can provide localized number formatting without implementing PluralRules.
+function cardinalCategory(locale: Locale, count: number): Intl.LDMLPluralRule {
+  if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function") return new Intl.PluralRules(locale).select(count)
+  return fallbackCategory(locale, roundedPluralCount(count))
+}
+
+function fallbackCategory(locale: Locale, value: number): Intl.LDMLPluralRule {
+  switch (locale) {
+    case "fr":
+      if (value < 2) return "one"
+      return millionCategory(value)
+    case "es":
+      return value === 1 ? "one" : millionCategory(value)
+    case "en": return value === 1 ? "one" : "other"
+    default: return "other"
+  }
+}
+
+function millionCategory(value: number): Intl.LDMLPluralRule {
+  return value > 0 && value % 1_000_000 === 0 ? "many" : "other"
+}
+
 export function translatePlural<K extends CountKey>(locale: Locale, forms: Forms<K>, count: number,
   ...args: [Exclude<Slot<K>, "count">] extends [never] ? [] : [Readonly<Record<Exclude<Slot<K>, "count">, string | number>>]
 ): string {
-  const category = new Intl.PluralRules(locale).select(count)
+  const category = cardinalCategory(locale, count)
   const key = forms[category] ?? forms.other
-  return render(catalogRows[key][localeTags.indexOf(locale)], key, { ...args[0], count: new Intl.NumberFormat(locale).format(count) })
+  return render(catalogRows[key][localeTags.indexOf(locale)], key, { ...args[0], count: typeof Intl === "undefined" ? String(count) : new Intl.NumberFormat(locale).format(count) })
 }
 
 function slots(template: string): string {

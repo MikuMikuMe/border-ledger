@@ -99,8 +99,10 @@ export function disconnectPublicationStatements(db:D1Database, context:Financial
     db.prepare(`INSERT INTO ledger_preferences(ledger_id) SELECT CASE WHEN EXISTS
       (SELECT 1 FROM sync_state WHERE connection_id=? AND ledger_id=? AND lifecycle='disconnecting' AND connection_revision=?)
       THEN ? ELSE NULL END WHERE 1 ON CONFLICT(ledger_id) DO NOTHING`).bind(`plaid:${itemId}`,context.ledgerId,revision,context.ledgerId),
-    db.prepare(`UPDATE accounts SET status='import_only',last_synced_at=NULL WHERE ledger_id=? AND id IN
-      (SELECT account_id FROM plaid_accounts WHERE item_id=? AND ledger_id=?)`).bind(context.ledgerId,itemId,context.ledgerId),
+    db.prepare(`UPDATE accounts SET status='import_only',last_synced_at=COALESCE(
+      (SELECT last_success_at FROM sync_state WHERE connection_id=? AND ledger_id=?),last_synced_at)
+      WHERE ledger_id=? AND id IN (SELECT account_id FROM plaid_accounts WHERE item_id=? AND ledger_id=?)`)
+      .bind('plaid:'+itemId,context.ledgerId,context.ledgerId,itemId,context.ledgerId),
     db.prepare("UPDATE mobile_connections SET state='canceled',cleanup_state='succeeded',updated_at=CURRENT_TIMESTAMP WHERE item_id=? AND ledger_id=?").bind(itemId,context.ledgerId),
     db.prepare('DELETE FROM plaid_accounts WHERE item_id=? AND ledger_id=?').bind(itemId,context.ledgerId),
     db.prepare('DELETE FROM recurring_sync_state WHERE item_id=? AND ledger_id=?').bind(itemId,context.ledgerId),

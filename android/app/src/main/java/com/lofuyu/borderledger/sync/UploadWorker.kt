@@ -61,8 +61,9 @@ class CaptureUploadCoordinator(
             val invalid = pending.first()
             return@withLock quarantine(listOf(invalid), "payload_invalid_or_too_large")
         }
-        val outcome = client.upload(batch.map { CaptureUploadEvent(it.eventId, it.payload.copyOf()) })
         requireNotNull(boundary).requireCurrent(work)
+        val outcome = client.upload(batch.map { CaptureUploadEvent(it.eventId, it.payload.copyOf()) })
+        boundary.requireCurrent(work)
         when (outcome) {
             is CaptureUploadResult.Success -> persistAcknowledgements(batch, outcome.acknowledgements)
             is CaptureUploadResult.Retryable -> {
@@ -99,7 +100,7 @@ class CaptureUploadCoordinator(
                 store.applyAcknowledgements(localAcks)
                 store.purgeAcknowledged()
             }
-            health.uploadSucceeded(clock())
+            refreshUploadedCounts()
         }
         return if (unique.size == batch.size) {
             UploadSyncResult.Completed(unique.size)
@@ -135,8 +136,14 @@ class CaptureUploadCoordinator(
             })
             store.purgeAcknowledged()
         }
-        health.uploadSucceeded(clock())
+        refreshUploadedCounts()
         return UploadSyncResult.Quarantined(items.map(QueuedAlert::eventId), code)
+    }
+
+    private suspend fun refreshUploadedCounts() {
+        health.pendingCount(store.pendingCount())
+        health.storedIntakeCount(store.storedIntakeCount())
+        health.uploadSucceeded(clock())
     }
 
     private fun boundedBatch(pending: List<QueuedAlert>): List<QueuedAlert>? {

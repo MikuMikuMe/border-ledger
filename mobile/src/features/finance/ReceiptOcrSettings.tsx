@@ -1,7 +1,7 @@
 import {systemMessage} from '../../i18n/system-message';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useState} from 'react';
-import {View} from 'react-native';
+import {Alert,View} from 'react-native';
 import {AnalysisInput} from '../budget/AnalysisSettingsView';
 import {Action,Copy} from './FinanceViews';
 
@@ -35,6 +35,10 @@ export function ReceiptOcrSettings({dark,disabled,execute,onConfiguration}:Props
   function select(next:OcrProvider){setProvider(next);setEndpoint(defaults[next]);setModel('');setCredential('');}
   async function save(){setBusy(true);setMessage('');try{await execute('ocr_configuration',JSON.stringify(configurationInput(provider,endpoint,model,credential)));setCredential('');const value:unknown=JSON.parse(await execute('ocr_settings','{}'));const config=isConfiguration(value)?value:null;onConfiguration(config);setConfigured(!!config);setMessage('OCR settings saved.');}catch{setMessage('Could not save OCR settings. Check the provider details.');}finally{setBusy(false);}}
   async function remove(){setBusy(true);setMessage('');try{await execute('ocr_remove','{}');onConfiguration(null);setConfigured(false);setCredential('');setMessage('OCR settings removed.');}catch{setMessage('Could not remove OCR settings.');}finally{setBusy(false);}}
+  const confirmRemoval=()=>Alert.alert(translateUi("Remove OCR settings"),translateUi("You will need to set up the receipt provider again to use it."),[
+    {text:translateUi("Cancel"),style:'cancel'},
+    {text:translateUi("Remove OCR settings"),style:'destructive',onPress:remove},
+  ],{cancelable:true});
   return <View style={{gap:8}}><Action dark={dark} label={translateUi("Receipt OCR provider settings")} disabled={unavailable} onPress={()=>setExpanded(!expanded)}/>
     {expanded?<View style={{gap:8}}><Copy dark={dark}>{translateUi("These settings are separate from spending analysis. Your provider may charge for use.")}</Copy>
       <Action dark={dark} label={translateUi("Use Microsoft Document Intelligence")} radio selected={provider==='azure'} onPress={()=>select('azure')}/>
@@ -42,7 +46,7 @@ export function ReceiptOcrSettings({dark,disabled,execute,onConfiguration}:Props
       <Action dark={dark} label={translateUi("Use Anthropic")} radio selected={provider==='anthropic'} onPress={()=>select('anthropic')}/>
       <VisionInputs {...{dark,provider,endpoint,model,credential,setModel,setCredential}}/>
       <Action dark={dark} label={translateUi("Save OCR settings")} disabled={cannotSave({unavailable,endpoint,credential,needsModel,model})} onPress={()=>{void save();}}/>
-      {configured?<Action dark={dark} label={translateUi("Remove OCR settings")} disabled={unavailable} onPress={()=>{void remove();}}/>:null}
+      {configured?<Action dark={dark} label={translateUi("Remove OCR settings")} variant="danger" disabled={unavailable} onPress={confirmRemoval}/>:null}
     </View>:null}{message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{systemMessage(translateUi,message)}</Copy></View>:null}
   </View>;
 }

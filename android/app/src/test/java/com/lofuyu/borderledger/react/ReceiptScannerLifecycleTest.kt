@@ -158,6 +158,23 @@ class ReceiptScannerLifecycleTest {
         assertFalse(request.resolutions.isNotEmpty())
     }
 
+    @Test
+    fun offlineScanRequiresInstalledModuleAndAllowsRetry() {
+        val lifecycle = ReceiptScanLifecycle<String>({}, {})
+        val missing = recordingRequest()
+        var launches = 0
+        assertTrue(lifecycle.begin(missing.request))
+        lifecycle.handleOfflineAvailability(missing.request, false) { launches++ }
+        assertEquals(0, launches)
+        assertEquals(listOf("scanner_offline"), missing.rejections.map { it.first })
+
+        val installed = recordingRequest()
+        assertTrue(lifecycle.begin(installed.request))
+        lifecycle.handleOfflineAvailability(installed.request, true) { launches++ }
+        assertEquals(1, launches)
+        assertTrue(installed.rejections.isEmpty())
+    }
+
     private fun recordingRequest(): RecordedRequest {
         lateinit var recorded: RecordedRequest
         val request = ReceiptScanRequest(

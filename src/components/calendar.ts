@@ -9,7 +9,12 @@ const patterns = { date: /^\d{4}-\d{2}-\d{2}$/, month: /^\d{4}-\d{2}$/ };
 
 
 export function readCalendarValue(kind: CalendarKind, value: string | number | undefined): CalendarValue | undefined {
-  if (typeof value === 'string' && patterns[kind].test(value)) return value as CalendarValue;
+  if (typeof value !== 'string' || !patterns[kind].test(value)) return;
+  const civil = value as CalendarValue;
+  const parts = calendarParts(civil);
+  if (!parts.year) return;
+  if (parts.month < 1 || parts.month > 12) return;
+  if (parts.day >= 1 && parts.day <= calendarMonthSize(parts)) return civil;
 }
 
 export function calendarParts(value: CalendarValue) {

@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.BorderLedger" parent="Theme.AppCompat.DayNight.NoActionBar">
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <color name="pulse_canvas">#F4FBF9</color>
+    <color name="pulse_accent">#00654E</color>
+    <bool name="pulse_light_bars">true</bool>
+    <style name="Base.Theme.BorderLedger" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:colorAccent">#1B6B5B</item>
+        <item name="android:windowLightStatusBar">@bool/pulse_light_bars</item>
+        <item name="android:colorAccent">@color/pulse_accent</item>
+        <item name="android:colorBackground">@color/pulse_canvas</item>
+        <item name="android:windowBackground">@color/pulse_canvas</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/pulse_canvas</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@drawable/pulse_mark</item>
     </style>
+    <style name="Theme.BorderLedger" parent="Base.Theme.BorderLedger" />
 </resources>

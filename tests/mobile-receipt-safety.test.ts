@@ -35,6 +35,7 @@ async function renderScan(overrides: Record<string, unknown>={}) {
   const onResult=vi.fn(),onBusy=vi.fn();
   let tree:any;
   await act(async()=>{tree=create(React.createElement(ReceiptScan,{dark:false,disabled:false,allowRescan:true,onResult,onBusy,...overrides}));});
+  if(!overrides.preparing)await act(async()=>{tree.root.findByProps({accessibilityLabel:'Receipt options'}).props.onPress();});
   return {tree,onResult,onBusy};
 }
 
@@ -88,13 +89,15 @@ describe('mobile receipt scanner safety',()=>{
     expect(onResult).not.toHaveBeenCalled();
     act(()=>tree.unmount());
   });
-  it.each(['permission denied','empty recognition'])('can recover from %s without submitting data',async outcome=>{
+  it.each(['permission denied','empty recognition','scanner offline'])('can recover from %s without submitting data',async outcome=>{
     resetNative();
     if(outcome==='permission denied')shared.native.scan.mockRejectedValueOnce({code:'permission_denied'});
+    else if(outcome==='scanner offline')shared.native.scan.mockRejectedValueOnce({code:'scanner_offline'});
     else shared.native.scan.mockResolvedValueOnce('  ');
     const onEnterManually=vi.fn();
     const {tree,onResult}=await renderScan({preparing:true,onEnterManually});
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+    if(outcome==='scanner offline')expect(JSON.stringify(tree.toJSON())).toContain('Connect to the internet to set up receipt scanning, or enter the details manually.');
     expect(tree.root.findByProps({accessibilityLabel:'Try again'})).toBeTruthy();
     act(()=>tree.root.findByProps({accessibilityLabel:'Enter manually'}).props.onPress());
     expect(onEnterManually).toHaveBeenCalledOnce();
@@ -225,4 +228,45 @@ describe('mobile receipt scanner safety',()=>{
     expect(onResult).toHaveBeenCalledTimes(1);
     act(()=>tree.unmount());
   });
+});
+
+it.each(['permission_denied','unavailable','scanner_offline','malformed','cancel'])('drops prior text and allows manual recovery after a %s rescan',async outcome=>{
+  const {tree,onResult,send}=await readyForConsent();
+  try {
+    if(outcome==='cancel')shared.native.scan.mockResolvedValueOnce(null);
+    else if(outcome==='malformed')shared.native.scan.mockResolvedValueOnce('### \uFFFD');
+    else shared.native.scan.mockRejectedValueOnce({code:outcome});
+    await scan(tree);
+    expect(onResult).toHaveBeenCalledOnce();
+    expect(tree.root.findAllByProps({accessibilityLabel:'Improve with AI'})).toHaveLength(0);
+    if(outcome!=='cancel')expect(tree.root.findByProps({accessibilityLabel:'Enter manually'})).toBeTruthy();
+    await act(async()=>{send();await Promise.resolve();});
+    expect(shared.native.execute).not.toHaveBeenCalledWith('receipt',expect.any(String));
+  } finally {act(()=>tree.unmount());}
+});
+
+it('does not merge malformed provider output into the Android draft',async()=>{
+  const {tree,onResult,send}=await readyForConsent();
+  shared.native.execute.mockResolvedValueOnce(JSON.stringify({suggestion:{amount:'NaN'},amountConflict:false}));
+  try {
+    await act(async()=>{send();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(onResult).toHaveBeenCalledOnce();
+    expect(JSON.stringify(tree.toJSON())).toContain('unavailable');
+  } finally {act(()=>tree.unmount());}
+});
+
+it('keeps the last valid draft if provider capture has no local details and fails',async()=>{
+  resetNative();
+  shared.ocrSettingsPayload=JSON.stringify({provider:'azure',endpoint:'https://receipt.cognitiveservices.azure.com',model:'',revision:'r1'});
+  shared.native.scanForCloud.mockResolvedValue(JSON.stringify({text:'',image:'/9j/2Q==',contentType:'image/jpeg'}));
+  const {tree,onResult}=await renderScan();
+  try {
+    await scan(tree);
+    expect(onResult).toHaveBeenLastCalledWith(expect.objectContaining({amount:'12.50'}));
+    shared.native.execute.mockRejectedValueOnce(new Error('offline'));
+    act(()=>tree.root.findByProps({accessibilityLabel:'Scan with OCR provider'}).props.onPress());
+    await act(async()=>{alertButton('Continue')?.onPress?.();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(onResult).toHaveBeenCalledOnce();
+    expect(tree.root.findByProps({accessibilityLabel:'Enter manually'})).toBeTruthy();
+  }finally{act(()=>tree.unmount());}
 });

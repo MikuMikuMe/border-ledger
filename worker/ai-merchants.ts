@@ -1,4 +1,5 @@
 import type {MerchantHighlights,MerchantTotal} from '../shared/merchant-patterns';
+import {merchantKey,resolveMerchantName} from './merchant-aliases';
 
 type MerchantEntry = {merchant:string;currency:string;category:string;kind:string;amountMinor:number};
 const diningCategories=new Set(['dining','dining out','eating out','restaurant','restaurants','fast food','cafes','cafés','coffee shops']);
@@ -11,13 +12,13 @@ function addMerchantPayment(total:MerchantTotal,entry:MerchantEntry,merchant:str
   return {merchant:total.payments>0?total.merchant:merchant,amountMinor,payments:total.payments+Number(!refund)};
 }
 
-function merchantTotals(entries:readonly MerchantEntry[]) {
+function merchantTotals(entries:readonly MerchantEntry[],aliases:ReadonlyMap<string,string>) {
   const currencies=new Map<string,Map<string,MerchantTotal>>();
   for(const entry of entries) {
     if(!purchaseKinds.has(entry.kind))continue;
-    const merchant=entry.merchant.trim().replace(/\s+/g,' ');
+    const merchant=resolveMerchantName(entry.merchant,aliases);
     if(!merchant)continue;
-    const key=merchant.normalize('NFKC').toLocaleLowerCase('en-US');
+    const key=merchantKey(merchant);
     const merchants=currencies.get(entry.currency)??new Map<string,MerchantTotal>();
     const total=merchants.get(key)??{merchant,amountMinor:0,payments:0};
     merchants.set(key,addMerchantPayment(total,entry,merchant));
@@ -34,9 +35,9 @@ function purchases(group:Map<string,MerchantTotal>|undefined) {
   return [...(group?.values()??[])].filter(total=>total.payments>0);
 }
 
-export function summarizeMerchants(entries:readonly MerchantEntry[]):MerchantHighlights[] {
-  const totals=merchantTotals(entries);
-  const dining=merchantTotals(entries.filter(row=>diningCategories.has(row.category.trim().toLowerCase())));
+export function summarizeMerchants(entries:readonly MerchantEntry[],aliases:ReadonlyMap<string,string>=new Map()):MerchantHighlights[] {
+  const totals=merchantTotals(entries,aliases);
+  const dining=merchantTotals(entries.filter(row=>diningCategories.has(row.category.trim().toLowerCase())),aliases);
   const result:MerchantHighlights[]=[];
   for(const currency of [...totals.keys()].sort()) {
     const group=purchases(totals.get(currency));

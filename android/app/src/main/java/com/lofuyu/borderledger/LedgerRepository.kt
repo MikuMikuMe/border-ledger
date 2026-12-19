@@ -141,6 +141,27 @@ class LedgerRepository(
         )
     }
 
+    suspend fun readOwnerReportEvidence(query: OwnerReportQuery): OwnerReadResult<String> {
+        return refreshOwnerRead(
+            read = { requireNotNull(ownerLedgerApi).readReport(query.copy(evidence = true)) },
+            decode = ::ownerEvidence,
+            result = { it },
+        )
+    }
+
+    private fun ownerEvidence(payload: ByteArray): String? {
+        val owner = ownerSession.binding()?.identity ?: return null
+        val json = payload.decodeToString(throwOnInvalidSequence = true)
+        return try {
+            val report = org.json.JSONObject(json).getJSONObject("report")
+            val scope = report.getJSONObject("scope")
+            if (scope.getString("ownerId") != owner.userId || scope.getString("ledgerId") != owner.ledgerId) return null
+            json.takeIf { report.optJSONArray("rows") != null }
+        } catch (_: org.json.JSONException) {
+            null
+        }
+    }
+
     suspend fun readOwnerTransactions(query: OwnerTransactionQuery = OwnerTransactionQuery()): ActivityRefreshResult {
         return refreshOwnerRead(
             read = { requireNotNull(ownerLedgerApi).readTransactions(query) },

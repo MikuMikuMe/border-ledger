@@ -24,6 +24,7 @@ class CaptureWorkBoundary(
     private val owner: () -> SessionBinding?,
     private val commit: (suspend (SessionBinding, suspend () -> Unit) -> Boolean)? = null,
     private val prepareOwner: suspend () -> Unit = {},
+    private val listenerGranted: () -> Boolean = { true },
     private val workContext: (SessionBinding) -> CoroutineContext = { kotlin.coroutines.EmptyCoroutineContext },
 ) {
     suspend fun capture(): CaptureWork? {
@@ -31,6 +32,7 @@ class CaptureWorkBoundary(
         return acquire()
     }
     private suspend fun acquire(): CaptureWork? {
+        if (!listenerGranted()) return null
         val binding = owner() ?: return null
         val credential = credentials.current() ?: return null
         if (credential.identity != binding.identity || credential.sessionEpoch != binding.epoch) return null

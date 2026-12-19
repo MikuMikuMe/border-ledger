@@ -35,6 +35,22 @@ it('accepts the same raw UUID independently in two ledgers and returns raw UUID 
  expect(rows[1].id).not.toBe(event().eventId);expect(rows[1].raw_event_id).toBe(event().eventId);
  for(const context of contexts)expect((await readCaptureStatus(db,context,event().eventId)).receipt?.eventId).toBe(event().eventId);
 });
+it('locks a live capture to the posting day in its own ledger timezone across replay', async () => {
+ const {db, contexts} = await setup();
+ await db.prepare("UPDATE ledger_preferences SET reporting_timezone='Asia/Shanghai' WHERE ledger_id=?").bind(SECOND_LEDGER.ledgerId).run();
+ for (const context of contexts) {
+  const body = {events: [{...input(context.userId), notificationPostedAt: '2026-10-12T16:00:00.000Z'}]};
+  const first = (await ingestAlertBatch(db, context, body)).acks[0];
+  expect(first).toMatchObject({status: 'accepted', projectionState: 'provisional'});
+  await db.prepare("UPDATE ledger_preferences SET reporting_timezone='UTC' WHERE ledger_id=?").bind(context.ledgerId).run();
+  expect((await ingestAlertBatch(db, context, body)).acks[0]).toEqual({...first, status: 'replayed'});
+ }
+ const rows = await db.prepare("SELECT ledger_id, date, fx_lock_date FROM transactions WHERE source='alert' ORDER BY ledger_id").all();
+ expect(rows.results).toEqual([
+  {ledger_id: OWNER_LEDGER.ledgerId, date: '2026-10-12', fx_lock_date: '2026-10-12'},
+  {ledger_id: SECOND_LEDGER.ledgerId, date: '2026-10-13', fx_lock_date: '2026-10-13'},
+ ]);
+});
 it.each(['user','device','credential','generation','environment','config','profile','mapping'] as const)('rejects %s changes at publication without partial alert rows',async change=>{
  const {db,contexts}=await setup();
  const sql={user:"UPDATE users SET status='disabled' WHERE id='owner'",device:"UPDATE mobile_devices SET status='revoked' WHERE id='owner-device'",credential:"UPDATE capture_credentials SET revoked_at=CURRENT_TIMESTAMP WHERE id='owner-capture'",generation:"UPDATE capture_credentials SET generation=2 WHERE id='owner-capture'",environment:"UPDATE capture_credentials SET environment_hash='other' WHERE id='owner-capture'",config:"UPDATE mobile_devices SET source_config_revision=1 WHERE id='owner-device'",profile:"UPDATE source_profiles SET status='paused' WHERE id='owner-profile'",mapping:"UPDATE source_account_mappings SET approval_status='revoked' WHERE id='owner-map'"}[change];

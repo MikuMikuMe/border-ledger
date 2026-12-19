@@ -1,0 +1,71 @@
+import {encodeAlpha} from '../../shared/icon-png';
+
+// The comparison host replaces both native modules. All artwork and approvals stay in memory.
+function ring(){
+  const alpha=new Uint8Array(48*48);
+  for(let i=0;i<alpha.length;i++){
+    const r=Math.hypot(i%48-23.5,Math.floor(i/48)-23.5);
+    if(r>=14&&r<=18)alpha[i]=255;
+  }
+  return encodeAlpha(alpha);
+}
+
+function toolReply(change,proof){
+  const common={tool:change.tool,model:'gpt-6-luna',configurationRevision:'qa',accountAccess:'verified'};
+  if(change.tool==='icon_suggestion')return {...common,key:'house',reason:'A house represents a home.'};
+  return {...common,format:'alpha48',draft:ring(),approval:{signature:'b'.repeat(64),previewHash:proof.previewHash,expiresAt:proof.expiresAt,settingsRevision:1}};
+}
+
+function preview(change){
+  const image=change.tool==='image_generation';
+  const options=image?{type:change.tool,model:'gpt-image-2.5-flare',action:'generate',output_format:'png',size:'1024x1024',quality:'low',background:'transparent'}:{type:change.tool};
+  return {...change,model:'gpt-6-luna',endpoint:'https://api.openai.com/v1/responses',configurationRevision:'qa',
+    options,mayCharge:true,maxToolCalls:1,maxOutputTokens:1024,deadlineMs:image?90000:30000,accountAccess:'unverified',
+    prompt:(image?'Draw one centered monochrome outline icon with round joins and wide gaps on transparent background. No words, brands, gradients or shadows. Concept: ':'Choose a catalog key for ')+change.concept};
+}
+
+export function iconProbe(data,base,settings){
+  if(!data.id.startsWith('comparison-'))throw new Error('Comparison fixture required');
+  const rent=data.categories.find(row=>row.name==='Rent');
+  if(!rent)throw new Error('Missing Rent');
+  rent.categoryId??='qa-rent';
+  let pending,chosen;
+  const decision=(change,{previewHash,nonce,expiresAt})=>JSON.stringify([change,previewHash,nonce,expiresAt]);
+  function check(target){
+    if(target.categoryId!==rent.categoryId||target.revision!==(rent.icon?.revision??0))throw new Error('Stale icon');
+  }
+  function consume(request){
+    if(request.operation!=='confirm'||request.consent!==true)throw new Error('Approval required');
+    if(pending!==decision(request.change,request.proof))throw new Error('Stale approval');
+    pending=undefined;
+  }
+  async function executePulse(body){
+    const {operation,change,consent,proof}=JSON.parse(body);
+    if(change?.kind!=='tool')return settings(body);
+    check(change.target);
+    if(operation==='preview'){
+      const ticket={previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+300,nonce:'00000000-0000-4000-8000-000000000000'};
+      pending=decision(change,ticket);
+      return JSON.stringify({version:1,operation,proof:ticket,disclosure:preview(change),userId:'ux-user',ledgerId:'ux-ledger'});
+    }
+    consume({change,operation,consent,proof});
+    if(change.concept==='refuse')return JSON.stringify({version:1,operation,error:{code:'refused',source:'provider',mayHaveBeenCharged:true}});
+    return JSON.stringify({version:1,operation,result:toolReply(change,proof)});
+  }
+  function read(request){
+    if(request.readAsset!==rent.icon?.assetId)throw new Error('Asset unavailable');
+    return JSON.stringify({draft:chosen});
+  }
+  async function categoryAction(action,body){
+    if(action!=='icon')return base.categoryAction(action,body);
+    const input=JSON.parse(body);
+    check(input);
+    if(input.readAsset)return read(input);
+    chosen=input.custom?.draft;
+    const preset=input.key?'manual':'suggested';
+    rent.icon={choice:chosen?'custom':preset,fallbackKey:input.key??'automatic',
+      revision:input.revision+1,assetId:chosen?'qa-mask':null};
+    return '{"ok":true}';
+  }
+  return {...base,categoryAction,executePulse};
+}

@@ -1,11 +1,11 @@
 import {translatePlural, systemMessage} from '../../../../shared/i18n';
 import {useMobileLanguage} from '../../i18n/mobile-language';
-import React,{useRef,useState} from 'react';
+import React,{useRef} from 'react';
 import {Pressable,StyleSheet,Text,View} from 'react-native';
 import {Copy} from '../../components/ui/FinanceCopy';
 import {DetailModal} from '../../components/ui/DetailModal';
 import {palette} from '../../components/ui/palette';
-import {useAccessibilityReturnFocus} from './accessibilityFocus';
+import type {FocusTarget} from './accessibilityFocus';
 import type {Lens,Report,Snapshot} from './contracts';
 import {formatReportAmount,sourceTotals,type LoadState,type reportView} from './model';
 import {dateBasisLabel,reportPeriodLabel,reportRateDateEvidence,reportRateProvider,reportSourceLabel,reportTimestamp} from './reportDetailCopy';
@@ -13,16 +13,16 @@ import {dateBasisLabel,reportPeriodLabel,reportRateDateEvidence,reportRateProvid
 type Theme={dark:boolean};
 type ReportPresentation=Theme&{report:Report;view:ReturnType<typeof reportView>;lens:Lens};
 
-export function ReportDetails({dark,report,view,lens,snapshot,previous}:ReportPresentation&{snapshot:Snapshot|null;previous?:LoadState<Report>}) {
+export function ReportDetails({dark,report,view,lens,snapshot,previous,open,onOpen,onClose}:ReportPresentation&{open:boolean;onOpen(ref:FocusTarget):void;onClose():void;snapshot:Snapshot|null;previous?:LoadState<Report>}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
-  const [open,setOpen]=useState(false),trigger=useRef<React.ComponentRef<typeof View>>(null);
-  const {remember}=useAccessibilityReturnFocus(open),p=palette(dark);
+  const trigger=useRef<React.ComponentRef<typeof View>>(null);
+  const p=palette(dark);
   return <>
-    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={translateUi("Report details")} accessibilityState={{expanded:open}} onPress={()=>{remember(trigger);setOpen(true);}} android_ripple={{color:p.ripple,borderless:true}} style={styles.reportHelp}>
-      <View importantForAccessibility="no-hide-descendants" style={[styles.helpIcon,{borderColor:p.muted}]}><Text style={[styles.helpLabel,{color:p.muted}]}>?</Text></View>
+    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={translateUi("Report details")} accessibilityState={{expanded:open}} onPress={()=>onOpen(trigger)} android_ripple={{color:p.ripple}} style={styles.reportHelp}>
+      <Text style={[styles.helpLabel,{color:p.chartAccent}]}>{translateUi("Report details")}</Text>
     </Pressable>
-    {open?<DetailModal dark={dark} title={translateUi("Report details")} compactClose onClose={()=>setOpen(false)}>
+    {open?<DetailModal dark={dark} title={translateUi("Report details")} compactClose onClose={onClose}>
       <View style={styles.groups}>
         <View style={styles.subsections}>
           <ReportSection dark={dark} title={translateUi("Report scope")}>
@@ -33,7 +33,6 @@ export function ReportDetails({dark,report,view,lens,snapshot,previous}:ReportPr
           <OriginalCurrencyDetails dark={dark} report={report} view={view} lens={lens}/>
           <View style={styles.section}>
             <Copy dark={dark} muted>{translateUi("Net spending adds purchases and fees, then subtracts refunds.")}</Copy>
-            {lens.window==='Custom'?<Copy dark={dark} muted>{translateUi("For ranges longer than 31 days, the chart shows dates with recorded activity.")}</Copy>:null}
           </View>
         </View>
         <ReportFxDetails dark={dark} report={report} view={view} lens={lens}/>
@@ -189,7 +188,6 @@ function SourceNote({dark,report,view,lens}:ReportPresentation) {
 
 const styles=StyleSheet.create({
   reportHelp:{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center',borderRadius:24},
-  helpIcon:{minHeight:22,minWidth:22,borderWidth:1,borderRadius:16,paddingHorizontal:4,alignItems:'center',justifyContent:'center'},
   helpLabel:{fontFamily:'DMSans',fontSize:14,lineHeight:20,fontWeight:'600'},
   groups:{gap:24},
   subsections:{gap:16},

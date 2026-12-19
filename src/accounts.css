@@ -1,0 +1,57 @@
+.account-grid .account-card-top {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,auto) 48px;
+  gap:16px;
+}
+.account-grid .account-identity {
+  display:grid;
+  grid-template-columns:44px minmax(0,1fr);
+  align-items:start;
+  gap:12px;
+}
+.account-identity > svg {
+  box-sizing:content-box;
+  padding:11px;
+  background:var(--selection);
+  color:var(--accent);
+  border-radius:14px;
+}
+.account-grid .account-card h2,.account-balance strong {font:var(--type-amount);color:var(--ink)}
+.account-grid .account-institution,.account-health,.account-balance {font:var(--type-support);color:var(--muted);margin:4px 0 0}
+.account-health .needs_attention {color:var(--attention)}
+.account-balance {display:grid;gap:4px;text-align:end;overflow-wrap:anywhere}
+.account-grid .icon-button {width:48px;height:48px}
+.account-grid .account-options {background:var(--selection);border:0;border-radius:20px;padding:16px;margin-top:12px}
+.account-providers {max-width:54rem;overflow-wrap:anywhere}
+.account-providers .panel,.account-providers .plaid-selection-dialog {
+  background:var(--canvas);
+  border:0;
+  border-bottom:1px solid var(--rule);
+  border-radius:0;
+  box-shadow:none;
+  padding:20px 0;
+  margin:0 0 16px;
+}
+.account-providers h2 {font:var(--type-section)}
+.account-providers :is(.add-account-card p,.plaid-selection-copy,.plaid-account-option small,.lunchflow-intro,.lunchflow-account-select small,.lunchflow-selection-state,.lunchflow-account-meta,.lunchflow-account-controls label,.lunchflow-state,.connection-notice,.lunchflow-account-error,.lunchflow-account-warning,.lunchflow-notice) {
+  font:var(--type-support);letter-spacing:normal;text-transform:none;white-space:normal;
+}
+.account-providers :is(.plaid-selection-actions,.lunchflow-account-main,.lunchflow-toolbar,.lunchflow-actions) {flex-wrap:wrap}
+.account-providers :is(.lunchflow-account-controls select,.lunchflow-account-select strong) {font:var(--type-body)}
+.account-providers .plaid-account-option.is-selected {background:var(--selection);border-color:var(--accent)}
+.account-providers :is(button,a,select,.lunchflow-account-select) {min-height:48px;max-width:100%;white-space:normal}
+.account-providers .lunchflow-actions button {flex:auto}
+.account-providers input[type=checkbox] {width:20px;height:20px;flex:none}
+@media(max-width:700px){
+  .account-grid .account-card-top {grid-template-columns:minmax(0,1fr) 48px;gap:8px}
+  .account-grid .account-card-foot {grid-area:1/2;align-self:start}
+  .account-grid .account-balance {grid-column:1/-1;text-align:start;margin-left:56px}
+  .account-providers .lunchflow-account-controls {grid-template-columns:minmax(0,1fr)}
+}
+
+.account-providers .connection-notice {background:var(--selection);color:var(--accent);border:0}
+.account-providers .connection-notice.is-error {background:var(--surface);color:var(--danger)}
+.account-providers .plaid-account-option {min-height:48px}
+.account-providers .lunchflow-connection-controls .lunchflow-actions button {min-height:48px}
+.account-grid .account-options button {min-height:48px;max-width:100%;white-space:normal}
+.account-grid .account-options .disconnect-button {color:var(--danger);border-color:transparent}

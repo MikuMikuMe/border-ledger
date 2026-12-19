@@ -19,7 +19,9 @@ export type LedgerAccount = {id: string; displayName: string; institution: strin
 export type RecurringOverview = {id: string; label: string; currency: string; monthlyMinorUnits: string | null; classification: string | null; nextDueAt: string | null};
 export type ReviewOverview = {id: string; reason: string; currency: string | null; affectedMinorUnits: string | null; candidateLabel: string | null; status: string};
 export type Snapshot = {schemaVersion: number; snapshotAt: string; timeZone: string; accounts: LedgerAccount[]; transactions: Transaction[]; recurring: RecurringOverview[]; reviews: ReviewOverview[]; report: Report | null};
+export type TransactionOriginal = {accountId:string;date:string;merchant:string;amountMinor:string;currency:string;kind:string};
 export interface Spec extends TurboModule {
+  readTransactionOriginal(id:string): Promise<TransactionOriginal>;
   getSnapshot(): Promise<Snapshot | null>;
   refreshSnapshot(): Promise<Snapshot | null>;
   readTransactions(query: ActivityQuery): Promise<Transactions>;
@@ -31,6 +33,7 @@ export interface Spec extends TurboModule {
   startManualWrite(operationId:string, action:string, body:string): Promise<Operation>;
   resumeManualWrite(operationId:string): Promise<Operation>;
   readReport(query: ReportQuery): Promise<Report>;
+  readReportEvidence(query: ReportQuery): Promise<string>;
   startCaptureSync(request: CaptureSyncRequest): Promise<Operation>;
   readonly onChanged: CodegenTypes.EventEmitter<Change>;
 }

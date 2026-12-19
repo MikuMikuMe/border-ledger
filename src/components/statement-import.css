@@ -1,0 +1,56 @@
+.statement-desk,.statement-desk .compact-page-title {min-width: 0; overflow-wrap: anywhere;}
+.statement-desk .review-desk {
+  grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+  gap: 2rem;
+  overflow-wrap: anywhere;
+}
+.statement-desk .import-panel {display: grid; gap: 1rem; min-width: 0;}
+.statement-desk .account-select {font: var(--type-support); margin: 0; gap: .5rem; min-width: 0;}
+.statement-desk .account-select select {
+  font: var(--type-body);
+  background: var(--surface);
+  border-radius: var(--shape-control);
+  min-height: var(--shape-target);
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.statement-desk .dropzone {
+  min-height: 9rem;
+  border-radius: 1.25rem;
+  border: 1px dashed var(--boundary);
+  gap: .5rem;
+  padding: 1rem;
+  color: var(--accent);
+  background: var(--selection);
+}
+.statement-desk .dropzone:is(:hover,.is-dragging) {outline: 2px solid var(--accent);}
+.statement-desk .dropzone strong {font: var(--type-amount); color: var(--accent);}
+.statement-desk .dropzone span:last-child,.statement-desk .import-format,.statement-preview p {
+  color: var(--muted);
+  font: var(--type-support);
+  margin: 0;
+}
+.statement-desk :is(.section-heading,.statement-notice) {flex-wrap: wrap; align-items: center; gap: .5rem;}
+.statement-desk :is(button,.text-button) {min-height: var(--shape-target); white-space: normal;}
+.statement-desk .statement-preview {min-width: 0; margin: 0; border-radius: 1.25rem;}
+.statement-preview .table-heading {display: grid; gap: .5rem; padding: 1rem; background: var(--selection);}
+.statement-preview .table-heading :is(.statement-filename,[role="status"]) {font: var(--type-amount); color: var(--ink); white-space: normal;}
+.statement-preview .primary-button {justify-self: start;}
+.statement-preview .transaction-table :is(th,td,.source-name) {font: var(--type-support); white-space: normal; padding: .75rem;}
+.statement-preview .transaction-table .amount-cell {font: var(--type-amount);}
+.statement-desk [role="alert"],.statement-preview .statement-issues {color: var(--danger);}
+.statement-desk #ledger-review-title {scroll-margin-block-start: 5rem;}
+.statement-desk .review-desk:has(.statement-preview) .ledger-review {grid-column: 1/-1;}
+@media (max-width: 76rem) {
+  .statement-desk .review-desk:has(.statement-preview) {grid-template-columns: minmax(0, 1fr);}
+}
+@media (max-width: 58rem) {
+  .statement-desk .review-desk {grid-template-columns: minmax(0, 1fr);}
+  .statement-preview .transaction-table thead {position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;}
+  .statement-preview .transaction-table tr {display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; padding: 1rem; border-block-end: 1px solid var(--rule);}
+  .statement-preview .transaction-table tr td {border: none; padding: 0; display: block;}
+  .statement-preview .transaction-table tr td:nth-child(2) {order: -2; flex-grow: 1;}
+  .statement-preview .transaction-table tr .amount-cell {order: -1; margin-left: auto;}
+  .statement-preview .transaction-table .date-cell {flex-basis: 100%;}
+  .statement-preview .transaction-table .source-name {padding: 0;}
+}

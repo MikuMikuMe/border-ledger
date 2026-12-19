@@ -75,7 +75,7 @@ function sourceTimeFact(t:ReturnType<typeof useWebLanguage>["t"],source?:Transac
   return {label:t(source.precision==='date'?'Bank-reported date':'Bank-reported time'),value};
 }
 
-function TransactionFacts({transaction,account}:Pick<Props,'transaction'|'account'>) {
+export function TransactionFacts({transaction,account}:Pick<Props,'transaction'|'account'>) {
   const { t } = useWebLanguage();
   const { formatDate } = useWebFormats();
   const {label,value}=sourceTimeFact(t,transaction.sourceTime);

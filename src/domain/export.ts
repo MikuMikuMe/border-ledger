@@ -1,4 +1,5 @@
 import type { Transaction } from './types';
+import { formatMoney } from './format';
 
 const sourceLabels: Record<Transaction['source'], string> = {
   alert: 'BOC alert',
@@ -28,7 +29,7 @@ export function serializeTransactionsCsv(transactions: Transaction[]) {
     transaction.category,
     sourceLabels[transaction.source],
     statusLabels[transaction.status],
-    (transaction.amountMinor / 100).toFixed(2),
+    formatMoney(transaction.amountMinor,transaction.currency,{style:'decimal',useGrouping:false},'en-CA'),
     transaction.currency,
     transaction.note ?? '',
   ]);

@@ -1,6 +1,7 @@
 import {describe, expect, it,vi} from 'vitest';
-import {formatMoney, previousReportQuery, comparableTotals, fillReportDays, reportQuery, reportView, filterActivity, mergeRows, recurringMessage, Resource, MutationGate} from '../mobile/src/features/finance/model';
+import {formatMoney, previousReportQuery, comparableTotals, reportChartLanes, reportQuery, reportView, filterActivity, mergeRows, recurringMessage, Resource, MutationGate} from '../mobile/src/features/finance/model';
 import {report, transaction, stream, states} from './fixtures/mobile-finance';
+import {spendingGrouping} from '../mobile/src/features/finance/spendingGroups';
 
 describe('F02/F03 report lens', () => {
   it('uses the reporting timezone and configured Sunday week boundary', () => {
@@ -57,8 +58,20 @@ describe('F02/F03 report lens', () => {
   });
   it('places missing dates in the recorded daily timeline as zeroes',()=>{
     const lane=reportView(report,false,null).lanes[0];
-    const filled=fillReportDays(lane,'2026-10-15','2026-10-18');
+    const {lanes:[filled],recordedOnly}=reportChartLanes({...report,from:'2026-10-15',to:'2026-10-18'},[lane]);
+    expect(recordedOnly).toBe(false);
     expect(filled.points.map(point=>[point.date,point.amount])).toEqual([['2026-10-15','0'],['2026-10-16','-200'],['2026-10-17','1200'],['2026-10-18','0']]);
+  });
+  it('switches from daily to weeks and months at 32 and 63 days and keeps the leap-day clipping',()=>{
+    expect(spendingGrouping('2024-01-29','2024-02-28')).toBeNull();
+    const firstWeekly=spendingGrouping('2024-01-29','2024-02-29');
+    expect(firstWeekly).toMatchObject({unit:'week',count:5});
+    expect(firstWeekly?.bounds(4)).toEqual({date:'2024-02-26',end:'2024-02-29'});
+    expect(spendingGrouping('2024-01-29','2024-03-30')?.unit).toBe('week');
+    const firstMonthly=spendingGrouping('2024-01-29','2024-03-31');
+    expect(firstMonthly).toMatchObject({unit:'month',count:3});
+    expect(firstMonthly?.bounds(0)).toEqual({date:'2024-01-29',end:'2024-01-31'});
+    expect(firstMonthly?.bounds(1)).toEqual({date:'2024-02-01',end:'2024-02-29'});
   });
   it('includes provisional only on request and never fabricates unavailable FX', () => {
     expect(reportView(report,true,null).totals[0].amount).toBe('1250');

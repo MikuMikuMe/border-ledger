@@ -83,10 +83,24 @@ function Assert-DebugManifest($Manifest, [string]$Root) {
         throw 'Debug ReactActivity must use its AppCompat-compatible theme.'
     }
     $debugThemePath = Join-Path $Root 'android/app/src/debug/res/values/themes.xml'
+    $mainThemePath = Join-Path $Root 'android/app/src/main/res/values/themes.xml'
     [xml]$debugThemes = Get-Content -LiteralPath $debugThemePath -Raw
-    $reactTheme = @($debugThemes.resources.style | Where-Object { $_.name -eq 'Theme.BorderLedger.ReactNative' })
-    if ($reactTheme.Count -ne 1) { throw 'Debug ReactActivity theme is missing.' }
-    if ($reactTheme[0].parent -ne 'Theme.AppCompat.DayNight.NoActionBar') {
+    [xml]$mainThemes = Get-Content -LiteralPath $mainThemePath -Raw
+    $styles = @{}
+    foreach ($doc in @($mainThemes, $debugThemes)) {
+        foreach ($style in @($doc.resources.style)) {
+            if ($style.name) { $styles[$style.name] = $style.parent }
+        }
+    }
+    $current = 'Theme.BorderLedger.ReactNative'
+    if (-not $styles.ContainsKey($current)) { throw 'Debug ReactActivity theme is missing.' }
+    $seen = @{}
+    while ($current -and $current -ne 'Theme.AppCompat.DayNight.NoActionBar') {
+        if ($seen.ContainsKey($current)) { throw 'Debug ReactActivity theme parent cycle detected.' }
+        $seen[$current] = $true
+        $current = $styles[$current]
+    }
+    if ($current -ne 'Theme.AppCompat.DayNight.NoActionBar') {
         throw 'Debug ReactActivity theme must inherit Theme.AppCompat.DayNight.NoActionBar.'
     }
     $removed = @($Manifest.manifest.application.activity | Where-Object { (Attribute $_ 'node' $toolsNs) -eq 'remove' } | ForEach-Object { Attribute $_ 'name' })

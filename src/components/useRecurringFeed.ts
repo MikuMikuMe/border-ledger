@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LedgerApiError } from '../domain/api';
 import type { RecurringClassification, RecurringPage, RecurringSummary } from '../domain/recurring';
 import type { Currency } from '../domain/types';
 import { useLedgerApi } from './PrivateSession';
+import {useRouteRevision,useRouteSnapshot,type RouteSnapshot} from '../workspace-refresh';
 
 export type FeedStatus = 'loading' | 'ready' | 'error';
 
@@ -22,8 +23,7 @@ function recurringQuery(values: Record<string, string>, { currency, classificati
   return query;
 }
 
-function mergePages(current: RecurringPage | null, next: RecurringPage): RecurringPage {
-  if (current === null) return next;
+function mergePages(current: RecurringPage, next: RecurringPage): RecurringPage {
   return {
     ...current,
     streams: [...current.streams, ...next.streams],
@@ -32,49 +32,62 @@ function mergePages(current: RecurringPage | null, next: RecurringPage): Recurri
   };
 }
 
+type Snapshot = {scope:string; page:RecurringPage; summary:RecurringSummary};
+const lastFeed:RouteSnapshot<Snapshot>=new WeakMap();
+
+function useStreamPaging(snapshot:Snapshot|null, onPage:(value:Snapshot)=>void, params:string) {
+  const api=useLedgerApi();
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const generation = useRef(0);
+  useEffect(() => {
+    setLoadingMore(false);
+    setLoadMoreError(null);
+    return () => { generation.current++; };
+  }, [snapshot]);
+  async function loadMore(){
+    if (!snapshot?.page.nextCursor || loadingMore) return;
+    const request = generation.current;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    const cursor = encodeURIComponent(snapshot.page.nextCursor);
+    try {
+      const next = await api<RecurringPage>(`/api/recurring?${params}&cursor=${cursor}`);
+      if (generation.current === request) onPage({...snapshot, page:mergePages(snapshot.page, next)});
+    } catch (reason: unknown) {
+      if (generation.current === request) setLoadMoreError(errorMessage(reason));
+    } finally {
+      if (generation.current === request) setLoadingMore(false);
+    }
+  }
+  return {loadMore,loadingMore,loadMoreError};
+}
+
 export function useRecurringFeed({ today, startDate, endDate }: RecurringRange) {
   const ledgerApi = useLedgerApi();
-  const [page, setPage] = useState<RecurringPage | null>(null);
-  const [summary, setSummary] = useState<RecurringSummary | null>(null);
   const [status, setStatus] = useState<FeedStatus>('loading');
   const [error, setError] = useState<string | null>(null);
   const [currency, setCurrency] = useState<RecurringFilters['currency']>('all');
   const [classification, setClassification] = useState<RecurringFilters['classification']>('all');
   const [reloadToken, setReloadToken] = useState(0);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const revision=useRouteRevision(status==='loading');
 
-  const load = () => setReloadToken((value) => value + 1);
-
-  const loadMore = async () => {
-    if (!page?.nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    setLoadMoreError(null);
-    const params = recurringQuery({ limit: '50', today, cursor: page.nextCursor }, { currency, classification });
-    try {
-      const nextPage = await ledgerApi<RecurringPage>(`/api/recurring?${params.toString()}`);
-      setPage((current) => mergePages(current, nextPage));
-    } catch (reason: unknown) {
-      setLoadMoreError(errorMessage(reason));
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  const params = recurringQuery({limit:'50', today}, {currency,classification}).toString();
+  const scope = recurringQuery({start:startDate, end:endDate, today}, {currency,classification}).toString();
+  const [visible,setSnapshot]=useRouteSnapshot(lastFeed,ledgerApi,scope);
+  const paging = useStreamPaging(status === 'ready' ? visible : null, setSnapshot, params);
+  const load = () => setReloadToken(value => value + 1);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
     setError(null);
-    const filters = { currency, classification };
-    const params = recurringQuery({ limit: '50', today }, filters);
-    const summaryParams = recurringQuery({ start: startDate, end: endDate, today }, filters);
     void Promise.all([
-      ledgerApi<RecurringPage>(`/api/recurring?${params.toString()}`),
-      ledgerApi<RecurringSummary>(`/api/recurring/summary?${summaryParams.toString()}`),
+      ledgerApi<RecurringPage>(`/api/recurring?${params}`),
+      ledgerApi<RecurringSummary>(`/api/recurring/summary?${scope}`),
     ]).then(([nextPage, nextSummary]) => {
       if (cancelled) return;
-      setPage(nextPage);
-      setSummary(nextSummary);
+      setSnapshot({scope,page:nextPage,summary:nextSummary});
       setStatus('ready');
     }).catch((reason: unknown) => {
       if (cancelled) return;
@@ -82,7 +95,7 @@ export function useRecurringFeed({ today, startDate, endDate }: RecurringRange) 
       setError(errorMessage(reason));
     });
     return () => { cancelled = true; };
-  }, [classification, currency, endDate, reloadToken, startDate, today]);
+  }, [ledgerApi, params, reloadToken, scope, revision, setSnapshot]);
 
-  return { page, summary, status, error, currency, setCurrency, classification, setClassification, load, loadMore, loadingMore, loadMoreError };
+  return { page:visible?.page ?? null, summary:visible?.summary ?? null, status, error, currency, setCurrency, classification, setClassification, load, ...paging };
 }

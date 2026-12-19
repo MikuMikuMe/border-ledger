@@ -80,3 +80,44 @@ it('stops scanning if OCR initialization fails',async()=>{
   expect(host.textContent).toContain('Could not read this receipt');expect(input.disabled).toBe(false);expect(busy.mock.lastCall?.[0]).toBe(false);
  }finally{act(()=>root.unmount());host.remove();}
 });
+
+it('abandons local OCR and ignores a late result when returning to manual entry',async()=>{
+  let finish!:(value:unknown)=>void;
+  const terminate=vi.fn();
+  ocr.createWorker.mockImplementationOnce(async()=>({recognize:()=>new Promise(resolve=>{finish=resolve;}),terminate}));
+  const api:LedgerApi=async<T>()=>({configurations:[]}) as T;
+  const {result,host,root,busy}=await scanWithSettings(api);
+  try {
+    const manual=[...host.querySelectorAll('button')].find(x=>x.textContent==='Enter manually');
+    expect(manual).toBeDefined();
+    await act(async()=>manual!.click());
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(busy.mock.lastCall?.[0]).toBe(false);
+    await act(async()=>{finish({data:{text:'OLD SHOP\nTOTAL 89.50'}});await Promise.resolve();});
+    expect(result).not.toHaveBeenCalled();
+  } finally {act(()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});
+
+it('rejects illegible OCR without offering an old provider action',async()=>{
+  ocr.createWorker.mockImplementationOnce(async()=>({recognize:async()=>({data:{text:'### \uFFFD'}}),terminate:vi.fn()}));
+  const api:LedgerApi=async<T>()=>({provider:'azure',endpoint:'https://receipt.cognitiveservices.azure.com',model:'',revision:'r1'}) as T;
+  const {result,host,root}=await scanWithSettings(api);
+  try {
+    expect(result).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Enter manually');
+    expect(host.textContent).not.toContain('Analyze receipt image');
+  } finally {act(()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});
+
+it('does not apply a malformed text response to a valid local draft',async()=>{
+  const api:LedgerApi=async<T>(path:string)=>(path.endsWith('/receipt')
+    ?{suggestion:{merchant:'Bad',amount:'NaN'},amountConflict:false}
+    :{configurations:[{provider:'openai',model:'test',revision:'r'}]}) as T;
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+  const {result,host,root}=await scanWithSettings(api);
+  try {
+    await act(async()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Improve with AI')!.click());
+    expect(result).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain('unavailable');
+  } finally {act(()=>root.unmount());host.remove();confirm.mockRestore();vi.unstubAllGlobals();}
+});

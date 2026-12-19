@@ -239,7 +239,7 @@ class CaptureHealthStore(
         updateOwned(expected) { it.copy(lastCacheSnapshotAtMillis = snapshotAtMillis) }
     }
 
-    private fun isListenerEnabled(context: Context, serviceClass: Class<*>): Boolean {
+    internal fun isListenerEnabled(context: Context, serviceClass: Class<*>): Boolean {
         val configured = Settings.Secure.getString(
             context.contentResolver,
             "enabled_notification_listeners",

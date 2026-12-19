@@ -54,11 +54,15 @@ const money = (value: unknown) => {
   return { currency: asString(row.currency, 'money currency'), amountMinor: requiredMinor(row.amountMinor, 'money amount') };
 };
 
-function account(value: unknown): WealthAccount {
+function account(value: unknown): WealthWireSnapshot['accounts'][number] {
   const row = asObject(value);
+  if (!['brokerage','linked_bank','manual_asset','debt'].includes(String(row.kind)) ||
+    !['holdings','aggregate'].includes(String(row.mode))) throw new Error('Invalid wealth account');
   return {
     id: asString(row.id, 'account id'), name: asString(row.name, 'account name'),
     kind: row.kind as WealthAccount['kind'], mode: row.mode as WealthAccount['mode'],
+    valueMinor: nullableNumber(row.valueMinor), valueObservedAt: nullableString(row.valueObservedAt),
+    valueState: row.valueState === 'fresh' || row.valueState === 'stale' ? row.valueState : 'missing',
     currency: nullableString(row.currency) ?? undefined, linkedBankAccountId: nullableString(row.linkedBankAccountId), active: row.active !== false,
   };
 }

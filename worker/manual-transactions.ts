@@ -69,10 +69,16 @@ export async function decideManualMatch(db: D1Database, authority: FinancialCont
   const {manualId,bankId,decision,revision} = matchInput(value);
   const prior = await db.prepare('SELECT decision,revision FROM manual_transaction_matches WHERE ledger_id=? AND manual_id=? AND bank_id=?').bind(context.ledgerId,manualId,bankId).first<{decision:string;revision:number}>();
   if (prior?.decision === decision && prior.revision === revision+1) return {manualId,bankId,decision,revision:prior.revision};
+  await publishManual(db, context, manualMatchStatements(db,context,{manualId,bankId,decision,revision}));
+  return { manualId, bankId, decision, revision:revision+1 };
+}
+
+export function manualMatchStatements(db:D1Database,context:FinancialContext,input:ReturnType<typeof matchInput>) {
+  const {manualId,bankId,decision,revision}=input;
   const exists = `EXISTS(SELECT 1 FROM effective_transactions m JOIN effective_transactions b ON b.ledger_id=m.ledger_id
     WHERE m.ledger_id=? AND m.id=? AND b.id=? AND ((${matchCondition}) OR (?='dismissed' AND EXISTS
       (SELECT 1 FROM manual_transaction_matches d WHERE d.ledger_id=m.ledger_id AND d.manual_id=m.id AND d.bank_id=b.id))))`;
-  await publishManual(db, context, [
+  return [
     reviewStateGuard(db, context, exists, [context.ledgerId,manualId,bankId,decision]),
     reviewStateGuard(db, context, `COALESCE((SELECT revision FROM manual_transaction_matches WHERE ledger_id=? AND manual_id=? AND bank_id=?),0)=?`, [context.ledgerId,manualId,bankId,revision]),
     db.prepare(`INSERT INTO manual_transaction_matches(ledger_id,manual_id,bank_id,decision,revision)
@@ -80,6 +86,5 @@ export async function decideManualMatch(db: D1Database, authority: FinancialCont
       ON CONFLICT(ledger_id,manual_id,bank_id) DO UPDATE SET decision=excluded.decision,revision=manual_transaction_matches.revision+1
       WHERE manual_transaction_matches.revision=?`).bind(context.ledgerId,manualId,bankId,decision,revision),
     reviewStateGuard(db, context, `EXISTS(SELECT 1 FROM manual_transaction_matches WHERE ledger_id=? AND manual_id=? AND bank_id=? AND decision=? AND revision=?)`, [context.ledgerId,manualId,bankId,decision,revision+1]),
-  ]);
-  return { manualId, bankId, decision, revision:revision+1 };
+  ];
 }

@@ -28,7 +28,7 @@ export default {
   "Update download, {value1}": ["Update download, {value1}", "更新下载,{value1}", "更新下載,{value1}", "ダウンロード更新, {value1}", "Téléchargement de la mise à jour, {value1}", "Actualización de la descarga, {value1}"],
   "Update interrupted": ["Update interrupted", "更新中断", "更新中斷", "中断された更新", "Mise à jour interrompue", "Actualización interrumpida"],
   "Update ready": ["Update ready", "更新就绪", "更新就緒", "更新の準備", "Mise à jour prête", "Actualización lista"],
-  "Version {value1}": ["Version {value1}", "{value1}版 维基文库中相关的原始文献: 维基文库中相关的原始文献: 维基文库中相关的原始文献: 维基文库中相关的原始文献: 维基文库中相关的原始文献: 维基文库中相关的原始文献: 维基文库中相关的原始文献: 维基文库中相关的原始文献:", "{value1}版 維基文庫中相關的原始文獻: 維基文庫中相關的原始文獻: 維基文庫中相關的原始文獻: 維基文庫中相關的原始文獻: 維基文庫中相關的原始文獻: 維基文庫中相關的原始文獻: 維基文庫中相關的原始文獻: 維基文庫中相關的原始文獻:", "バージョン{value1}", "Version {value1}", "Versión {value1}"],
+  "Version {value1}": ["Version {value1}", "版本 {value1}", "版本 {value1}", "バージョン {value1}", "Version {value1}", "Versión {value1}"],
   "{value1} MB download. Android will ask you to confirm installation.": ["{value1} MB download. Android will ask you to confirm installation.", "{value1}MB下载. Android将请您确认安装.", "{value1}MB下載. Android將請您確認安裝.", "{value1} MB ダウンロード。 Androidは、インストールを確認するように要求します。", "{value1} MB télécharger. Android vous demandera de confirmer l'installation.", "{value1} MB descarga. Android le pedirá que confirme la instalación."],
   "{value1} of {value2} bytes": ["{value1} of {value2} bytes", "{value2}字节中的{value1}", "{value2}位元組中的{value1}", "{value2}バイトの{value1}", "{value1} de {value2} octets", "{value1} de {value2} bytes"],
 } satisfies Record<string, [string, string, string, string, string, string]>

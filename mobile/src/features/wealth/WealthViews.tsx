@@ -8,9 +8,11 @@ import type { WealthBankAccount, WealthBankTransaction, WealthCashFlowRow, Wealt
 import { parseMoneyMinor } from '../../../../src/domain/currencies';
 import type { CanonicalInstrument } from '../../../../src/domain/wealth-types';
 import { createSecureIdentifier } from './identity';
+import {wealthLabel} from '../../../../shared/i18n/wealth-pulse';
+import {pulseText} from '../../components/ui/typography';
 import { palette } from '../../components/ui/palette';
 import { DateField } from '../../components/ui/DatePicker';
-import { formatMoney } from '../finance/model';
+import { formatMoney, transactionStatusLabel } from '../finance/model';
 
 const money = (value: number | null | undefined, currency: string, locale?: string) =>
   value == null || !Number.isSafeInteger(value) ? 'Unavailable' : formatMoney(String(value), currency, 'code', locale).replaceAll('\u00a0', ' ');
@@ -79,8 +81,8 @@ function choiceAccessibility(selected:boolean|undefined,disabled:boolean|undefin
 }
 export function Action({ dark, label, text, onPress, onActivate, disabled, selected }: { dark: boolean; label: string; text?: string; onPress: () => void; onActivate?: (ref:FocusTarget)=>void; disabled?: boolean; selected?: boolean }) {
   const colors = palette(dark),ref=useRef<React.ComponentRef<typeof View>>(null),choice=selected!==undefined;
-  const backgroundColor=choice ? (selected ? colors.selected : colors.surface) : colors.secondary;
-  return <Pressable ref={ref} {...choiceAccessibility(selected,disabled)} accessibilityLabel={label} accessibilityValue={text?{text}:undefined} disabled={disabled} onPress={()=>{onActivate?.(ref);onPress();}} style={({ pressed }) => [styles.action, { flexDirection:'row',alignItems:'center',gap:10,borderColor:choice?colors.inputBorder:colors.accent,backgroundColor,opacity:disabled?0.5:pressed?0.68:1 }]}>{choice?<ChoiceIndicator color={colors.accent} selected={selected}/>:null}<Text style={[styles.actionText,{color:colors.accent,flexShrink:1}]}>{text??label}</Text></Pressable>;
+  const backgroundColor=selected ? colors.selected : 'transparent';
+  return <Pressable ref={ref} {...choiceAccessibility(selected,disabled)} accessibilityLabel={label} accessibilityValue={text?{text}:undefined} disabled={disabled} onPress={()=>{onActivate?.(ref);onPress();}} style={({ pressed }) => [styles.action, { flexDirection:'row',alignItems:'center',gap:10,backgroundColor,opacity:disabled?0.5:pressed?0.68:1 }]}>{choice?<ChoiceIndicator color={colors.accent} selected={selected}/>:null}<Text style={[styles.actionText,{color:colors.accent,flexShrink:1}]}>{text??label}</Text></Pressable>;
 }
 
 function Field({ dark, label, value, onChange, placeholder, multiline = false, secure = false, numeric = false }: { dark: boolean; label: string; value: string; onChange: (value: string) => void; placeholder?: string; multiline?: boolean; secure?: boolean; numeric?: boolean }) {
@@ -107,15 +109,23 @@ function Status({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
 
 function HistoryTable({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
   const {t:translateUi,language:locale}=useMobileLanguage();
-
+  const [expanded,setExpanded] = useState(false);
   const colors = palette(dark);
   if (data.history.length === 0) return <Copy dark={dark} muted>{translateUi("No dated net worth observations yet. Add a dated balance or price to begin the history.")}</Copy>;
-  return <View accessibilityRole="list" accessibilityLabel={translateUi("Net worth history list")} style={[styles.table, { borderColor: colors.border }]}>{data.history.map(row => {
+  const rows = expanded ? data.history : data.history.slice(-3);
+  return <>
+    {data.history.length > 3 && <Pressable accessibilityRole="button" accessibilityLabel={wealthLabel(locale,'all')}
+      accessibilityState={{expanded}} onPress={()=>setExpanded(!expanded)} android_ripple={{color:colors.ripple}}
+      style={styles.mappingDisclosure}>
+      <Text style={[pulseText.amount,{color:colors.accent,flexShrink:1}]}>{wealthLabel(locale,'all')} · {data.history.length}</Text>
+      <Text style={[pulseText.section,{color:colors.accent}]}>{expanded?'−':'+'}</Text>
+    </Pressable>}
+    <View accessibilityRole="list" accessibilityLabel={translateUi("Net worth history list")}>{rows.map(row => {
     const values = Object.entries(row.totals).map(([currency, amount]) => money(amount, currency, locale)).join(' · ');
     const coverage = row.complete ? translateUi('Complete observation') : translateUi('Known subtotal');
     const accessibleValues = values || translateUi('Unavailable');
     return <View accessible accessibilityLabel={`${row.date} · ${coverage} · ${accessibleValues}`} key={row.date} style={[styles.tableRow, { borderBottomColor: colors.border }]}><Text style={[styles.tableKey, { color: colors.text }]}>{row.date}</Text><Text style={[styles.tableValue, { color: colors.text }]}>{accessibleValues}</Text><Text style={[styles.tableValue, { color: row.complete ? colors.muted : colors.error, fontSize: 13, lineHeight: 18 }]}>{coverage}</Text></View>;
-  })}</View>;
+  })}</View></>;
 }
 
 function historyCoverageSummary(t: ReturnType<typeof useMobileLanguage>['t'], rows: ReadonlyArray<{ complete: boolean }>): string {
@@ -125,23 +135,89 @@ function historyCoverageSummary(t: ReturnType<typeof useMobileLanguage>['t'], ro
   return t('Known subtotal for {partial} of {total} dated points; some dated observations are missing', { partial: incompleteCount, total: rows.length });
 }
 
-function HistoryChart({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
-  const {t:translateUi}=useMobileLanguage();
+type SeriesProps={dark:boolean;currency:string;history:WealthWireSnapshot['history']};
 
+function observationHeights(history: SeriesProps['history'], currency: string) {
+  const amounts=history.map(row=>row.totals[currency]);
+  const values=amounts.filter((value): value is number => value!=null);
+  const low=Math.min(...values),high=Math.max(...values);
+  return amounts.map(value=>{
+    if(value==null)return null;
+    return high===low?60:12+(high-value)/(high-low)*96;
+  });
+}
+
+function ObservationLine({top,next,color}:{top:number|null;next:number|null;color:string}) {
+  if(top==null||next==null)return null;
+  const rise=next-top;
+  const width=Math.hypot(56,rise);
+  return <View style={{position:'absolute',top:top+rise/2-1.5,left:56-width/2,width,height:3,
+    backgroundColor:color,transform:[{rotate:Math.atan2(rise,56)+'rad'}]}}/>;
+}
+
+function observationLink(history: SeriesProps['history'],index:number) {
+  return history[index].complete && history[index+1]?.complete;
+}
+
+function ValuationDates({dark,currency,history,date,select}:SeriesProps & {date:string;select(value:string):void}) {
+  const {language}=useMobileLanguage();
+  const colors=palette(dark);
+  const strip = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const y = observationHeights(history,currency);
+  return <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false}
+    onContentSizeChange={()=>strip.current?.scrollToEnd({animated:false})}>
+    {history.map((item,index)=>{
+      const top=y[index],next=y[index+1],active=item.date===date;
+      const amount=item.totals[currency];
+      return <Pressable key={item.date} accessibilityRole="radio" accessibilityState={{selected:active,checked:active}}
+        accessibilityLabel={currency+' · '+item.date+' · '+money(amount,currency,language)} onPress={()=>select(item.date)}
+        style={{width:56,alignItems:'center',gap:4}}>
+        <View style={{height:124,width:56}}>
+          {[12,60,108].map(offset=><View key={offset} style={{position:'absolute',width:56,top:offset,borderTopWidth:1,borderColor:colors.rule}}/>)}
+          {observationLink(history,index) && <ObservationLine top={top} next={next} color={colors.accent}/>}
+          {top!=null&&<View style={{position:'absolute',top:top-6,left:22,width:12,height:12,borderRadius:6,borderWidth:3,
+            backgroundColor:active?colors.accent:colors.canvas,borderColor:item.complete?colors.accent:colors.attention}}/>}
+        </View>
+        <Text style={[pulseText.support,{textAlign:'center',borderRadius:12,paddingVertical:6,
+          backgroundColor:active?colors.selected:'transparent',color:active?colors.accent:colors.text}]}>{item.date.slice(5)}</Text>
+      </Pressable>;
+    })}
+  </ScrollView>;
+}
+
+function PreviousValuation({dark,currency,point,previous}:{dark:boolean;currency:string;point:WealthWireSnapshot['history'][number];previous?:WealthWireSnapshot['history'][number]}) {
+  const {t,language}=useMobileLanguage();
+  if(!previous)return null;
+  const preceding=previous.totals[currency],value=point.totals[currency];
+  const delta=value!=null && preceding!=null ? BigInt(value)-BigInt(preceding) : null;
+  return <>
+    <Copy dark={dark} muted>{previous.date} · {preceding == null ? t('Unavailable') : money(preceding,currency,language)} · {previous.complete ? t('Complete observation') : t('Known subtotal')}</Copy>
+    {delta!==null && <Copy dark={dark} muted>{point.complete && previous.complete ? t('Change since {date}',{date:previous.date}) : t('Observed subtotal change')} · {formatMoney(String(delta),currency,'code',language)}</Copy>}
+  </>;
+}
+
+function ValuationSeries({dark,currency,history,current}:SeriesProps & {current:number|null|undefined}) {
+  const {t,language} = useMobileLanguage();
   const colors = palette(dark);
-  const currencies = [...new Set(data.history.flatMap(row => Object.keys(row.totals)))].sort();
-  if (!currencies.length) return null;
-  return <View style={styles.chartGroup}>{currencies.map(currency => {
-    const rows = data.history.slice(-12).map(row => ({ date: row.date, value: row.totals[currency] ?? null, complete: row.complete }));
-    const coverage = historyCoverageSummary(translateUi, rows);
-    const chartLabel = translateUi('{value1} net worth history chart · {value2}', { value1: currency, value2: coverage });
-    const values = rows.flatMap(row => row.value === null ? [] : [row.value]);
-    if (!values.length) return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} {translateUi("net worth trend unavailable ·")} {rows.length} {translateUi("dated points ·")} {coverage}</Text></View>;
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const range = max - min;
-    return <View key={currency} accessibilityRole="image" accessibilityLabel={chartLabel} style={styles.chart}><Text style={[styles.chartCaption, { color: colors.muted }]}>{currency} {translateUi("net worth trend ·")} {rows.length} {translateUi("dated points ·")} {coverage}</Text>{rows.map(row => <View key={row.date} style={styles.chartRow}><View style={{ width: 118, gap: 2 }}><Text style={[styles.chartDate, { color: colors.muted }]}>{row.date}</Text><Text style={[styles.chartDate, { color: row.complete ? colors.muted : colors.error, fontFamily: 'DMSans', fontSize: 10, lineHeight: 14, width: undefined }]}>{row.complete ? translateUi("Complete") : translateUi("Known subtotal")}</Text></View><View style={[styles.chartTrack, { backgroundColor: row.value === null ? colors.surface : colors.chartTrack }]}>{row.value === null ? <Text style={[styles.chartUnavailable, { color: colors.muted }]}>{translateUi("Unavailable")}</Text> : <View style={[styles.chartBar, { backgroundColor: colors.accent, width: `${range === 0 ? 100 : Math.max(8, ((row.value - min) / range) * 100)}%` }]}/>}</View></View>)}</View>;
-  })}</View>;
+  const [date,select] = React.useState<string|null>(null);
+  const index = history.findIndex(point => point.date === date);
+  const selectedIndex = index < 0 ? history.length - 1 : index;
+  const point = history[selectedIndex];
+  const value = point.totals[currency];
+  const coverage = historyCoverageSummary(t,history);
+  return <View style={styles.chart}>
+    <Text accessibilityRole="header" accessibilityLabel={t('{value1} net worth history chart · {value2}',{value1:currency,value2:coverage})} style={[styles.chartCaption,{color:colors.muted}]}>{currency} · {coverage}</Text>
+    <ValuationDates dark={dark} currency={currency} history={history} date={point.date} select={select}/>
+    {(index>=0 || value==null || value!==current) && <Copy dark={dark}>{value==null ? t('Unavailable') : money(value,currency,language)}</Copy>}
+    <Copy dark={dark}>{point.date} · {point.complete ? t('Complete observation') : t('Known subtotal')}</Copy>
+    <PreviousValuation dark={dark} currency={currency} point={point} previous={history[selectedIndex-1]}/>
+  </View>;
+}
+
+function HistoryChart({dark,data}: {dark:boolean;data:WealthWireSnapshot}) {
+  const history = [...data.history].sort((left,right)=>left.date.localeCompare(right.date)).slice(-12);
+  const currencies = [...new Set(history.flatMap(point=>Object.keys(point.totals)))].sort();
+  return <View style={styles.chartGroup}>{currencies.map(currency=><ValuationSeries key={currency} dark={dark} currency={currency} history={history} current={data.totalByCurrency[currency]}/>)}</View>;
 }
 
 function fxConversionNeeded(data: WealthWireSnapshot): boolean {
@@ -186,25 +262,59 @@ function FxSummary({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) 
   const estimateLabel = estimate.available ? `CAD estimate ${estimate.text}` : 'CAD estimate unavailable';
   return <View accessibilityRole="summary" accessibilityLabel={`${estimateLabel} · ${provenance.text}`} style={[styles.fxSummary, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <Text style={[styles.fxTitle, { color: colors.muted }]}>{translateUi("CAD estimate")}</Text>
-    <Text style={[styles.totalValue, { color: colors.text }]}>{estimate.text}</Text>
+    <Text style={[pulseText.section, { color: colors.text }]}>{estimate.text}</Text>
     <Text style={[styles.rowMeta, { color: colors.muted }]}>{provenance.text}</Text>
     {!estimate.available ? <Text style={[styles.rowMeta, { color: colors.muted }]}>{translateUi("Add dated FX coverage before treating this estimate as complete.")}</Text> : null}
   </View>;
 }
 
-export function WealthOverview({ dark, data, onAction }: { dark: boolean; data: WealthWireSnapshot; onAction: (action: string, body?: string) => void }) {
+function WealthBalances({dark,data}:{dark:boolean;data:WealthWireSnapshot}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
-
-  const totals = Object.entries(data.totalByCurrency);
-  return <View style={styles.sectionGroup}>
-    <Copy dark={dark} heading>{translateUi("Net worth")}</Copy>
-    <Copy dark={dark} muted>{data.asOf ? translateUi("As of {value1}", {value1: String(data.asOf)}) : translateUi("As of unavailable")}</Copy>
-    <View accessibilityRole="summary" style={styles.totalStrip}>
-      {totals.length ? totals.map(([currency, amount]) => <Text key={currency} style={[styles.totalValue,{color:palette(dark).text}]}>{money(amount, currency, locale)}</Text>) : <Copy dark={dark} muted>{translateUi("No valued balances yet.")}</Copy>}
+  const totals = Object.entries(data.totalByCurrency).sort(([a],[b])=>a.localeCompare(b));
+  return <View accessibilityRole="summary" style={styles.totalStrip}>
+      {totals.length ? totals.map(([currency, amount],index) => {
+        const value = money(amount,currency,locale);
+        const digits = value.replace(currency,'').trim();
+        return <View key={currency} accessible accessibilityLabel={value} style={styles.balance}>
+          <Text style={[index===0 && amount!=null ? pulseText.hero : pulseText.section,{color:palette(dark).ink,flexShrink:1}]}>{amount==null ? translateUi('Unavailable') : digits}</Text>
+          <Text style={[pulseText.section,{color:palette(dark).muted}]}>{currency}</Text>
+        </View>;
+      }) : <Copy dark={dark} muted>{translateUi("No valued balances yet.")}</Copy>}
     </View>
+}
+
+function AggregateBalances({dark,data}:{dark:boolean;data:WealthWireSnapshot}) {
+  const {language,t}=useMobileLanguage();
+  const colors=palette(dark);
+  const rows=data.accounts.filter(account=>account.active!==false && account.mode==='aggregate');
+  if(!rows.length)return null;
+  return <View>
+    {rows.map(account=>{
+      const value=account.valueMinor;
+      const amount=value==null || account.valueState==='missing' ? null : account.kind==='debt' ? -Math.abs(value) : value;
+      return <View accessible key={account.id} style={[styles.tableRow,{borderBottomColor:colors.rule}]}>
+        <Text style={[pulseText.amount,{color:colors.ink}]}>{account.name}</Text>
+        <Text style={[pulseText.support,{color:colors.muted}]}>
+          {[wealthLabel(language,account.kind),account.valueObservedAt,account.valueState==='stale'&&wealthLabel(language,'stale')].filter(Boolean).join(' · ')}
+        </Text>
+        <Text style={[pulseText.amount,{color:colors.ink}]}>{account.currency && amount!=null ? money(amount,account.currency,language) : t('Unavailable')}</Text>
+      </View>;
+    })}
+  </View>;
+}
+
+export function WealthOverview({ dark, data, onAction }: { dark: boolean; data: WealthWireSnapshot; onAction: (action: string, body?: string) => void }) {
+  const {t:translateUi}=useMobileLanguage();
+
+  return <View style={styles.sectionGroup}>
+    <Copy dark={dark} muted>{translateUi("Net worth")} · {data.asOf ? translateUi("As of {value1}", {value1: String(data.asOf)}) : translateUi("As of unavailable")}</Copy>
+    <WealthBalances dark={dark} data={data}/>
     {data.stale || data.missingData?.length ? <Status dark={dark} data={data}/> : null}
-    <FxSummary dark={dark} data={data}/>
-    <Copy dark={dark} heading>{translateUi("Net worth history")}</Copy><HistoryChart dark={dark} data={data}/><HistoryTable dark={dark} data={data}/>
+    <HistoryChart dark={dark} data={data}/>
+    {fxConversionNeeded(data) && <FxSummary dark={dark} data={data}/>}
+    <Copy dark={dark} heading>{translateUi("Net worth history")}</Copy>
+    <HistoryTable dark={dark} data={data}/>
+    <AggregateBalances dark={dark} data={data}/>
     <View style={styles.actionRow}><Action dark={dark} label={translateUi("Add a dated balance or price")} onPress={() => onAction('valuation')}/><Action dark={dark} label={translateUi("Refresh Wealth report")} onPress={() => onAction('refresh')}/></View>
   </View>;
 }
@@ -214,14 +324,14 @@ function PortfolioRow({ dark, position, onOpen }: { dark: boolean; position: Wea
 
   const colors = palette(dark);
   const instrument = `${position.instrument.exchange}:${position.instrument.ticker}`;
-  return <View style={[styles.portfolioRow, { borderBottomColor: colors.border }]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: colors.text }]}>{instrument} · {position.instrument.type} · {position.instrument.currency}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{position.quantity} {translateUi("units · basis")} {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency, locale) : translateUi("Unknown")}</Text><Text style={[styles.rowMeta, { color: colors.text }]}>{money(position.marketValueMinor, position.instrument.currency, locale)} {translateUi("market value ·")} {position.valuation ? translateUi("price {value1} on {value2}", {value1: String(money(position.valuation.priceMinor, position.instrument.currency, locale)), value2: String(position.valuation.asOf)}) : translateUi("No dated prices")}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{translateUi("Unrealized gain:")} {money(position.unrealizedGainMinor, position.instrument.currency, locale)} {translateUi("· realized gain:")} {money(position.realizedGainMinor, position.instrument.currency, locale)}</Text></View><Action dark={dark} label={translateUi("Open {value1} {value2} details", {value1: String(instrument), value2: String(position.instrument.currency)})} onPress={onOpen}/></View>;
+  return <View style={[styles.portfolioRow, { borderBottomColor: colors.border }]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: colors.text }]}>{instrument} · {position.instrument.type} · {position.instrument.currency}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{position.quantity} {translateUi("units · basis")} {position.basisKnown ? money(position.costBasisMinor, position.instrument.currency, locale) : translateUi("Unknown")}</Text>{!position.basisKnown && <Copy dark={dark} muted>{wealthLabel(locale,"basis")}</Copy>}<Text style={[styles.rowMeta, { color: colors.text }]}>{money(position.marketValueMinor, position.instrument.currency, locale)} {translateUi("market value ·")} {position.valuation ? translateUi("price {value1} on {value2}", {value1: String(money(position.valuation.priceMinor, position.instrument.currency, locale)), value2: String(position.valuation.asOf)}) : translateUi("No dated prices")}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{translateUi("Unrealized gain:")} {money(position.unrealizedGainMinor, position.instrument.currency, locale)} {translateUi("· realized gain:")} {money(position.realizedGainMinor, position.instrument.currency, locale)}</Text></View><Action dark={dark} label={translateUi("Open {value1} {value2} details", {value1: String(instrument), value2: String(position.instrument.currency)})} onPress={onOpen}/></View>;
 }
 
 function InvestmentAccounts({ dark, accounts, onOpen }: { dark: boolean; accounts: WealthWireSnapshot['accounts']; onOpen: (id: string) => void }) {
-  const {t:translateUi}=useMobileLanguage();
+  const {t:translateUi,language}=useMobileLanguage();
 
   if (!accounts.length) return <Copy dark={dark} muted>{translateUi("No investment accounts yet.")}</Copy>;
-  return <>{accounts.map(account => <View key={account.id} style={[styles.accountRow,{borderBottomColor:palette(dark).border}]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: palette(dark).text }]}>{account.name}</Text><Text style={[styles.rowMeta, { color: palette(dark).muted }]}>{account.kind} · {account.mode}{account.currency ? ` · ${account.currency}` : ''}</Text></View><Action dark={dark} label={translateUi("Open {value1}", {value1: String(account.name)})} onPress={() => onOpen(account.id)}/></View>)}</>;
+  return <>{accounts.map(account => <View key={account.id} style={[styles.accountRow,{borderBottomColor:palette(dark).border}]}><View style={styles.rowCopy}><Text style={[styles.rowTitle, { color: palette(dark).text }]}>{account.name}</Text><Text style={[styles.rowMeta, { color: palette(dark).muted }]}>{wealthLabel(language,account.kind)} · {wealthLabel(language,account.mode)}{account.currency ? ` · ${account.currency}` : ''}</Text></View><Action dark={dark} label={translateUi("Open {value1}", {value1: String(account.name)})} onPress={() => onOpen(account.id)}/></View>)}</>;
 }
 
 function InvestmentHoldings({ dark, positions, onOpen }: { dark: boolean; positions: WealthWireSnapshot['positions']; onOpen: (position: WealthWireSnapshot['positions'][number]) => void }) {
@@ -235,7 +345,7 @@ function InvestmentCash({ dark, cash }: { dark: boolean; cash: WealthWireSnapsho
   const {t:translateUi,language:locale}=useMobileLanguage();
 
   if (!cash.length) return <Copy dark={dark} muted>{translateUi("No cash balances recorded yet.")}</Copy>;
-  return <>{cash.map(item => <Copy dark={dark} key={`${item.accountId}:${item.currency}`}>{item.currency} {money(item.amountMinor, item.currency, locale)}</Copy>)}</>;
+  return <>{cash.map(item => <Copy dark={dark} key={`${item.accountId}:${item.currency}`}>{money(item.amountMinor, item.currency, locale)}</Copy>)}</>;
 }
 
 function InvestmentAllocation({ dark, data }: { dark: boolean; data: WealthWireSnapshot }) {
@@ -244,7 +354,7 @@ function InvestmentAllocation({ dark, data }: { dark: boolean; data: WealthWireS
   const colors = palette(dark);
   const rows = data.allocations ?? [];
   if (!rows.length) return <Copy dark={dark} muted>{translateUi("No allocation is available yet.")}</Copy>;
-  return <View accessibilityRole="list" accessibilityLabel={translateUi("Wealth allocation by original currency")} style={[styles.table, { borderColor: colors.border }]}>{rows.map((row, index) => {
+  return <View accessibilityRole="list" accessibilityLabel={translateUi("Wealth allocation by original currency")} style={{borderTopWidth:1,borderColor:colors.rule}}>{rows.map((row, index) => {
     const account = data.accounts.find(item => item.id === row.accountId)?.name ?? 'Account unavailable';
     const name = row.kind === 'cash' ? 'Cash' : row.kind === 'aggregate' ? 'Aggregate balance' : row.instrument ? `${row.instrument.exchange}:${row.instrument.ticker}` : 'Holding';
     const share = row.available && row.share !== null ? `${(row.share * 100).toFixed(2)}%` : 'Allocation unavailable';
@@ -790,10 +900,24 @@ function QuoteEditor({ dark, values, setters, instruments, action }: Pick<Operat
   return <><Copy dark={dark} heading>{translateUi("Instrument to refresh")}</Copy><InstrumentEditor dark={dark} options={instruments} values={values} setters={setters}/></>;
 }
 
-function CsvPreviewRow({ dark, row, accounts }: { dark: boolean; row: NonNullable<WealthWireSnapshot['csv']['previewRows']>[number]; accounts: WealthWireSnapshot['accounts'] }) {
+function csvAccountNames(csv: WealthWireSnapshot['csv'], accounts: WealthWireSnapshot['accounts']) {
+  const names = new Map(accounts.map(account => [account.id, account.name]));
+  for (const row of csv.previewRows ?? []) {
+    const account = row.record?.account;
+    if (!account || typeof account !== 'object') continue;
+    if (!('id' in account) || !('name' in account)) continue;
+    if (typeof account.id === 'string' && typeof account.name === 'string') names.set(account.id, account.name);
+  }
+  return names;
+}
+
+function CsvPreviewRow({ dark, row, names }: { dark: boolean; row: NonNullable<WealthWireSnapshot['csv']['previewRows']>[number]; names: ReadonlyMap<string, string> }) {
   const {t:translateUi}=useMobileLanguage();
 
-  const account = row.accountId ? accounts.find(item => item.id === row.accountId)?.name ?? 'Account unavailable' : 'Account not provided';
+  const name = (id: unknown) => names.get(String(id)) ?? translateUi("Account unavailable");
+  const account = row.event?.kind === 'transfer'
+    ? `${name(row.event.fromAccountId)} → ${name(row.event.toAccountId)}`
+    : row.accountId ? name(row.accountId) : 'Account not provided';
   const state = row.error ? `Error: ${row.error}` : row.duplicateOf ? `Duplicate of ${row.duplicateOf}` : 'Ready';
   return <Copy dark={dark} key={row.rowId}>{translateUi("Row {value1} · {value2} · {value3} · {value4} · {value5} · {value6}", {value1: String(row.rowIndex + 1), value2: String(row.date ?? 'Date unavailable'), value3: String(row.kind ?? row.recordType ?? 'unmapped'), value4: String(account), value5: String(row.details ?? 'Details unavailable'), value6: String(state)})}</Copy>;
 }
@@ -904,10 +1028,20 @@ function csvCountLabel(count: number, singular: string, plural = `${singular}s`)
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+function CsvPreviewErrors({ dark, csv }: { dark: boolean; csv: WealthWireSnapshot['csv'] }) {
+  const { t, language } = useMobileLanguage();
+  const rows = csv.previewRows?.filter(row => row.error) ?? [];
+  const attached = new Set(rows.map(row => row.error));
+  const portfolio = new Set(csv.errors.filter(message => !attached.has(message)));
+  return <>
+    {rows.length > 0 && <Copy dark={dark} error>{csvCountLabel(rows.length, 'row error')} {t("found. Fix the source or mapping before committing.")}</Copy>}
+    {Array.from(portfolio, message => <Copy key={message} dark={dark} error>{wealthLabel(language, "portfolio")} · {message}</Copy>)}
+  </>;
+}
+
 function CsvPreviewSummary({ dark, csv, onCommit, commitDisabled }: { dark: boolean; csv: WealthWireSnapshot['csv']; onCommit?: () => void; commitDisabled?: boolean }) {
   const {t:translateUi}=useMobileLanguage();
 
-  const errors = csvPreviewErrorCount(csv);
   const duplicates = csvPreviewDuplicateCount(csv);
   const validRows = csv.validRowIds?.length ?? 0;
   const hasPreview = Boolean(csv.previewId && csv.revision !== null && csv.revision !== undefined);
@@ -915,28 +1049,46 @@ function CsvPreviewSummary({ dark, csv, onCommit, commitDisabled }: { dark: bool
   return <View accessibilityRole="summary" style={[styles.csvSummary, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <Copy dark={dark} heading>{translateUi("Preview status")}</Copy>
     <Copy dark={dark} muted>{hasPreview ? translateUi("{value1} rows ready to commit · {value2} staged", {value1: String(validRows), value2: String(csv.rowCount)}) : translateUi("Choose a Wealth CSV file or preview pasted rows to continue.")}</Copy>
-    {errors ? <Copy dark={dark} error>{csvCountLabel(errors, 'row error')} {translateUi("found. Fix the source or mapping before committing.")}</Copy> : null}
+    <CsvPreviewErrors dark={dark} csv={csv}/>
     {duplicates ? <Copy dark={dark} muted>{csvCountLabel(duplicates, 'duplicate candidate')} {translateUi("will stay excluded from this commit.")}</Copy> : null}
     {onCommit ? <Action dark={dark} label={translateUi("Commit previewed Wealth CSV")} disabled={Boolean(commitDisabled)} onPress={onCommit}/> : null}
   </View>;
 }
 
+function previewMapping(csv: WealthWireSnapshot['csv'],draft: WealthCsvMapping) {
+  const checked = csvEditorMapping(csv,csv.mapping ?? {});
+  const mapping = csvEditorMapping(csv, Object.keys(draft).length ? draft : checked);
+  const changed = Object.keys(mapping).some(key=>mapping[key]!==checked[key]);
+  return {mapping,changed};
+}
+
+function CsvImportActions({dark,onCsvImport,onCsvTemplate}: Pick<OperationEditorProps, 'dark'|'onCsvImport'|'onCsvTemplate'>) {
+  const {t}=useMobileLanguage();
+  return <View style={styles.actionRow}>
+    <Action dark={dark} label={t("Choose Wealth CSV file")} disabled={!onCsvImport} onPress={()=>onCsvImport?.()}/>
+    <Action dark={dark} label={t("Save Wealth CSV template")} disabled={!onCsvTemplate} onPress={()=>onCsvTemplate?.()}/>
+  </View>;
+}
+
 function CsvEditor({ dark, accounts, csv, csvSourceOperationId, values, setters, onCsvImport, onCsvRemap, onCsvTemplate, action, onSubmit, submitDisabled }: Pick<OperationEditorProps, 'dark' | 'accounts' | 'csv' | 'csvSourceOperationId' | 'values' | 'setters' | 'onCsvImport' | 'onCsvRemap' | 'onCsvTemplate' | 'onSubmit' | 'submitDisabled'> & { action: string }) {
-  const {t:translateUi}=useMobileLanguage();
+  const {t:translateUi,language}=useMobileLanguage();
 
   const [pasteExpanded, setPasteExpanded] = useState(false);
-  const mapping = csvEditorMapping(csv, Object.keys(values.csvMapping).length ? values.csvMapping : csv.mapping ?? {});
+  const {mapping,changed} = previewMapping(csv,values.csvMapping);
+  const names = useMemo(() => csvAccountNames(csv, accounts), [csv, accounts]);
   const colors = palette(dark);
   return <>
     <Copy dark={dark} heading>{translateUi("Import from file")}</Copy>
-    <View style={styles.actionRow}><Action dark={dark} label={translateUi("Choose Wealth CSV file")} disabled={!onCsvImport} onPress={() => onCsvImport?.()}/><Action dark={dark} label={translateUi("Save Wealth CSV template")} disabled={!onCsvTemplate} onPress={() => onCsvTemplate?.()}/></View>
-    <CsvPreviewSummary dark={dark} csv={csv} onCommit={action === 'csv-commit' ? onSubmit : undefined} commitDisabled={submitDisabled}/>
+    <Copy dark={dark} muted>{wealthLabel(language,"fileHelp")}</Copy>
+    <CsvImportActions dark={dark} onCsvImport={onCsvImport} onCsvTemplate={onCsvTemplate}/>
+    <CsvPreviewSummary dark={dark} csv={csv} onCommit={action === 'csv-commit' ? onSubmit : undefined} commitDisabled={submitDisabled || changed}/>
+    {changed && <Copy dark={dark} muted>{wealthLabel(language,"recheck")}</Copy>}
     <Pressable accessibilityRole="button" accessibilityLabel={translateUi("Show paste CSV option")} accessibilityState={{ expanded: pasteExpanded }} onPress={() => setPasteExpanded(value => !value)} android_ripple={{color:colors.ripple}} style={styles.csvPasteDisclosure}>
       <Text style={[styles.mappingDisclosureAction, { color: colors.accent }]}>{pasteExpanded ? translateUi("Hide") : translateUi("Show")} {translateUi("paste CSV")}</Text>
     </Pressable>
     {pasteExpanded ? <Field dark={dark} label={translateUi("Paste CSV rows")} value={values.csvText} onChange={setters.setCsvText} multiline placeholder="record_type,id,source_id,date,kind,account_id,currency,amount_minor"/> : null}
     <CsvMappingEditor dark={dark} csv={csv} mapping={mapping} onChange={setters.setCsvMapping} onRemap={onCsvRemap} canRemap={Boolean(csvSourceOperationId && onCsvRemap)}/>
-    {csv.previewRows?.slice(0, 25).map(row => <CsvPreviewRow dark={dark} key={row.rowId} row={row} accounts={accounts}/>)}
+    {csv.previewRows?.slice(0, 25).map(row => <CsvPreviewRow dark={dark} key={row.rowId} row={row} names={names}/>)}
   </>;
 }
 
@@ -1101,6 +1253,9 @@ export function InvestmentOperations({ dark, accounts, revision, instruments, ev
   const {remember:rememberAction}=useAccessibilityReturnFocus(choosing);
   const reducedMotion = useContext(ReducedMotionContext);
   const { action, draftId, values, setters, chooseAction, selectAccount } = useInvestmentOperationState(initialAction, accounts, bankTransactions);
+  const {language}=useMobileLanguage();
+  const clearMapping = setters.setCsvMapping;
+  useEffect(()=>clearMapping({}),[csv.previewId,clearMapping]);
   const instrument = buildInstrument(values);
   const body = buildOperationBody(action, values, csv, instrument, revision);
   const canSubmit = canSubmitOperation(action, values, csv, instrument, accounts);
@@ -1108,6 +1263,10 @@ export function InvestmentOperations({ dark, accounts, revision, instruments, ev
   return <View style={[styles.editor, { borderTopColor: colors.border }]}>
     <Copy dark={dark} heading>{translateUi("Manage Wealth")}</Copy>
     <Action dark={dark} label={translateUi("Choose Wealth action")} text={translateUi("Change action · {value1}", {value1: systemMessage(translateUi,titleForAction[action])})} onActivate={rememberAction} onPress={() => setChoosing(true)}/>
+    <View style={styles.quickActions}>
+      <Action dark={dark} label={wealthLabel(language,'files')} onPress={()=>chooseAction('csv-commit')}/>
+      <Action dark={dark} label={wealthLabel(language,'quotes')} onPress={()=>chooseAction('quote-refresh')}/>
+    </View>
     {choosing ? <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => setChoosing(false)}><View style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={translateUi("Dismiss action chooser")} onPress={()=>setChoosing(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal, { backgroundColor: colors.surface, borderColor: colors.border }]}><Copy dark={dark} heading>{translateUi("Choose an action")}</Copy><ScrollView contentContainerStyle={styles.actionRow}>{operationGroups.map(group => <View key={group.label} style={styles.actionRow}><Copy dark={dark} heading>{systemMessage(translateUi,group.label)}</Copy>{group.actions.map(value => <Action key={value} dark={dark} label={systemMessage(translateUi,titleForAction[value])} selected={value === action} onPress={() => { chooseAction(value); setChoosing(false); }}/>)}</View>)}</ScrollView><Action dark={dark} label={translateUi("Close action chooser")} onPress={() => setChoosing(false)}/></View></View></Modal> : null}
     <OperationEditor dark={dark} accounts={accounts} bankAccounts={bankAccounts} revision={revision} instruments={instruments} events={events} bankTransactions={bankTransactions} quote={quote} csv={csv} values={values} setters={setters} onCsvImport={onCsvImport} onCsvRemap={onCsvRemap} onCsvTemplate={onCsvTemplate} csvSourceOperationId={csvSourceOperationId} onExistingAccount={selectAccount} onSubmit={submit} submitDisabled={!canSubmit} action={action}/>
     {action.startsWith('quote-') ? <><Copy dark={dark} muted>{quote.configured ? translateUi("Quote key configured{value1}", {value1: String(quote.lastRefreshedAt ? ` · refreshed ${quote.lastRefreshedAt}` : '')}) : translateUi("No quote key configured. Manual dated prices remain available.")}</Copy>{quote.error ? <Copy dark={dark} error>{translateUi("Quote provider:")} {quote.error}</Copy> : null}</> : null}
@@ -1123,7 +1282,7 @@ function PerformanceSummary({ dark, data }: { dark: boolean; data: WealthWireSna
 
   const colors = palette(dark);
   const byCurrency = Object.entries(data.modifiedDietzByCurrency ?? {});
-  const renderResult = (currency: string, result: WealthWireSnapshot['modifiedDietz'], singular: boolean) => <View key={currency} style={styles.actionRow}><Text style={[styles.performanceValue, { color: colors.text }]}>{result.available && result.value !== null ? `${(result.value * 100).toFixed(2)}%` : translateUi("Performance unavailable")}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{singular ? (result.available ? translateUi("Modified Dietz for the selected dated period") : translateUi("Add complete start/end valuations and dated external flows.")) : translateUi("{value1} · Modified Dietz for the selected dated period", {value1: String(currency)})}</Text></View>;
+  const renderResult = (currency: string, result: WealthWireSnapshot['modifiedDietz'], singular: boolean) => <View key={currency} style={styles.actionRow}><Text style={[styles.performanceValue, { color: colors.text }]}>{result.available && result.value !== null ? `${(result.value * 100).toFixed(2)}%` : translateUi("Performance unavailable")}</Text><Text style={[styles.rowMeta, { color: colors.muted }]}>{singular ? (result.available ? translateUi("Modified Dietz for the selected dated period") : translateUi("Add complete start/end valuations and dated external flows.")) : translateUi("{value1} · Modified Dietz for the selected dated period", {value1: String(currency)})}</Text>{!singular && !result.available && <Copy dark={dark} muted>{translateUi("Add complete start/end valuations and dated external flows.")}</Copy>}</View>;
   return <View accessibilityRole="summary" style={[styles.performance, { borderColor: colors.border, backgroundColor: colors.surface }]}>{byCurrency.length ? <><Copy dark={dark} heading>{translateUi("Performance by currency")}</Copy>{byCurrency.map(([currency, result]) => renderResult(currency, result, false))}</> : renderResult('', data.modifiedDietz, true)}</View>;
 }
 
@@ -1132,8 +1291,8 @@ function cashFlowLabel(flow: WealthCashFlowRow): string {
   return value.replace(/_/g, ' ').replace(/^./, character => character.toUpperCase());
 }
 
-function cashFlowDetails(flow: WealthCashFlowRow): string {
-  return [flow.merchant, flow.accountName, flow.category, flow.status, flow.linkedWealthSourceId ? 'Linked bank record' : flow.source === 'wealth' ? 'Wealth ledger record' : null, flow.linkConflict ? 'Link needs review' : null].filter((value): value is string => Boolean(value)).join(' · ');
+function cashFlowDetails(flow: WealthCashFlowRow, t: ReturnType<typeof useMobileLanguage>['t']): string {
+  return [flow.merchant, flow.accountName, flow.category, transactionStatusLabel(flow.status ?? '',t), flow.linkedWealthSourceId ? 'Linked bank record' : flow.source === 'wealth' ? 'Wealth ledger record' : null, flow.linkConflict ? 'Link needs review' : null].filter((value): value is string => Boolean(value)).join(' · ');
 }
 
 function CashFlowLane({ dark, title, flows }: { dark: boolean; title: string; flows: WealthCashFlowRow[] }) {
@@ -1143,7 +1302,7 @@ function CashFlowLane({ dark, title, flows }: { dark: boolean; title: string; fl
   return <View style={[styles.cashFlowLane,{borderColor:colors.border}]} accessibilityRole="list" accessibilityLabel={translateUi("{value1} list", {value1: String(title)})}>
     <Copy dark={dark} heading>{title}</Copy>
     {flows.map(flow => {
-      const details = cashFlowDetails(flow);
+      const details = cashFlowDetails(flow,translateUi);
       const value = `${money(flow.money.amountMinor, flow.money.currency, locale)} · ${flow.includedInPerformance ? 'included' : 'excluded'} · ${flow.reason}${details ? ` · ${details}` : ''}`;
       return <View accessible accessibilityLabel={`${flow.date} · ${cashFlowLabel(flow)} · ${value}`} key={flow.sourceId} style={[styles.tableRow, { borderBottomColor: colors.border }]}>
         <Text style={[styles.tableKey, { color: colors.text }]}>{flow.date} · {cashFlowLabel(flow)}</Text>
@@ -1192,7 +1351,7 @@ export function WealthCashFlow({ dark, data, periodStart = '', periodEnd = '', p
 export function WealthTabs({ dark, selected, onSelect }: { dark: boolean; selected: WealthView; onSelect: (view: WealthView) => void }) {
   const {t:translateUi}=useMobileLanguage();
   const colors = palette(dark);
-  return <View accessibilityRole="tablist" style={styles.tabs}>{wealthTabs.map(([view, label]) => <Pressable key={view} accessibilityRole="tab" accessibilityLabel={translateUi(label)} accessibilityState={{ selected: selected === view }} onPress={() => onSelect(view)} android_ripple={{color:colors.ripple}} style={[styles.tab, view === 'investments' && styles.investmentsTab, { borderColor: colors.border, backgroundColor: selected === view ? (dark ? '#244C3D' : '#DEE7DE') : 'transparent' }]}><Text style={[styles.tabText, { color: selected === view ? colors.accent : colors.muted }]}>{translateUi(label)}</Text></Pressable>)}</View>;
+  return <View accessibilityRole="tablist" style={styles.tabs}>{wealthTabs.map(([view, label]) => <Pressable key={view} accessibilityRole="tab" accessibilityLabel={translateUi(label)} accessibilityState={{ selected: selected === view }} onPress={() => onSelect(view)} android_ripple={{color:colors.ripple}} style={[styles.tab, view === 'investments' && styles.investmentsTab, { backgroundColor: selected === view ? colors.selected : 'transparent' }]}><Text style={[styles.tabText, { color: selected === view ? colors.accent : colors.muted }]}>{translateUi(label)}</Text></Pressable>)}</View>;
 }
 
 const wealthTabs = [['overview', 'Overview'], ['investments', 'Investments'], ['cash-flow', 'Cash flow']] as const;
@@ -1205,10 +1364,12 @@ export function WealthError({ dark, message, onRetry }: { dark: boolean; message
  return <View style={styles.error}><Copy dark={dark} error>{message || translateUi("The Wealth service could not load this view.")}</Copy><Action dark={dark} label={translateUi("Retry Wealth")} onPress={onRetry}/></View>; }
 
 const styles = StyleSheet.create({
-  fxSummary: { gap: 5, borderWidth: 1, borderRadius: 14, padding: 16 }, fxTitle: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 },
-  sectionGroup: { gap: 12, paddingBottom: 28 }, heading: { fontFamily: 'Newsreader', fontSize: 24, lineHeight: 30, marginTop: 10 }, copy: { fontFamily: 'DMSans', fontSize: 16, lineHeight: 24 }, status: { gap: 6, borderRadius: 8, padding: 12 }, totalStrip: { gap: 6 }, totalValue: { fontFamily: 'DMSans', fontSize: 36, fontVariant: ['tabular-nums'] }, table: { borderWidth: 1, borderRadius: 8, overflow: 'hidden' }, tableRow: { padding: 12, gap: 4, borderBottomWidth: 1 }, cashFlowLane: { gap: 8, borderWidth: 1, borderRadius: 8, overflow: 'hidden' }, investmentTotals: { gap: 6, borderWidth: 1, borderRadius: 14, padding: 16 }, tableKey: { fontFamily: 'DMSans', fontSize: 14 }, tableValue: { fontFamily: 'DMSans', fontSize: 15, lineHeight: 22 }, chartGroup: { gap: 10 }, chart: { gap: 8, paddingVertical: 8 }, chartCaption: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, chartRow: { flexDirection: 'row', alignItems: 'center', gap: 8 }, chartDate: { width: 88, fontFamily: 'DMSans', fontSize: 11 }, chartTrack: { flex: 1, height: 14, borderRadius: 4, overflow: 'hidden', justifyContent: 'center' }, chartBar: { height: 14, borderRadius: 4 }, chartUnavailable: { paddingHorizontal: 4, fontFamily: 'DMSans', fontSize: 11 }, detail: { gap: 8, borderWidth: 1, borderRadius: 14, padding: 16 }, periodFields: { gap: 8 }, mapping: { gap: 10, borderWidth: 1, borderRadius: 10, padding: 12 }, mappingDisclosure: { minHeight: 48, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, mappingDisclosureText: { flex: 1, gap: 2 }, mappingDisclosureAction: { fontFamily: 'DMSans', fontSize: 15, fontWeight: '700' }, mappingSummary: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, mappingExpanded: { gap: 8 }, mappingSelector: { minHeight: 52, paddingVertical: 9, paddingHorizontal: 10, borderWidth: 1, borderRadius: 8, gap: 3 }, mappingField: { fontFamily: 'DMSans', fontSize: 13 }, mappingCurrent: { fontFamily: 'DMSans', fontSize: 16, lineHeight: 22 }, csvSummary: { gap: 8, borderWidth: 1, borderRadius: 10, padding: 12 }, csvPasteDisclosure: { minHeight: 48, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, mappingModalBackdrop: { flex: 1, justifyContent: 'center', padding: 18 }, mappingModal: { maxHeight: '88%', gap: 10, borderWidth: 1, borderRadius: 14, padding: 16 }, mappingSearch: { marginTop: 4 }, mappingOptions: { maxHeight: 360 }, mappingOptionsContent: { gap: 8, paddingVertical: 4 }, mappingRow: { gap: 5 }, actionRow: { gap: 8 }, action: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 12, justifyContent: 'center' }, actionText: { fontFamily: 'DMSans', fontSize: 15, fontWeight: '600' }, accountRow: { gap: 8, paddingVertical: 12, borderBottomWidth: 1 }, portfolioRow: { gap: 10, paddingVertical: 14, borderBottomWidth: 1 }, rowCopy: { gap: 4 }, rowTitle: { fontFamily: 'DMSans', fontSize: 17, fontWeight: '600' }, rowMeta: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, performance: { gap: 5, padding: 16, borderWidth: 1, borderRadius: 14 }, performanceValue: { fontFamily: 'DMSans', fontSize: 24, fontWeight: '600' }, editor: { gap: 10, paddingTop: 18, marginTop: 12, borderTopWidth: 1 }, field: { gap: 5 }, fieldLabel: { fontFamily: 'DMSans', fontSize: 14, lineHeight: 20 }, input: { minHeight: 48, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontFamily: 'DMSans', fontSize: 16 }, multiline: { minHeight: 112 }, loading: { minHeight: 120, gap: 12, alignItems: 'center', justifyContent: 'center' }, error: { gap: 12, paddingVertical: 16 },
+  balance:{flexDirection:'row',flexWrap:'wrap',alignItems:'baseline',gap:8},
+  quickActions:{flexDirection:'row',flexWrap:'wrap',gap:8},
+  fxSummary: { gap: 8, borderRadius: 20, padding: 16 }, fxTitle: { ...pulseText.support },
+  sectionGroup: { gap: 12, paddingBottom: 28 }, heading: { ...pulseText.section, marginTop: 12 }, copy: { ...pulseText.body }, status: { gap: 6, borderRadius: 12, padding: 12 }, totalStrip: { gap: 6 }, tableRow: { padding: 12, gap: 4, borderBottomWidth: 1 }, cashFlowLane: { gap: 8, borderWidth: 1, borderRadius: 12, overflow: 'hidden' }, investmentTotals: { gap: 6, borderWidth: 1, borderRadius: 14, padding: 16 }, tableKey: { ...pulseText.support }, tableValue: { ...pulseText.support }, chartGroup: { gap: 10 }, chart: { gap: 8, paddingVertical: 8 }, chartCaption: { ...pulseText.support }, detail: { gap: 8, borderWidth: 1, borderRadius: 14, padding: 16 }, periodFields: { gap: 8 }, mapping: { gap: 10, borderWidth: 1, borderRadius: 10, padding: 12 }, mappingDisclosure: { minHeight: 48, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, mappingDisclosureText: { flex: 1, gap: 2 }, mappingDisclosureAction: { ...pulseText.support }, mappingSummary: { ...pulseText.support }, mappingExpanded: { gap: 8 }, mappingSelector: { minHeight: 52, paddingVertical: 9, paddingHorizontal: 10, borderWidth: 1, borderRadius: 12, gap: 3 }, mappingField: { ...pulseText.support }, mappingCurrent: { ...pulseText.body, lineHeight: 22 }, csvSummary: { gap: 8, borderWidth: 1, borderRadius: 10, padding: 12 }, csvPasteDisclosure: { minHeight: 48, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, mappingModalBackdrop: { flex: 1, justifyContent: 'center', padding: 18 }, mappingModal: { maxHeight: '88%', gap: 10, borderWidth: 1, borderRadius: 14, padding: 16 }, mappingSearch: { marginTop: 4 }, mappingOptions: { maxHeight: 360 }, mappingOptionsContent: { gap: 8, paddingVertical: 4 }, mappingRow: { gap: 5 }, actionRow: { gap: 8 }, action: { minHeight: 48, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 12, justifyContent: 'center' }, actionText: { ...pulseText.amount }, accountRow: { gap: 8, paddingVertical: 12, borderBottomWidth: 1 }, portfolioRow: { gap: 10, paddingVertical: 14, borderBottomWidth: 1 }, rowCopy: { gap: 4 }, rowTitle: { ...pulseText.amount }, rowMeta: { ...pulseText.support }, performance: { gap: 8, padding: 16, borderRadius: 20 }, performanceValue: { ...pulseText.section }, editor: { gap: 10, paddingTop: 18, marginTop: 12, borderTopWidth: 1 }, field: { gap: 5 }, fieldLabel: { ...pulseText.support }, input: { minHeight: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, ...pulseText.body }, multiline: { minHeight: 112 }, loading: { minHeight: 120, gap: 12, alignItems: 'center', justifyContent: 'center' }, error: { gap: 12, paddingVertical: 16 },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 12 },
-  tab: { minHeight: 48, minWidth: 48, flexBasis: 0, flexGrow: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 2, justifyContent: 'center' },
+  tab: { minHeight: 48, minWidth: 48, flexBasis: 80, flexGrow: 1, borderRadius: 24, paddingHorizontal: 2, justifyContent: 'center' },
   investmentsTab: { flexGrow: 1.5 },
-  tabText: { fontFamily: 'DMSans', fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  tabText: { ...pulseText.support, textAlign: 'center' },
 });

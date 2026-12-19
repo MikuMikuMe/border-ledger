@@ -3,6 +3,7 @@ import {summarizeMerchants} from './ai-merchants';
 import type {D1Database} from './db-types';
 import {assertFinancialAuthority,type FinancialContext} from './financial-authority';
 import {notSupersededAlertTransactionPredicate} from './ledger-reports';
+import {applyMerchantAliases,readMerchantAliases} from './merchant-aliases';
 interface SummaryPeriod {from:string;to:string;detail:boolean;includeTransfers?:boolean;includeMerchants?:boolean;reportingCurrency?:string|null}
 interface SummaryTransaction {date:string;merchant:string;category:string;currency:string;kind:string;amountMinor:number;account:string;note:string|null;source:string}
 type StoredTransaction=SummaryTransaction & {lockDate:string};
@@ -38,12 +39,14 @@ export async function readAiLedgerSummary(db:D1Database,context:FinancialContext
     .bind(context.ledgerId,period.from,period.to,period.includeTransfers?1:0).all<StoredTransaction>();
   if(rows.results.length>3000) throw new RangeError('Too many transactions for analysis');
   const converted=await convertAnalysisSpending(db,rows.results,period.reportingCurrency);
+  const aliases=period.detail||period.includeMerchants?await readMerchantAliases(db,context):new Map<string,string>();
+
   return {
     from:period.from,
     to:period.to,
     groups:groupTransactions(converted.rows),
     fx:converted.fx,
-    ...(period.includeMerchants?{merchants:summarizeMerchants(converted.rows)}:{}),
-    ...(period.detail?{transactions:rows.results.map(({lockDate,...row})=>row)}:{}),
+    ...(period.includeMerchants?{merchants:summarizeMerchants(converted.rows,aliases)}:{}),
+    ...(period.detail?{transactions:applyMerchantAliases(rows.results,aliases).map(({lockDate,...row})=>row)}:{}),
   };
 }

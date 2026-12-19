@@ -1,6 +1,9 @@
 package com.lofuyu.borderledger.auth
 
 import com.lofuyu.borderledger.api.CaptureApi
+import com.lofuyu.borderledger.capture.AndroidNotificationSnapshot
+import com.lofuyu.borderledger.capture.verifies
+import com.lofuyu.borderledger.capture.SourceProfile
 import com.lofuyu.borderledger.api.CaptureApiHealth
 import com.lofuyu.borderledger.api.CaptureInstrumentHint
 import com.lofuyu.borderledger.api.CapturePairingRequest
@@ -149,41 +152,19 @@ class CaptureOnboardingCoordinator(
         val binding = ownerSession.binding() ?: return
         val result = loadProfiles(repository, binding)
         if (ownerSession.binding() != binding) return
-        _state.value = when (result) {
-            is CaptureProfileLoadResult.Available -> if (result.profiles.isEmpty()) {
-                _state.value.copy(
-                    profiles = emptyList(),
-                    selected = null,
-                    selectedInstrumentLabel = null,
-                    consentRecorded = false,
-                    credentialExpiresAt = null,
-                    sourceConfigRevision = null,
-                    sourceSetupStatus = CaptureSourceSetupStatus.Unavailable,
-                    sourceSetupMessage = CAPTURE_SOURCE_SETUP_UNAVAILABLE_MESSAGE,
-                )
-            } else {
-                _state.value.copy(
-                    profiles = result.profiles,
-                    selected = null,
-                    selectedInstrumentLabel = null,
-                    consentRecorded = false,
-                    credentialExpiresAt = null,
-                    sourceConfigRevision = result.revision,
-                    sourceSetupStatus = CaptureSourceSetupStatus.Available,
-                    sourceSetupMessage = "",
-                )
-            }
-            is CaptureProfileLoadResult.Unavailable -> _state.value.copy(
-                profiles = emptyList(),
-                selected = null,
-                selectedInstrumentLabel = null,
-                consentRecorded = false,
-                credentialExpiresAt = null,
-                sourceConfigRevision = null,
-                sourceSetupStatus = CaptureSourceSetupStatus.Unavailable,
-                sourceSetupMessage = result.message,
-            )
-        }.recalculate()
+        val available = (result as? CaptureProfileLoadResult.Available)?.takeIf { it.profiles.isNotEmpty() }
+        val profiles = available?.profiles.orEmpty()
+        if (available != null && sameProfiles(available)) return
+        setProfiles(profiles)
+        _state.value = _state.value.copy(
+            sourceConfigRevision = available?.revision,
+            sourceSetupMessage = (result as? CaptureProfileLoadResult.Unavailable)?.message ?: _state.value.sourceSetupMessage,
+        )
+    }
+
+    private fun sameProfiles(available: CaptureProfileLoadResult.Available): Boolean {
+        val previous = _state.value
+        return previous.profiles == available.profiles && previous.sourceConfigRevision == available.revision
     }
 
     private suspend fun loadProfiles(repository: CaptureProfileRepository, binding: SessionBinding): CaptureProfileLoadResult = try {
@@ -195,6 +176,7 @@ class CaptureOnboardingCoordinator(
     fun setProfiles(profiles: List<CaptureSourceProfile>) {
         _state.value = _state.value.copy(
             profiles = profiles,
+            sourceTest = SourceTestResult.NotRun,
             selected = null,
             selectedInstrumentLabel = null,
             consentRecorded = false,
@@ -211,13 +193,16 @@ class CaptureOnboardingCoordinator(
         _state.value = _state.value.copy(
             selected = CaptureScopeConsent(profile.sourceProfileId, profile.accountId, currency, profile.instrumentHint),
             selectedInstrumentLabel = profile.instrumentLabel,
+            credentialExpiresAt = null,
             sourceTest = SourceTestResult.NotRun,
             consentRecorded = false,
         ).recalculate()
     }
 
     fun setNotificationAccess(value: NotificationAccessState) {
-        _state.value = _state.value.copy(notificationAccess = value).recalculate()
+        val next = _state.value.copy(notificationAccess = value)
+        _state.value = if (value == NotificationAccessState.Granted) next.recalculate()
+        else next.copy(sourceTest = SourceTestResult.NotRun, consentRecorded = false).recalculate()
     }
 
     fun setAppNotificationPermission(value: AppNotificationPermissionState) {
@@ -231,10 +216,14 @@ class CaptureOnboardingCoordinator(
         ).recalculate()
     }
 
+    private fun CaptureOnboardingState.canTest() = selected != null && notificationAccess == NotificationAccessState.Granted
+
+    @Volatile private var testStartedAt = Long.MAX_VALUE
+
     /** Requests a real observation; only a listener-supplied evidence event can produce Passed. */
     fun requestSourceTest() {
         val current = _state.value.recalculate()
-        if (ownerSession.state.value !is OwnerSessionState.SignedIn || current.selected == null) {
+        if (owner() == null || !current.canTest()) {
             _state.value = current
             return
         }
@@ -242,7 +231,20 @@ class CaptureOnboardingCoordinator(
             CaptureApiHealth.Offline, CaptureApiHealth.Unavailable -> SourceTestResult.Unavailable
             else -> SourceTestResult.Awaiting
         }
+        testStartedAt = System.currentTimeMillis()
         _state.value = current.copy(sourceTest = result, consentRecorded = false).recalculate()
+    }
+
+    internal fun owner() = ownerSession.binding()
+
+    internal fun observeNotification(snapshot: AndroidNotificationSnapshot, profile: SourceProfile) {
+        val current = _state.value
+        val selected = current.selected ?: return
+        if (current.sourceTest != SourceTestResult.Awaiting || currentBinding != owner()) return
+        if (!snapshot.verifies(profile, selected, testStartedAt)) return
+        if (currentBinding == owner()) {
+            _state.compareAndSet(current, current.copy(sourceTest = SourceTestResult.Passed, consentRecorded = false).recalculate())
+        }
     }
 
     /** Accepts only evidence tied to the currently selected source/account/currency scope. */
@@ -304,7 +306,14 @@ class CaptureOnboardingCoordinator(
         } catch (_: Exception) {
             current.copy(health = CaptureHealth.Error, consentRecorded = false)
         }
-        if (ownerSession.binding() == binding) _state.value = next
+        if (canFinish(binding, current)) _state.value = next.copy(appNotificationPermission = _state.value.appNotificationPermission)
+    }
+
+    private fun canFinish(binding: SessionBinding, issued: CaptureOnboardingState): Boolean {
+        val active = _state.value
+        return ownerSession.binding() == binding && active.selected == issued.selected &&
+            active.sourceConfigRevision == issued.sourceConfigRevision && active.consentRecorded &&
+            active.notificationAccess == NotificationAccessState.Granted && active.sourceTest == SourceTestResult.Passed
     }
 
     private suspend fun issueBoundCredential(binding: SessionBinding, current: CaptureOnboardingState): String? {
@@ -314,7 +323,7 @@ class CaptureOnboardingCoordinator(
                 credentials.clear()
             }
         }
-        if (!retired) return null
+        if (!retired || !canFinish(binding, current)) return null
         val grant = withContext(OwnerWork(binding)) { captureApi.issueCaptureCredential(
             CapturePairingRequest(
                 deviceName = deviceName,
@@ -323,7 +332,7 @@ class CaptureOnboardingCoordinator(
                 expectedRevision = current.sourceConfigRevision ?: 0,
             ),
         ) }
-        if (ownerSession.binding() != binding || grant.identity != binding.identity) {
+        if (!canFinish(binding, current) || grant.identity != binding.identity) {
             retainRevocation(RevocationIntent(RevocationGrantType.CaptureCredential, grant.generation, grant.revocationCapability, Instant.now().toString()))
             return null
         }
@@ -362,6 +371,7 @@ class CaptureOnboardingCoordinator(
             selected == null -> CaptureHealth.SourceSelectionRequired
             notificationAccess != NotificationAccessState.Granted -> CaptureHealth.NotificationAccessRequired
             sourceTest != SourceTestResult.Passed -> if (sourceTest == SourceTestResult.Unsupported) CaptureHealth.ImportOnly else CaptureHealth.SourceTestRequired
+            apiHealth == CaptureApiHealth.Revoked -> CaptureHealth.NeedsRenewal
             !consentRecorded -> CaptureHealth.ConsentRequired
             apiHealth == CaptureApiHealth.Offline || apiHealth == CaptureApiHealth.Unavailable -> CaptureHealth.ApiUnavailable
             else -> CaptureHealth.Ready

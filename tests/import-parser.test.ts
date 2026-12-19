@@ -3,6 +3,14 @@ import { parseStatementCsv } from '../src/domain/imports';
 import { createCurrencyRegistry } from '../src/domain/currencies';
 
 describe('statement import parser', () => {
+  it('rejects rolled-over dates and unmatched quotes before presenting any commit action', () => {
+    const options = {accountId:'checking',source:'statement' as const,defaultCurrency:'CAD'};
+    for (const row of ['2026-02-29,Cafe,1.00','2026-04-31,Cafe,1.00','2026-03-08,Cafe,"1.00']) {
+      const result = parseStatementCsv('Posted Date,Details,Value\n' + row,options);
+      expect(result.transactions, row).toEqual([]);
+      expect(result.errors[0]).toMatch(/^Row 2:/);
+    }
+  });
   it('normalizes a CSV statement with currency and date fields', () => {
     const result = parseStatementCsv(
       'Date,Description,Amount,Currency,Category\n2026-10-09,Metro Toronto,-12.50,CAD,Transport\n2026-10-08,Refund - Cafe,4.00,CAD,',

@@ -1,9 +1,11 @@
+import {wealthLabel} from '../../../shared/i18n/wealth-pulse';
 import { translatePlural } from '../../../shared/i18n';
 import { localizedWealthMessage, type WealthTranslate } from './wealth-messages';
 import { useWebFormats, type WebFormats } from '../../i18n/web-formats';
 import { useWebLanguage } from '../../i18n/web-language';
 import { useCallback, useEffect, useState } from 'react';
 import { DateField } from '../DateField';
+import {useRouteRevision,useRouteSnapshot,type RouteSnapshot} from '../../workspace-refresh';
 import { ArrowUpRight, BarChart3, CalendarDays, CircleAlert, Coins, Download, Landmark, RefreshCw, Scale, ShieldCheck, UploadCloud, WalletCards, X } from 'lucide-react';
 import type { LedgerApi } from '../../domain/api';
 import type { CanonicalInstrument } from '../../domain/wealth-types';
@@ -39,11 +41,35 @@ async function loadWealthData(api: LedgerApi, range: { from: string; to: string 
   return { snapshot, report };
 }
 
+const lastWealth:RouteSnapshot<Awaited<ReturnType<typeof loadWealthData>>>=new WeakMap();
 function useWealthData(api: LedgerApi, range: { from: string; to: string }) {
-  const [status, setStatus] = useState<LoadStatus>('loading'); const [error, setError] = useState<string | null>(null); const [snapshot, setSnapshot] = useState<WealthPayload | null>(null); const [report, setReport] = useState<WealthReportPayload | null>(null); const [reloadKey, setReloadKey] = useState(0);
+  const [status, setStatus] = useState<LoadStatus>('loading');
+  const [error, setError] = useState<string | null>(null);
+  const [result,publish,last]=useRouteSnapshot(lastWealth,api,reportPath(range));
+  const [reloadKey, setReloadKey] = useState(0);
   const reload = useCallback(async () => { setReloadKey((key) => key + 1); }, []);
-  useEffect(() => { let cancelled = false; if (!validReportRange(range)) { setStatus('error'); setError('Choose a start date on or before the end date.'); return () => { cancelled = true; }; } setStatus('loading'); setError(null); void loadWealthData(api, range).then((next) => { if (cancelled) return; setSnapshot(next.snapshot); setReport(next.report); setStatus('ready'); }).catch((cause) => { if (cancelled) return; setSnapshot(null); setReport(null); setStatus('error'); setError(errorMessage(cause)); }); return () => { cancelled = true; }; }, [api, range.from, range.to, reloadKey]);
-  return { status, error, snapshot, report, reload };
+  const revision=useRouteRevision(status==='loading');
+  useEffect(() => {
+    let cancelled = false;
+    if (!validReportRange(range)) {
+      setStatus('error');
+      setError('Choose a start date on or before the end date.');
+      return;
+    }
+    setStatus('loading');
+    setError(null);
+    void loadWealthData(api, range).then(next => {
+      if (cancelled) return;
+      publish(next);
+      setStatus('ready');
+    }).catch(cause => {
+      if (cancelled) return;
+      setStatus('error');
+      setError(errorMessage(cause));
+    });
+    return () => { cancelled = true; };
+  }, [api, range.from, range.to, reloadKey, revision, publish]);
+  return { status, error, snapshot:last?.snapshot, report:result?.report, reload };
 }
 
 export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linkedAccounts?: readonly { id: string; name: string; currency?: string }[] }) {
@@ -51,9 +77,11 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
   const { t } = useWebLanguage();
   const [range, setRange] = useState(reportRange); const state = useWealthData(api, range); const [subview, setSubview] = useState<WealthSubview>('overview'); const [showCadEstimate, setShowCadEstimate] = useState(false); const [accountFormOpen, setAccountFormOpen] = useState(false); const [eventFormOpen, setEventFormOpen] = useState(false); const [valuationFormOpen, setValuationFormOpen] = useState(false); const [accountManagementOpen, setAccountManagementOpen] = useState(false); const [editingAccount, setEditingAccount] = useState<WealthPayload['accounts'][number] | null>(null); const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null); const [selectedInstrument, setSelectedInstrument] = useState<{ accountId: string; instrument: CanonicalInstrument } | null>(null); const [notice, setNotice] = useState<string | null>(null); const [showTools, setShowTools] = useState(false);
   const accounts = state.snapshot?.accounts ?? []; const openAccountForm = (account: WealthPayload['accounts'][number] | null = null) => { setEditingAccount(account); setAccountManagementOpen(true); setAccountFormOpen(true); }; const onSaved = async () => { setAccountFormOpen(false); setEditingAccount(null); setEventFormOpen(false); setValuationFormOpen(false); await state.reload(); };
-  if ((state.status === 'loading' || state.status === 'error') && (!state.snapshot || !state.report)) return <WealthState status={state.status === 'loading' ? 'loading' : 'error'} message={state.error} onRetry={state.reload} />;
-  if (!state.snapshot || !state.report) return <WealthState status="error" message={state.error} onRetry={state.reload} />;
-  if (accounts.length === 0 && !accountFormOpen && !accountManagementOpen) return <WealthEmpty onAdd={() => openAccountForm()} onImport={() => setAccountManagementOpen(true)} />;
+  if (!state.snapshot) return <WealthState status={state.status === 'loading' ? 'loading' : 'error'} message={state.error} onRetry={state.reload} />;
+  if (accounts.length === 0 && !accountFormOpen && !accountManagementOpen) return <>
+    {state.status==='error'&&<WealthState status="error" message={state.error} onRetry={state.reload}/>}
+    <WealthEmpty onAdd={() => openAccountForm()} onImport={() => setAccountManagementOpen(true)} />
+  </>;
   const { snapshot, report } = state;
   const openSubview = (next: WealthSubview) => { setAccountManagementOpen(false); setSubview(next); setSelectedInstrument(null); };
   const exportWealth = async () => { try { const response = await api('/api/wealth/export?format=json'); const csv = isRecord(response) && typeof response.csv === 'string' ? response.csv : null; if (!csv) throw new Error('The canonical wealth export was not available.'); downloadText('border-ledger-wealth.csv', csv); setNotice('Canonical wealth CSV exported.'); } catch (cause) { setNotice(errorMessage(cause)); } };
@@ -63,14 +91,14 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
       {valuationFormOpen ? <WealthValuationForm api={api} revision={state.snapshot.revision} accounts={accounts} positions={valuationInstruments(t, state.snapshot)} onSaved={onSaved} onCancel={() => setValuationFormOpen(false)} /> : null}
   </>;
   const tools = <>
-      <div className="wealth-toolbar-actions"><button type="button" className="outline-button" onClick={() => { void exportWealth(); }}><Download size={15} /> {t("Export")}</button><button type="button" className="outline-button" onClick={() => { setShowTools(false); setAccountManagementOpen(true); }}>{t("Manage accounts")}</button><button type="button" className="primary-button" onClick={() => setShowTools((open) => !open)} aria-expanded={showTools} aria-controls="wealth-tools"><Coins size={15} /> {t("Add data")}</button></div>
+      <div className="wealth-toolbar-actions"><button type="button" className="quiet-button wealth-export" aria-label={t("Export")} onClick={() => { void exportWealth(); }}><Download size={20} aria-hidden="true"/> <span>{t("Export")}</span></button><button type="button" className="quiet-button" onClick={() => { setShowTools(false); setAccountManagementOpen(true); }}>{t("Manage accounts")}</button><button type="button" className="primary-button" onClick={() => setShowTools((open) => !open)} aria-expanded={showTools} aria-controls="wealth-tools"><Coins size={15} /> {t("Add data")}</button></div>
     {showTools && <div id="wealth-tools" className="wealth-tools" role="region" aria-label={t("Add wealth data")}>
       <button type="button" onClick={() => { openAccountForm(); setShowTools(false); }}>{t("Add account")}</button>
       <button type="button" onClick={() => { setEventFormOpen(true); setShowTools(false); }}>{t("Record event")}</button>
       <button type="button" onClick={() => { setValuationFormOpen(true); setShowTools(false); }}>{t("Add dated value")}</button>
     </div>}
   </>;
-  const panels = accountManagementOpen ? null : subview === 'overview'
+  const panels = accountManagementOpen || !report ? null : subview === 'overview'
     ? overviewPanels({ t, api, snapshot, report, selectedAccountId, onSelectAccount: setSelectedAccountId, showCadEstimate, setShowCadEstimate })
     : subview === 'investments'
       ? investmentPanels({ api, snapshot, report, selectedAccountId, selectedInstrument, setSelectedInstrument, setSelectedAccountId })
@@ -80,26 +108,33 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
     <header className="wealth-page-intro">
       <h1>{t("Wealth")}</h1>
       <div className="wealth-page-actions">
+        <details className="wealth-period">
+          <summary><CalendarDays size={20} aria-hidden="true"/> {range.from || t('From')} – {range.to || t('To')}</summary>
+          <div className="wealth-period-fields">
         <DateField className="wealth-date-field" label={t("From")} value={range.from} max={range.to} onValueChange={(from) => setRange((current) => ({ ...current, from }))} aria-label={t("Report start date")} />
         <DateField className="wealth-date-field" label={t("To")} value={range.to} min={range.from} onValueChange={(to) => setRange((current) => ({ ...current, to }))} aria-label={t("Report end date")} />
-        <button type="button" className="quiet-button" onClick={() => { void state.reload(); }}><RefreshCw size={15} /> {t("Refresh")}</button>
+          </div>
+        </details>
+        <button type="button" className="quiet-button wealth-refresh" aria-label={t("Refresh")} onClick={() => { void state.reload(); }}><RefreshCw size={20} aria-hidden="true"/> <span>{t("Refresh")}</span></button>
       </div>
     </header>
     {state.status === 'loading' ? <div className="wealth-notice" role="status"><RefreshCw size={16} className="is-spinning" /><span>{t("Refreshing the selected dated period…")}</span></div> : null}{state.status === 'error' ? <div className="wealth-coverage is-incomplete" role="alert"><CircleAlert size={15} /><span>{localizedWealthMessage(t, state.error)}</span></div> : null}
     {notice ? <div className="wealth-notice" role="status"><ShieldCheck size={16} /><span>{localizedWealthMessage(t, notice)}</span><button type="button" className="icon-button" onClick={() => setNotice(null)} aria-label={t("Dismiss wealth notice")}><X size={15} /></button></div> : null}
+    <div className="wealth-navigation">
     <nav className="wealth-subnav" aria-label={t("Wealth sections")}>{([['overview', 'Overview'], ['investments', 'Investments'], ['cashflow', 'Cash flow']] as const).map(([id, label]) => {
       const active = !accountManagementOpen && subview === id;
       return <button type="button" key={id} aria-pressed={active} className={active ? 'is-active' : ''} onClick={() => openSubview(id)}>{t(label)}</button>;
     })}</nav>
+    {!accountManagementOpen && tools}
+    </div>
     <section className={accountManagementOpen ? 'wealth-management-view' : 'wealth-page'} aria-labelledby={accountManagementOpen ? 'wealth-management-title' : undefined}>
       {accountManagementOpen ? <div className="wealth-management-heading">
         <button type="button" className="quiet-button" onClick={() => openSubview('overview')}>{t("← Back to Overview")}</button>
         <h2 id="wealth-management-title">{t("Manage wealth accounts")}</h2>
       </div> : panels?.metrics}
-      {!accountManagementOpen && tools}
       {forms}
       {accountManagementOpen ? <WealthAccounts api={api} snapshot={snapshot} onSaved={onSaved} onNotice={setNotice} onAddAccount={() => openAccountForm()} onEditAccount={openAccountForm} onAddEvent={() => setEventFormOpen(true)} onAddValue={() => setValuationFormOpen(true)} selectedAccountId={selectedAccountId} setSelectedAccountId={setSelectedAccountId} />
-        : <><CoverageNotice coverage={report.coverage} />{panels?.details}</>}
+        : report&&<><CoverageNotice coverage={report.coverage} />{panels?.details}</>}
     </section>
   </div>;
 }
@@ -205,18 +240,19 @@ function WealthOverviewMetrics({ snapshot, assets, debts, currencies, firstCurre
   const formats = useWebFormats();
   const { t } = useWebLanguage();
   const sourceLaneCurrencies = showCadEstimate ? currencies : currencies.slice(1);
-  const leadValue = showCadEstimate ? formats.formatWealthMoney(cadEstimate, 'CAD') : formatSourceTotal(formats, snapshot, firstCurrency);
+  const leadCurrency = showCadEstimate ? 'CAD' : firstCurrency;
+  const leadValue = showCadEstimate ? formats.formatWealthMoney(cadEstimate, leadCurrency) : formatSourceTotal(formats, snapshot, leadCurrency);
   const leadNote = showCadEstimate ? (cadEstimate === null ? t("CAD estimate unavailable · conversion coverage incomplete") : t("CAD estimate · server conversion complete")) : t("{currency} total", { currency: firstCurrency });
-  return <>
+  return <div className="wealth-position">
     <section className="wealth-net-worth" aria-label={t("Net worth summary")}>
       <header><h2>{t("Net worth")}</h2><span>{t("As of")} <time dateTime={snapshot.asOf}>{snapshot.asOf}</time></span></header>
       <dl className="wealth-net-worth-amounts">
-        <div><dt>{leadNote}</dt><dd>{leadValue}</dd>{!showCadEstimate && <ValuationGap snapshot={snapshot} currency={firstCurrency} />}</div>
+        <div><dt>{leadNote}</dt><dd>{leadValue} <span className="pulse-unit">{leadCurrency}</span></dd>{!showCadEstimate && <ValuationGap snapshot={snapshot} currency={firstCurrency} />}</div>
         {sourceLaneCurrencies.map((currency) => <div className="wealth-source-metric" key={currency}><dt>{t("{currency} total", { currency })}</dt><dd>{formatSourceTotal(formats, snapshot, currency)}</dd><ValuationGap snapshot={snapshot} currency={currency} /></div>)}
       </dl>
     </section>
     <section className="wealth-metric-grid wealth-overview-subtotals" aria-label={t("Assets and debts")}><div className="wealth-source-metric"><span>{t("Assets")}</span><strong>{breakdownMetric(t, formats, assets, t("No assets recorded"))}</strong></div><div className="wealth-source-metric"><span>{t("Debts")}</span><strong>{breakdownMetric(t, formats, debts, t("No debts recorded"))}</strong></div></section>
-  </>;
+  </div>;
 }
 
 function ValuationGap({ snapshot, currency }: { snapshot: WealthPayload; currency: string }) {
@@ -239,8 +275,9 @@ function overviewPanels({ t, api, snapshot, report, showCadEstimate, setShowCadE
   return {
     metrics: <WealthOverviewMetrics snapshot={snapshot} assets={assets} debts={debts} currencies={currencies} firstCurrency={firstCurrency} cadEstimate={cadEstimate} showCadEstimate={showCadEstimate} />,
     details: <>
+      <section className="wealth-overview-grid"><div className="wealth-panel wealth-history-panel"><div className="wealth-section-heading"><div><h2>{t("Net worth history")}</h2><p>{t("Only observations that exist in the ledger are plotted.")}</p></div><BarChart3 size={18} aria-hidden="true" /></div><WealthHistoryChart history={report.history} showCadEstimate={showCadEstimate} preferredCurrency={firstCurrency} />
       <WealthOverviewFxOptions fx={report.fx} showCadEstimate={showCadEstimate} setShowCadEstimate={setShowCadEstimate} />
-      <section className="wealth-overview-grid"><div className="wealth-panel wealth-history-panel"><div className="wealth-section-heading"><div><h2>{t("Net worth history")}</h2><p>{t("Only observations that exist in the ledger are plotted.")}</p></div><BarChart3 size={18} aria-hidden="true" /></div><WealthHistoryChart history={report.history} showCadEstimate={showCadEstimate} preferredCurrency={firstCurrency} /></div><WealthAccountBreakdown snapshot={snapshot} onSelectAccount={onSelectAccount} /></section>
+      </div><WealthAccountBreakdown snapshot={snapshot} onSelectAccount={onSelectAccount} /></section>
       {selectedAccountId ? <WealthAccountHistory api={api} snapshot={snapshot} accountId={selectedAccountId} onClose={() => onSelectAccount(null)} /> : null}
     </>,
   };
@@ -255,7 +292,7 @@ function accountHasExplicitZeroHoldings(account: WealthPayload['accounts'][numbe
 
 function WealthAccountBreakdown({ snapshot, onSelectAccount }: { snapshot: WealthPayload; onSelectAccount?: (id: string) => void }) {
   const formats = useWebFormats();
-  const { t, language } = useWebLanguage(); return <section className="wealth-panel wealth-account-breakdown" aria-labelledby="wealth-account-breakdown-title"><div className="wealth-section-heading"><div><h2 id="wealth-account-breakdown-title">{t("Account breakdown")}</h2><p>{t("Aggregate accounts are counted once; holdings accounts show cash and positions separately.")}</p></div><Landmark size={18} aria-hidden="true" /></div><div className="wealth-account-list">{snapshot.accounts.map((account) => { const accountPositions = snapshot.positions.filter((position) => position.accountId === account.id); const accountCash = snapshot.cash.filter((cash) => cash.accountId === account.id); const lanes: Record<string, number> = {}; accountPositions.forEach((position) => addCurrencyAmount(lanes, position.instrument.currency, position.marketValueMinor)); accountCash.forEach((cash) => addCurrencyAmount(lanes, cash.currency, cash.amountMinor)); const incomplete = account.mode === 'holdings' && accountPositions.some((position) => position.marketValueMinor === null); const explicitZero = accountHasExplicitZeroHoldings(account, accountPositions, accountCash); const aggregateValue = account.valueState === 'missing' ? null : account.valueMinor ?? account.amountMinor ?? null; const aggregateUnavailable = account.mode === 'aggregate' && (!account.currency || aggregateValue === null); const value = account.mode === 'aggregate' ? aggregateUnavailable ? formats.unavailable : formats.formatWealthMoney(aggregateValue, account.currency!) : explicitZero ? formats.formatWealthMoney(0, account.currency!) : formatCurrencyLanes(formats, lanes, incomplete); const state = account.mode === 'aggregate' ? aggregateUnavailable ? t("Missing dated value or currency") : account.valueState === 'stale' ? t("Stale dated value") : account.valueObservedAt ? t("Observed {date}", {date: account.valueObservedAt}) : t("Aggregate value") : explicitZero ? t("Observed zero balance") : incomplete ? t("Incomplete valuation") : Object.keys(lanes).length ? t("Original currency values") : t("No holdings"); return <button type="button" className="wealth-account-row" key={account.id} onClick={() => onSelectAccount?.(account.id)}><span className="wealth-account-row-main"><strong>{account.name}</strong><small>{accountKindLabel(t, account.kind)} · {account.mode === 'aggregate' ? t("Aggregate value") : t("Holdings + cash")}</small></span><span className="wealth-account-row-value">{value}<small>{state} · {accountPositions.length ? translatePlural(language, {one: "{count} holding", other: "{count} holdings"}, accountPositions.length) : t("No holdings")}</small></span><ArrowUpRight size={15} aria-hidden="true" /></button>; })}</div></section>; }
+  const { t, language } = useWebLanguage(); return <section className="wealth-panel wealth-account-breakdown" aria-labelledby="wealth-account-breakdown-title"><div className="wealth-section-heading"><div><h2 id="wealth-account-breakdown-title">{t("Account breakdown")}</h2><p>{t("Aggregate accounts are counted once; holdings accounts show cash and positions separately.")}</p></div><Landmark size={18} aria-hidden="true" /></div><div className="wealth-account-list">{snapshot.accounts.map((account) => { const accountPositions = snapshot.positions.filter((position) => position.accountId === account.id); const accountCash = snapshot.cash.filter((cash) => cash.accountId === account.id); const lanes: Record<string, number> = {}; accountPositions.forEach((position) => addCurrencyAmount(lanes, position.instrument.currency, position.marketValueMinor)); accountCash.forEach((cash) => addCurrencyAmount(lanes, cash.currency, cash.amountMinor)); const incomplete = account.mode === 'holdings' && accountPositions.some((position) => position.marketValueMinor === null); const explicitZero = accountHasExplicitZeroHoldings(account, accountPositions, accountCash); const aggregateValue = account.valueState === 'missing' ? null : account.valueMinor ?? account.amountMinor ?? null; const aggregateUnavailable = account.mode === 'aggregate' && (!account.currency || aggregateValue === null); const value = account.mode === 'aggregate' ? aggregateUnavailable ? formats.unavailable : formats.formatWealthMoney(aggregateValue, account.currency!) : explicitZero ? formats.formatWealthMoney(0, account.currency!) : formatCurrencyLanes(formats, lanes, incomplete); const state = account.mode === 'aggregate' ? aggregateUnavailable ? t("Missing dated value or currency") : account.valueState === 'stale' ? t("Stale dated value") : account.valueObservedAt ? t("Observed {date}", {date: account.valueObservedAt}) : t("Aggregate value") : explicitZero ? t("Observed zero balance") : incomplete ? t("Incomplete valuation") : Object.keys(lanes).length ? t("Original currency values") : t("No holdings"); return <button type="button" className="wealth-account-row" key={account.id} onClick={() => onSelectAccount?.(account.id)}><span className="wealth-account-row-main"><strong>{account.name}</strong><small>{accountKindLabel(t, account.kind)} · {account.mode === 'aggregate' ? t("Aggregate value") : t("Holdings + cash")}</small></span><span className="wealth-account-row-value"><strong>{value}</strong><small>{state} · {accountPositions.length ? translatePlural(language, {one: "{count} holding", other: "{count} holdings"}, accountPositions.length) : t("No holdings")}</small></span><ArrowUpRight size={15} aria-hidden="true" /></button>; })}</div></section>; }
 
 interface InvestmentSummary {
   positions: WealthPayload['positions'];
@@ -352,13 +389,14 @@ function performanceRows(t: WealthTranslate, report: WealthReportPayload): Array
 
 function HoldingRow({ position, accountName, onClick }: { position: WealthPayload['positions'][number]; accountName: string; onClick: () => void }) {
   const formats = useWebFormats();
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
   const currency = position.instrument.currency;
   return <button type="button" className="wealth-holding-row" onClick={onClick}>
     <span><strong>{position.instrument.exchange}:{position.instrument.ticker}</strong><small>{accountName} · {position.instrument.type.toUpperCase()} · {formats.formatQuantity(position.quantity)} {t("shares ·")} {currency}</small></span>
     <span>
       <strong>{formats.formatWealthMoney(position.marketValueMinor, currency)}</strong>
       {position.marketValueMinor === null ? <small>{t("Add a dated price")}</small> : position.valuation && <small>{t("Price as of")} {position.valuation.asOf}</small>}
+      {!position.basisKnown && <small>{wealthLabel(language,'basis')}</small>}
       <small>{t("Basis")} {position.basisKnown ? formats.formatWealthMoney(position.costBasisMinor, currency) : t("Unknown")} {t("· Gain")} {formats.formatWealthMoney(position.unrealizedGainMinor, currency)}</small>
     </span>
     <ArrowUpRight size={15} aria-hidden="true" />
@@ -502,6 +540,15 @@ function valuationInstruments(t: WealthTranslate, snapshot: WealthPayload): Weal
 }
 
 function WealthAccounts({ api, snapshot, onSaved, onNotice, onAddAccount, onEditAccount, onAddEvent, onAddValue, selectedAccountId, setSelectedAccountId }: { api: LedgerApi; snapshot: WealthPayload; onSaved: () => Promise<void>; onNotice: (message: string) => void; onAddAccount: () => void; onEditAccount: (account: WealthPayload['accounts'][number]) => void; onAddEvent: () => void; onAddValue: () => void; selectedAccountId: string | null; setSelectedAccountId: (id: string | null) => void }) {
-  const { t } = useWebLanguage(); return <><section className="wealth-panel wealth-source-panel"><div className="wealth-section-heading"><div><h2>{t("Wealth accounts")}</h2><p>{t("Aggregate accounts use one dated value. Holdings accounts use cash and events; switching modes opens a guided opening setup.")}</p></div><div className="wealth-form-actions"><button type="button" className="outline-button" onClick={onAddAccount}>{t("Add account")}</button><button type="button" className="quiet-button" onClick={onAddEvent}>{t("Record event")}</button><button type="button" className="quiet-button" onClick={onAddValue}>{t("Add dated value")}</button></div></div><div className="wealth-account-list">{snapshot.accounts.map((account) => <div className="wealth-account-management-row" key={account.id}><button type="button" className={`wealth-account-row ${selectedAccountId === account.id ? 'is-selected' : ''}`} onClick={() => setSelectedAccountId(account.id)}><span className="wealth-account-row-main"><strong>{account.name}</strong><small>{accountKindLabel(t, account.kind)} · {account.mode === 'aggregate' ? t("Aggregate value") : t("Holdings + cash")} · {account.currency ?? t("mixed currency")}</small></span><span className="wealth-account-row-value"><small>{account.active === false ? t("Inactive") : t("Active")}</small></span><ArrowUpRight size={15} aria-hidden="true" /></button><button type="button" className="quiet-button wealth-account-edit" onClick={() => onEditAccount(account)}>{t("Edit account")}</button></div>)}</div></section><WealthImportPanel api={api} accounts={snapshot.accounts} revision={snapshot.revision} onSaved={onSaved} onNotice={onNotice} /><WealthQuoteSettings api={api} instruments={uniqueInstruments(t, snapshot)} onNotice={onNotice} onRefresh={onSaved} /><p className="wealth-boundary-note"><ShieldCheck size={14} /> {t("Wealth values never fund Budget automatically and investment data is never sent to AI requests.")}</p></>; }
+  const { t, language } = useWebLanguage(); return <><section className="wealth-panel wealth-source-panel"><div className="wealth-section-heading"><div><h2>{t("Wealth accounts")}</h2><p>{t("Aggregate accounts use one dated value. Holdings accounts use cash and events; switching modes opens a guided opening setup.")}</p></div><div className="wealth-form-actions"><button type="button" className="outline-button" onClick={onAddAccount}>{t("Add account")}</button><button type="button" className="quiet-button" onClick={onAddEvent}>{t("Record event")}</button><button type="button" className="quiet-button" onClick={onAddValue}>{t("Add dated value")}</button></div></div><div className="wealth-account-list">{snapshot.accounts.map((account) => <div className="wealth-account-management-row" key={account.id}><button type="button" className={`wealth-account-row ${selectedAccountId === account.id ? 'is-selected' : ''}`} onClick={() => setSelectedAccountId(account.id)}><span className="wealth-account-row-main"><strong>{account.name}</strong><small>{accountKindLabel(t, account.kind)} · {account.mode === 'aggregate' ? t("Aggregate value") : t("Holdings + cash")} · {account.currency ?? t("mixed currency")}</small></span><span className="wealth-account-row-value"><small>{account.active === false ? t("Inactive") : t("Active")}</small></span><ArrowUpRight size={15} aria-hidden="true" /></button><button type="button" className="quiet-button wealth-account-edit" onClick={() => onEditAccount(account)}>{t("Edit account")}</button></div>)}</div></section>
+    <details className="wealth-files" open={!snapshot.accounts.length}>
+      <summary>{wealthLabel(language,'files')}</summary>
+      <WealthImportPanel api={api} accounts={snapshot.accounts} revision={snapshot.revision} onSaved={onSaved} onNotice={onNotice} />
+    </details>
+    <details className="wealth-prices">
+      <summary>{wealthLabel(language,'quotes')}</summary>
+      <WealthQuoteSettings api={api} instruments={uniqueInstruments(t, snapshot)} onNotice={onNotice} onRefresh={onSaved} />
+    </details>
+    <p className="wealth-boundary-note"><ShieldCheck size={14} /> {t("Wealth values never fund Budget automatically and investment data is never sent to AI requests.")}</p></>; }
 
 function downloadText(filename: string, content: string) { if (typeof URL.createObjectURL !== 'function') return; const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url); }

@@ -1,7 +1,7 @@
 import type {ToolsPorts} from '../features/tools/contracts';
 
 export const capture={health:'ConsentRequired',apiHealth:'Healthy',profiles:[{sourceProfileId:'source',displayName:'Bank alert',accountId:'account',instrumentLabel:'Card',currencies:['CAD']}],selectedSourceProfileId:'source',selectedCurrency:'CAD',notificationAccess:'Granted',appNotificationPermission:'Blocked',sourceTest:'Passed',consentRecorded:false,credentialExpiresAt:null,sourceConfigRevision:4,sourceSetupStatus:'Available'};
-export const files={importState:'ready',exportState:'idle',previewId:'preview',revision:3,expiresAt:'2026-11-01T00:00:00Z',rowCount:1,selectedRowCount:1,duplicates:[],errors:[],importReceiptId:null,exportReceiptId:null};
+export const files={importState:'ready',exportState:'idle',previewId:'preview',revision:3,expiresAt:new Date(Date.now()+24*60*60*1000).toISOString(),rowCount:1,selectedRowCount:1,duplicates:[],errors:[],importReceiptId:null,exportReceiptId:null};
 export const row={rowId:'row',rowIndex:1,accountId:'account',date:'2026-10-15',merchant:'Coffee',amountMinor:'9007199254740993',currency:'CAD',category:'Food',kind:'expense',status:'posted',selected:true};
 const subscription={remove(){}};
 export function fixture(){

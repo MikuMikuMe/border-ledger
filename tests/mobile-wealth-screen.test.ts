@@ -35,6 +35,40 @@ const reactNativeAccessibilityRoles = new Set([
 ]);
 
 describe('Android Wealth views', () => {
+  it('keeps dated aggregate liabilities separate from holdings and marks missing balances', () => {
+    const snapshot = decodeWealthSnapshot(JSON.stringify({...data, accounts: [
+      {id:'mortgage',name:'Mortgage',kind:'debt',mode:'aggregate',currency:'CAD',valueMinor:120200,valueState:'fresh',valueObservedAt:'2026-10-25'},
+      {id:'home',name:'Home',kind:'manual_asset',mode:'aggregate',currency:'CAD',valueMinor:null,valueState:'missing'},
+      {...data.accounts[0],valueMinor:900000,valueState:'fresh'},
+    ]}));
+    let tree: any;
+    act(() => { tree = create(React.createElement(WealthOverview, {dark:false,data:snapshot,onAction:vi.fn()})); });
+    const text = JSON.stringify(tree.toJSON());
+    expect(text).toContain('Mortgage');
+    expect(text).toContain('CAD 1,202.00');
+    expect(text).toContain('2026-10-25');
+    expect(text).toContain('Home');
+    expect(text).not.toContain('9,000.00');
+    act(() => tree.unmount());
+  });
+
+  it('keeps a long history compact and reveals all dated observations on demand', () => {
+    const history = Array.from({length: 15}, (_, index) => ({
+      date: '2026-10-' + String(index + 1).padStart(2, '0'), totals: {CAD: 12000 + index}, complete: true,
+    }));
+    let tree: any;
+    act(() => { tree = create(React.createElement(WealthOverview, { dark: true, data: {...data, history}, onAction: vi.fn() })); });
+    const list = () => tree.root.findByProps({accessibilityLabel: 'Net worth history list'});
+    expect(list().findAllByProps({accessible: true})).toHaveLength(3);
+    const toggle = () => tree.root.findByProps({accessibilityLabel: 'All dated observations'});
+    act(() => toggle().props.onPress());
+    expect(toggle().props.accessibilityState.expanded).toBe(true);
+    expect(list().findAllByProps({accessible: true})).toHaveLength(15);
+    act(() => toggle().props.onPress());
+    expect(list().findAllByProps({accessible: true})).toHaveLength(3);
+    act(() => tree.unmount());
+  });
+
   it('uses one accessible tab group to leave and return to Wealth Overview', async () => {
     const service = { read: vi.fn(async () => JSON.stringify(data)), startWrite: vi.fn(), onChanged: () => ({ remove() {} }) };
     let tree: any;
@@ -96,6 +130,33 @@ describe('Android Wealth views', () => {
     expect(output).toContain('Unavailable');
   });
 
+  it('updates a selected currency and date without borrowing a missing comparison',()=>{
+    const history=[
+      {date:'2026-11-01',complete:true,totals:{CAD:5000,USD:9200}},
+      {date:'2026-11-02',complete:true,totals:{CAD:7100,USD:null}},
+      {date:'2026-11-03',complete:false,totals:{CAD:7300,USD:9100}},
+    ];
+    let tree:any;
+    act(()=>{tree=create(React.createElement(WealthOverview,{dark:true,data:{...data,totalByCurrency:{CAD:7300,USD:9400},history},onAction:vi.fn()}));});
+    const series=(currency:string)=>tree.root.findAll((node:any)=>node.type==='Text' && node.props.accessibilityLabel?.startsWith(currency+' net worth history chart'))[0].parent;
+    const copy=(currency:string)=>series(currency).findAllByType('Text').map((node:any)=>node.children.join('').replaceAll('\u00a0',' ')).join('\n');
+    const choose=(currency:string,date:string)=>act(()=>series(currency).findAll((node:any)=>node.type==='Pressable' && node.props.accessibilityLabel.includes(date))[0].props.onPress());
+    expect(copy('CAD')).not.toMatch(/CAD\s*73.00/);
+    expect(copy('USD')).toMatch(/USD\s*91.00/);
+    choose('CAD','2026-11-03');
+    expect(copy('CAD')).toMatch(/CAD\s*73.00/);
+    expect(copy('CAD')).toMatch(/Observed subtotal change · CAD\s*2.00/);
+    expect(copy('USD')).toContain('Unavailable');
+    expect(copy('USD')).not.toContain('Observed subtotal change');
+    choose('CAD','2026-11-02');
+    expect(copy('CAD')).toMatch(/Change since 2026-11-01 · CAD\s*21.00/);
+    expect(copy('CAD')).toContain('2026-11-02 · Complete observation');
+    expect(copy('USD')).toContain('2026-11-03 · Known subtotal');
+    choose('CAD','2026-11-01');
+    expect(copy('CAD')).toMatch(/CAD\s*50.00/);
+    expect(copy('CAD')).not.toContain('Change since');
+  });
+
   it('preserves handler history coverage and labels known subtotals without treating them as full net worth', () => {
     const decoded = decodeWealthSnapshot(JSON.stringify({
       ...data,
@@ -114,6 +175,15 @@ describe('Android Wealth views', () => {
     expect(output).toContain('Known subtotal');
     expect(output).toContain('Complete observation');
     expect(tree.root.findAllByProps({ accessible: true }).map((node: AccessibilityNode) => String(node.props.accessibilityLabel)).some((label: string) => label.includes('Known subtotal'))).toBe(true);
+  });
+
+  it('presents native CAD balances without requesting conversion coverage',()=>{
+    let tree:any;
+    act(()=>{tree=create(React.createElement(WealthOverview,{dark:false,data:{...data,totalByCurrency:{CAD:147000}},onAction:vi.fn()}));});
+    const output=JSON.stringify(tree.toJSON());
+    expect(output).toContain('1,470.00');
+    expect(output).not.toContain('CAD estimate unavailable');
+    expect(output).not.toContain('Add dated FX coverage');
   });
 
   it('renders the server CAD estimate with exact dated EUR-base FX provenance', () => {
@@ -358,6 +428,7 @@ describe('Android Wealth views', () => {
     const output = JSON.stringify(tree.toJSON());
     expect(output).toContain('Investment income and expenses');
     expect(output).toContain('Brokerage sweep');
+    expect(output).not.toMatch(/\bconfirmed\b/i);
     expect(output).toContain('Linked bank record');
     expect(output).toContain('Fee');
     expect(output).toContain('Withholding');
@@ -406,7 +477,9 @@ describe('Android Wealth views', () => {
       startWrite: vi.fn(async (operationId: string, action: string) => operation(operationId, action)),
       startCsvImport: vi.fn(async (operationId: string) => operation(operationId, 'wealth_csv-preview')),
       startCsvTemplate: vi.fn(async (operationId: string) => operation(operationId, 'wealth_csv-template')),
-      readCsvPreview: vi.fn(async (operationId: string) => JSON.stringify({ previewId: operationId, rowCount: 0, errors: [], duplicates: [] })),
+      readCsvPreview: vi.fn(async (operationId: string) => JSON.stringify({
+        previewId: operationId, revision: 1, rows: [{ rowId: 'row-1', rowIndex: 0, error: 'Invalid price' }], duplicates: [],
+      })),
       onChanged: () => ({ remove() {} }),
     };
     let tree: any;
@@ -415,6 +488,8 @@ describe('Android Wealth views', () => {
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Choose Wealth action' }).props.onPress(); });
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Preview CSV' }).props.onPress(); await Promise.resolve(); });
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Choose Wealth CSV file' }).props.onPress(); await Promise.resolve(); await Promise.resolve(); });
+    expect(JSON.stringify(tree.toJSON())).toContain('Error: Invalid price');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('Saved. Refreshing server-calculated Wealth');
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Save Wealth CSV template' }).props.onPress(); await Promise.resolve(); });
     expect(service.startCsvImport).toHaveBeenCalledTimes(1);
     expect(service.readCsvPreview).toHaveBeenCalledWith(expect.any(String));
@@ -450,12 +525,41 @@ describe('Android Wealth views', () => {
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Choose Wealth action' }).props.onPress(); });
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Commit CSV' }).props.onPress(); await Promise.resolve(); });
     expect(JSON.stringify(tree.toJSON())).toContain('10 rows ready to commit · 10 staged');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('Saved. Refreshing server-calculated Wealth');
     expect(tree.root.findByProps({ accessibilityLabel: 'Show CSV column mapping' })).toBeTruthy();
     expect(tree.root.findAllByProps({ accessibilityRole: 'button' }).length).toBeLessThan(100);
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Commit previewed Wealth CSV' }).props.onPress(); await Promise.resolve(); });
     const commitCall = startWrite.mock.calls.find(([, action]) => action === 'csv-commit');
     expect(commitCall).toBeTruthy();
+    expect(JSON.stringify(tree.toJSON())).toContain('Saved. Refreshing server-calculated Wealth');
     expect(JSON.parse(String(commitCall?.[2]))).toEqual({ previewId: 'preview-10', expectedRevision: 8, rowIds: previewRows.map(row => row.rowId) });
+  });
+
+  it('names both transfer accounts from the ledger and the preview when accountId is blank', () => {
+    const event = { kind: 'transfer', accountId: '', fromAccountId: 'brokerage', toAccountId: 'new' };
+    const rows = [
+      { rowId: 'open', rowIndex: 0, recordType: 'account', record: { account: { id: 'new', name: 'Retirement' } } },
+      { rowId: 'move', rowIndex: 1, recordType: 'event', event, record: { event } },
+    ];
+    const csv = decodeWealthCsvPreview(JSON.stringify({ previewId: 'transfer', revision: 4, rows }));
+    let tree: any;
+    act(() => { tree = create(React.createElement(WealthInvestments, { dark: false, data, csv, operation: 'csv-commit', onAction: vi.fn() })); });
+    expect(JSON.stringify(tree.toJSON())).toContain('Long view → Retirement');
+  });
+
+  it('distinguishes an invalid CSV row from a portfolio error and blocks the entire import', () => {
+    const error = 'Valuation invalid references an unknown account.';
+    const rows = [{ rowId: 'first', rowIndex: 0, error: null }, { rowId: 'second', rowIndex: 1, error }];
+    const errors = [rows[1], { rowId: '__portfolio__', rowIndex: -1, error: 'Cash balance cannot become negative.' }];
+    const csv = decodeWealthCsvPreview(JSON.stringify({ previewId: 'mixed', revision: 4, rows, errors }));
+    let tree: any;
+    act(() => { tree = create(React.createElement(WealthInvestments, { dark: false, data, csv, operation: 'csv-commit', onAction: vi.fn() })); });
+    const text = tree.root.findAllByType('Text').map((node: any) => node.children.join('')).join('\n');
+    expect(text).toMatch(/Row 1 · .* · Ready/);
+    expect(text).toMatch(/Row 2 · .* · Error: Valuation invalid references an unknown account\./);
+    expect(text).toContain('Portfolio · Cash balance cannot become negative.');
+    expect(text).not.toContain('2 row errors');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Commit previewed Wealth CSV' }).props.disabled).toBe(true);
   });
 
   it('keeps custom mapping compact and re-previews one selected field', () => {
@@ -477,6 +581,7 @@ describe('Android Wealth views', () => {
     act(() => { tree.root.findByProps({ accessibilityLabel: 'Choose source column for date' }).props.onPress(); });
     act(() => { tree.root.findByProps({ accessibilityLabel: 'trade date for date' }).props.onPress(); });
     expect(JSON.stringify(tree.toJSON())).toContain('trade date');
+    expect(tree.root.findByProps({accessibilityLabel: 'Commit previewed Wealth CSV'}).props.disabled).toBe(true);
     act(() => { tree.root.findByProps({ accessibilityLabel: 'Re-preview mapped CSV' }).props.onPress(); });
     expect(onRemap).toHaveBeenCalledWith(expect.objectContaining({ date: 'trade date' }));
   });

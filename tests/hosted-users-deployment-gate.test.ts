@@ -76,7 +76,7 @@ describe('production workflow release ordering', () => {
 });
 
 describe('public Android release compatibility gate', () => {
-  const health = () => ({ ok: true, service: 'border-ledger-api', mobileAuthConfigured: true, mobileProtocol: 2, deploymentRevision: revision });
+  const health = () => ({ ok: true, service: 'border-ledger-api', mobileAuthConfigured: true, mobileProtocol: 2, deploymentRevision: revision, pulseMode: 'active' });
   it('requires active DB activation and the exact live compatible server revision', () => {
     const { state, target } = fixture();
     expect(checkAndroidPublication(state, target, health())).toBeUndefined();
@@ -85,7 +85,7 @@ describe('public Android release compatibility gate', () => {
     state.receipts = [];
     expect(() => checkAndroidPublication(state, target, health())).toThrow('activation_required');
   });
-  it.each(['mobileProtocol', 'mobileAuthConfigured', 'deploymentRevision', 'service', 'ok'])('blocks an old/missing/mismatched server %s', field => {
+  it.each(['mobileProtocol', 'mobileAuthConfigured', 'deploymentRevision', 'service', 'ok', 'pulseMode'])('blocks an old/missing/mismatched server %s', field => {
     const { state, target } = fixture();
     expect(() => checkAndroidPublication(state, target, { ...health(), [field]: null })).toThrow('android_backend_incompatible');
   });

@@ -2,6 +2,7 @@ import {describe,expect,it,vi} from 'vitest';
 import {createSqliteD1Fixture} from './helpers/sqlite-d1';
 import {saveAiConfiguration,setAiSharing,removeAiConfiguration} from '../worker/ai-store';
 import {previewAiAnalysis,runAiAnalysis} from '../worker/ai-analysis';
+import {readBudgetState,saveBudgetMode,saveTrackingPlan} from '../worker/budget-planning-store';
 import {configureBudget,setBudgetAllocation} from '../worker/budget-store';
 const context={userId:'owner',ledgerId:'personal'}, secret='ab'.repeat(32),origin='https://ledger.example';
 describe('analysis consent',()=>{
@@ -39,6 +40,35 @@ describe('analysis consent',()=>{
       const preview=await previewAiAnalysis(f.db,context,{provider:'openai',from:'2026-10-01',to:'2026-10-31',detail:false,mode:'budget'});
       expect(JSON.stringify(preview)).not.toContain('missingTransactionIds');
       expect(JSON.stringify(preview)).toContain('missingRateCount');
+    }finally{f.close();}
+  });
+  it('previews only the active budget and blocks a changed plan before sending',async()=>{
+    const f=createSqliteD1Fixture();
+    try{
+      await configureBudget(f.db,context,'CAD','2026-10');
+      const plan={category:'Dining',month:'2026-10'};
+      await setBudgetAllocation(f.db,context,{...plan,assignedMinor:100});
+      await saveAiConfiguration(f.db,context,{provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'test',credential:'test-key'},{secret,appOrigin:origin});
+      const selection={provider:'openai' as const,from:'2026-10-01',to:'2026-10-10',detail:false,mode:'budget' as const};
+      const before=await previewAiAnalysis(f.db,context,selection);
+      const revision=async()=>(await readBudgetState(f.db,context)).revision;
+      await saveTrackingPlan(f.db,context,{...plan,direction:'expense',plannedMinor:50000,expectedRevision:await revision(),operationId:'plan'});
+      await saveBudgetMode(f.db,context,{mode:'tracking',expectedRevision:await revision(),operationId:'mode'});
+      const current=await previewAiAnalysis(f.db,context,selection);
+      expect(current.summary.budget).toMatchObject({mode:'tracking',summary:{plannedExpenseMinor:50000}});
+      expect(JSON.stringify(current.summary.budget)).not.toMatch(/assignedMinor|cashMinor|missingTransactionIds/);
+      const fetcher=vi.fn(async()=>Response.json({choices:[{message:{content:'test'}}]}));
+      const request={...selection,configurationRevision:current.configurationRevision,confirmed:true};
+      await expect(runAiAnalysis(f.db,context,{...request,budgetRevision:before.budgetRevision},{secret,origin,fetcher})).rejects.toThrow(/udget/);
+      await expect(runAiAnalysis(f.db,context,request,{secret,origin,fetcher})).rejects.toThrow(/udget/);
+      expect(fetcher).not.toHaveBeenCalled();
+      await runAiAnalysis(f.db,context,{...request,budgetRevision:current.budgetRevision},{secret,origin,fetcher});
+      expect(fetcher).toHaveBeenCalledOnce();
+      const reply=async()=>{
+        await saveBudgetMode(f.db,context,{mode:'envelope',expectedRevision:await revision(),operationId:'return'});
+        return Response.json({choices:[{message:{content:'obsolete'}}]});
+      };
+      await expect(runAiAnalysis(f.db,context,{...request,budgetRevision:current.budgetRevision},{secret,origin,fetcher:reply})).rejects.toThrow(/udget/);
     }finally{f.close();}
   });
   it('sends grouped income in both modes and grouped transfers only in ledger mode',async()=>{

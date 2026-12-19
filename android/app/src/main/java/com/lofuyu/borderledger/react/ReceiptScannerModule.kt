@@ -2,6 +2,8 @@ package com.lofuyu.borderledger.react
 
 import android.app.Activity
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.Promise
@@ -9,7 +11,9 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.UiThreadUtil
+import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanner
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -97,7 +101,23 @@ class ReceiptScannerModule(private val context: ReactApplicationContext): ReactC
         val options = GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(1)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
             .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
-        GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+        val scanner = GmsDocumentScanning.getClient(options)
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        val capabilities = network?.getNetworkCapabilities(network.activeNetwork)
+        if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
+            requestScanIntent(scanner, activity, request)
+            return
+        }
+        ModuleInstall.getClient(context).areModulesAvailable(scanner).addOnCompleteListener { task ->
+            if (!task.isSuccessful) lifecycle.handleStartFailure(request)
+            else lifecycle.handleOfflineAvailability(request, task.result.areModulesAvailable()) {
+                requestScanIntent(scanner, activity, request)
+            }
+        }
+    }
+
+    private fun requestScanIntent(scanner: GmsDocumentScanner, activity: Activity, request: ReceiptScanRequest) {
+        scanner.getStartScanIntent(activity)
             .addOnSuccessListener { sender ->
                 lifecycle.handleStartSuccess(request) {
                     activity.startIntentSenderForResult(sender, REQUEST_CODE, null, 0, 0, 0)
@@ -138,7 +158,7 @@ class ReceiptScannerModule(private val context: ReactApplicationContext): ReactC
                 includeImage = includeImage,
             )
             if (!lifecycle.begin(request)) { rejectUnavailable(promise); return@runOnUiThread }
-            startScan(activity, request)
+            lifecycle.handleStartSuccess(request) { startScan(activity, request) }
         }
     }
 
@@ -269,12 +289,17 @@ internal class ReceiptScanLifecycle<T>(
         try { launch() } catch (_: Exception) { handleStartFailure(request) }
     }
 
+    fun handleOfflineAvailability(request: ReceiptScanRequest, installed: Boolean, launch: () -> Unit) {
+        if (installed) handleStartSuccess(request, launch)
+        else handleStartFailure(request, "scanner_offline")
+    }
+
     @Synchronized
-    fun handleStartFailure(request: ReceiptScanRequest) {
+    fun handleStartFailure(request: ReceiptScanRequest, code: String = "unavailable") {
         scannerPending = false
         if (pending === request) {
             pending = null
-            request.reject("unavailable", "Receipt scanner is unavailable.")
+            request.reject(code, "Receipt scanner is unavailable.")
         }
         removeListenerAfterInvalidation()
     }

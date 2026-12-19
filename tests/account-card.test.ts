@@ -5,6 +5,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
+import { openPlaidLink } from '../src/plaid-link';
 import { demoAccounts, demoTransactions } from '../src/domain/demo-data';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,6 +26,7 @@ function mockLunchFlowAccountApp(plaidRequests: string[]) {
         kind: 'chequing',
         status: 'connected',
         provider: 'lunchflow',
+        balanceMinor: '-1234', balanceStale:true, balanceObservedAt:'2026-10-20T11:50:00Z',
         last_synced_at: '2026-10-22T14:00:00.000Z',
         plaid_item_id: 'should-not-be-used',
       }] }));
@@ -62,7 +64,7 @@ describe('account card options', () => {
     root = createRoot(container);
 
     await act(async () => {
-      root?.render(createElement(App));
+      root!.render(createElement(App));
       await Promise.resolve();
     });
 
@@ -70,19 +72,30 @@ describe('account card options', () => {
     expect(accountsNavigation).toBeDefined();
 
     act(() => {
-      accountsNavigation?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      accountsNavigation!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     const optionsButton = container.querySelector<HTMLButtonElement>('button[aria-label$=" options"]');
     expect(optionsButton).not.toBeNull();
 
     act(() => {
-      optionsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      optionsButton!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(optionsButton?.getAttribute('aria-expanded')).toBe('true');
     expect(container.querySelector('[role="region"]')).not.toBeNull();
     expect(container.textContent).toContain('Account options');
+  });
+
+  it('allows a fresh Link script after a failed load',async()=>{
+    const load=()=>openPlaidLink({token:'link',onSuccess:vi.fn(),onExit:vi.fn()});
+    for(let attempt=0;attempt<2;attempt++){
+      const pending=load();
+      const script=document.querySelector('#plaid-link-script')!;
+      script.dispatchEvent(new Event('error'));
+      await expect(pending).rejects.toThrow('could not be loaded');
+      expect(script.isConnected).toBe(false);
+    }
   });
 
   it('waits for explicit account selection after Plaid Link succeeds', async () => {
@@ -104,22 +117,51 @@ describe('account card options', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-      root?.render(createElement(App));
+      root!.render(createElement(App));
     });
 
     const accountsNavigation = buttonWithText(container, 'Accounts & settings');
-    act(() => accountsNavigation?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    act(() => accountsNavigation!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     const connectButton = buttonWithText(container, 'Start bank connection');
     expect(connectButton).toBeDefined();
-    await act(async () => connectButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await act(async () => plaidOptions?.onSuccess('public-sandbox-token', {
+    await act(async () => connectButton!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await act(async () => plaidOptions.onSuccess('public-sandbox-token', {
       institution: { name: 'RBC Royal Bank' },
       accounts: [{ id: 'plaid-acct-1', name: 'Everyday Chequing', mask: '1234', type: 'depository', subtype: 'checking' }],
     }));
 
     expect(container.querySelector('section[aria-labelledby="plaid-account-selection-title"]')).not.toBeNull();
     expect(container.textContent).toContain('Choose which accounts to connect');
+    expect(container.querySelector<HTMLInputElement>('.plaid-account-option input')!.checked).toBe(false);
+    expect(buttonWithText(container,'Connect 0 accounts')!.disabled).toBe(true);
+    act(()=>buttonWithText(container!,'Cancel')!.click());
+    await act(async()=>plaidOptions.onSuccess('public-sandbox-token',{accounts:[{id:'old',name:'Stale account',type:'credit'}]}));
+    expect(container.textContent).not.toContain('Stale account');
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/api/plaid/exchange'))).toBe(false);
+  });
+
+  it('does not claim revocation when the provider has not acknowledged this exact item',async()=>{
+    const api=privateFetchSpy().mockImplementation(async input=>{
+      if(String(input).endsWith('/api/accounts'))return new Response(JSON.stringify({accounts:[{
+        id:'one',name:'Checking',institution:'Bank',currency:'CAD',kind:'chequing',provider:'plaid',plaid_item_id:'real-item',status:'needs_attention',
+      }]}));
+      if(String(input).endsWith('/api/transactions'))return new Response(JSON.stringify({transactions:[]}));
+      if(String(input).endsWith('/api/plaid/disconnect'))return new Response(JSON.stringify({disconnected:true,itemId:'different-item'}));
+      return new Response('{}');
+    });
+    vi.spyOn(window,'confirm').mockReturnValue(true);
+    container=document.createElement('div');
+    document.body.appendChild(container);
+    root=createRoot(container);
+    await act(async()=>root!.render(createElement(App)));
+    await act(async()=>buttonWithText(container!,'Accounts & settings')!.click());
+    act(()=>container!.querySelector<HTMLButtonElement>('button[aria-label="Open Checking options"]')!.click());
+    await act(async()=>buttonWithText(container!,'Disconnect Plaid connection')!.click());
+    const request=api.mock.calls.find(([path])=>String(path).endsWith('/api/plaid/disconnect'));
+    expect(request).toBeDefined();
+    expect(JSON.parse(String(request![1]!.body))).toEqual({itemId:'real-item'});
+    expect(container.textContent).toContain('Access removal is unconfirmed');
+    expect(container.textContent).not.toContain('was revoked');
   });
 
   it('keeps Lunch Flow accounts out of Plaid card controls', async () => {
@@ -130,15 +172,18 @@ describe('account card options', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-      root?.render(createElement(App));
+      root!.render(createElement(App));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     const accountsNavigation = buttonWithText(container, 'Accounts & settings');
-    act(() => accountsNavigation?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    act(() => accountsNavigation!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(container.textContent).toContain('12.34');
+    expect(container.textContent).toContain('Previous balance');
+    expect(container.textContent).toContain('Last synced');
     const optionsButton = container.querySelector<HTMLButtonElement>('button[aria-label="Open Everyday Chequing options"]');
     expect(optionsButton).not.toBeNull();
-    act(() => optionsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    act(() => optionsButton!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 
     const accountRegion = container.querySelector('[role="region"]');
     expect(accountRegion?.textContent).toContain('Lunch Flow');

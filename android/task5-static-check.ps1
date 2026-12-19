@@ -28,6 +28,7 @@ $required = @(
     'app\src\test\java\com\lofuyu\borderledger\auth\CaptureOnboardingCoordinatorTest.kt',
     '..\mobile\src\screens\LoginScreen.tsx',
     '..\mobile\src\features\tools\ToolsViews.tsx',
+    '..\mobile\src\features\tools\CaptureView.tsx',
     '..\mobile\src\features\tools\ToolsController.ts',
     '..\mobile\src\components\threads\ThreadField.tsx',
     '..\shared\threads\ThreadGeometry.ts'
@@ -65,7 +66,7 @@ $mainActivity = Get-Content -Raw -LiteralPath (Join-Path $mainRoot 'java\com\lof
 $reactActivity = Get-Content -Raw -LiteralPath (Join-Path $mainRoot 'java\com\lofuyu\borderledger\react\BorderLedgerReactActivity.kt')
 $reactServices = Get-Content -Raw -LiteralPath (Join-Path $mainRoot 'java\com\lofuyu\borderledger\react\NativeServiceRuntime.kt')
 $outbox = Get-Content -Raw -LiteralPath (Join-Path $mainRoot 'java\com\lofuyu\borderledger\local\OutboxDao.kt')
-$captureViews = Get-Content -Raw -LiteralPath (Join-Path $mobileRoot 'src\features\tools\ToolsViews.tsx')
+$captureViews = Get-Content -Raw -LiteralPath (Join-Path $mobileRoot 'src\features\tools\CaptureView.tsx')
 $captureController = Get-Content -Raw -LiteralPath (Join-Path $mobileRoot 'src\features\tools\ToolsController.ts')
 $threadField = Get-Content -Raw -LiteralPath (Join-Path $mobileRoot 'src\components\threads\ThreadField.tsx')
 $threadGeometry = Get-Content -Raw -LiteralPath (Join-Path $sharedThreads 'ThreadGeometry.ts')

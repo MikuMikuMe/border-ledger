@@ -264,7 +264,6 @@ class NativeServiceRuntime(val container: AppContainer, val applicationContext: 
         val request = BridgeOperationRequest(id, "manual_$action", "$action:$body", owner)
         val result = container.bridgeOperations.retryMatchingRequest(request) {
             container.manualTransactions.write(action, body)
-            null
         }
         changes.emit("all")
         check(currentGeneration() == owner && container.ownerSessionManager.state.value is OwnerSessionState.SignedIn)

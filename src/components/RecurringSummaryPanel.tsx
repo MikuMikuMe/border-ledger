@@ -53,6 +53,12 @@ function SummaryTotals({ summary, currencies }: { summary: RecurringSummary; cur
       const estimate = monthlyEstimate(summary, code);
       return <SummaryCell key={code + '-monthly'} currency={code} label={t(estimate.key)} value={displayAmount(estimate.amount, code)} />;
     })}
+    {currencies.map(code => {
+      const estimate = monthlyEstimate(summary, code);
+      const amount = estimate.amount === undefined ? undefined : summary.yearlyByCurrency[code];
+      const label = estimate.key === 'source estimate' ? t('Expected yearly') : t('Expected yearly') + ' · ' + t(estimate.key);
+      return <SummaryCell key={code + '-yearly'} currency={code} label={label} value={displayAmount(amount, code)} />;
+    })}
     {currencies.map((code) => {
       const amount = summary.actualCostByCurrency[code];
       return <SummaryCell key={code + '-actual'} currency={code} label={t('Confirmed cost')} value={amount === undefined ? t('Unavailable') : formatMoney(amount, code)} actual />;
@@ -75,6 +81,7 @@ export function RecurringSummaryPanel(props: SummaryProps) {
       </div>
       {snapshot.date && <div className="recurring-summary-meta"><span>{t('Last good snapshot {date}', { date: formatDate(snapshot.date, { year: 'numeric' }) })}</span>{snapshot.partial && <span>{t("Partial history")}</span>}</div>}
     </div>
+    {summary && <p className="recurring-cost-note">{t('Confirmed cost includes linked expenses, fees and refunds.')}</p>}
     {summary && <SummaryTotals summary={summary} currencies={currencies} />}
   </section>;
 }

@@ -20,6 +20,7 @@ describe('mobile navigation dismissal', () => {
     }
     container?.remove();
     container = null;
+    history.replaceState(null, '', '/');
     vi.restoreAllMocks();
   });
 
@@ -49,6 +50,34 @@ describe('mobile navigation dismissal', () => {
       openButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
   }
+
+  it('routes a direct link and records only an opaque key and allowlisted view', async () => {
+    history.replaceState(null, '', '/app?view=transactions');
+    await renderApp();
+    expect(container?.querySelector('nav [aria-current]')?.textContent).toBe('Transactions');
+    const key = history.state.key;
+    const next = container!.querySelector<HTMLButtonElement>('nav button')!;
+    await act(async () => next.click());
+    expect(history.state).toEqual({view: 'overview', key: expect.any(String)});
+    expect(history.state.key).not.toBe(key);
+    expect(location.pathname + location.search).toBe('/app');
+    expect(container?.querySelectorAll('header [aria-label="Add transaction"]')).toHaveLength(1);
+    await act(async () => {
+      const changed = new Promise(resolve => window.addEventListener('popstate', resolve, {once:true}));
+      history.back();
+      await changed;
+    });
+    expect(history.state.key).toBe(key);
+    expect(container?.querySelector('nav [aria-current]')?.textContent).toBe('Transactions');
+  });
+
+  it('drops private parameters and rejects foreign ledger links before rendering a destination', async () => {
+    history.replaceState({key:'forged'}, '', '/app?view=transactions&ledgerId=stranger&query=private#secret');
+    await renderApp();
+    expect(location.pathname + location.search + location.hash).toBe('/app');
+    expect(history.state).toEqual({view: 'overview', key: expect.any(String)});
+    expect(container?.querySelector('.transactions-page')).toBeNull();
+  });
 
   it('closes when the outside surface is clicked', async () => {
     await renderApp();

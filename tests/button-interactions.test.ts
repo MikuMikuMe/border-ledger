@@ -49,6 +49,7 @@ describe('button interactions', () => {
           plaid_item_id: account.plaidItemId ?? null,
         })) }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
+      if(url.pathname==='/api/review/alerts')return new Response(JSON.stringify({items:[],page:{nextCursor:null,limit:50},reviewCount:1}));
       if (url.pathname === '/api/preferences') {
         if (init?.method === 'PATCH') {
           const body = JSON.parse(String(init.body)) as { expectedRevision: number; reportingTimezone: string; weekStart: 0 | 1; preferredCurrency: string | null };
@@ -162,7 +163,10 @@ describe('button interactions', () => {
     clickButton('Compare with a statement');
     expect(container!.querySelector<HTMLSelectElement>('#statement-import select')!.value).toBe('boc-cny');
     expect(document.activeElement).toBe(container!.querySelector('input[aria-label="Statement CSV"]'));
-    expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    const writes = fetchSpy.mock.calls.filter(([,init])=>!['HEAD','GET'].includes(init?.method??'GET'));
+    expect(writes.map(([path,init])=>[init?.method,path,JSON.parse(String(init?.body))])).toEqual([
+      ['POST','/api/analysis/pulse',{operation:'read',version:1}],
+    ]);
   });
 
   it('previews parsed rows and preserves the file after a failed commit', async () => {
@@ -201,8 +205,13 @@ describe('button interactions', () => {
     await act(async () => clickButton('Commit 1 row'));
     expect(surface.textContent).toContain('Try again.');
     expect(surface.textContent).toContain('Example Market');
+    openView('Transactions');
+    openView('Import & review');
+    expect(surface.textContent).toContain('Example Market');
     await act(async () => clickButton('Commit 1 row'));
     expect(attempts).toBe(2);
+    const posted = fetchSpy.mock.calls.filter(([url]) => String(url).endsWith('/api/imports/commit'));
+    expect(posted[1][1]?.body).toBe(posted[0][1]?.body);
     expect(surface.textContent).toContain('1 row saved');
   });
 
@@ -239,8 +248,55 @@ describe('button interactions', () => {
     expect(tools.open).toBe(true);
     expect(tools.querySelector('select[aria-label="Source"]')).not.toBeNull();
 
-    clickButton('Export ledger');
+    vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+    await act(async()=>clickButton('Export ledger'));
     expect(container?.textContent).toContain('CSV export prepared for 12 ledger records.');
+  });
+
+  function exportPage(ledger:typeof demoTransactions,offset:number,mode:string,read:number){
+    if(offset&&mode==='lost')throw Error('Lost permission');
+    if(offset&&mode==='duplicate')return [ledger[0]];
+    const page=ledger.slice(offset,offset+500);
+    if(mode==='stale'&&read===2)page[0]={...page[0],amountMinor:900};
+    return page;
+  }
+
+  function pagedLedger(){
+    const original=fetchSpy.getMockImplementation()!;
+    const ledger=Array.from({length:501},(_,index)=>({...demoTransactions[0],id:'row-'+index,merchant:'Merchant '+index}));
+    let pageZero=0;
+    let mode='complete';
+    fetchSpy.mockImplementation(async(input,init)=>{
+      const url=new URL(String(input),'https://ledger.example.test');
+      if(url.pathname!=='/api/transactions')return original(input,init);
+      const offset=Number(url.searchParams.get('offset'));
+      if(offset===0)pageZero++;
+      transactions=exportPage(ledger,offset,mode,pageZero);
+      return original(input,init);
+    });
+    return (scenario:string)=>{mode=scenario;pageZero=0;};
+  }
+
+  it('only exports a complete, stable ledger and includes rows past the first 500', async()=>{
+    const selectScenario=pagedLedger();
+    const created=vi.fn(()=> 'blob:local');
+    vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+    vi.stubGlobal('URL',class extends URL{static createObjectURL=created;static revokeObjectURL=vi.fn();});
+    try{
+      await renderApp();
+      await act(async()=>openView('Transactions'));
+      act(()=>container!.querySelector('details.transaction-tools summary')!.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+      for(const mode of ['lost','duplicate','stale','complete']){
+        selectScenario(mode);
+        await act(async()=>clickButton('Export ledger'));
+        if(mode!=='complete'){
+          expect(created,mode).not.toHaveBeenCalled();
+          expect(container!.textContent).toContain('Export stopped.');
+        }
+      }
+      expect(created).toHaveBeenCalledTimes(1);
+      expect(container!.textContent).toContain('CSV export prepared for 501 ledger records.');
+    }finally{vi.unstubAllGlobals();}
   });
 
   it('responds to reporting rules and data policy controls', async () => {
@@ -311,6 +367,7 @@ describe('button interactions', () => {
       body: expect.stringContaining('"reportingTimezone":"Asia/Shanghai"'),
     }));
     expect(select.value).toBe('Asia/Shanghai');
+    await act(async()=>openView('Overview'));
     expect(reportCalls.some(url => url.searchParams.get('timeZone') === 'Asia/Shanghai')).toBe(true);
   });
 
@@ -333,6 +390,7 @@ describe('button interactions', () => {
     });
 
     expect(select?.value).toBe('EUR');
+    await act(async()=>openView('Overview'));
     expect(reportCalls.some((url) => url.searchParams.get('reportingCurrency') === 'EUR' && !url.searchParams.has('currency'))).toBe(true);
   });
 });

@@ -38,7 +38,7 @@ function env(db: D1Database) {
 }
 
 async function ownerCredential(db: D1Database, scopes: readonly string[] = ['ledger:read'], familyId = 'task3-route-family') {
-  const expiresAt = '2026-10-14T13:00:00.000Z';
+  const expiresAt = '2099-01-01T00:00:00.000Z';
   const environmentHash = await hashSecret(ENVIRONMENT);
   await db.prepare(`INSERT INTO owner_session_families
     (id, ledger_id, subject_hash, access_generation, refresh_generation, access_expires_at, refresh_expires_at, scope_json, environment_hash, created_at)
@@ -117,6 +117,39 @@ describe('FX report route contracts', () => {
     await expect(invalid.json()).resolves.toMatchObject({ code: 'invalid_request', message: 'The reporting currency is not valid.', retryable: false });
   });
 
+  it('exposes bounded row evidence only on explicit web and mobile requests', async () => {
+    const { db } = await fixture();
+    const runtime = env(db);
+    const credential = await ownerCredential(db);
+    await db.prepare("INSERT INTO accounts(id,name,institution,currency,kind,status) VALUES ('a','A','Bank','CAD','chequing','connected')").run();
+    await db.prepare(`INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
+      VALUES ('p','a','2026-10-08','Merchant',-1500,'CAD','Other','expense','confirmed','manual','fp')`).run();
+    const web = (query: string) => worker.fetch(new Request(`${ORIGIN}/api/reports/summary?${query}`, {
+      headers: { ...VERIFIED_WEB_HEADERS, origin: ORIGIN },
+    }), runtime as never);
+    for (const flag of ['', '&evidence=false', '&evidence=true&evidence=false', '&evidence=true']) {
+      const browser = await web('from=2026-10-01&to=2026-10-14&reportingCurrency=CAD' + flag);
+      const mobile = await worker.fetch(new Request(
+        `${ORIGIN}/api/mobile/v1/reports/summary?startDate=2026-10-01&endDate=2026-10-14&reportingCurrency=CAD${flag}`,
+        { headers: { authorization: `Bearer ${credential}` } },
+      ), runtime as never);
+      const body = await mobile.json() as { report: unknown };
+      for (const report of [await browser.json(), body.report]) {
+        expect(report).toMatchObject({ convertedTotals: { confirmedMinorUnits: 1500 } });
+        if (flag === '&evidence=true') {
+          expect(report).toMatchObject({
+            scope: { ownerId: 'owner', ledgerId: 'personal', coverage: 'complete' },
+            rows: [{ id: 'p', sourceMinorUnits: -1500, convertedMinorUnits: 1500 }],
+          });
+        } else {
+          expect(report).not.toHaveProperty('scope');
+          expect(report).not.toHaveProperty('rows');
+        }
+      }
+    }
+    expect((await web('evidence=true')).status).toBe(400);
+  });
+
   it('keeps browser and mobile authorization/origin guards ahead of report/provider access', async () => {
     const { db } = await fixture();
     const runtime = env(db);
@@ -139,7 +172,7 @@ describe('FX report route contracts', () => {
     expect(mobileInvalid.status).toBe(401);
 
     const insufficient = await ownerCredential(db, [], 'task3-insufficient-scope');
-    const mobileInsufficient = await worker.fetch(new Request(`${ORIGIN}/api/mobile/v1/reports/summary?startDate=2026-10-01&endDate=2026-10-14&reportingCurrency=CAD`, {
+    const mobileInsufficient = await worker.fetch(new Request(`${ORIGIN}/api/mobile/v1/reports/summary?startDate=2026-10-01&endDate=2026-10-14&reportingCurrency=CAD&evidence=true`, {
       headers: { authorization: `Bearer ${insufficient}` },
     }), runtime as never);
     expect(mobileInsufficient.status).toBe(403);

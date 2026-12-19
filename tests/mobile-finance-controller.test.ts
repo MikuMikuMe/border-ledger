@@ -8,6 +8,119 @@ function fixture(){
   return {ports,reads,writes,emit:()=>listener(),removed:()=>removed};
 }
 describe('native screen controller',()=>{
+  it('rechecks a rolling Pulse window on return after Toronto midnight, keeping Custom fixed',async()=>{
+    const f=fixture();
+    let now='2026-10-18T03:58:00Z';
+    const c=new FinanceController(f.ports,()=>{},()=>new Date(now));
+    c.destination='overview';
+    await c.start();
+    try{
+      const revision=c.report.revision;
+      c.setFocused(false);
+      now='2026-10-18T03:59:59Z';
+      c.setFocused(true);
+      expect(c.refreshing).toBe(false);
+      c.setFocused(false);
+      now='2026-10-18T04:00:00Z';
+      c.setFocused(true);
+      expect(c.refreshing).toBe(true);
+      await c.reload(false);
+      expect(c.report.revision).toBe(revision+1);
+      expect(f.reads.at(-1)).toMatchObject({startDate:'2026-10-01',endDate:'2026-10-18'});
+      await c.setLens({window:'Custom',startDate:'2026-10-01',endDate:'2026-10-17',include:false,source:null});
+      c.setFocused(false);
+      c.setFocused(true);
+      expect(c.refreshing).toBe(false);
+    }finally{c.dispose();}
+  });
+
+  it('invalidates Pulse on foreground revalidation and retries an offline report on return',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+    c.destination='overview';
+    await c.start();
+    try{
+      const revision=c.report.revision;
+      c.revalidate();
+      expect(c.refreshing).toBe(true);
+      await c.reload(false);
+      expect(c.report.revision).toBe(revision+1);
+      const read=f.ports.ledger.readReport;
+      f.ports.ledger.readReport=async()=>{throw {code:'offline'};};
+      await c.reload();
+      expect(c.report.current().phase).toBe('offline');
+      c.setFocused(false);
+      f.ports.ledger.readReport=read;
+      c.setFocused(true);
+      expect(c.refreshing).toBe(true);
+      await c.reload(false);
+      expect(c.report.revision).toBe(revision+2);
+    }finally{c.dispose();}
+  });
+
+  it('lets Pulse own the comparison without a second legacy summary on each refresh',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+    c.destination='overview';
+    await c.start();
+    f.reads.length=0;
+    await Promise.all([c.reload(),c.reload()]);
+    expect(f.reads).toEqual([expect.objectContaining({startDate:'2026-10-01',endDate:'2026-10-17'})]);
+    expect(c.report.current().data).toBe(report);
+    c.dispose();
+  });
+  it('coalesces two pulls and a native snapshot echo, then revalidates a change during the Activity read',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);
+    c.destination='activity';await c.start();f.reads.length=0;
+    let refreshes=0,reads=0,release=()=>{},entered=()=>{};
+    const waiting=new Promise<void>(resolve=>{entered=resolve;});
+    const hold=new Promise<void>(resolve=>{release=resolve;});
+    f.ports.ledger.refreshSnapshot=async()=>{refreshes++;f.emit();return snapshot;};
+    f.ports.ledger.readTransactions=async query=>{
+      const revision=++reads;
+      if(revision===1){entered();await hold;}
+      return {items:[{...transaction,id:'fresh',revision}],nextCursor:null,limit:query.limit};
+    };
+    const first=c.reload(),second=c.reload();await waiting;
+    expect(refreshes).toBe(1);expect(reads).toBe(1);
+    f.emit();f.emit();release();await Promise.all([first,second]);
+    expect(refreshes).toBe(1);expect(reads).toBe(2);
+    expect(c.activity.current().data?.items[0]).toMatchObject({id:'fresh',revision:2});
+    expect(f.reads).toEqual([]);c.dispose();
+  });
+  it('clears every private finance surface when snapshot revalidation loses its owner',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);await c.start();
+    expect(c.report.current().data).toBeTruthy();expect(c.activityFacetRows.length).toBeGreaterThan(0);
+    f.ports.ledger.refreshSnapshot=async()=>{throw {code:'unauthorized'};};
+    await c.reload();
+    for(const resource of [c.snapshot,c.report,c.previousReport,c.activity,c.recurring])expect(resource.current()).toMatchObject({phase:'locked',data:null});
+    expect(c.activityFacetRows).toEqual([]);c.dispose();
+  });
+  it('advances report evidence after successful external refresh even when the report object and asOf are unchanged',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);c.destination='overview';await c.start();
+    const first=c.report.revision;c.setFocused(false);f.emit();f.emit();
+    await Promise.resolve();expect(c.report.revision).toBe(first);
+    c.setFocused(true);await c.reload(false);
+    expect(c.report.revision).toBe(first+1);
+    f.ports.ledger.readReport=async()=>{throw {code:'offline'};};await c.reload();
+    expect(c.report.revision).toBe(first+1);expect(c.report.current().phase).toBe('offline');c.dispose();
+  });
+  it('ignores a delayed detail lookup after the owner cache is locked',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);
+    let finish!:(page:{items:typeof transaction[];nextCursor:null;limit:number})=>void;
+    f.ports.ledger.readTransactions=()=>new Promise(resolve=>{finish=resolve;});
+    const lookup=c.refreshTransaction(transaction.id);c.lock();
+    finish({items:[transaction],nextCursor:null,limit:50});
+    expect(await lookup).toBeNull();expect(c.activityFacetRows).toEqual([]);c.dispose();
+  });
+  it('shares native reads for duplicate in-flight report and Activity lenses',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);
+    let reportCalls=0,activityCalls=0,release=()=>{};
+    const waiting=new Promise<void>(resolve=>{release=resolve;});
+    f.ports.ledger.readReport=async()=>{reportCalls++;await waiting;return report;};
+    f.ports.ledger.readTransactions=async()=>{activityCalls++;await waiting;return {items:[transaction],limit:50,nextCursor:null};};
+    const all=Promise.all([c.loadReport(),c.loadReport(),c.loadActivity(),c.loadActivity()]);
+    release();await all;
+    expect(reportCalls).toBe(2);expect(activityCalls).toBe(1);c.dispose();
+  });
   it('refreshes a missing snapshot on startup so existing accounts are available',async()=>{
     const f=fixture();
     f.ports.ledger.getSnapshot=async()=>null;
@@ -159,3 +272,18 @@ describe('native screen controller',()=>{
     expect(queries).toHaveLength(2);expect(queries[0]).toMatchObject({query:id,limit:100,cursor:null});expect(queries[1]).toMatchObject({query:id,cursor:'next-page'});
     controller.dispose();
   });
+
+it('coalesces synchronous resource notifications and drops queued updates on disposal',async()=>{
+  const f=fixture();
+  let renders=0;
+  const controller=new FinanceController(f.ports,()=>{renders++;});
+  controller.snapshot.seed(snapshot);
+  controller.report.seed(report);
+  controller.previousReport.seed(report);
+  await Promise.resolve();
+  expect(renders).toBe(1);
+  controller.report.reset();
+  controller.dispose();
+  await Promise.resolve();
+  expect(renders).toBe(1);
+});

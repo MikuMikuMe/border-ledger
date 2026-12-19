@@ -2,6 +2,7 @@ import { getCurrencyMeta, type CurrencyCode } from '../src/domain/currencies';
 import { buildPlaidRequest, getPlaidEnvironment } from './plaid';
 import { plaidClientUserId } from './plaid-connection-store';
 import type { LedgerContext } from './tenant-context';
+import { isRecord } from './input-bounds';
 import { selectPlaidAccounts } from './validation';
 
 export interface PlaidProviderEnv {
@@ -136,11 +137,29 @@ export function normalizeAccounts(accounts: NativePlaidAccount[]) {
   });
 }
 
+function providerRequest(env:PlaidProviderEnv,path:string,body:Record<string,unknown>){
+  const config=plaidConfig(env);
+  return buildPlaidRequest(config.environment,path,{...body,client_id:config.clientId,secret:config.secret});
+}
+
+function removalConfirmed(result: Record<string, unknown>) {
+  if ('removed' in result && result.removed !== true) return false;
+  if ('status' in result && result.status !== 'removed') return false;
+  return !result.pending && !result.error_code && !result.error;
+}
+
+export async function removePlaidItem(env: PlaidProviderEnv, accessToken: string) {
+  const response = await fetch(providerRequest(env, '/item/remove', { access_token: accessToken }));
+  if (response.status !== 200) throw new Error('provider_revoke_failed');
+  const result = await response.json();
+  if (!isRecord(result) || !removalConfirmed(result)) {
+    throw new Error('provider_revoke_failed');
+  }
+}
+
 export function createPlaidProvider(env: PlaidProviderEnv): PlaidProvider {
   const call = async <T>(path: string, body: Record<string, unknown>) => {
-    const config = plaidConfig(env);
-    const request = buildPlaidRequest(config.environment, path, { ...body, client_id: config.clientId, secret: config.secret });
-    const response = await fetch(request);
+    const response = await fetch(providerRequest(env,path,body));
     let payload: Record<string, unknown>;
     try {
       payload = await response.json() as Record<string, unknown>;
@@ -155,6 +174,6 @@ export function createPlaidProvider(env: PlaidProviderEnv): PlaidProvider {
     exchangePublicToken: (publicToken) => call('/item/public_token/exchange', { public_token: publicToken }),
     getItem: (accessToken) => call('/item/get', { access_token: accessToken }),
     getAccounts: (accessToken) => call('/accounts/get', { access_token: accessToken }),
-    removeItem: async (accessToken) => { await call('/item/remove', { access_token: accessToken }); },
+    removeItem: accessToken=>removePlaidItem(env,accessToken),
   };
 }

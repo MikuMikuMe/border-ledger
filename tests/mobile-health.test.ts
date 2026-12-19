@@ -23,7 +23,8 @@ async function health(overrides: Record<string, string> = {}) {
 
 describe('production health mobile-auth configuration signal', () => {
   it('reports a valid mobile authorization configuration', async () => {
-    await expect(health()).resolves.toMatchObject({ ok: true, mobileAuthConfigured: true, mobileProtocol: 2 });
+    await expect(health()).resolves.toMatchObject({ ok: true, mobileAuthConfigured: true, mobileProtocol: 2, pulseMode: 'active' });
+    await expect(health({ PULSE_PROVIDER_MODE: 'paused' })).resolves.toMatchObject({ pulseMode: 'recovery' });
   });
 
   it('does not require the removed subject allowlist when identity enrollment is database-backed', async () => {

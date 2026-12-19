@@ -31,6 +31,7 @@ export type MobileAppSnapshot = {
   session: SafeSessionSnapshot;
   route: 'login' | 'shell';
   display: DisplaySnapshot;
+  displayReady: boolean;
   destination: ShellDestination;
 };
 
@@ -40,17 +41,29 @@ const restoring: SafeSessionSnapshot = {
 };
 
 const lockedSession = (current: SafeSessionSnapshot): SafeSessionSnapshot => ({
-  ...current,
+  ...restoring,
+  environment: current.environment,
+  pendingRevocations: current.pendingRevocations,
   state: 'storage_failure',
-  expiresAt: null,
-  pendingDestination: null,
   reason: 'NativeFailure',
 });
+
+function sessionSnapshot(next: SafeSessionSnapshot, current: SafeSessionSnapshot): SafeSessionSnapshot {
+  if (next.state === 'signed_in' && routeForSession(next) === 'login') return lockedSession(next);
+  if (next.state !== 'refreshing') return next;
+  const {userId, ledgerId, sessionEpoch} = current;
+  return {...next, userId, ledgerId, sessionEpoch};
+}
+
+function bindingKey({userId, ledgerId, sessionEpoch}: SafeSessionSnapshot) {
+  return JSON.stringify([userId, ledgerId, sessionEpoch]);
+}
 
 export class SessionCoordinator {
   private value: MobileAppSnapshot = {
     session: restoring,
     route: 'login',
+    displayReady: false,
     display: { appearanceMode: 'System', filter: 'All', reducedMotion: false },
     destination: 'overview',
   };
@@ -58,7 +71,10 @@ export class SessionCoordinator {
   private listeners = new Set<(value: MobileAppSnapshot) => void>();
   private started = false;
   private signedInTransition = false;
-  private sessionEventRevision = 0;
+  // A fresh exchange issues a new epoch. A token refresh keeps the same binding.
+  private activeBinding?: string;
+  private readonly retiredBindings = new Set<string>();
+  private sessionRevision = 0;
   private displayEventRevision = 0;
   private lifecycleGeneration = 0;
   private destinationGeneration = 0;
@@ -80,7 +96,7 @@ export class SessionCoordinator {
     const generation = ++this.lifecycleGeneration;
     this.subscribeToSession({ generation });
     this.subscribeToPreferences({ generation });
-    const sessionToken: SnapshotToken = { generation, revision: this.sessionEventRevision };
+    const sessionToken = this.sessionRequest();
     const displayToken: SnapshotToken = { generation, revision: this.displayEventRevision };
     await Promise.all([
       this.loadInitialSession(sessionToken),
@@ -88,9 +104,13 @@ export class SessionCoordinator {
     ]);
   }
 
+  private sessionRequest(): SnapshotToken {
+    return {generation: this.lifecycleGeneration, revision: ++this.sessionRevision};
+  }
+
   async resume(): Promise<void> {
-    if (!this.started) return;
-    const token: SnapshotToken = { generation: this.lifecycleGeneration, revision: this.sessionEventRevision };
+    if (!this.started || this.value.session.state === 'signing_out') return;
+    const token = this.sessionRequest();
     try {
       const session = await this.session.refreshOnResume();
       if (this.shouldApplySession(token)) this.applySession(session);
@@ -102,24 +122,30 @@ export class SessionCoordinator {
   }
 
   async beginLogin(staySignedIn: boolean): Promise<void> {
-    if (!this.started) return;
-    const token: SnapshotToken = { generation: this.lifecycleGeneration, revision: this.sessionEventRevision };
+    if (!this.started || this.value.session.state === 'signing_out') return;
+    const token = this.sessionRequest();
     const session = await this.session.beginLogin(staySignedIn, CAPTURE_DESTINATION);
     if (this.shouldApplySession(token)) this.applySession(session);
   }
 
   async signOut(): Promise<void> {
-    if (!this.started) return;
-    const token: GenerationToken = { generation: this.lifecycleGeneration };
-    const session = await this.session.signOut();
-    if (this.isCurrent(token)) this.applySession(session);
+    if (!this.started || this.value.session.state === 'signing_out') return;
+    const token = this.sessionRequest();
+    const locked: SafeSessionSnapshot = {...restoring, state:'signing_out', environment:this.value.session.environment};
+    this.applySession(locked);
+    try {
+      const session = await this.session.signOut();
+      if (this.shouldApplySession(token)) this.applySession(session.state === 'signed_in' ? lockedSession(locked) : session);
+    } catch {
+      if (this.shouldApplySession(token)) this.applySession(lockedSession(locked));
+    }
   }
 
   async setAppearance(appearanceMode: DisplaySnapshot['appearanceMode']): Promise<void> {
     if (!this.started) return;
     const token: GenerationToken = { generation: this.lifecycleGeneration };
     const display = await this.preferences.updateDisplay({ ...this.value.display, appearanceMode });
-    if (this.isCurrent(token)) this.update({ display });
+    if (this.isCurrent(token)) this.update({ display, displayReady: true });
   }
 
   dispose(): void {
@@ -132,25 +158,42 @@ export class SessionCoordinator {
     this.listeners.clear();
   }
 
-  private applySession(session: SafeSessionSnapshot): void {
-    if (!this.started) return;
-    if (session.state === 'refreshing') session = { ...session, userId: this.value.session.userId, ledgerId: this.value.session.ledgerId, sessionEpoch: this.value.session.sessionEpoch };
-    if (session.state === 'signed_in' && session.sessionEpoch !== this.value.session.sessionEpoch) {
+  private retired(session: SafeSessionSnapshot): boolean {
+    return session.state === 'signed_in' && this.retiredBindings.has(bindingKey(session));
+  }
+
+  private replaceBinding(next: SafeSessionSnapshot): boolean {
+    // Transient locks hide the shell but do not settle the last authenticated binding.
+    const signedIn = next.state === 'signed_in';
+    if (!signedIn && !['signed_out', 'signing_out', 'expired'].includes(next.state)) return false;
+    const binding = signedIn ? bindingKey(next) : undefined;
+    if (binding === this.activeBinding) return false;
+    if (this.activeBinding) this.retiredBindings.add(this.activeBinding);
+    this.activeBinding = binding;
+    return signedIn;
+  }
+
+  private applySession(next: SafeSessionSnapshot): void {
+    if (!this.started || this.retired(next)) return;
+    const session = sessionSnapshot(next, this.value.session);
+    const reset = this.replaceBinding(session);
+    if (reset) {
       this.signedInTransition = false;
       this.destinationGeneration += 1;
-      this.update({ destination: 'overview' });
     }
     const enteringSignedIn = this.updateSessionTransition(session);
     const token: GenerationToken = { generation: this.lifecycleGeneration };
     const destinationToken: DestinationToken = { ...token, destinationGeneration: this.destinationGeneration };
-    this.update({ session, route: routeForSession(session, this.value.route) });
+    this.update({ session, route: routeForSession(session, this.value.route),
+      destination: reset ? 'overview' : this.value.destination });
     if (enteringSignedIn && this.isCurrent(token)) this.consumeDestination(destinationToken);
   }
 
   private subscribeToSession(token: GenerationToken): void {
     this.subscriptions.push(this.session.onStateChanged((value) => {
-      if (!this.isCurrent(token)) return;
-      this.sessionEventRevision += 1;
+      if (!this.isCurrent(token) || this.retired(value)) return;
+      if (this.value.session.state === 'signing_out' && ['signed_in', 'refreshing', 'signing_out'].includes(value.state)) return;
+      this.sessionRevision += 1;
       this.applySession(value);
     }));
   }
@@ -159,7 +202,7 @@ export class SessionCoordinator {
     this.subscriptions.push(this.preferences.onChanged((display) => {
       if (!this.isCurrent(token)) return;
       this.displayEventRevision += 1;
-      this.update({ display });
+      this.update({ display, displayReady: true });
     }));
   }
 
@@ -175,14 +218,14 @@ export class SessionCoordinator {
   private async loadInitialDisplay(token: SnapshotToken): Promise<void> {
     try {
       const display = await this.preferences.getSnapshot();
-      if (this.isCurrent(token) && this.displayEventRevision === token.revision) this.update({ display });
+      if (this.isCurrent(token) && this.displayEventRevision === token.revision) this.update({ display, displayReady: true });
     } catch {
-      // Display preferences are optional; the in-memory defaults remain active.
+      if (this.isCurrent(token)) this.update({ displayReady: true });
     }
   }
 
   private shouldApplySession(token: SnapshotToken): boolean {
-    return this.isCurrent(token) && this.sessionEventRevision === token.revision;
+    return this.isCurrent(token) && this.sessionRevision === token.revision;
   }
 
   private updateSessionTransition(session: SafeSessionSnapshot): boolean {

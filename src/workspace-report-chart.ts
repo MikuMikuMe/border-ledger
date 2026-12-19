@@ -3,7 +3,9 @@ import type { ChartRange } from './components/ChartRangePicker';
 import { getCurrencyMeta, type CurrencyCode } from './domain/currencies';
 import { reportConversionState } from './domain/reporting';
 import type { ReportWindow } from './domain/types';
-import type { OverviewReport } from './workspace-report';
+import { chartEvidencePath, type OverviewReport } from './workspace-report';
+import { readSelectedChart } from '../shared/spending-series';
+import type { ChartSelection } from '../shared/chart-evidence';
 
 export type CurrencyTotals = Record<string, number>;
 
@@ -113,3 +115,11 @@ export function chartPeriodLabel(range: ChartRange, selectedWindow: ReportWindow
   if (range === 'monthly') return chartDate(selectedWindow.end, language, { month: 'short', year: 'numeric' }).toLocaleUpperCase(language);
   return [selectedWindow.start, selectedWindow.end].map(day => chartDate(day, language, { month: 'numeric', day: 'numeric' })).join(' · ');
 }
+
+export function readWebChart(read: (path: string) => Promise<unknown>, selection: ChartSelection) {
+  return readSelectedChart(selection, pinned => read(chartEvidencePath(pinned)));
+}
+
+export { chartSeries as webChart } from '../shared/spending-series';
+export { previousChartPeriod } from '../shared/spending-periods';
+export { compareCharts } from '../shared/chart-comparison';

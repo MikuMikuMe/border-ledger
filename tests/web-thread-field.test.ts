@@ -33,7 +33,11 @@ function renderThreadFieldHarness() {
     bezierCurveTo(...coordinates: number[]) { path.push(...coordinates); },
     stroke() { strokes.push([...path]); },
   };
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const canvas: {getContext(kind: '2d'): CanvasRenderingContext2D | null} = HTMLCanvasElement.prototype;
+  vi.spyOn(canvas, 'getContext').mockImplementation(kind => {
+    expect(kind).toBe('2d');
+    return context as unknown as CanvasRenderingContext2D;
+  });
   // A browser clears the bitmap whenever either canvas dimension is assigned.
   vi.spyOn(HTMLCanvasElement.prototype, 'width', 'set').mockImplementation(() => { strokes = []; });
   vi.spyOn(HTMLCanvasElement.prototype, 'height', 'set').mockImplementation(() => { strokes = []; });

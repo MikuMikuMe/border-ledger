@@ -3,8 +3,19 @@ import {AccessibilityInfo,findNodeHandle,NativeModules,Platform,type View} from 
 import type React from 'react';
 
 export type FocusTarget=React.RefObject<React.ComponentRef<typeof View>|null>;
+function focusKeyboard(target:React.ComponentRef<typeof View>){
+  // Android's preferred focus setter also enables focus in touch mode on a Pressable.
+  if(Platform.OS==='android'){
+    target.setNativeProps?.({hasTVPreferredFocus:true});
+    target.setNativeProps?.({hasTVPreferredFocus:false});
+  }else target.focus?.();
+}
+
 export function focusAccessibility(ref:FocusTarget|null) {
-  const node=findNodeHandle(ref?.current);
+  const target=ref?.current;
+  if(!target)return;
+  focusKeyboard(target);
+  const node=findNodeHandle(target);
   if(!node)return;
   if(Platform.OS==='android' && NativeModules.NativeAccessibilityFocus) NativeModules.NativeAccessibilityFocus.focus(node);
   else AccessibilityInfo.setAccessibilityFocus(node);

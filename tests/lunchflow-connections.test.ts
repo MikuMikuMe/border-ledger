@@ -71,6 +71,16 @@ describe('Lunch Flow encrypted connections',()=>{
       expect(await f.connections.status(OWNER_LEDGER)).toMatchObject({connected:false});
     }finally{f.close();}
   });
+  it.each([202,200])('does not treat a pending HTTP %i response as completed removal',async status=>{
+    const f=await setup(async(_input,init)=>init?.method==='DELETE'?Response.json({pending:true},{status}):Response.json(token));
+    try{
+      const id=await connect(f);
+      const previous=await f.connections.status(SECOND_LEDGER);
+      const result=await f.connections.disconnect(SECOND_LEDGER,id,previous.generation!);
+      expect(result).toMatchObject({connected:false,remoteRevocation:'uncertain',canReconnect:false,retryable:false});
+      expect(await f.db.prepare('SELECT token_ciphertext FROM lunchflow_connections WHERE id=?').bind(id).first()).toEqual({token_ciphertext:null});
+    }finally{f.close();}
+  });
   it('keeps remote revocation failure disabled and supports a fenced explicit retry',async()=>{
     let deletes=0;const f=await setup(async(_input,init)=>{if(init?.method==='DELETE'){deletes++;return new Response(null,{status:deletes===1?401:204});}return Response.json(token);});
     try{const id=await connect(f);

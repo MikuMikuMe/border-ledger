@@ -21,6 +21,7 @@ class NativeServicePackage(private val runtime: NativeServiceRuntime): BaseReact
         "NativeCaptureDevices" -> CaptureDevicesModule(context,runtime)
         "NativeFiles" -> FilesModule(context,runtime)
         "NativePreferences" -> PreferencesModule(context,runtime)
+        "NativeReminders" -> ReminderModule(context, runtime)
         "NativeReceiptScanner" -> ReceiptScannerModule(context)
         "NativeDatePicker" -> DatePickerModule(context)
         "NativeAccessibilityFocus" -> AccessibilityFocusModule(context)
@@ -37,6 +38,7 @@ class NativeServicePackage(private val runtime: NativeServiceRuntime): BaseReact
         )
         modules.mapValues { (name, type) -> ReactModuleInfo(name, type.name, false, false, false, true) }
             .toMutableMap().apply {
+                put("NativeReminders", ReactModuleInfo("NativeReminders", ReminderModule::class.java.name, false, false, false, false))
                 put("NativeReceiptScanner", ReactModuleInfo("NativeReceiptScanner", ReceiptScannerModule::class.java.name, false, false, false, false))
                 put("NativeDatePicker", ReactModuleInfo("NativeDatePicker", DatePickerModule::class.java.name, false, false, false, false))
                 put("NativeAccessibilityFocus", ReactModuleInfo("NativeAccessibilityFocus", AccessibilityFocusModule::class.java.name, false, false, false, false))

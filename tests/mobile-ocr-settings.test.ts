@@ -3,8 +3,9 @@ import {createRequire} from 'node:module';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('../mobile/node_modules/react');
 const {act,create}=require('react-test-renderer');
+const {alert}=vi.hoisted(()=>({alert:vi.fn()}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
- Text:'Text',View:'View',Pressable:'Pressable',ActivityIndicator:'ActivityIndicator',TextInput:'TextInput',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',
+ Alert:{alert},Text:'Text',View:'View',Pressable:'Pressable',ActivityIndicator:'ActivityIndicator',TextInput:'TextInput',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',
  AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(value:unknown)=>value},
 }));
 const {ReceiptOcrSettings}=await import('../mobile/src/features/finance/ReceiptOcrSettings');
@@ -35,5 +36,25 @@ it('disables a previously saved custom endpoint',async()=>{
  await act(async()=>{tree=create(React.createElement(ReceiptOcrSettings,{dark:false,disabled:false,execute,onConfiguration}));});
  expect(onConfiguration).toHaveBeenLastCalledWith(null);
  expect(JSON.stringify(tree.toJSON())).toContain('Custom OCR endpoints are no longer supported');
+ act(()=>tree.unmount());
+});
+
+it('removes a saved provider only after confirmation',async()=>{
+ let tree:any;
+ const execute=vi.fn(async(_action:string,_body:string)=>JSON.stringify({provider:'azure',endpoint:'',model:'',revision:'r1'}));
+ const onConfiguration=vi.fn();
+ await act(async()=>{tree=create(React.createElement(ReceiptOcrSettings,{dark:false,disabled:false,execute,onConfiguration}));});
+ const press=(label:string)=>act(()=>tree.root.findByProps({accessibilityLabel:label}).props.onPress());
+ press('Receipt OCR provider settings');
+ press('Remove OCR settings');
+ const [,message,choices,options]=alert.mock.lastCall!;
+ expect(message).toContain('set up the receipt provider again');
+ expect(options.cancelable).toBe(true);
+ expect(choices[0]).toEqual({text:'Cancel',style:'cancel'});
+ expect(execute).not.toHaveBeenCalledWith('ocr_remove','{}');
+ await act(async()=>{await choices[1].onPress();});
+ expect(execute).toHaveBeenCalledWith('ocr_remove','{}');
+ expect(onConfiguration).toHaveBeenLastCalledWith(null);
+ expect(tree.root.findAllByProps({accessibilityLabel:'Remove OCR settings'})).toHaveLength(0);
  act(()=>tree.unmount());
 });

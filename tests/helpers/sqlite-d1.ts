@@ -62,11 +62,14 @@ class SqliteD1 implements D1Database {
   }
 }
 
-export function createSqliteD1Fixture() {
+export function createSqliteD1Fixture(schema = readFileSync(resolve(process.cwd(), 'worker/schema.sql'), 'utf8')) {
   const database = new DatabaseSync(':memory:');
-  database.exec(readFileSync(resolve(process.cwd(), 'worker/schema.sql'), 'utf8'));
+  database.exec(schema);
   return {
     db: new SqliteD1(database) as D1Database,
+    exec(sql: string) {
+      database.exec(sql);
+    },
     close() {
       database.close();
     },

@@ -1,0 +1,136 @@
+import React,{useLayoutEffect,useReducer,useState} from 'react';
+import {Dimensions,Keyboard,Linking,Pressable,Switch,Text,TextInput,View} from 'react-native';
+import {PublicShopSession} from '../../../../shared/public-shop-session';
+import {regions,type PublicEvidence} from '../../../../shared/public-shop';
+import {shopCopy} from '../../../../shared/i18n/public-shop';
+import {RouteScroll} from '../../components/ui/RouteRefresh';
+import {palette} from '../../components/ui/palette';
+import {pulseText} from '../../components/ui/typography';
+import {useMobileLanguage} from '../../i18n/mobile-language';
+import {Action,Copy} from '../finance/FinanceViews';
+
+type Props={dark:boolean;owner?:{userId:string;ledgerId:string};send(body:string):Promise<string>;identityOnly?:boolean;approvalScope?:string};
+type Content={dark:boolean;copy:ReturnType<typeof shopCopy>;session:PublicShopSession};
+
+function Source({dark,copy,result}:Omit<Content,'session'>&{result:PublicEvidence}){
+  const [failed,setFailed]=useState(false);
+  const {title,checked,host,dates}=copy.finding(result);
+  const colors=palette(dark);
+  return <View style={{gap:8,backgroundColor:colors.selection,borderRadius:20,padding:16}} accessibilityLiveRegion="polite">
+    <Copy dark={dark} heading>{title}</Copy>
+    {dates?<Copy dark={dark}>{dates}</Copy>:null}
+    <Pressable accessibilityRole="link" accessibilityLabel={host} style={{minHeight:48,justifyContent:'center'}}
+      onPress={()=>void Linking.openURL(result.url).catch(()=>setFailed(true))}>
+      <Text style={[pulseText.amount,{textDecorationLine:'underline',color:colors.accent}]}>{host.replace(/\.(?=[^.]+\.)/g,'.\u200b')}</Text>
+    </Pressable>
+    <Copy dark={dark} muted>{failed?copy.t('linkError'):checked}</Copy>
+  </View>;
+}
+
+function Region({session,dark,copy}:Content){
+  const [open,setOpen]=useState(false);
+  const {region}=session.input;
+  return <>
+    <Action variant="disclosure" dark={dark} label={region||copy.t('region')} expanded={open} onPress={()=>setOpen(!open)}/>
+    {open&&regions.map(item=><Action key={item} dark={dark} label={item} selected={region===item} radio
+      onPress={()=>{session.edit({region:item});setOpen(false);}}/>)}
+  </>;
+}
+
+function useNameInset(active:boolean,ref:React.RefObject<React.ComponentRef<typeof TextInput>|null>){
+  const [inset,setInset]=useState(0);
+  useLayoutEffect(()=>{
+    if(!active){setInset(0);return;}
+    const show=Keyboard.addListener('keyboardDidShow',event=>{
+      if(ref.current?.isFocused())setInset(event.endCoordinates.height);
+    });
+    const hide=Keyboard.addListener('keyboardDidHide',()=>setInset(0));
+    return ()=>{show.remove();hide.remove();};
+  },[active,ref]);
+  // Android can delay or omit keyboardDidShow. Allow scrolling as soon as focus arrives.
+  const reserve=()=>setInset(Keyboard.metrics()?.height??Dimensions.get('window').height);
+  return {inset,reserve,onBlur:()=>setInset(0)};
+}
+
+function useNameFocus(active:boolean){
+  const route=React.useContext(RouteScroll);
+  const ref=React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  const {inset,reserve,onBlur}=useNameInset(active,ref);
+  const reveal=()=>{
+    const scroll=route?.current;
+    const content=scroll?.getInnerViewRef();
+    if(!scroll||!content)return;
+    ref.current?.measureLayout(content,(_x,y)=>{
+      if(ref.current?.isFocused())scroll.scrollTo({y:Math.max(0,y-16),animated:false});
+    });
+  };
+  const onFocus=()=>{
+    if(!active)return;
+    reserve();
+    reveal();
+  };
+  return {inset,reveal,input:{ref,onFocus,onBlur}};
+}
+
+function Fields(props:Content&{focus:ReturnType<typeof useNameFocus>['input']}){
+  const {dark,session,copy:{t}}=props;
+  const {name,topic,offerConsent}=session.input;
+  const {focus}=props;
+  const colors=palette(dark);
+  return <>
+    {topic!=='identity'&&(['history','offers'] as const).map(item=><Action dark={dark} key={item} label={t(item)}
+      radio selected={topic===item} onPress={()=>session.edit({topic:item})}/>)}
+    <Copy dark={dark} muted>{t('help')}</Copy>
+    <TextInput {...focus} accessibilityLabel={t('name')} placeholder={t('name')} placeholderTextColor={colors.muted}
+      maxLength={80} autoCorrect={false} value={name} onChangeText={value=>session.edit({name:value})}
+      style={[pulseText.body,{color:colors.ink,minHeight:48,borderWidth:1,borderColor:colors.boundary,borderRadius:12,padding:12,backgroundColor:colors.surface}]}/>
+    <Region {...props}/>
+    {topic==='offers'?<>
+      <Pressable accessibilityLabel={t('consent')} accessibilityRole="switch" accessibilityState={{checked:offerConsent}}
+        onPress={()=>session.edit({offerConsent:!offerConsent})} style={{minHeight:48,flexDirection:'row',gap:12,alignItems:'center'}}>
+        <Text style={[pulseText.body,{flex:1,color:colors.ink}]}>{t('consent')}</Text>
+        <Switch accessible={false} importantForAccessibility="no" pointerEvents="none" value={offerConsent}/>
+      </Pressable>
+      <Copy dark={dark} muted>{t('follow')}</Copy>
+    </>:<Copy dark={dark} muted>{t(topic==='identity'?'corroborate':'learn')}</Copy>}
+  </>;
+}
+
+function Decision({session,dark,copy:{t}}:Content){
+  const [expanded,setExpanded]=useState(false);
+  const plan=session.review?.plan;
+  if(session.busy)return <Action dark={dark} label={t('stop')} onPress={()=>session.stop()}/>;
+  return <>
+    {plan&&<View style={{gap:8,backgroundColor:palette(dark).selection,borderRadius:20,padding:16}}>
+      <Copy dark={dark} heading>{t('model')} · {plan.model}</Copy>
+      <Copy dark={dark}>{plan.endpoint}</Copy>
+      <Copy dark={dark}>{t('charge')}</Copy>
+      <Action variant="disclosure" dark={dark} label={t('exact')} expanded={expanded} onPress={()=>setExpanded(!expanded)}/>
+      {expanded&&<Text selectable style={[pulseText.support,{color:palette(dark).ink}]}>{plan.prompt}</Text>}
+    </View>}
+    {!session.result&&<Action dark={dark} variant="primary" disabled={!session.ready} label={t(plan?'send':'review')} onPress={()=>void session.submit()}/>}
+    {plan&&<Action dark={dark} label={t('cancel')} onPress={()=>session.stop()}/>}
+  </>;
+}
+
+export function PublicShop({dark,owner,send,identityOnly,approvalScope}:Props){
+  const [,render]=useReducer(n=>n+1,0);
+  const [open,setOpen]=useState(false);
+  const [session]=useState(()=>new PublicShopSession(async body=>JSON.parse(await send(JSON.stringify(body))),render,owner,identityOnly));
+  useLayoutEffect(()=>{
+    if(approvalScope)session.edit({});
+    return ()=>session.dispose();
+  },[session,approvalScope]);
+  const copy=shopCopy(useMobileLanguage().language,session);
+  const props={dark,copy,session};
+  const {inset,reveal,input}=useNameFocus(open&&!identityOnly);
+  return <View onLayout={()=>{if(inset)reveal();}} style={{gap:8,borderTopWidth:1,borderColor:palette(dark).rule,paddingTop:8,paddingBottom:inset}}>
+    <Action dark={dark} variant="disclosure" label={copy.launch} expanded={open} onPress={()=>{if(open)session.stop();setOpen(!open);}}/>
+    {open&&<>
+      <Fields {...props} focus={input}/>
+      <Decision {...props}/>
+      {copy.message?<Text accessibilityLiveRegion="polite" style={[pulseText.body,{color:palette(dark).ink}]}>{copy.message}</Text>:null}
+      {session.result&&<Source dark={dark} copy={copy} result={session.result}/>}
+    </>}
+  </View>;
+}

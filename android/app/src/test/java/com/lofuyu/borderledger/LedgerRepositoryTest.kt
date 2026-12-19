@@ -7,6 +7,8 @@ import com.lofuyu.borderledger.api.CaptureUploadClient
 import com.lofuyu.borderledger.api.CaptureUploadEvent
 import com.lofuyu.borderledger.api.CaptureUploadResult
 import com.lofuyu.borderledger.api.OwnerLedgerApi
+import com.lofuyu.borderledger.api.OwnerReportQuery
+import com.lofuyu.borderledger.core.OwnerReadResult
 import com.lofuyu.borderledger.api.TransportFailure
 import com.lofuyu.borderledger.auth.OwnerSessionAuthorizationHandler
 import com.lofuyu.borderledger.capture.CaptureHealthStore
@@ -26,6 +28,41 @@ import org.junit.Test
 import java.time.Instant
 
 class LedgerRepositoryTest {
+    @Test
+    fun evidenceReadPreservesPaymentRowsWithoutPopulatingTheSnapshotCache() = runTest {
+        val owner = signedInOwner()
+        val cache = FakeOwnerReadCache()
+        val payload = """{"report":{"scope":{"ownerId":"owner","ledgerId":"personal"},"rows":[{"id":"payment"}]}}"""
+        val repository = repository(owner, cache, object : OwnerLedgerApi {
+            override suspend fun readSnapshot() = error("summary read")
+            override suspend fun readReport(query: OwnerReportQuery): ByteArray {
+                assertTrue(query.evidence)
+                return payload.encodeToByteArray()
+            }
+        })
+        val query = OwnerReportQuery("2026-03-01", "2026-03-09")
+        assertEquals(OwnerReadResult.Ready(payload), repository.readOwnerReportEvidence(query))
+        assertTrue(cache.writes.isEmpty())
+    }
+
+    @Test
+    fun evidenceRefusesTheWrongLedgerAndLateRowsAfterSignOut() = runTest {
+        val owner = signedInOwner()
+        var signOut = false
+        val repository = repository(owner, FakeOwnerReadCache(), object : OwnerLedgerApi {
+            override suspend fun readSnapshot() = error("summary read")
+            override suspend fun readReport(query: OwnerReportQuery): ByteArray {
+                val ledger = if (signOut) "personal" else "other"
+                if (signOut) owner.state.value = OwnerSessionState.SignedOut()
+                return """{"report":{"scope":{"ownerId":"owner","ledgerId":"$ledger"},"rows":[]}}""".encodeToByteArray()
+            }
+        })
+        val query = OwnerReportQuery("2026-03-01", "2026-03-09")
+        assertEquals(OwnerReadResult.Unavailable, repository.readOwnerReportEvidence(query))
+        signOut = true
+        assertEquals(OwnerReadResult.NotSignedIn, repository.readOwnerReportEvidence(query))
+    }
+
     private fun signedInOwner(): FakeOwnerState {
         val identity = com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal")
         val binding = com.lofuyu.borderledger.auth.SessionBinding(identity, "test-session")

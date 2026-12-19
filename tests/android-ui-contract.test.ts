@@ -82,13 +82,13 @@ describe('Android React Native production surface', () => {
     expect(login).toContain('<ThreadField active={active} reducedMotion={display.reducedMotion} />');
   });
 
-  it('uses the original stagger, offsets, scale, and reduced-motion behavior', () => {
+  it('maps the login stagger to Pulse timings and preserves reduced motion', () => {
     expect(login).toContain('Easing.bezier(0.16, 1, 0.3, 1)');
-    expect(login).toContain('duration: 450');
-    expect(login).toContain('duration: 600');
-    expect(login).toContain('duration: 580');
-    expect(login).toContain('withDelay(80');
-    expect(login).toContain('withDelay(140');
+    expect(login).toContain('duration: motion.select');
+    expect(login).toContain('duration: motion.settle');
+    expect(login).toContain('duration: motion.exchange');
+    expect(login).toContain('withDelay(10');
+    expect(login).toContain('withDelay(20');
     expect(login).toContain('brandOffset.value = -8');
     expect(login).toContain('heroOffset.value = 16');
     expect(login).toContain('cardOffset.value = 24');

@@ -2,6 +2,21 @@ import {matchLocale, translatorFor} from '../../../../shared/i18n';
 import type {ActivityQuery,Report,ReportQuery,Transaction,Reporting,Operation} from './contracts';
 import currencies from '../../../../contracts/currencies.json';
 import {reportConversionState} from '../../../../src/domain/reporting';
+type Translate=ReturnType<typeof translatorFor>;
+export function transactionStatusLabel(status:string,t:Translate) {
+  if(status==='confirmed')return '';
+  if(status==='provisional')return t('Provisional');
+  if(status==='needs_review')return t('Needs review');
+  return status.replaceAll('_',' ');
+}
+export function spendingRowLabels(item:Transaction,includeProvisional:boolean,t:Translate) {
+  const status=transactionStatusLabel(item.status,t);
+  if(item.kind==='transfer')return [status,t('Transfers are excluded from spending.')];
+  if(item.kind==='income')return [status,t('Income is excluded from spending.')];
+  if(item.status==='needs_review')return [t('Excluded from spending until reviewed.')];
+  if(item.status==='provisional'&&!includeProvisional)return [t('Provisional spending is turned off.')];
+  return [status];
+}
 export const recurringCurrencies=['CAD','CNY','USD','HKD',...currencies.map(c=>c.code).filter(c=>!['CAD','CNY','USD','HKD'].includes(c))];
 export const reportingCurrencies=currencies.map(c=>c.code).sort();
 export type Window = 'Today'|'Week'|'Month';
@@ -111,10 +126,19 @@ export function formatReportAmount(amount:string,currency:string, locale?: strin
   return formatMoney(amount,currency,'code', locale).replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
 }
 
+const shortDateFormatters=new Map<string|undefined,Intl.DateTimeFormat>();
+function shortDateFormatter(locale?:string) {
+  let formatter=shortDateFormatters.get(locale);
+  if(!formatter){
+    formatter=new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+    shortDateFormatters.set(locale,formatter);
+  }
+  return formatter;
+}
 export function shortDate(value:string|null, locale?: string) {
   if(!value)return null;
   const date=new Date(`${value}T12:00:00Z`);
-  return Number.isNaN(date.getTime())?value:new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date);
+  return Number.isNaN(date.getTime())?value:shortDateFormatter(locale).format(date);
 }
 export function periodDate(from:string|null,to:string|null, locale?: string) {
   const t = translatorFor('mobile', matchLocale([locale ?? 'en']));
@@ -147,16 +171,28 @@ function reportLanes({daily,include}:{daily:Report['dailyTotals'];include:boolea
   const currencies=[...new Set(daily.map(value=>value.currency))].sort(currencyOrder);
   return currencies.map(currency=>({currency,points:daily.filter(value=>value.currency===currency).sort((a,b)=>a.date.localeCompare(b.date)).map(value=>({date:value.date,amount:moneyTotal({...value,include}),confirmed:value.confirmedMinorUnits,provisional:value.provisionalMinorUnits}))}));
 }
-export function fillReportDays(lane:ReturnType<typeof reportLanes>[number],from:string|null,to:string|null) {
-  if(!from||!to)return lane;
+export function reportCalendarDays(from:string|null,to:string|null) {
+  if(!from||!to)return [];
   const start=new Date(`${from}T00:00:00Z`),end=new Date(`${to}T00:00:00Z`),count=(end.getTime()-start.getTime())/86400000+1;
-  if(!Number.isInteger(count))return lane;
-  if(count<1)return lane;
-  if(count>31)return lane;
+  if(!Number.isInteger(count))return [];
+  if(count<1)return [];
+  if(count>31)return [];
+  return Array.from({length:count},(_,index)=>new Date(start.getTime()+index*86400000).toISOString().slice(0,10));
+}
+function datesWithPossiblyMissingRates(report:Report) {
+  if(!report.reportingCurrency||report.fx.complete)return new Set<string>();
+  const currencies=new Set(report.fx.unavailableSourceCurrencies);
+  return new Set(report.dailyTotals
+    .filter(day=>!currencies.size||currencies.has(day.currency))
+    .map(day=>day.date));
+}
+export type ChartLane={currency:string;points:{date:string;amount:string|null;confirmed:string|null;provisional:string|null}[]};
+export function fillReportDays(lane:ChartLane,days:string[],missingRates:ReadonlySet<string>):ChartLane {
+  if(!days.length)return lane;
   const points=new Map(lane.points.map(point=>[point.date,point]));
-  return {...lane,points:Array.from({length:count},(_,index)=>{
-    const date=new Date(start.getTime()+index*86400000).toISOString().slice(0,10);
-    return points.get(date)??{date,amount:'0',confirmed:'0',provisional:'0'};
+  return {...lane,points:days.map(date=>{
+    const emptyAmount=missingRates.has(date)?null:'0';
+    return points.get(date)??{date,amount:emptyAmount,confirmed:emptyAmount,provisional:emptyAmount};
   })};
 }
 function convertedTotals({report,include}:{report:Report;include:boolean}){const target=report.reportingCurrency;return target&&report.convertedTotals?[{currency:target,amount:moneyTotal({...report.convertedTotals,include})}]:[];}
@@ -183,8 +219,9 @@ export function reportView(report:Report,include:boolean,source:string|null) {
   };
 }
 export function reportChartLanes(report:Report,lanes:ReturnType<typeof reportLanes>) {
-  if(report.reportingCurrency&&!report.fx.complete)return lanes;
-  return lanes.map(lane=>fillReportDays(lane,report.from,report.to));
+  const days=reportCalendarDays(report.from,report.to);
+  const missingRates=datesWithPossiblyMissingRates(report);
+  return {lanes:lanes.map(lane=>fillReportDays(lane,days,missingRates)),recordedOnly:days.length===0,missingRates};
 }
 function matchesFacets(transaction:Transaction,q:Partial<ActivityQuery>){return (!q.currency||transaction.currency===q.currency)&&(!q.category||transaction.category===q.category)&&(!q.status||transaction.status===q.status)&&(!q.source||transaction.sourceLabel===q.source);}
 function searchableValues(transaction:Transaction){return [transaction.merchant,transaction.accountLabel,transaction.status,transaction.sourceLabel,transaction.category,transaction.note];}
@@ -208,6 +245,7 @@ export function errorState(error:unknown):{phase:'offline'|'error'|'locked';mess
   return {phase:'error',message:'The native service could not load this view. Try again.'};
 }
 export class Resource<T> {
+  revision=0;
   private state:LoadState<T>={phase:'loading',data:null,message:null};private sequence=0;private disposed=false;
   constructor(private changed:()=>void=()=>{}){}
   current=()=>this.state;
@@ -217,7 +255,7 @@ export class Resource<T> {
   async load(read:()=>Promise<T>,retain=true) {
     if(this.disposed)return;const request=++this.sequence;
     this.state={phase:'loading',data:retain?this.state.data:null,message:null};this.changed();
-    try {const data=await read();if(request===this.sequence&&!this.disposed){this.state={phase:'ready',data,message:null};this.changed();}}
+    try {const data=await read();if(request===this.sequence&&!this.disposed){this.revision++;this.state={phase:'ready',data,message:null};this.changed();}}
     catch(error){if(request===this.sequence&&!this.disposed){const failure=errorState(error);this.state={...failure,data:failure.phase==='locked'?null:this.state.data};this.changed();}}
   }
   dispose(){this.disposed=true;this.sequence++;}
@@ -241,5 +279,6 @@ export class MutationGate {
     if(this.state.blocked)return;++this.epoch;this.update(true,'saving');let result:Operation|null=null;
     try{result=await write();}catch{try{result=await query(id);}catch{/* Never replay a submitted write. */}}
     const status=result?.status??'reconciliation_required';this.update(!['completed','revision_conflict','canceled','failed_local','rejected'].includes(status),status);
+    return result;
   }
 }

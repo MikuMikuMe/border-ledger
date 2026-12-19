@@ -1,25 +1,70 @@
-import {systemMessage} from '../../i18n/system-message';
-import {useMobileLanguage} from '../../i18n/mobile-language';
 import React from 'react';
-import {View} from 'react-native';
-import type {Plan, PlanOccurrence} from '../../native/specs/NativeRecurring';
+import {Text,View} from 'react-native';
+import {nextOutstanding} from '../../../../src/domain/recurring-evidence';
+import {systemMessage} from '../../i18n/system-message';
+import {useRouteRefresh} from '../../components/ui/RouteRefresh';
+import {useMobileLanguage} from '../../i18n/mobile-language';
+import type {Plan,PlanOccurrence} from '../../native/specs/NativeRecurring';
 import {palette} from '../../components/ui/palette';
+import {pulseText} from '../../components/ui/typography';
 import {Action,Copy} from './FinanceViews';
-import {formatMoney} from './model';
+import {formatMoney,transactionStatusLabel} from './model';
 import type {FocusTarget} from './accessibilityFocus';
-const labels:Record<string,string>={expected:'Expected',matched:'Matched',pending:'Pending',ambiguous:'Review matches',potentially_missing:'Possibly missing',not_assessable:'Unable to assess'};
-export function PlanView({dark,plans,occurrences,onAdd,onEdit,onToggle,onRefresh,busy,onActivate}:{dark:boolean;plans:Plan[];occurrences:PlanOccurrence[];onAdd():void;onEdit(plan:Plan):void;onToggle(plan:Plan):void;onRefresh():void;busy:boolean;onActivate?(ref:FocusTarget):void}) {
-  const {t:translateUi,language:locale}=useMobileLanguage();
 
-  return <View style={{gap:12,marginTop:20}}>
-    <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:8}}>
-      <Copy dark={dark} heading>{translateUi("Plans")}</Copy>
-      <Action dark={dark} label={translateUi("Refresh recurring plans")} text={translateUi("Refresh")} disabled={busy} onPress={onRefresh}/>
+const labels:Record<string,string>={expected:'Expected',matched:'Matched',pending:'Pending',ambiguous:'Review matches',potentially_missing:'Possibly missing',not_assessable:'Unable to assess'};
+type PlanProps={
+  dark:boolean;busy:boolean;refreshError?:boolean;today:string;
+  plans:Plan[];occurrences:PlanOccurrence[];onRefresh():void;onAdd():void;
+  onEdit(plan:Plan):void;onToggle(plan:Plan):void;onActivate?(ref:FocusTarget):void;
+};
+
+function Occurrence({dark,item}:{dark:boolean;item:PlanOccurrence}){
+  const {t,language}=useMobileLanguage();
+  return <View style={{gap:4}}>
+    <Text style={[pulseText.support,{color:palette(dark).muted}]}>
+      {item.date} · {systemMessage(t,labels[item.status]??'Unavailable')}
+      {item.status==='ambiguous'?t(' ({value1} candidates)',{value1:String(item.candidateCount)}):''}
+      {item.status==='matched'?' · '+t('Forecast replaced by the posted payment'):''}
+      {item.status==='not_assessable'?' '+t('— sync or statement coverage is insufficient.'):''}
+      {item.status==='potentially_missing'?' '+t('— a provider update may still be pending.'):''}
+    </Text>
+    {item.candidateDetails?.map(candidate=><Copy key={candidate.id} dark={dark}>
+      {candidate.date} · {candidate.merchant} · {formatMoney(candidate.amountMinor,candidate.currency,'code',language)} · {transactionStatusLabel(candidate.status,t)}
+    </Copy>)}
+    {item.candidateCount>2?<Copy dark={dark}>{t('· Showing two; search Activity for the payee to review the rest.')}</Copy>:null}
+  </View>;
+}
+
+function PlanRow({plan,items,today,dark,busy,onActivate,onEdit,onToggle}:Pick<PlanProps,'today'|'dark'|'busy'|'onActivate'|'onEdit'|'onToggle'>&{plan:Plan;items:PlanOccurrence[]}){
+  const {t,language}=useMobileLanguage();
+  const p=palette(dark);
+  const next=nextOutstanding(items,today);
+  const when=next?next.date+' · '+systemMessage(t,labels[next.status]??'Unavailable'):t('No upcoming date');
+  return <View style={{gap:8,paddingVertical:16,borderTopWidth:1,borderColor:p.rule}}>
+    <Text style={[pulseText.support,{color:p.accent}]}>{plan.enabled?when:t('Paused')}</Text>
+    <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'baseline',justifyContent:'space-between',gap:8}}>
+      <Text style={[pulseText.section,{color:p.ink,flexShrink:1}]}>{plan.merchant}</Text>
+      <Text style={[pulseText.amount,{color:p.ink}]}>{formatMoney(plan.amountMinor,plan.currency,'code',language)}</Text>
     </View>
-    <Action dark={dark} label={translateUi("Add recurring plan")} disabled={busy} onActivate={onActivate} onPress={onAdd}/>
-    {!plans.length?<Copy dark={dark}>{translateUi("No plans yet.")}</Copy>:null}
-    {plans.map(plan=><View key={plan.id} style={{gap:8,paddingTop:12,borderTopWidth:1,borderColor:palette(dark).border}}><Copy dark={dark} heading>{plan.merchant}</Copy><Copy dark={dark}>{formatMoney(plan.amountMinor,plan.currency,'code', locale)} · {plan.frequency} · {plan.enabled?translateUi("Active"):translateUi("Paused")}</Copy>
-      {occurrences.filter(item=>item.planId===plan.id).map(item=><Copy dark={dark} key={item.date}>{item.date} · {systemMessage(translateUi,labels[item.status]??'Unavailable')}{item.status==='ambiguous'?translateUi(" ({value1} candidates)", {value1: String(item.candidateCount)}):''}{item.status==='not_assessable'?' '+translateUi('— sync or statement coverage is insufficient.'):''}{item.status==='potentially_missing'?' '+translateUi('— a provider update may still be pending.'):''}{item.candidateDetails?.map(candidate=>` · ${candidate.date}: ${candidate.merchant}, ${formatMoney(candidate.amountMinor,candidate.currency, undefined, locale)} (${candidate.status})`).join('')}{item.candidateCount>2?' '+translateUi('· Showing two; search Activity for the payee to review the rest.'):''}</Copy>)}
-      <View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}><Action dark={dark} label={translateUi("Edit {value1}", {value1: String(plan.merchant)})} disabled={busy} onActivate={onActivate} onPress={()=>onEdit(plan)}/><Action dark={dark} label={`${plan.enabled?translateUi("Pause"):translateUi("Resume")} ${plan.merchant}`} disabled={busy} onPress={()=>onToggle(plan)}/></View></View>)}
+    <Copy dark={dark} muted>{systemMessage(t,plan.frequency)} · {systemMessage(t,plan.direction)}</Copy>
+    <View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}>
+      <Action dark={dark} label={t('Edit {value1}',{value1:plan.merchant})} text={t('Edit')} disabled={busy} onActivate={onActivate} onPress={()=>onEdit(plan)}/>
+      <Action dark={dark} label={(plan.enabled?t('Pause'):t('Resume'))+' '+plan.merchant} text={plan.enabled?t('Pause'):t('Resume')} disabled={busy} onPress={()=>onToggle(plan)}/>
+    </View>
+    {items.map(item=><Occurrence dark={dark} item={item} key={item.date}/>)}
+  </View>;
+}
+
+export function PlanView({plans,occurrences,onAdd,onRefresh,refreshError,...row}:PlanProps) {
+  const {t}=useMobileLanguage();
+  const registered=useRouteRefresh(onRefresh);
+  return <View style={{gap:12,marginTop:24}}>
+    <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:8}}>
+      <Copy dark={row.dark} heading>{t('Plans')}</Copy>
+      <Action dark={row.dark} label={t('Add recurring plan')} text={t('Add plan')} disabled={row.busy} onActivate={row.onActivate} onPress={onAdd}/>
+    </View>
+    {!plans.length&&!row.busy?<Copy dark={row.dark}>{t('No plans yet.')}</Copy>:null}
+    {plans.map(plan=><PlanRow key={plan.id} {...row} plan={plan} items={occurrences.filter(item=>item.planId===plan.id)}/>)}
+    {refreshError||!registered?<Action dark={row.dark} label={t('Refresh recurring plans')} text={t('Refresh')} disabled={row.busy} onPress={onRefresh}/>:null}
   </View>;
 }

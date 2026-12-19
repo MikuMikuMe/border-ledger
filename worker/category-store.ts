@@ -1,9 +1,13 @@
 import type {D1Database,D1Statement} from './db-types';
 import {assertFinancialAuthority,financialAuthorityGuard,type FinancialContext} from './financial-authority';
+import { identifyCategories, readIdentities, type CategoryIcon } from './category-identities';
 import {reviewStateGuard} from './review-publication';
+import { analysisInputError } from './ai-input-error';
 
-export type Category={name:string;archived:boolean;parent?:string|null;position?:number|null;restorable?:boolean};
-export type CategoryTree={categories:Category[];treeVersion:string};
+export type Category={name:string;categoryId?:string;icon?:CategoryIcon;archived:boolean;parent?:string|null;position?:number|null;restorable?:boolean};
+export type CategoryTree={categories:Category[];treeVersion:string;aliases:ReadonlyMap<string,string>;retiredKeys:ReadonlySet<string>};
+// Older workers already treat an inherited removal as non-restorable. Branch tokens are UUIDs or legacy:UUID.
+export const retiredCategoryPrefix = 'retired:';
 type UniverseRow={name:string;archived:number};
 type LayoutRow={name:string;name_key:string;parent:string|null;position:number|null;archived:number;removal_token:string|null;inherited_removed_from:string|null};
 const categoryUniverse=`
@@ -29,6 +33,10 @@ export function categoryName(value:unknown) {
  return name;
 }
 export function categoryKey(name:string) { return name.toLocaleLowerCase('und'); }
+export function requireAvailableCategoryLabel(tree:CategoryTree,name:string,from?:string) {
+ const others=from===undefined?tree.categories:tree.categories.filter(row=>row.name!==from&&row.name!==name);
+ if(tree.retiredKeys.has(categoryKey(name))||duplicateKey(others,name))throw new RangeError('Category already exists');
+}
 function validIdentity(name:string) { return name.length>0&&name.length<=120&&!/[\u0000-\u001f\u007f]/.test(name); }
 export function identityName(value:unknown) {
  if(typeof value!=='string')throw new RangeError('Invalid category');
@@ -42,23 +50,30 @@ export function requiredTreeVersion(value:unknown) {
 export function nextCategoryTreeVersion() { return crypto.randomUUID(); }
 async function readUniverse(db:D1Database,ledgerId:string) { return (await db.prepare(categoryUniverse).bind(...universeBindings(ledgerId)).all<UniverseRow>()).results; }
 async function readLayout(db:D1Database,ledgerId:string) { return (await db.prepare('SELECT name,name_key,parent,position,archived,removal_token,inherited_removed_from FROM category_layout WHERE ledger_id=?').bind(ledgerId).all<LayoutRow>()).results; }
-async function readAliases(db:D1Database,ledgerId:string) { return new Set((await db.prepare('SELECT name FROM category_aliases WHERE ledger_id=?').bind(ledgerId).all<{name:string}>()).results.map(row=>row.name)); }
+async function readAliases(db:D1Database,ledgerId:string) { return new Map((await db.prepare('SELECT name,target FROM category_aliases WHERE ledger_id=?').bind(ledgerId).all<{name:string;target:string}>()).results.map(row=>[row.name,row.target])); }
 async function readTreeState(db:D1Database,ledgerId:string) { return (await db.prepare('SELECT version FROM category_tree_state WHERE ledger_id=?').bind(ledgerId).first<{version:string}>())?.version??'0'; }
 function compareCategories(left:Category,right:Category) { return ((left.position??Infinity)-(right.position??Infinity))||left.name.localeCompare(right.name)||(left.name<right.name?-1:Number(left.name>right.name)); }
-async function readConsistentCategoryData(db:D1Database,ledgerId:string) {
+async function readConsistentCategoryData(db:D1Database,ledgerId:string,withIds:boolean) {
  for(let attempt=0;attempt<3;attempt++) {
-  const before=await readTreeState(db,ledgerId),[universe,layout,aliases]=await Promise.all([readUniverse(db,ledgerId),readLayout(db,ledgerId),readAliases(db,ledgerId)]),after=await readTreeState(db,ledgerId);
-  if(before===after)return {universe,layout,aliases,version:before};
+  const before=await readTreeState(db,ledgerId),[universe,layout,aliases,identities]=await Promise.all([readUniverse(db,ledgerId),readLayout(db,ledgerId),readAliases(db,ledgerId),withIds?readIdentities(db,ledgerId):null]),after=await readTreeState(db,ledgerId);
+  if(before===after)return {universe,layout,aliases,identities,version:before};
  }
  throw new Error('Category layout changed; refresh categories');
 }
-function categoryItems(universe:UniverseRow[],layout:LayoutRow[],aliases:Set<string>) {
+function categoryItems(universe:UniverseRow[],layout:LayoutRow[],aliases:ReadonlyMap<string,string>) {
  const universeByName=new Map(universe.map(row=>[row.name,row])),layoutByName=new Map(layout.map(row=>[row.name,row])),names=new Set([...universeByName.keys(),...layoutByName.keys()]);
- return [...names].map(name=>categoryItem(name,universeByName.get(name),layoutByName.get(name),aliases));
+ const retiredKeys = new Set<string>();
+ for(const row of layout) {
+  if(!row.inherited_removed_from?.startsWith(retiredCategoryPrefix))continue;
+  names.delete(row.name);
+  retiredKeys.add(categoryKey(row.name.trim()));
+ }
+ const categories=[...names].map(name=>categoryItem(name,universeByName.get(name),layoutByName.get(name),aliases));
+ return {categories, retiredKeys};
 }
 function categoryArchived(source:UniverseRow|undefined,row:LayoutRow|undefined) { return Boolean(row?.archived||source?.archived); }
-function categoryRestorable(name:string,archived:boolean,row:LayoutRow|undefined,aliases:Set<string>) { if(!archived)return false;if(row?.inherited_removed_from)return false;return !aliases.has(name); }
-function categoryItem(name:string,source:UniverseRow|undefined,row:LayoutRow|undefined,aliases:Set<string>):Category {
+function categoryRestorable(name:string,archived:boolean,row:LayoutRow|undefined,aliases:ReadonlyMap<string,string>) { if(!archived)return false;if(row?.inherited_removed_from)return false;return !aliases.has(name); }
+function categoryItem(name:string,source:UniverseRow|undefined,row:LayoutRow|undefined,aliases:ReadonlyMap<string,string>):Category {
  const archived=categoryArchived(source,row);
  return {name,archived,parent:row?.parent??null,position:row?.position??null,restorable:categoryRestorable(name,archived,row,aliases)};
 }
@@ -73,14 +88,15 @@ export function orderedCategories(categories:Category[]) {
  const output:Category[]=[],visited=new Set<string>();const walk=(parent:string|null)=>{for(const category of children.get(parent)??[]){if(visited.has(category.name))continue;visited.add(category.name);output.push(category);walk(category.name);}};
  walk(null);for(const category of [...categories].sort(compareCategories))if(!visited.has(category.name)){visited.add(category.name);output.push(category);walk(category.name);}return output;
 }
-export async function listCategoryTree(db:D1Database,context:FinancialContext):Promise<CategoryTree> {
+export async function listCategoryTree(db:D1Database,context:FinancialContext,withIds=true):Promise<CategoryTree> {
  await assertFinancialAuthority(db,context,'ledger:read');
- const data=await readConsistentCategoryData(db,context.ledgerId),categories=categoryItems(data.universe,data.layout,data.aliases);markNestedRestorable(categories);
- await assertFinancialAuthority(db,context,'ledger:read');return {categories:orderedCategories(categories),treeVersion:data.version};
+ const data=await readConsistentCategoryData(db,context.ledgerId,withIds),{categories,retiredKeys}=categoryItems(data.universe,data.layout,data.aliases);markNestedRestorable(categories);
+ if(data.identities)await identifyCategories(context.ledgerId,categories,data.identities,data.aliases);
+ await assertFinancialAuthority(db,context,'ledger:read');return {categories:orderedCategories(categories),treeVersion:data.version,aliases:data.aliases,retiredKeys};
 }
 /** Legacy callers intentionally receive the old flat item shape. */
 export async function listCategories(db:D1Database,context:FinancialContext) {
- const categories=(await listCategoryTree(db,context)).categories.map(({name,archived})=>({name,archived}));
+ const categories=(await listCategoryTree(db,context,false)).categories.map(({name,archived})=>({name,archived}));
  return categories.sort((left,right)=>left.name.localeCompare(right.name)||(left.name<right.name?-1:Number(left.name>right.name)));
 }
 export function categoryTreeGuard(db:D1Database,context:FinancialContext,expected:string) { return reviewStateGuard(db,context,'COALESCE((SELECT version FROM category_tree_state WHERE ledger_id=?),\'0\')=?',[context.ledgerId,expected]); }
@@ -98,10 +114,10 @@ function allocateActivePositions(all:readonly Category[],desired:readonly Catego
  return positions;
 }
 function categoryByName(categories:readonly Category[],name:string) { return categories.find(category=>category.name===name); }
-function isDescendant(categories:readonly Category[],source:string,target:string) { let current=categoryByName(categories,target)?.parent??null;const seen=new Set<string>();while(current&&!seen.has(current)){if(current===source)return true;seen.add(current);current=categoryByName(categories,current)?.parent??null;}return false; }
+export function isDescendant(categories:readonly Category[],source:string,target:string) { let current=categoryByName(categories,target)?.parent??null;const seen=new Set<string>();while(current&&!seen.has(current)){if(current===source)return true;seen.add(current);current=categoryByName(categories,current)?.parent??null;}return false; }
 function duplicateKey(categories:readonly Category[],name:string) { return categories.some(category=>categoryKey(category.name.trim())===categoryKey(name)); }
 function validateCreate(tree:CategoryTree,name:string,parent:string|null) {
- if(duplicateKey(tree.categories,name))throw new RangeError('Category already exists');
+ requireAvailableCategoryLabel(tree,name);
  if(parent!==null){const row=categoryByName(tree.categories,parent);if(!row||row.archived)throw new RangeError('Invalid category parent');}
 }
 function invalidMove():never { throw new RangeError('Invalid category move'); }
@@ -131,10 +147,14 @@ async function createCategoryMutation(db:D1Database,context:FinancialContext,inp
  const siblings=allSiblings(tree.categories,parent),position=parent===null?null:(siblings.length?Math.max(...siblings.map(row=>row.position??-1))+1:0),version=nextCategoryTreeVersion();
  const statements=[financialAuthorityGuard(db,context,'ledger:review'),categoryTreeGuard(db,context,expected??tree.treeVersion)];
  statements.push(...categoryTreeStateStatements(db,context,version),...ensureCategoryLayoutStatements(db,context,tree.categories));
- statements.push(db.prepare('INSERT INTO categories(ledger_id,name,name_key,archived) VALUES(?,?,?,0) ON CONFLICT(ledger_id,name_key) DO NOTHING').bind(context.ledgerId,name,categoryKey(name)));
- statements.push(db.prepare('INSERT INTO category_layout(ledger_id,name,name_key,parent,position,archived) VALUES(?,?,?,?,?,0) ON CONFLICT(ledger_id,name) DO NOTHING').bind(context.ledgerId,name,categoryKey(name),parent,position));
- const results=await db.batch(statements),insertResult=results[results.length-2];
- if(Number(insertResult?.meta?.changes??0)===0)throw new RangeError('Category already exists');
+ statements.push(db.prepare('INSERT INTO categories(ledger_id,name,name_key,archived) VALUES(?,?,?,0)').bind(context.ledgerId,name,categoryKey(name)));
+ statements.push(db.prepare('INSERT INTO category_layout(ledger_id,name,name_key,parent,position,archived) VALUES(?,?,?,?,?,0)').bind(context.ledgerId,name,categoryKey(name),parent,position));
+ statements.push(db.prepare('INSERT INTO category_identities(ledger_id,category_id,name,backfill_version) VALUES(?,?,?,1)').bind(context.ledgerId,crypto.randomUUID(),name));
+ try {await db.batch(statements);}
+ catch(error) {
+  if(/UNIQUE constraint failed: categories\.ledger_id, categories\.name_key/.test(String(error)))throw analysisInputError('Category already exists');
+  throw error;
+ }
 }
 export async function createCategory(db:D1Database,context:FinancialContext,value:unknown) { await createCategoryMutation(db,context,{name:categoryName(value),parent:null,expected:null}); }
 export async function createCategoryAtVersion(db:D1Database,context:FinancialContext,input:{name:unknown;parent:unknown;treeVersion:unknown}) { await createCategoryMutation(db,context,{name:categoryName(input.name),parent:parentInput(input.parent),expected:requiredTreeVersion(input.treeVersion)}); }

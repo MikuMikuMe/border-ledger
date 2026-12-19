@@ -4,6 +4,8 @@ import NativeCaptureDevices from '../native/specs/NativeCaptureDevices';
 import NativeFiles from '../native/specs/NativeFiles';
 import NativePreferences from '../native/specs/NativePreferences';
 import NativeLedger from '../native/specs/NativeLedger';
+import NativeAnalysis from '../native/specs/NativeAnalysis';
+import type {SettingsIdentity} from '../../../shared/pulse-settings-editor';
 import NativeSession from '../native/specs/NativeSession';
 import {ToolsController} from '../features/tools/ToolsController';
 import {CaptureView,DevicesView,SettingsView,FilesView,ToolsMutationStatus} from '../features/tools/ToolsViews';
@@ -25,7 +27,7 @@ const ports:ToolsPorts={
   onHealthChanged:NativeCaptureDevices.onHealthChanged,
  },
  files:{
-  getSnapshot:NativeFiles.getSnapshot,
+  getSnapshot:()=>NativeFiles.getSnapshot(),
   readImportRows:(offset,limit)=>NativeFiles.readImportRows({offset,limit}),
   startPickImport:(operationId,accountId)=>NativeFiles.startPickImport({operationId,accountId}),
   setRowSelected:(rowId,selected)=>NativeFiles.setRowSelected({rowId,selected}),
@@ -51,10 +53,11 @@ const ports:ToolsPorts={
 let sequence=0;
 const operationId=()=>`mobile_tools_${Date.now().toString(36)}_${(++sequence).toString(36)}_${Math.random().toString(36).slice(2,14)}`;
 export type ToolsDestination='capture'|'devices'|'settings'|'files';
-export function ToolsScreen({dark,destination,onCapture}:{dark:boolean;destination:ToolsDestination;onCapture():void}){
- const [,render]=useReducer(n=>n+1,0),controller=useMemo(()=>new ToolsController(ports,render),[]);
+export function ToolsScreen({dark,destination,onCapture,onReview,identity}:{dark:boolean;destination:ToolsDestination;onCapture():void;onReview?():void;identity?:SettingsIdentity|null}){
+ const captureOnly=destination==='capture';
+ const [,render]=useReducer(n=>n+1,0),controller=useMemo(()=>new ToolsController(ports,render,captureOnly),[captureOnly]);
  useEffect(()=>{void controller.start();const resume=AppState.addEventListener('change',state=>{if(state==='active')void controller.resume();});return()=>{resume.remove();controller.dispose();};},[controller]);
- const props={dark,controller,operationId,onCapture};
+ const props={dark,controller,operationId,onCapture,onReview,identity,analysis:NativeAnalysis,onOnline:NativePreferences.onLanguageOnline};
  const Screen={capture:CaptureView,devices:DevicesView,settings:SettingsView,files:FilesView}[destination];
  return <View><ToolsMutationStatus dark={dark} controller={controller}/><Screen {...props}/></View>;
 }

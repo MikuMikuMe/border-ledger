@@ -138,6 +138,9 @@ export async function purgeExpiredTransactionOverrides(db:D1Database,now:string)
    WHERE r.ledger_id=c.ledger_id AND r.transaction_id=c.transaction_id AND r.source_kind='alert' AND trim(COALESCE(r.bank_reference,e.bank_reference,''))<>''
     AND NOT EXISTS (SELECT 1 FROM transaction_retention_evidence x WHERE x.ledger_id=r.ledger_id AND x.transaction_id=r.transaction_id AND x.event_id=r.event_id)) THEN c.ledger_id ELSE NULL END
    FROM transaction_retention_cleanup c WHERE 1 ON CONFLICT(ledger_id) DO NOTHING`),
+  db.prepare(`UPDATE pulse_review_operations SET undo_json=json_object('expired',1,'proposal',json_object('id',json_extract(undo_json,'$.proposal.id')))
+   WHERE kind<>'merge' AND EXISTS (SELECT 1 FROM json_each(undo_json,'$.proposal.rows') item
+    JOIN transaction_retention_cleanup c ON c.ledger_id=pulse_review_operations.ledger_id AND c.transaction_id=json_extract(item.value,'$.id'))`),
   db.prepare(`DELETE FROM transaction_override_operations WHERE EXISTS (SELECT 1 FROM transaction_retention_cleanup c WHERE c.ledger_id=transaction_override_operations.ledger_id AND c.transaction_id=transaction_override_operations.transaction_id)`),
   db.prepare(`DELETE FROM recurring_stream_transactions WHERE EXISTS (SELECT 1 FROM transaction_retention_cleanup c WHERE c.ledger_id=recurring_stream_transactions.ledger_id AND c.transaction_id=recurring_stream_transactions.transaction_id)`),
   db.prepare(`DELETE FROM annotation_revisions WHERE EXISTS (SELECT 1 FROM transaction_retention_cleanup c WHERE c.ledger_id=annotation_revisions.ledger_id AND c.transaction_id=annotation_revisions.transaction_id)`),

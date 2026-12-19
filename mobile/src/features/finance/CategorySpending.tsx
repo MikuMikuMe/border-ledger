@@ -1,62 +1,115 @@
 import {useMobileLanguage} from '../../i18n/mobile-language';
-import React,{useEffect,useRef,useState} from 'react';
-import {ScrollView,TextInput,View} from 'react-native';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {FlatList,Modal,TextInput,Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {useContext} from 'react';
-import {CategoryServicesContext,type CategoryServices} from './categoryServices';
+import {CategoryServicesContext,parseCategorySnapshot,type CategoryServices,type Category} from './categoryServices';
 import type {Report,Transaction} from './contracts';
-import {formatMoney} from './model';
+import {errorState,formatMoney,mergeRows,shortDate} from './model';
 import {reportConversionState} from '../../../../src/domain/reporting';
+import {ReportActivityRow} from './DayActivity';
 import {Action,Card,Copy} from './FinanceViews';
-type Category={name:string;archived:boolean};
-type Props={dark:boolean;from:string;to:string;timeZone:string;includeProvisional:boolean;currency:string|null;reportingCurrency:string|null;onOpen?(item:Transaction):void;refreshVersion?:number};
+import {CategoryTile} from './CategoryIcon';
+import {organizerCopy} from '../../../../shared/category-organizer';
+import {pulseText} from '../../components/ui/typography';
+import {categoryRows} from '../../../../src/domain/category-tree';
+import {useAccessibilityReturnFocus,type FocusTarget} from './accessibilityFocus';
+type Props={onRemember?(ref:FocusTarget):void;onLocked?():void;dark:boolean;from:string;to:string;timeZone:string;includeProvisional:boolean;currency:string|null;reportingCurrency:string|null;onOpen?(item:Transaction):void;refreshVersion?:number};
 function sum(confirmed:string,provisional:string,include:boolean){return (BigInt(confirmed)+(include?BigInt(provisional):0n)).toString();}
-function CategoryTotals({dark,report,includeProvisional,busy,load}:{dark:boolean;report:Report;includeProvisional:boolean;busy:boolean;load(next:string|null):Promise<void>}) {
+function CategoryTotals({dark,report,includeProvisional}:{dark:boolean;report:Report;includeProvisional:boolean}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
  const {convertedTotals:converted,reportingCurrency,fx}=report;
  const state=reportConversionState(report,includeProvisional);
  const missing=fx.unavailableSourceCurrencies;
- const label=state==='partial'?'Partial conversion':'Converted';
+ const label=state==='partial'?translateUi('Partial conversion'):translateUi('Converted');
  return <View accessibilityLiveRegion="polite">
-  {report.currencyTotals.length?report.currencyTotals.map(total=><Copy key={total.currency} dark={dark}>{total.currency}: {formatMoney(sum(total.confirmedMinorUnits,total.provisionalMinorUnits,includeProvisional),total.currency, undefined, locale)}</Copy>):<Copy dark={dark}>{translateUi("No spending in this period.")}</Copy>}
+  {report.currencyTotals.length?report.currencyTotals.map(total=><Text key={total.currency} style={{...pulseText.section,textAlign:'right',color:palette(dark).ink}}>{total.currency}: {formatMoney(sum(total.confirmedMinorUnits,total.provisionalMinorUnits,includeProvisional),total.currency, undefined, locale)}</Text>):<Copy dark={dark}>{translateUi("No spending in this period.")}</Copy>}
   {state==='unavailable'?<Copy dark={dark}>{translateUi("Converted total unavailable.")}</Copy>:converted&&reportingCurrency?<Copy dark={dark}>{label}: {formatMoney(sum(converted.confirmedMinorUnits,converted.provisionalMinorUnits,includeProvisional),reportingCurrency,'code', locale)}</Copy>:null}
   {missing?.length?<Copy dark={dark}>{translateUi("Excluded entries without rates in")} {missing.join(', ')}.</Copy>:null}
-  <Action dark={dark} label={translateUi("View category activity")} disabled={busy} onPress={()=>{void load(null);}}/>
+
  </View>;
 }
-function CategoryReport({category,report,dark,includeProvisional,busy,load}:{category:string;report:Report|null;dark:boolean;includeProvisional:boolean;busy:boolean;load(next:string|null):Promise<void>}) {
+function DailyTotals({dark,report,includeProvisional}:{dark:boolean;report:Report;includeProvisional:boolean}){
+ const [open,setOpen]=useState(false);
+ const {language}=useMobileLanguage(),colors=palette(dark);
+ if(!report.dailyTotals?.length)return null;
+ return <View>
+  <Action dark={dark} variant="disclosure" label={organizerCopy(language)('daily')} expanded={open} onPress={()=>setOpen(!open)}/>
+  {open&&report.dailyTotals.map(day=><View key={day.date+day.currency} style={{flexDirection:'row',flexWrap:'wrap',gap:8,paddingVertical:8}}>
+   <Text style={{...pulseText.body,color:colors.muted}}>{shortDate(day.date,language)}</Text>
+   <Text style={{...pulseText.amount,color:colors.ink,marginLeft:'auto'}}>{formatMoney(sum(day.confirmedMinorUnits,day.provisionalMinorUnits,includeProvisional),day.currency,'code',language)}</Text>
+  </View>)}
+ </View>;
+}
+function CategoryReport({category,report,dark,includeProvisional}:{category:string;report:Report|null;dark:boolean;includeProvisional:boolean}) {
  if(!category||!report)return null;
- return <CategoryTotals dark={dark} report={report} includeProvisional={includeProvisional} busy={busy} load={load}/>;
+ return <><CategoryTotals dark={dark} report={report} includeProvisional={includeProvisional}/><DailyTotals dark={dark} report={report} includeProvisional={includeProvisional}/></>;
 }
-function CategoryActivity({dark,items,cursor,busy,load,onOpen}:{dark:boolean;items:Transaction[];cursor:string|null;busy:boolean;load(next:string|null):Promise<void>;onOpen?(item:Transaction):void}) {
-  const {t:translateUi,language:locale}=useMobileLanguage();
-
- return <View><Copy dark={dark}>{translateUi("All activity in this category and period, including items excluded from spending.")}</Copy>{items.map(item=><Action key={item.id} dark={dark} label={translateUi("Open activity: {value1}", {value1: String(item.merchant??'Merchant unavailable')})} text={`${item.merchant??translateUi("Merchant unavailable")} · ${item.occurredAt.replace('T',' ').replace(/Z$/,' UTC')} · ${item.kind} · ${item.status} · ${formatMoney(item.signedMinorUnits,item.currency, undefined, locale)}`} onPress={()=>onOpen?.(item)}/>)}{cursor?<Action dark={dark} label={translateUi("Load more category activity")} disabled={busy} onPress={()=>{void load(cursor);}}/>:null}</View>;
+function CategoryActivity({dark,items,cursor,busy,load,onOpen,onRemember,includeProvisional}:{includeProvisional:boolean;onRemember?(ref:FocusTarget):void;dark:boolean;items:Transaction[];cursor:string|null;busy:boolean;load(next:string|null):Promise<void>;onOpen?(item:Transaction):void}) {
+ const {t}=useMobileLanguage();
+ return <View>{items.map(item=><ReportActivityRow key={item.id} showDate item={item} dark={dark} includeProvisional={includeProvisional} onRemember={onRemember} onOpen={record=>onOpen?.(record)}/>)}{cursor?<Action dark={dark} label={t('Load more category activity')} disabled={busy} onPress={()=>{void load(cursor);}}/>:null}</View>;
 }
-function SpendingCategoryOptions({dark,search,setSearch,categories,setCategory,setOpen}:{dark:boolean;search:string;setSearch(value:string):void;categories:Category[];setCategory(value:string):void;setOpen(value:boolean):void}) {
-  const {t:translateUi}=useMobileLanguage();
-
- return <View style={{gap:8}}><TextInput accessibilityLabel={translateUi("Search spending categories")} placeholderTextColor={palette(dark).muted} placeholder={translateUi("Search categories")} value={search} onChangeText={setSearch} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:palette(dark).text,borderColor:palette(dark).inputBorder,fontFamily:'DMSans',fontSize:16}}/><ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" accessibilityLabel={translateUi("Spending categories")} style={{maxHeight:200}}>{categories.filter(item=>item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(item=><Action key={item.name} dark={dark} label={item.name} text={`${item.name}${item.archived?' (archived)':''}`} onPress={()=>{setCategory(item.name);setOpen(false);setSearch('');}}/>)}</ScrollView></View>;
+function categoryOptions(categories:Category[],archived:string){
+ const active=categoryRows(categories).map(row=>({category:row.category,name:row.category.name,label:row.path.join(' › ')}));
+ return [...active,...categories.filter(item=>item.archived).map(item=>({category:item,name:item.name,label:item.name+' · '+archived}))];
+}
+type CategoryOption=ReturnType<typeof categoryOptions>[number];
+function SpendingCategoryOptions({dark,options,choose,close}:{dark:boolean;options:CategoryOption[];choose(name:string):void;close():void}) {
+ const {t}=useMobileLanguage(),p=palette(dark),[search,setSearch]=useState('');
+ const visible=options.filter(item=>item.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+ return <Modal visible onRequestClose={close}>
+   <View accessibilityViewIsModal style={{flex:1,padding:20,gap:8,backgroundColor:p.background}}>
+     <Copy dark={dark} heading>{t('Spending categories')}</Copy>
+     <TextInput autoFocus accessibilityLabel={t('Search spending categories')} placeholderTextColor={p.muted} placeholder={t('Search categories')} value={search} onChangeText={setSearch} style={{minHeight:48,paddingHorizontal:12,color:p.text,borderColor:p.inputBorder,borderWidth:1,borderRadius:8}}/>
+     <FlatList data={visible} keyboardShouldPersistTaps="handled" keyExtractor={item=>item.name} renderItem={({item})=><View style={{flexDirection:'row',gap:12,alignItems:'center'}}><CategoryTile dark={dark} category={item.category} parent={options.find(row=>row.name===item.category.parent)?.category}/><View style={{flex:1}}><Action variant="disclosure" dark={dark} label={item.name} text={item.label} onPress={()=>choose(item.name)}/></View></View>}/>
+     <Action dark={dark} label={t('Close')} onPress={close}/>
+   </View>
+ </Modal>;
+}
+function CategoryField({dark,categories,category,setCategory}:{dark:boolean;categories:Category[];category:string;setCategory(value:string):void}){
+ const {t,language}=useMobileLanguage(),[open,setOpen]=useState(false);
+ const options=React.useMemo(()=>categoryOptions(categories,organizerCopy(language)('archived')),[categories,language]);
+ const selected=options.find(item=>item.name===category);
+ const {remember}=useAccessibilityReturnFocus(open);
+ return <>
+  <View style={{flexDirection:'row',alignItems:'center',gap:12}}>{selected&&<CategoryTile dark={dark} category={selected.category} parent={categories.find(item=>item.name===selected.category.parent)}/>}<View style={{flex:1}}><Action variant="disclosure" dark={dark} label={t('Choose spending category')} value={category||t('No category selected')} expanded={open} text={selected?.label||category||t('Choose a category')} onActivate={remember} onPress={()=>setOpen(!open)}/></View></View>
+  {open?<SpendingCategoryOptions dark={dark} options={options} choose={name=>{setCategory(name);setOpen(false);}} close={()=>setOpen(false)}/>:null}
+ </>;
 }
 function useCategories(service:CategoryServices,refresh:number,refreshVersion:number|undefined,setError:(value:string)=>void) {
   const {t:translateUi}=useMobileLanguage();
 
  const [categories,setCategories]=useState<Category[]>([]);
- useEffect(()=>{let active=true;void (async()=>{try{const value=JSON.parse(await service.readCategories());if(!Array.isArray(value.categories))throw new Error('Invalid categories');if(active)setCategories(value.categories);}catch{if(active)setError(translateUi("Could not load categories."));}})();return()=>{active=false;};},[service,refresh,refreshVersion,setError]);
+ useEffect(()=>{let active=true;void (async()=>{try{const value=parseCategorySnapshot(await service.readCategories());if(active)setCategories(value.categories);}catch{if(active)setError(translateUi("Could not load categories."));}})();return()=>{active=false;};},[service,refresh,refreshVersion,setError]);
  return categories;
 }
-export function CategorySpending({dark,from,to,timeZone,includeProvisional,currency,reportingCurrency,onOpen,refreshVersion}:Props) {
+function reportCategoryFailure(error:unknown,message:string,setError:(message:string)=>void,onLocked?:()=>void){
+ if(errorState(error).phase==='locked')onLocked?.();
+ setError(message);
+}
+export function CategorySpending({dark,from,to,timeZone,includeProvisional,currency,reportingCurrency,onOpen,refreshVersion,onLocked,onRemember}:Props) {
   const {t:translateUi}=useMobileLanguage();
 
  const service=useContext(CategoryServicesContext);
- const [category,setCategory]=useState(''),[search,setSearch]=useState(''),[open,setOpen]=useState(false),[report,setReport]=useState<Report|null>(null),[items,setItems]=useState<Transaction[]>([]),[cursor,setCursor]=useState<string|null>(null),[opened,setOpened]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[refresh,setRefresh]=useState(0),[error,setError]=useState('');
+ const [category,setCategory]=useState(''),[report,setReport]=useState<Report|null>(null),[items,setItems]=useState<Transaction[]>([]),[cursor,setCursor]=useState<string|null>(null),[opened,setOpened]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[refresh,setRefresh]=useState(0),[error,setError]=useState('');
  const categories=useCategories(service,refresh,refreshVersion,setError);
  const generation=useRef(0);
- useEffect(()=>{const current=++generation.current;setItems([]);setOpened(false);setCursor(null);setReport(null);setBusy(false);setLoading(Boolean(category));setError('');if(!category)return;
-  void service.readReport({startDate:from,endDate:to,timeZone,includeProvisional,currency,reportingCurrency,category}).then(value=>{if(current===generation.current){setReport(value);setLoading(false);}}).catch(()=>{if(current===generation.current){setLoading(false);setError(translateUi("Could not load category spending."));}});
+ const fail=(err:unknown,message:string)=>reportCategoryFailure(err,message,setError,onLocked);
+ const scope=JSON.stringify([category,from,to,timeZone,includeProvisional,currency,reportingCurrency]);
+ const previousScope=useRef<string|null>(null);
+ useLayoutEffect(()=>{
+  const current=++generation.current;
+  if(previousScope.current!==scope){
+   setItems([]);setOpened(false);setCursor(null);setReport(null);
+   previousScope.current=scope;
+  }
+  setBusy(false);setLoading(Boolean(category));setError('');
+  if(!category)return;
+  void load(null);
+  void service.readReport({startDate:from,endDate:to,timeZone,includeProvisional,currency,reportingCurrency,category}).then(value=>{if(current===generation.current){setReport(value);setLoading(false);}}).catch(err=>{if(current===generation.current){setLoading(false);fail(err,translateUi("Could not load category spending."));}});
   return()=>{generation.current++;};
- },[category,from,to,timeZone,includeProvisional,currency,reportingCurrency,service,refresh,refreshVersion]);
- const load=async(next:string|null)=>{const current=generation.current;setBusy(true);setError('');try{const page=await service.readTransactions({cursor:next,limit:50,query:null,currency,status:null,source:null,category,from,to});if(current!==generation.current)return;setItems(previous=>next?[...previous,...page.items]:page.items);setCursor(page.nextCursor);setOpened(true);}catch{if(current===generation.current)setError(translateUi("Could not load category activity."));}finally{if(current===generation.current)setBusy(false);}};
- return <Card dark={dark}><Copy dark={dark} heading>{translateUi("Spending by category")}</Copy><Action dark={dark} label={translateUi("Choose spending category")} value={category||'No category selected'} expanded={open} text={category||translateUi("Choose a category")} onPress={()=>setOpen(!open)}/>{open?<SpendingCategoryOptions dark={dark} search={search} setSearch={setSearch} categories={categories} setCategory={setCategory} setOpen={setOpen}/>:null}{loading?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{translateUi("Loading category spending…")}</Copy></View>:null}<CategoryReport category={category} dark={dark} report={report} includeProvisional={includeProvisional} busy={busy} load={load}/>{opened?<CategoryActivity dark={dark} items={items} cursor={cursor} busy={busy} load={load} onOpen={onOpen}/>:null}{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy><Action dark={dark} label={translateUi("Retry category spending")} onPress={()=>setRefresh(current=>current+1)}/></View>:null}</Card>;
+ },[scope,category,from,to,timeZone,includeProvisional,currency,reportingCurrency,service,refresh,refreshVersion]);
+ const load=async(next:string|null)=>{const current=generation.current;setBusy(true);setError('');try{const page=await service.readTransactions({cursor:next,limit:50,query:null,currency,status:null,source:null,category,from,to});if(current!==generation.current)return;setItems(previous=>next?mergeRows(previous,page.items):page.items);setCursor(page.nextCursor);setOpened(true);}catch(err){if(current===generation.current)fail(err,translateUi("Could not load category activity."));}finally{if(current===generation.current)setBusy(false);}};
+ return <Card dark={dark}><Copy dark={dark} heading>{translateUi("Spending by category")}</Copy><CategoryField dark={dark} categories={categories} category={category} setCategory={setCategory}/>{loading?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{translateUi("Loading category spending…")}</Copy></View>:null}<CategoryReport category={category} dark={dark} report={report} includeProvisional={includeProvisional}/>{opened?<CategoryActivity includeProvisional={includeProvisional} onRemember={onRemember} dark={dark} items={items} cursor={cursor} busy={busy} load={load} onOpen={onOpen}/>:null}{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy><Action dark={dark} label={translateUi("Retry category spending")} onPress={()=>setRefresh(current=>current+1)}/></View>:null}</Card>;
 }

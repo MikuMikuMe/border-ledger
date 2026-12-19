@@ -1,7 +1,10 @@
+import type {PurchaseOwner} from '../../../../shared/purchase-description';
+import {draftCopy,newManualDraft,type PostingChoice} from '../../../../shared/manual-draft';
+import {useManualConfirmation} from './ManualConfirmation';
 import {systemMessage} from '../../i18n/system-message';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useEffect,useRef,useState} from 'react';
-import {View} from 'react-native';
+import {View,type TextInput} from 'react-native';
 import NativeLedger from '../../native/specs/NativeLedger';
 import NativeSession from '../../native/specs/NativeSession';
 import {Action,Card,Copy,DetailModal,MutationStatus} from './FinanceViews';
@@ -11,14 +14,12 @@ import {markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSugg
 import type {CategoryCleanup} from './CategoryPicker';
 import {formatMoney} from './model';
 import type {FinanceController} from './FinanceController';
-import type {MutationState,Snapshot} from './contracts';
+import type {MutationState,Snapshot,Operation} from './contracts';
 
 type Account=Snapshot['accounts'][number];
 export type AddRequest={mode:'manual'|'scan';onClose():void;onAccounts():void};
 type Match={manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
 const matchStatus={open:'Needs review',confirmed:'Duplicate confirmed',dismissed:'Not a duplicate',stale:'Bank entry changed; both records count'};
-function today(){const date=new Date();return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,10);}
-function initial(accounts:Account[]):ManualDraft{return {accountId:accounts[0]?.id??'',date:today(),merchant:'',amount:'',currency:accounts[0]?.currencies[0]??'',kind:'expense',direction:'out',category:'',note:''};}
 async function readMatches() {
   const all:Match[]=[];let page:Match[];
   do {const data=JSON.parse(await NativeLedger.readManualMatches(all.length)) as {matches:Match[]};if(!Array.isArray(data.matches))throw new Error('Invalid match response');page=data.matches;all.push(...page);}while(page.length===200);
@@ -29,14 +30,14 @@ async function pendingManualOperation() {
   do {page=await NativeSession.readOperations({offset,limit:100});found??=page.find(item=>item.kind.startsWith('manual_')&&!['completed','rejected','revision_conflict','failed_local','canceled'].includes(item.status))?.operationId??null;offset+=page.length;} while(page.length===100);
   return found;
 }
-function accountName(accounts:Account[],id:string) { const account=accounts.find(item=>item.id===id); return account?[account.institution,account.displayName].filter(Boolean).join(' · '):'Account unavailable'; }
+function accountName(accounts:Account[],id:string) { const account=accounts.find(item=>item.id===id); return account?[account.institution,account.displayName].filter(Boolean).join(' · '):null; }
 function bankAmount(match:Match, locale?: string) { return match.bankAmountMinor!==undefined && match.bankCurrency?` · ${formatMoney(String(match.bankAmountMinor),match.bankCurrency, undefined, locale)}`:''; }
 function MatchList({dark,accounts,matches,blocked,onDecide}:{dark:boolean;accounts:Account[];matches:Match[];blocked:boolean;onDecide(match:Match,decision:'confirmed'|'dismissed'):void}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
   if(!matches.length)return null;
   return <><Copy dark={dark} heading>{translateUi("Possible duplicates")}</Copy><Copy dark={dark}>{translateUi("Both entries count until you confirm a duplicate. The bank entry is kept in totals.")}</Copy>{matches.map(match=><View key={`${match.manualId}:${match.bankId}`} style={{gap:6,marginTop:12}}>
-    <Copy dark={dark}>{accountName(accounts,match.accountId)}</Copy>
+    <Copy dark={dark}>{accountName(accounts,match.accountId)??translateUi('Account unavailable')}</Copy>
     <Copy dark={dark}>{translateUi("Manual:")} {match.manualDate} · {match.manualMerchant} · {formatMoney(String(match.amountMinor),match.currency, undefined, locale)}</Copy>
     <Copy dark={dark}>{translateUi("Bank:")} {match.bankDate} · {match.bankMerchant}{bankAmount(match, locale)} · {matchStatus[match.decision]}</Copy>
     <Copy dark={dark}>{translateUi("Category:")} {match.category}{match.note?` · ${match.note}`:''}</Copy>
@@ -52,9 +53,23 @@ async function resumeManualOperation(pending:string|null,controller:FinanceContr
   if(!pending)return;
   try{const result=await NativeLedger.resumeManualWrite(pending);await controller.recover();await Promise.all([controller.reload(),load()]);setMessage(result.status==='completed'?'Submitted change saved.':'The submitted change still needs review.');}catch{setMessage('Could not check the submitted change. Try again when connected.');}
 }
-async function writeManualOperation(action:'create'|'match',body:Record<string,unknown>,id:string,controller:FinanceController,load:()=>Promise<void>,setMessage:(message:string)=>void,onComplete:()=>void) {
-    setMessage('');await controller.mutation.submit(id,()=>NativeLedger.startManualWrite(id,action,JSON.stringify(body)),key=>NativeSession.queryOperation({operationId:key}));
-    if(controller.mutation.current().status==='completed'){onComplete();await Promise.all([controller.reload(),load()]);setMessage(action==='create'?'Transaction saved.':'Duplicate decision saved.');}
+async function matchingOperation(id:string,reply:Promise<Operation|null>){
+  const result=await reply;
+  if(result?.operationId!==id)throw Error('Operation mismatch');
+  return result;
+}
+function submitManual(controller:FinanceController,id:string,action:string,body:Record<string,unknown>){
+  return controller.mutation.submit(id,
+    ()=>matchingOperation(id,NativeLedger.startManualWrite(id,action,JSON.stringify(body))),
+    key=>matchingOperation(key,NativeSession.queryOperation({operationId:key})));
+}
+async function writeManualOperation(action:'create'|'match',body:Record<string,unknown>,id:string,controller:FinanceController,load:()=>Promise<void>,setMessage:(message:string)=>void,onComplete:(result:Operation|null|undefined)=>void) {
+    setMessage('');const result=await submitManual(controller,id,action,body);
+    if(result?.status==='completed'){
+      onComplete(result);
+      if(action==='match')setMessage('Duplicate decision saved.');
+      await Promise.all([controller.reload(),load()]);
+    }
 }
 function ManualStatus({dark,message,pending,matches,accounts,blocked,onRefresh,onResume,onDecide}:{dark:boolean;message:string;pending:string|null;matches:Match[];accounts:Account[];blocked:boolean;onRefresh():void;onResume():void;onDecide(match:Match,decision:'confirmed'|'dismissed'):void}) {
   const {t:translateUi}=useMobileLanguage();
@@ -83,16 +98,19 @@ function EntryStatusContent({dark,snapshot,mutation,empty,request,onRetry,onChec
 function EntryStatus(props:EntryStatusProps) {
   const {t:translateUi}=useMobileLanguage();
 
-  return <DetailModal dark={props.dark} title={translateUi("Add transaction")} onClose={props.request.onClose} dismissOutside compactClose closeLabel="Close">
+  return <DetailModal inWindow dark={props.dark} title={translateUi("Add transaction")} onClose={props.request.onClose} dismissOutside compactClose closeLabel="Close">
     <EntryStatusContent {...props}/>
   </DetailModal>;
 }
 
-type DraftProps={dark:boolean;accounts:Account[];mutation:MutationState;request:AddRequest;onCreate(draft:ManualDraft):void;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>|void};
-function AddDraft({dark,accounts,mutation,request,onCreate,onCategoryCleanup}:DraftProps) {
-  const [draft,setDraft]=useState<ManualDraft>(()=>initial(accounts));
+type RecoveryProps={owner?:PurchaseOwner|null;last?:PostingChoice;onRetry?():void};
+type DraftProps=RecoveryProps&{timeZone?:string;dark:boolean;accounts:Account[];history:Snapshot['transactions'];mutation:MutationState;request:AddRequest;onCreate(draft:ManualDraft):void};
+function AddDraft({dark,owner,accounts,history,mutation,request,onCreate,last,timeZone,onRetry}:DraftProps) {
+  const [draft,setDraft]=useState<ManualDraft>(()=>newManualDraft(accounts,last,timeZone));
   const [preparing,setPreparing]=useState(request.mode==='scan');
   const [scanBusy,setScanBusy]=useState(false);
+  const amountRef=useRef<React.ComponentRef<typeof TextInput>>(null);
+  const [scanRequest,setScanRequest]=useState(0);
   const [confirmedCurrency,setConfirmedCurrency]=useState<string|null|undefined>(undefined);
   const scanEdits=useRef(new Set<ReceiptEditField>());
   const editDraft=(next:ManualDraft)=>{markReceiptEdits(draft,next,scanEdits.current);setDraft(next);};
@@ -101,10 +119,10 @@ function AddDraft({dark,accounts,mutation,request,onCreate,onCategoryCleanup}:Dr
     setConfirmedCurrency(null);
     setPreparing(false);
   };
-  const receipt=<ReceiptScan dark={dark} disabled={mutation.blocked} preparing={preparing} allowRescan={request.mode==='scan'}
-    onBusy={setScanBusy} onResult={receiveReceipt} onInitialCancel={request.onClose} onEnterManually={()=>setPreparing(false)}/>;
-  return <ManualEntryForm dark={dark} accounts={accounts} draft={draft} onDraft={editDraft} mutation={mutation} onSave={()=>onCreate(draft)}
-    onClose={request.onClose} onCategoryCleanup={onCategoryCleanup} receipt={receipt} preparing={preparing} scanBusy={scanBusy}
+  const receipt=<ReceiptScan dark={dark} disabled={mutation.blocked} preparing={preparing} allowRescan={request.mode==='scan'} scanRequest={scanRequest}
+    onBusy={setScanBusy} onResult={receiveReceipt} onInitialCancel={request.onClose} onEnterManually={()=>{setPreparing(false);amountRef.current?.focus();}}/>;
+  return <ManualEntryForm owner={owner} timeZone={timeZone} onRetry={onRetry} amountRef={amountRef} dark={dark} history={history} accounts={accounts} draft={draft} onDraft={editDraft} mutation={mutation} onSave={()=>onCreate(draft)}
+    onClose={request.onClose} onScan={request.mode==='manual'?()=>setScanRequest(count=>count+1):undefined} receipt={receipt} preparing={preparing} scanBusy={scanBusy}
     currencyConfirmed={confirmedCurrency===undefined||confirmedCurrency===draft.currency} onConfirmCurrency={()=>setConfirmedCurrency(draft.currency)}/>;
 }
 
@@ -118,18 +136,23 @@ function useEntryStarted(ready:boolean,locked:boolean,onClose:()=>void) {
   return {started,expired};
 }
 
-function AddTransaction({dark,controller,request,onCreate,onCategoryCleanup}:{dark:boolean;controller:FinanceController;request:AddRequest;onCreate(draft:ManualDraft):void;onCategoryCleanup?:DraftProps['onCategoryCleanup']}) {
-  const snapshot=controller.snapshot.current(),mutation=controller.mutation.current();
+function entryAccounts(snapshot:AccountSnapshot){
   const accounts=(snapshot.data?.accounts??[]).filter(account=>account.currencies.length>0);
-  const accountsReady=snapshot.phase==='ready'&&snapshot.data!==null;
-  const ready=accountsReady&&accounts.length>0&&!mutation.blocked;
+  const loaded=snapshot.phase==='ready'&&snapshot.data!==null;
+  return {accounts,empty:loaded&&!accounts.length,available:loaded&&accounts.length>0};
+}
+function entryHistory(snapshot:AccountSnapshot){return snapshot.data?.transactions??[];}
+function AddTransaction({dark,owner,controller,request,onCreate,last,onRetry}:RecoveryProps&{dark:boolean;controller:FinanceController;request:AddRequest;onCreate(draft:ManualDraft):void}) {
+  const snapshot=controller.snapshot.current(),mutation=controller.mutation.current();
+  const {accounts,empty,available}=entryAccounts(snapshot);
+  const ready=available&&!mutation.blocked;
   const {started,expired}=useEntryStarted(ready,snapshot.phase==='locked',request.onClose);
   if(expired)return null;
   if(!started&&!ready){
-    return <EntryStatus dark={dark} snapshot={snapshot} mutation={mutation} empty={accountsReady&&accounts.length===0} request={request}
-      onRetry={()=>{void controller.reload();}} onCheck={()=>{void controller.recover();}}/>;
+    return <EntryStatus dark={dark} snapshot={snapshot} mutation={mutation} empty={empty} request={request}
+      onRetry={()=>{void controller.reload();}} onCheck={onRetry??(()=>{void controller.recover();})}/>;
   }
-  return <AddDraft dark={dark} accounts={accounts} mutation={{...mutation,blocked:!ready}} request={request} onCreate={onCreate} onCategoryCleanup={onCategoryCleanup}/>;
+  return <AddDraft owner={owner} last={last} timeZone={snapshot.data?.timeZone} onRetry={onRetry} dark={dark} history={entryHistory(snapshot)} accounts={accounts} mutation={{...mutation,blocked:!ready}} request={request} onCreate={onCreate}/>;
 }
 
 function canCreateTransaction(controller:FinanceController,accountId:string) {
@@ -139,23 +162,84 @@ function canCreateTransaction(controller:FinanceController,accountId:string) {
   return Boolean(account?.currencies.length);
 }
 
-export function ManualTransactions({dark,controller,operationId,addRequest,onCategoryCleanup}:{dark:boolean;controller:FinanceController;operationId:()=>string;addRequest:AddRequest|null;onCategoryCleanup?:DraftProps['onCategoryCleanup']}){
+type ManualProps={owner?:PurchaseOwner|null;dark:boolean;controller:FinanceController;operationId:()=>string;addRequest:AddRequest|null;overview?:boolean;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>|void};
+
+function useManualSave({controller,operationId,addRequest}:ManualProps,load:()=>Promise<void>,message:(value:string)=>void){
+  const [confirmation,confirm]=useManualConfirmation();
+  const [pending,setPending]=useState<{id:string;last:PostingChoice}>();
+  const writing=useRef(false);
+  function complete(last:PostingChoice,result?:Operation|null){
+    setPending(undefined);
+    confirm({status:'saved',transactionId:result?.resultId??undefined,last});
+    addRequest?.onClose();
+  }
+  async function create(draft:ManualDraft){
+    if(writing.current||pending)return;
+    if(!canCreateTransaction(controller,draft.accountId))return;
+    const id=operationId(),last={accountId:draft.accountId,currency:draft.currency};
+    writing.current=true;
+    try{
+      const body={...draft,requestId:id,note:draft.note.trim()||null};
+      await writeManualOperation('create',body,id,controller,load,message,result=>complete(last,result));
+      if(controller.mutation.current().status==='reconciliation_required')setPending({id,last});
+    }finally{writing.current=false;}
+  }
+  async function retry(){
+    if(writing.current||!pending)return;
+    writing.current=true;
+    try{
+      const result=await matchingOperation(pending.id,NativeLedger.resumeManualWrite(pending.id));
+      if(result.status==='completed')complete(pending.last,result);
+      if(['rejected','revision_conflict','failed_local','canceled'].includes(result.status))setPending(undefined);
+      await controller.recover();
+      await Promise.all([controller.reload(),load()]);
+    }catch{message('Could not check the submitted change. Try again when connected.');}
+    finally{writing.current=false;}
+  }
+  async function undo(){
+    if(writing.current||controller.mutation.current().blocked)return;
+    if(!confirmation.transactionId)return;
+    writing.current=true;
+    const id=operationId(),body={transactionId:confirmation.transactionId,expectedRevision:0,requestId:id};
+    try{
+      const result=await submitManual(controller,id,'delete',body);
+      const removed=result?.status==='completed';
+      confirm({last:confirmation.last,status:removed?'undone':'check'});
+      await Promise.all([controller.reload(),load()]);
+    }finally{writing.current=false;}
+  }
+  return {confirmation,create,undo,onRetry:pending?retry:undefined};
+}
+
+function Confirmation({dark,save,blocked}:{dark:boolean;save:ReturnType<typeof useManualSave>;blocked:boolean}){
+  const {t,language}=useMobileLanguage();
+  const {status,transactionId}=save.confirmation;
+  if(!status)return null;
+  return <View style={{flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:16}}>
+    <View style={{flex:1}} accessibilityLiveRegion="polite"><Copy dark={dark}>{status==='saved'?t('Transaction saved.'):draftCopy(language,status)}</Copy></View>
+    {transactionId&&<Action dark={dark} label={draftCopy(language,'undo')} disabled={blocked} onPress={save.undo}/>}
+  </View>;
+}
+
+export function ManualTransactions(props:ManualProps){
+  const {dark,controller,operationId,addRequest,overview}=props;
   const accounts=controller.snapshot.current().data?.accounts??[];
   const [matches,setMatches]=useState<Match[]>([]),[message,setMessage]=useState(''),[pending,setPending]=useState<string|null>(null);
-  const load=()=>loadManualStatus(setMatches,setPending,setMessage);
-  useEffect(()=>{void load();const subscription=NativeLedger.onChanged(()=>{void load();});return()=>subscription.remove();},[]);
-  const create=(draft:ManualDraft)=>{
-    if(!canCreateTransaction(controller,draft.accountId))return;
-    const id=operationId();
-    void writeManualOperation('create',{...draft,requestId:id,note:draft.note.trim()||null},id,controller,load,setMessage,()=>addRequest?.onClose());
-  };
+  const load=()=>overview?Promise.resolve():loadManualStatus(setMatches,setPending,setMessage);
+  useEffect(()=>{
+    if(overview)return;
+    void load();const subscription=NativeLedger.onChanged(()=>{void load();});return()=>subscription.remove();
+  },[overview]);
+  const save=useManualSave(props,load,setMessage);
+  const blocked=controller.mutation.current().blocked;
   const decide=(match:Match,decision:'confirmed'|'dismissed')=>{
     const id=operationId();
     void writeManualOperation('match',{manualId:match.manualId,bankId:match.bankId,decision,expectedRevision:match.revision},id,controller,load,setMessage,()=>{});
   };
   return <>
-    <ManualStatus dark={dark} message={message} pending={pending} matches={matches} accounts={accounts} blocked={controller.mutation.current().blocked}
+    {!addRequest&&<Confirmation dark={dark} save={save} blocked={blocked}/>}
+    <ManualStatus dark={dark} message={message} pending={pending} matches={matches} accounts={accounts} blocked={blocked}
       onRefresh={()=>{setMessage('');void load();}} onResume={()=>{void resumeManualOperation(pending,controller,load,setMessage);}} onDecide={decide}/>
-    {addRequest?<AddTransaction key={addRequest.mode} dark={dark} controller={controller} request={addRequest} onCreate={create} onCategoryCleanup={onCategoryCleanup}/>:null}
+    {addRequest?<AddTransaction owner={props.owner} key={JSON.stringify([addRequest.mode,props.owner?.userId,props.owner?.ledgerId])} dark={dark} controller={controller} request={addRequest} onCreate={save.create} last={save.confirmation.last} onRetry={save.onRetry}/>:null}
   </>;
 }

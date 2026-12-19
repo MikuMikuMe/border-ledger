@@ -1,6 +1,7 @@
 package com.lofuyu.borderledger
 
 import com.lofuyu.borderledger.capture.BankNotificationIntake
+import com.lofuyu.borderledger.capture.BankNotificationListenerRuntime
 import com.lofuyu.borderledger.capture.CaptureHealthStore
 import com.lofuyu.borderledger.capture.CaptureItemStatus
 import com.lofuyu.borderledger.capture.MutableSourceProfileRegistry
@@ -25,7 +26,7 @@ class AppContainerCaptureProfileWiringTest {
         val profiles = MutableSourceProfileRegistry().apply { register(profile) }
         val health = CaptureHealthStore()
         val intake = testIntake(profiles, health)
-        val runtime = createCaptureNotificationListenerRuntime(
+        val runtime = BankNotificationListenerRuntime(
             profiles = profiles,
             health = health,
             intake = intake,
@@ -45,7 +46,7 @@ class AppContainerCaptureProfileWiringTest {
         }
         val health = CaptureHealthStore()
         val intake = testIntake(profiles, health)
-        val runtime = createCaptureNotificationListenerRuntime(
+        val runtime = BankNotificationListenerRuntime(
             profiles = profiles,
             health = health,
             intake = intake,

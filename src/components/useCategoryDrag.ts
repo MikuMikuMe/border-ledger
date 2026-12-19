@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {MouseEvent,PointerEvent,TouchEvent} from 'react';
 import {categoryDestination} from '../domain/category-tree';
 import type {CategoryPlacement,CategoryRow} from '../domain/category-tree';
@@ -10,7 +10,7 @@ type Drag=Hit&{name:string;invalid:boolean;overRoot:boolean};
 type Observe=(move:(point:Point)=>boolean,release:(point:Point)=>void,cancel:()=>void,signal:AbortSignal)=>void;
 
 function rowControl(target:EventTarget) {
- return target instanceof Element && Boolean(target.closest('button:not(.category-row-label),input,select,a'));
+ return target instanceof Element && Boolean(target.closest('button:not(.category-grip),input,select,a'));
 }
 
 function rowPlacement(row:HTMLElement,point:Point):CategoryPlacement {
@@ -68,6 +68,7 @@ function touchObserver(id:number):Observe {
 
 type Props={
  rows:CategoryRow[];
+ treeVersion?:string;
  expanded:ReadonlySet<string>;
  busy:boolean;
  onStart():void;
@@ -97,6 +98,11 @@ function shapeDrag(options:GestureOptions,hit:Hit|null):Drag {
  const target=hit?.target??null,placement=hit?.placement??'inside';
  const destination=hit&&categoryDestination(rows,name,target,placement);
  return {name,target,placement,overRoot:hit?.target===null,invalid:!destination};
+}
+
+function followPointer(tree:HTMLElement,point:Point) {
+ tree.style.setProperty('--lift-x',Math.max(8,Math.min(point.clientX-36,window.innerWidth-248))+'px');
+ tree.style.setProperty('--lift-y',Math.max(8,point.clientY-84)+'px');
 }
 
 function updateTarget(options:GestureOptions,position:GesturePosition) {
@@ -141,7 +147,7 @@ function startGesture(options:GestureOptions,start:Point,observe:Observe) {
 
  function move(point:Point) {
   position.point=point;
-  if(position.active){updateTarget(options,position);return true;}
+  if(position.active){followPointer(options.tree,point);updateTarget(options,position);return true;}
   if(Math.hypot(point.clientX-start.clientX,point.clientY-start.clientY)>10)finish(null);
   return false;
  }
@@ -149,6 +155,7 @@ function startGesture(options:GestureOptions,start:Point,observe:Observe) {
  function activate() {
   position.active=true;
   options.onStart();
+  followPointer(options.tree,position.point);
   options.render(shapeDrag(options,null));
   scrollTimer=window.setInterval(()=>{
    scrollAtEdge(owner,position.point);
@@ -165,10 +172,18 @@ function startGesture(options:GestureOptions,start:Point,observe:Observe) {
   if(event.key==='Escape')finish(null,'Category move cancelled.');
  },{signal});
  window.addEventListener('blur',()=>finish(null),{signal});
+ window.addEventListener('scroll',()=>{if(!position.active)finish(null);},{capture:true,signal});
+ window.addEventListener('touchstart',event=>{if(event.touches.length>1)finish(null);},{signal});
  return dispose;
 }
 
 type Begin=(name:string,start:Point,observe:Observe)=>void;
+
+function ignoreSyntheticClick(event:MouseEvent<HTMLDivElement>,until:number) {
+ if(event.detail===0||performance.now()>=until)return;
+ event.preventDefault();
+ event.stopPropagation();
+}
 
 function startPointer(event:PointerEvent<HTMLDivElement>,name:string,begin:Begin) {
  if(event.button!==0||event.pointerType==='touch')return;
@@ -181,31 +196,38 @@ function startTouch(event:TouchEvent<HTMLDivElement>,name:string,begin:Begin) {
  if(touch)begin(name,touch,touchObserver(touch.identifier));
 }
 
+export function focusGrip(tree:HTMLElement|null,name:string,preventScroll=false) {
+ const rows=tree?.querySelectorAll<HTMLElement>('[data-category-name]');
+ const row=Array.from(rows??[]).find(node=>node.dataset.categoryName===name);
+ (row??tree)?.querySelector<HTMLButtonElement>('.category-grip')?.focus({preventScroll});
+}
+
 export function useCategoryDrag(options:Props) {
  const tree=useRef<HTMLDivElement>(null);
  const stop=useRef<(()=>void)|null>(null);
  const suppressClickUntil=useRef(0);
  const [drag,setDrag]=useState<Drag|null>(null);
  useEffect(()=>()=>stop.current?.(),[]);
+ useLayoutEffect(()=>{
+  if(!stop.current)return;
+  stop.current();stop.current=null;setDrag(null);
+  options.onNotice('Categories changed while you were editing. The list was refreshed; review the action and try again.');
+ },[options.treeVersion,options.busy]);
 
  function begin(name:string,start:Point,observe:Observe) {
   const list=tree.current;
   if(!list||options.busy)return;
   if(stop.current)return;
+  focusGrip(list,name,true);
   stop.current=startGesture({
    ...options,name,tree:list,render:setDrag,
    onStop:dragged=>{stop.current=null;suppressClickUntil.current=dragged?performance.now()+220:0;},
   },start,observe);
  }
 
- function clickCapture(event:MouseEvent<HTMLDivElement>) {
-  if(performance.now()>=suppressClickUntil.current)return;
-  event.preventDefault();
-  event.stopPropagation();
- }
 
  return {
-  tree,drag,clickCapture,handling:()=>Boolean(stop.current),
+  tree,drag,clickCapture:(event:MouseEvent<HTMLDivElement>)=>ignoreSyntheticClick(event,suppressClickUntil.current),handling:()=>Boolean(stop.current),
   pointerDown:(event:PointerEvent<HTMLDivElement>,name:string)=>startPointer(event,name,begin),
   touchStart:(event:TouchEvent<HTMLDivElement>,name:string)=>startTouch(event,name,begin),
  };

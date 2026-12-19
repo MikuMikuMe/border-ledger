@@ -1,3 +1,6 @@
+import {icon, motion, shape, space} from '../../../shared/ui/pulse';
+import {PulseMark} from '../components/ui/PulseMark';
+import {pulseText} from '../components/ui/typography';
 import {LanguagePicker} from '../i18n/LanguagePicker';
 import {useMobileLanguage} from '../i18n/mobile-language';
 import {systemMessage} from '../i18n/system-message';
@@ -13,7 +16,6 @@ import { initialAuthControls, presentationForSession, type SafeSessionSnapshot }
 import type { DisplaySnapshot } from '../features/auth/SessionCoordinator';
 
 type Colors = ReturnType<typeof palette>;
-const entryColors = palette(true);
 const APPEARANCES: DisplaySnapshot['appearanceMode'][] = ['System', 'Light', 'Dark'];
 const ORIGINAL_ENTRANCE_EASING = Easing.bezier(0.16, 1, 0.3, 1);
 type Props = {
@@ -43,13 +45,13 @@ function useLoginEntrance(reducedMotion: boolean) {
       heroOffset.value = 16;
       cardOffset.value = 24;
       cardScale.value = 0.985;
-      brandOpacity.value = withTiming(1, { duration: 450, easing: ORIGINAL_ENTRANCE_EASING });
-      brandOffset.value = withTiming(0, { duration: 450, easing: ORIGINAL_ENTRANCE_EASING });
-      heroOpacity.value = withDelay(80, withTiming(1, { duration: 600, easing: ORIGINAL_ENTRANCE_EASING }));
-      heroOffset.value = withDelay(80, withTiming(0, { duration: 600, easing: ORIGINAL_ENTRANCE_EASING }));
-      cardOpacity.value = withDelay(140, withTiming(1, { duration: 580, easing: ORIGINAL_ENTRANCE_EASING }));
-      cardOffset.value = withDelay(140, withTiming(0, { duration: 580, easing: ORIGINAL_ENTRANCE_EASING }));
-      cardScale.value = withDelay(140, withTiming(1, { duration: 580, easing: ORIGINAL_ENTRANCE_EASING }));
+      brandOpacity.value = withTiming(1, { duration: motion.select, easing: ORIGINAL_ENTRANCE_EASING });
+      brandOffset.value = withTiming(0, { duration: motion.select, easing: ORIGINAL_ENTRANCE_EASING });
+      heroOpacity.value = withDelay(10, withTiming(1, { duration: motion.settle, easing: ORIGINAL_ENTRANCE_EASING }));
+      heroOffset.value = withDelay(10, withTiming(0, { duration: motion.settle, easing: ORIGINAL_ENTRANCE_EASING }));
+      cardOpacity.value = withDelay(20, withTiming(1, { duration: motion.exchange, easing: ORIGINAL_ENTRANCE_EASING }));
+      cardOffset.value = withDelay(20, withTiming(0, { duration: motion.exchange, easing: ORIGINAL_ENTRANCE_EASING }));
+      cardScale.value = withDelay(20, withTiming(1, { duration: motion.exchange, easing: ORIGINAL_ENTRANCE_EASING }));
     }
     return () => values.forEach((value) => cancelAnimation(value));
   }, [reducedMotion, brandOpacity, brandOffset, heroOpacity, heroOffset, cardOpacity, cardOffset, cardScale]);
@@ -64,9 +66,9 @@ function useLoginEntrance(reducedMotion: boolean) {
 function SignInButton({ colors, busy, onPress }: { colors: Colors; busy: boolean; onPress(): void }) {
   const {t} = useMobileLanguage();
   return <Pressable onPress={onPress} disabled={busy} accessibilityRole="button" accessibilityLabel={t('Sign in securely')} accessibilityHint={t('Opens approval in your verified browser')} accessibilityState={{ disabled: busy, busy }} style={({ pressed }) => [styles.signInButton, {backgroundColor:colors.accent}, (pressed || busy) && styles.pressed]}>
-    <LoginIcon name="fingerprint" size={24} color={colors.onAccent} />
+    <LoginIcon name="fingerprint" size={icon.size} color={colors.onAccent} />
     <Text style={[styles.signInText,{color:colors.onAccent}]}>{busy ? t('Preparing secure sign-in…') : t('Sign in securely')}</Text>
-    <View style={styles.arrow}><LoginIcon name="arrow" size={24} color={colors.onAccent} /></View>
+    <View style={styles.arrow}><LoginIcon name="arrow" size={icon.size} color={colors.onAccent} /></View>
   </Pressable>;
 }
 
@@ -98,7 +100,16 @@ function LoginOptions({ colors, open, display, onClose, onAppearance, onAbout }:
   return <Modal visible={open} transparent animationType={display.reducedMotion ? 'none' : 'fade'} onRequestClose={onClose}>
     <View style={[styles.modalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={t('Dismiss login options')} onPress={onClose} style={StyleSheet.absoluteFill}/><View style={[styles.menu,{backgroundColor:colors.surface}]} accessibilityViewIsModal><ScrollView>
       <Text accessibilityRole="header" style={[styles.menuTitle,{color:colors.text}]}>{t('Appearance')}</Text>
-      {APPEARANCES.map(mode => <Pressable key={mode} accessibilityRole="radio" accessibilityLabel={t('Appearance: {value1}', {value1:t(mode)})} accessibilityState={{ checked: display.appearanceMode === mode }} style={[styles.menuItem, display.appearanceMode === mode && {backgroundColor:colors.selected}]} onPress={async () => { onClose(); await onAppearance(mode); }}><Text style={[styles.menuItemText,{color:colors.text}]}>{t(mode)}</Text></Pressable>)}
+      {APPEARANCES.map(mode => {
+        const {checked, mark, backgroundColor} = display.appearanceMode === mode
+          ? {checked: true, mark: ' ✓', backgroundColor: colors.selected}
+          : {checked: false, mark: '', backgroundColor: 'transparent'};
+        return <Pressable key={mode} accessibilityRole="radio" accessibilityLabel={t('Appearance: {value1}', {value1:t(mode)})}
+          accessibilityState={{checked}} style={[styles.menuItem, {backgroundColor}]}
+          onPress={async () => { onClose(); await onAppearance(mode); }}>
+          <Text style={[styles.menuItemText,{color:colors.text}]}>{t(mode)}{mark}</Text>
+        </Pressable>;
+      })}
       <Pressable accessibilityRole="button" accessibilityLabel={t('About')} style={styles.menuItem} onPress={() => { onClose(); onAbout(); }}><Text style={[styles.menuItemText,{color:colors.text}]}>{t('About')}</Text></Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={t('Close login options')} style={styles.menuItem} onPress={onClose}><Text style={[styles.menuItemText,{color:colors.text}]}>{t('Close')}</Text></Pressable>
     </ScrollView></View></View>
@@ -123,17 +134,18 @@ export function LoginScreen({ session, display, active, onSignIn, onAppearance, 
     try { await onSignIn(staySignedIn); }
     catch { setLocalStatus('Secure sign-in could not start. Check your connection and try again.'); }
   };
-  return <View style={styles.screen}>
-    <ThreadField active={active} reducedMotion={display.reducedMotion} />
+  return <View style={[styles.screen,{backgroundColor:colors.canvas}]}>
+    {scheme === 'dark' && <ThreadField active={active} reducedMotion={display.reducedMotion} />}
     <SafeAreaView style={styles.safe} edges={['top','bottom','left','right']}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} bounces={false}>
         <Animated.View style={[styles.brandRow, entrance.brand]}>
-          <Text style={styles.brand}>Border Ledger</Text>
-          <Pressable accessibilityRole="button" ref={optionsTrigger} accessibilityLabel={t('Login options')} accessibilityHint={t('Appearance and About')} onPress={()=>{rememberOptions(optionsTrigger);setOptionsOpen(true);}} style={({pressed})=>[styles.options,pressed&&styles.pressed]}><Text style={styles.optionsText}>•••</Text></Pressable>
+          <PulseMark color={colors.accent}/>
+          <Text style={[styles.brand,{color:colors.text}]}>Border Ledger</Text>
+          <Pressable accessibilityRole="button" ref={optionsTrigger} accessibilityLabel={t('Login options')} accessibilityHint={t('Appearance and About')} onPress={()=>{rememberOptions(optionsTrigger);setOptionsOpen(true);}} style={({pressed})=>[styles.options,pressed&&styles.pressed]}><Text style={[styles.optionsText,{color:colors.muted}]}>•••</Text></Pressable>
         </Animated.View>
-        <LanguagePicker dark entry/>
+        <LanguagePicker dark={scheme === 'dark'} entry/>
         <Animated.View style={[styles.hero,entrance.hero]}>
-          <Text accessibilityRole="header" style={styles.heroTitle}>{t('See the flow.')}{`\n`}{t('Keep the perspective.')}</Text>
+          <Text accessibilityRole="header" style={[styles.heroTitle,{color:colors.text}]}>{t('See the flow.')}{`\n`}{t('Keep the perspective.')}</Text>
         </Animated.View>
         <Animated.View style={[styles.cardContainer,entrance.card]}>
           <AuthCard colors={colors} presentation={presentation} status={status} staySignedIn={staySignedIn} onToggle={()=>setStaySignedIn(value=>!value)} onSignIn={signIn}/>
@@ -145,35 +157,35 @@ export function LoginScreen({ session, display, active, onSignIn, onAppearance, 
 }
 
 const styles=StyleSheet.create({
-  screen:{flex:1,backgroundColor:entryColors.backdrop},safe:{flex:1},
-  content:{flexGrow:1,width:'100%',maxWidth:480,alignSelf:'center',paddingHorizontal:15,paddingTop:5,paddingBottom:5},
-  brandRow:{height:48,marginTop:-5,marginHorizontal:7,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
-  brand:{color:entryColors.text,fontFamily:'DMSans',fontWeight:'600',fontSize:14,lineHeight:20,includeFontPadding:false},
-  options:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},optionsText:{color:entryColors.muted,fontSize:14,letterSpacing:2},
-  hero:{marginHorizontal:8,marginTop:8},
-  heroTitle:{fontFamily:'NewsreaderDisplay',fontWeight:'500',fontSize:38,lineHeight:42,letterSpacing:-.95,color:entryColors.text,includeFontPadding:false,textShadowColor:'rgba(0,0,0,.4)',textShadowOffset:{width:0,height:2},textShadowRadius:18},
-  cardContainer:{marginTop:24},
-  card:{borderRadius:16,paddingTop:16,gap:12},
-  browserNote:{paddingHorizontal:16,fontFamily:'DMSans',fontSize:14,lineHeight:20},
-  cardContent:{paddingHorizontal:16},
-  signInButton:{minHeight:48,paddingHorizontal:14,paddingVertical:8,borderRadius:12,flexDirection:'row',alignItems:'center',gap:9},
-  signInText:{flexShrink:1,fontFamily:'DMSans',fontWeight:'600',fontSize:16,lineHeight:22},
+  screen:{flex:1},safe:{flex:1},
+  content:{flexGrow:1,width:'100%',maxWidth:480,alignSelf:'center',paddingHorizontal:space.inset,paddingTop:5,paddingBottom:5},
+  brandRow:{minHeight:shape.target,marginTop:-5,marginHorizontal:7,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+  brand:{...pulseText.amount,flex:1,marginLeft:12},
+  options:{minWidth:shape.target,minHeight:shape.target,alignItems:'center',justifyContent:'center'},optionsText:{fontSize:14,letterSpacing:2},
+  hero:{marginHorizontal:8,marginTop:20},
+  heroTitle:{...pulseText.page},
+  cardContainer:{marginTop:28,marginBottom:16},
+  card:{borderRadius:shape.sheet,paddingTop:16,gap:12},
+  browserNote:{paddingHorizontal:space.inset,...pulseText.support},
+  cardContent:{paddingHorizontal:space.inset},
+  signInButton:{minHeight:shape.target,paddingHorizontal:14,paddingVertical:8,borderRadius:shape.control,flexDirection:'row',alignItems:'center',gap:9},
+  signInText:{flexShrink:1,...pulseText.amount},
   arrow:{marginLeft:'auto'},
-  checkRow:{minHeight:48,flexDirection:'row',alignItems:'center',gap:10,paddingVertical:8},
+  checkRow:{minHeight:shape.target,flexDirection:'row',alignItems:'center',gap:10,paddingVertical:8},
   checkbox:{width:20,height:20,borderRadius:4,borderWidth:1,alignItems:'center',justifyContent:'center'},
   checkmark:{fontSize:14,lineHeight:16,includeFontPadding:false},
   checkCopy:{flex:1,flexDirection:'row',flexWrap:'wrap',alignItems:'baseline',gap:5},
-  checkTitle:{fontFamily:'DMSans',fontWeight:'600',fontSize:14,lineHeight:20},
-  checkBody:{fontFamily:'DMSans',fontSize:14,lineHeight:20},
+  checkTitle:{...pulseText.amount},
+  checkBody:{...pulseText.support},
   separator:{height:StyleSheet.hairlineWidth},
-  boundary:{minHeight:42,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:16,paddingBottom:12},
-  boundaryText:{flex:1,fontFamily:'DMSans',fontSize:14,lineHeight:20},
+  boundary:{minHeight:42,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:space.inset,paddingBottom:12},
+  boundaryText:{flex:1,...pulseText.support},
   status:{marginTop:10,borderRadius:8,padding:10},
-  statusText:{fontFamily:'DMSans',fontSize:14,lineHeight:20},
+  statusText:{...pulseText.support},
   pressed:{opacity:.7},
   modalBackdrop:{flex:1,alignItems:'center',justifyContent:'center',padding:24},
-  menu:{width:'100%',maxWidth:340,maxHeight:'90%',borderRadius:16,padding:16},
-  menuTitle:{fontFamily:'Newsreader',fontSize:26,lineHeight:32,marginBottom:8},
-  menuItem:{minHeight:48,borderRadius:8,justifyContent:'center',paddingHorizontal:14,paddingVertical:10},
-  menuItemText:{fontFamily:'DMSans',fontWeight:'500',fontSize:16},
+  menu:{width:'100%',maxWidth:340,maxHeight:'90%',borderRadius:shape.sheet,padding:16},
+  menuTitle:{...pulseText.section,marginBottom:8},
+  menuItem:{minHeight:shape.target,borderRadius:8,justifyContent:'center',paddingHorizontal:14,paddingVertical:10},
+  menuItemText:{...pulseText.body},
 });

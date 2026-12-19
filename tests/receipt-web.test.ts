@@ -47,3 +47,17 @@ it.each([false,true])('replacing a receipt clears only an unedited scan amount (
   expect(amount.value).toBe(edited?'17.00':'');
  }finally{act(()=>root.unmount());host.remove();}
 });
+
+it('keeps deliberate draft edits across a successful rescan',async()=>{
+ const api:LedgerApi=async<T>(path:string)=>(path.includes('manual-matches')?{matches:[]}:{categories:[]}) as T;
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
+  const click=(name:string)=>act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent===name)!.click());
+  click('Add transaction');click('Test scan');
+  const description=[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith('Description'))!.querySelector('input')!;
+  act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(description,'My edit');description.dispatchEvent(new Event('input',{bubbles:true}));});
+  click('Unreadable total');
+  expect(description.value).toBe('My edit');
+ }finally{act(()=>root.unmount());host.remove();}
+});

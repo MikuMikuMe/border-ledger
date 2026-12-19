@@ -1,5 +1,17 @@
+import pulseTools from './pulse-tools';
+
 // Device and server messages that can reach a product surface.
 export default {
+  "Budget changed. Review the plan again.": ["Budget changed. Review the plan again.","预算已更改。请重新查看预算计划。","預算已變更。請重新檢視預算計畫。","予算が変更されました。プランをもう一度確認してください。","Le budget a changé. Vérifiez à nouveau le plan.","El presupuesto cambió. Vuelve a revisar el plan."],
+  "This operation is unavailable.": ["This operation is unavailable.","此操作不可用。","此操作無法使用。","この操作は利用できません。","Cette opération est indisponible.","Esta operación no está disponible."],
+  ...pulseTools,
+  "Invalid backfill batch size": ["Invalid backfill batch size","补录的批次大小无效。","補登的批次大小無效。","補完処理のバッチサイズが無効です。","Taille du lot de reprise non valide.","El tamaño del lote de actualización no es válido."],
+  "Choose an expiry within one year.": ["Choose an expiry within one year.","请选择一年内的到期日期。","請選擇一年內的到期日期。","有効期限は1年以内に設定してください。","Choisissez une date d’expiration dans l’année à venir.","Elige una fecha de vencimiento dentro de un año como máximo."],
+  "AI analysis preferences changed; review the request again": ["AI analysis preferences changed; review the request again","分析偏好已更改，请重新检查。","分析偏好已變更，請重新檢查。","分析設定が変更されました。もう一度確認してください。","Les préférences d’analyse ont changé. Vérifiez votre demande.","Las preferencias de análisis cambiaron. Revisa la solicitud."],
+  "Merchant grouping changed. Reload and try again.": ["Merchant grouping changed. Reload and try again.","商户分组已更改，请刷新后重试。","商家群組已變更，請重新載入再試。","加盟店のグループが変わりました。再読み込みしてください。","Le regroupement a changé. Rechargez et réessayez.","La agrupación cambió. Vuelve a cargar e inténtalo de nuevo."],
+  "Choose two different merchant names.": ["Choose two different merchant names.","请选择两个不同的商户名称。","請選擇兩個不同的商家名稱。","異なる加盟店名を2つ選んでください。","Choisissez deux noms de commerçant différents.","Elige dos nombres de comercio distintos."],
+  "Provide between one and twelve chat messages": ["Provide between one and twelve chat messages","请提供 1 至 12 条消息。","請提供 1 至 12 則訊息。","メッセージは1〜12件にしてください。","Envoyez de un à douze messages.","Envía entre uno y doce mensajes."],
+  "AI returned an invalid merchant suggestion list": ["AI returned an invalid merchant suggestion list","AI 返回的商户建议无效。","AI 傳回的商家建議無效。","AI の加盟店候補が無効です。","La liste de commerçants proposée est invalide.","Las sugerencias de comercios no son válidas."],
   "Border Ledger notification capture": ["Border Ledger notification capture","Border Ledger 通知采集","Border Ledger 通知擷取","Border Ledger の通知取得","Capture des notifications Border Ledger","Captura de notificaciones de Border Ledger"],
   "Could not complete the update request.": ["Could not complete the update request.","无法完成更新请求。","無法完成更新要求。","更新リクエストを完了できませんでした。","La demande de mise à jour a échoué.","No se pudo completar la solicitud de actualización."],
   "Date picker is unavailable.": ["Date picker is unavailable.","日期选择器不可用。","無法使用日期選擇器。","日付を選択できません。","Le sélecteur de date est indisponible.","El selector de fecha no está disponible."],
@@ -95,6 +107,7 @@ export default {
   "Invalid tracking plan": ["Invalid tracking plan","跟踪计划无效。","追蹤計畫無效。","追跡計画が無効です。","Plan de suivi : valeur non valide.","Plan de seguimiento: valor no válido."],
   "Invalid transaction ID.": ["Invalid transaction ID.","交易 ID无效。","交易 ID無效。","取引 IDが無効です。","Identifiant de transaction : valeur non valide.","Identificador del movimiento: valor no válido."],
   "Invalid transaction amount": ["Invalid transaction amount","交易金额无效。","交易金額無效。","取引額が無効です。","Montant de transaction : valeur non valide.","Importe del movimiento: valor no válido."],
+  "Invalid transaction offset.": ["Invalid transaction offset.","交易列表的起始位置无效。","交易清單的起始位置無效。","取引一覧の開始位置が無効です。","La position de départ dans la liste des transactions est invalide.","La posición inicial en la lista de movimientos no es válida."],
   "Invalid transaction operation.": ["Invalid transaction operation.","交易操作无效。","交易操作無效。","取引操作が無効です。","Opération sur la transaction : valeur non valide.","Operación del movimiento: valor no válido."],
   "Invalid transaction revision.": ["Invalid transaction revision.","交易版本无效。","交易版本無效。","取引の版が無効です。","Version de transaction : valeur non valide.","Versión del movimiento: valor no válido."],
   "Invalid transaction type.": ["Invalid transaction type.","交易类型无效。","交易類型無效。","取引の種類が無効です。","Type de transaction : valeur non valide.","Tipo de movimiento: valor no válido."],
@@ -160,6 +173,11 @@ export default {
   "Capture credential generation must be positive.": ["Capture credential generation must be positive.","采集凭据代数必须为正数。","擷取憑證的世代編號必須為正數。","取得用認証情報の世代番号は正数にしてください。","Le numéro de génération du justificatif de capture doit être positif.","El número de generación de la credencial de captura debe ser positivo."],
   "Capture credentials cannot exceed 90 days.": ["Capture credentials cannot exceed 90 days.","采集凭据有效期不能超过 90 天。","擷取憑證效期不能超過 90 天。","取得用認証情報の有効期間は最長 90 日です。","La validité des justificatifs de capture ne peut pas dépasser 90 jours.","Las credenciales de captura no pueden tener una vigencia superior a 90 días."],
   "Category already exists": ["Category already exists","类别已存在。","類別已存在。","カテゴリは既に存在します。","Cette catégorie existe déjà.","La categoría ya existe."],
+  "Supply one category name or ID": ["Supply one category name or ID","请只填写类别名称或类别 ID 中的一项。","請只填寫類別名稱或類別 ID 其中一項。","カテゴリ名またはカテゴリ ID のどちらか一方を入力してください。","Saisissez soit le nom de la catégorie, soit son identifiant.","Introduce solo el nombre o el identificador de la categoría."],
+  "Invalid category ID": ["Invalid category ID","类别 ID 无效。","類別 ID 無效。","カテゴリ ID が無効です。","L’identifiant de la catégorie est invalide.","El identificador de la categoría no es válido."],
+  "Invalid merge": ["Invalid merge","类别合并请求无效。","類別合併要求無效。","カテゴリの統合リクエストが無効です。","La demande de fusion de catégories est invalide.","La solicitud de combinación de categorías no es válida."],
+  "Too many category changes to reverse safely": ["Too many category changes to reverse safely","类别变更过多，无法安全撤销。","類別變更過多，無法安全復原。","カテゴリの変更が多すぎるため、安全に元に戻せません。","Les modifications de catégories sont trop nombreuses pour être annulées en toute sécurité.","Hay demasiados cambios de categoría para deshacerlos de forma segura."],
+  "Report evidence requires a date range.": ["Report evidence requires a date range.","请选择日期范围以查看报表依据。","請選擇日期範圍以查看報表依據。","レポートの根拠を表示するには期間を指定してください。","Choisissez une période pour consulter les données à l’appui du rapport.","Elige un intervalo de fechas para ver los datos que respaldan el informe."],
   "Category not found": ["Category not found","未找到类别。","找不到類別。","カテゴリが見つかりません。","Catégorie introuvable.","No se encontró la categoría."],
   "Choose a different category": ["Choose a different category","请选择其他类别。","請選擇其他類別。","別のカテゴリを選択してください。","Choisissez une autre catégorie.","Elige otra categoría."],
   "Choose at least one Plaid account before connecting.": ["Choose at least one Plaid account before connecting.","连接前请至少选择一个 Plaid 账户。","連線前請至少選擇一個 Plaid 帳戶。","接続する前に Plaid 口座を一つ以上選択してください。","Sélectionnez au moins un compte Plaid avant la connexion.","Selecciona al menos una cuenta de Plaid antes de conectar."],
