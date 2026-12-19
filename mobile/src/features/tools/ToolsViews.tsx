@@ -57,12 +57,27 @@ function DeviceCard({dark,controller,device,interactive,onCapture,onRevoke}:{dar
  </ToolSection>;
 }
 
+function RevokeDeviceModal({dark,device,controller,operationId,onClose}:{dark:boolean;device:Device;controller:ToolsController;operationId:Props['operationId'];onClose():void}){
+  const {t:translateUi}=useMobileLanguage();
+  return <DetailModal dark={dark} title={translateUi("Confirm device revocation")} onClose={onClose}>
+    <Copy dark={dark}>{translateUi("Revoke capture access for")} {device.name}{translateUi("? Existing ledger records remain available.")}</Copy>
+    <Action dark={dark} variant="danger" label={translateUi("Confirm revoke {value1}", {value1: String(device.name)})} disabled={blocked(controller)} onPress={()=>{void controller.revoke(operationId(),device.id,true);onClose();}}/>
+    <Action dark={dark} label={translateUi("Keep device")} onPress={onClose}/>
+  </DetailModal>;
+}
+
 export function DevicesView({dark,controller,operationId,onCapture}:Props){
   const {t:translateUi}=useMobileLanguage();
 
  const state=controller.devices.current(),[revoke,setRevoke]=useState<string|null>(null),device=state.data?.find(value=>value.id===revoke),close=()=>setRevoke(null);
  const showReadyRefresh=!useToolsRefresh(controller,Boolean(revoke),()=>controller.loadDevices());
- return <View style={stack}><Status dark={dark} state={state} label={translateUi("devices")} showReadyRefresh={showReadyRefresh} onRetry={()=>{void controller.loadDevices();}}/>{state.data?.length===0?<Copy dark={dark}>{translateUi("No paired devices are available.")}</Copy>:null}{state.data?.map(value=><DeviceCard dark={dark} controller={controller} device={value} interactive={ready(state.phase)} onCapture={onCapture} onRevoke={setRevoke} key={value.id}/>)}{device&&state.phase!=='locked'?<DetailModal dark={dark} title={translateUi("Confirm device revocation")} onClose={close}><Copy dark={dark}>{translateUi("Revoke capture access for")} {device.name}{translateUi("? Existing ledger records remain available.")}</Copy><Action dark={dark} variant="danger" label={translateUi("Confirm revoke {value1}", {value1: String(device.name)})} disabled={blocked(controller)} onPress={()=>{void controller.revoke(operationId(),device.id,true);close();}}/><Action dark={dark} label={translateUi("Keep device")} onPress={close}/></DetailModal>:null}</View>;
+ const showRevoke=Boolean(device&&state.phase!=='locked');
+ return <View style={stack}>
+  <Status dark={dark} state={state} label={translateUi("devices")} showReadyRefresh={showReadyRefresh} onRetry={()=>{void controller.loadDevices();}}/>
+  {state.data?.length===0?<Copy dark={dark}>{translateUi("No paired devices are available.")}</Copy>:null}
+  {state.data?.map(value=><DeviceCard dark={dark} controller={controller} device={value} interactive={ready(state.phase)} onCapture={onCapture} onRevoke={setRevoke} key={value.id}/>)}
+  {showRevoke&&device?<RevokeDeviceModal dark={dark} device={device} controller={controller} operationId={operationId} onClose={close}/>:null}
+ </View>;
 }
 
 const mutationMessages:Record<string,string>={completed:'Native operation completed. Check the import or export receipt before treating ledger documents as confirmed.',failed_local:'The document was rejected before any backend request. Review the error or choose another document.',canceled:'Native operation canceled. No completion receipt was inferred.',revision_conflict:'This preference or preview changed elsewhere. Refresh before reviewing a new action.',rejected:'The server rejected this request. Refresh the data and review before trying again.',checking:'Checking native operation receipts…',saving:'Waiting for the native operation…',ready:'',reconciliation_required:'The submitted operation needs reconciliation.'};

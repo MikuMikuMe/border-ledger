@@ -166,7 +166,7 @@ async function remote({page,ctx,log}){
   const before=log.outbound.length;
   ctx.check('preview sends nothing to provider',before,0);
   const text=await proposal(page).innerText();
-  ctx.check('preview names destination bounds and merchant words',/api.openai.com/.test(text)&&text.includes('Paid Metro for lunch')&&text.includes('2,048'),true);
+  ctx.check('preview names destination bounds and merchant words',/api\.openai\.com/.test(text)&&text.includes('Paid Metro for lunch')&&text.includes('2,048'),true);
   await capture({page,ctx},'review-send');
   await button(page,'Send once to OpenAI').click();
   await button(page,'Use details').waitFor();

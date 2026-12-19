@@ -73,7 +73,7 @@ async function enter(ctx,ui,phrase){
     assert.equal(ui.find(input).text,'Lunch','First word was lost');
   }
   const rest=split?phrase.slice(5):phrase;
-  await ui.perform('typed','text',rest.replaceAll(' ','%s').replace('$','\\$'));
+  await ui.perform('typed','text',rest.replaceAll(' ','%s').replaceAll('$','\\$'));
   const field=ui.find(input);
   const edge=imeEdge(ctx.shell('dumpsys','window','displays'),ctx.screen.width);
   ctx.json('input-layout.json',{edge,bounds:field.bounds,focused:field.focused});

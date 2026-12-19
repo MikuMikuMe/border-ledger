@@ -805,7 +805,8 @@ describe('native financial view fixtures and accessibility',()=>{
   it.each([
     ['zh-Hans','已启用 0 个筛选条件','已启用 1 个筛选条件','账户：Everyday','来源：手动录入','商户名称未知','未分类','不可用'],
     ['zh-Hant','已啟用 0 個篩選條件','已啟用 1 個篩選條件','帳戶：Everyday','來源：手動錄入','商家名稱不明','未分類','無法使用'],
-  ] as const)('counts filters and localizes spoken Activity metadata in %s',(locale,zero,one,account,source,missingMerchant,missingCategory,unavailable)=>{
+  ] as const)('counts filters and localizes spoken Activity metadata in %s',(locale,zero,one,...rest)=>{
+    const [account,source,missingMerchant,missingCategory,unavailable]=rest;
     const language=vi.spyOn(mobileLanguage,'useMobileLanguage').mockReturnValue({language:locale,status:'idle',t:translatorFor('mobile',locale)});
     try{
       const items=[{...transaction,accountLabel:'Everyday',sourceLabel:'manual'},{...transaction,id:'missing',merchant:null,category:null,accountLabel:null,sourceLabel:null}];

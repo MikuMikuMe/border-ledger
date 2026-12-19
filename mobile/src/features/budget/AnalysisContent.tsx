@@ -173,6 +173,26 @@ function AnalysisChat({dark,call,request,onError}:{dark:boolean;call:AnalysisCal
   </View>;
 }
 
+type SettingsRefs={
+  setSettings:(value:AnalysisSettings|null|undefined)=>void;
+  setDetail:(value:boolean)=>void;
+  setShareMerchants:(value:boolean)=>void;
+  preferencesRef:{current:AnalysisPreferences|null};
+  detailRef:{current:boolean};
+  merchantSharingRef:{current:boolean};
+};
+
+function applyLoadedSettings(value:AnalysisSettings,target:SettingsRefs){
+  target.setSettings(value);
+  target.preferencesRef.current=value.preferences??null;
+  if(!value.preferences)return;
+  const detailAllowed=value.preferences.transactionDetails&&value.detailedTransactions;
+  target.detailRef.current=detailAllowed;
+  target.merchantSharingRef.current=value.preferences.merchantSummary;
+  target.setDetail(detailAllowed);
+  target.setShareMerchants(value.preferences.merchantSummary);
+}
+
 export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),scope,onCategoryActivity,active=true,scrollToTop=()=>{},execute=NativeAnalysis.execute}:ContextProps & {dark:boolean;active?:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
   const localeState=useMobileLanguage(), {t:translateUi}=localeState;
 
@@ -192,6 +212,7 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
   const settingsRead=useRef(0);
   const refresh=useCallback(async(preferenceIntentAtStart?:number,retainEditor=false)=>{
     const generation=++settingsRead.current;
+    const isCurrent=()=>generation===settingsRead.current&&(preferenceIntentAtStart===undefined||preferenceIntentAtStart===preferenceIntentRef.current);
     if(preferenceIntentAtStart===undefined){
       if(!retainEditor)setSettings(undefined);
       await preferenceWriteRef.current;
@@ -199,21 +220,11 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
     }
     try {
       const value=await call<AnalysisSettings>('settings');
-      const currentPreferenceIntent=preferenceIntentAtStart===undefined||preferenceIntentAtStart===preferenceIntentRef.current;
-      if(generation===settingsRead.current&&currentPreferenceIntent){
-        setSettings(value);
-        preferencesRef.current=value.preferences??null;
-        if(value.preferences){
-          const detailAllowed=value.preferences.transactionDetails&&value.detailedTransactions;
-          detailRef.current=detailAllowed;
-          merchantSharingRef.current=value.preferences.merchantSummary;
-          setDetail(detailAllowed);
-          setShareMerchants(value.preferences.merchantSummary);
-        }
-        setError('');
-      }
+      if(!isCurrent())return;
+      applyLoadedSettings(value,{setSettings,setDetail,setShareMerchants,preferencesRef,detailRef,merchantSharingRef});
+      setError('');
     } catch(error) {
-      if(generation!==settingsRead.current || (preferenceIntentAtStart!==undefined&&preferenceIntentAtStart!==preferenceIntentRef.current))return;
+      if(!isCurrent())return;
       reset();
       setSettings(null);
       setError(translateUi('Analysis settings are unavailable.'));

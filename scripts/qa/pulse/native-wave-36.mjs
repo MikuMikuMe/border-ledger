@@ -16,8 +16,8 @@ const input=mode=>names[mode]??'Page One';
 export function verifyFixture(bundle,mode){
   assert(!bundle.includes('NativeAnalysisModule'));
   assert.equal(bundle.includes('createPublicProbe'),mode!=='lookup-before');
-  if(mode!=='lookup-before')assert(bundle.includes('pageone.example.org'));
-  if(mode==='alias')assert(bundle.includes('metro.example.org'));
+  if(mode!=='lookup-before')assert(/\bpageone\.example\.org\b/.test(bundle));
+  if(mode==='alias')assert(/\bmetro\.example\.org\b/.test(bundle));
 }
 
 export function checkRequest(xml){

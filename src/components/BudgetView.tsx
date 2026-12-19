@@ -78,12 +78,36 @@ function BudgetBody({state,accounts}:{state:ReturnType<typeof useBudget>;account
   if(state.data.mode==='tracking')return <TrackingBudget key={state.month+'tracking'} data={state.data} state={state}/>;
   return <BudgetDetails key={state.month+'envelope'} state={state} data={state.data} snapshot={state.snapshot} accounts={accounts} busy={state.busy} save={state.save} remove={state.remove} onInvalid={()=>state.setErrorKey('Check the amount and details, then try again.')}/>;
 }
+function BudgetToolbar({state}:{state:ReturnType<typeof useBudget>}) {
+  const { t } = useWebLanguage();
+  if(!state.snapshot?.settings)return null;
+  const switchMode=(mode:'envelope'|'tracking')=>{
+    if(mode!==state.mode)void state.changeMode(mode).catch(()=>undefined);
+  };
+  return <div className="budget-toolbar">
+    <div className="budget-mode" role="group" aria-label={t("Budget mode")}>
+      {(['envelope','tracking'] as const).map(mode=><button key={mode} type="button" aria-pressed={state.mode===mode} disabled={state.busy||state.loading} onClick={()=>switchMode(mode)}>{mode==='envelope'?t("Envelope"):t("Tracking")}</button>)}
+    </div>
+    <p>{t("Budget currency")} <strong>{state.currency}</strong> · {state.mode==='tracking'?t('Forecasts only'):t('Actual cash funding')}</p>
+  </div>;
+}
+
+function BudgetStatus({state}:{state:ReturnType<typeof useBudget>}) {
+  const { t } = useWebLanguage();
+  return <>
+    {state.error?<p role="alert" className="budget-error">{state.error}</p>:null}
+    {state.busy?<p role="status">{t("Saving budget…")}</p>:state.loading?<p role="status">{t("Loading budget…")}</p>:null}
+  </>;
+}
+
 type BudgetPageProps=BudgetScopeProps&{api:LedgerApi;initialMonth:string;accounts:Account[]};
 export function BudgetView({api,initialMonth,accounts,...scope}:BudgetPageProps) {
   const { t } = useWebLanguage();
   const state=useBudget(api,budgetReturn(scope.entry,scope.home)?.month??initialMonth);
+  const body=<BudgetBody state={state} accounts={accounts}/>;
   return <div className="budget-page budget-pulse"><header className="page-intro"><h1>{t("Budget")}</h1><DateField label={t("Budget month")} type="month" disabled={state.busy} value={state.month} onValueChange={state.setMonth}/></header>
-    {state.snapshot?.settings?<div className="budget-toolbar"><div className="budget-mode" role="group" aria-label={t("Budget mode")}>{(['envelope','tracking'] as const).map(mode=><button key={mode} type="button" aria-pressed={state.mode===mode} disabled={state.busy||state.loading} onClick={()=>{if(mode!==state.mode)void state.changeMode(mode).catch(()=>undefined);}}>{mode==='envelope'?t("Envelope"):t("Tracking")}</button>)}</div><p>{t("Budget currency")} <strong>{state.currency}</strong> · {state.mode==='tracking'?t('Forecasts only'):t('Actual cash funding')}</p></div>:null}
-    {state.error?<p role="alert" className="budget-error">{state.error}</p>:null}{state.busy?<p role="status">{t("Saving budget…")}</p>:state.loading?<p role="status">{t("Loading budget…")}</p>:null}{state.data?.summary.month===state.month?<BudgetPlan api={api} view={state.data} {...scope}><BudgetBody state={state} accounts={accounts}/></BudgetPlan>:<BudgetBody state={state} accounts={accounts}/>}
+    <BudgetToolbar state={state}/>
+    <BudgetStatus state={state}/>
+    {state.data?.summary.month===state.month?<BudgetPlan api={api} view={state.data} {...scope}>{body}</BudgetPlan>:body}
   </div>;
 }

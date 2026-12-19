@@ -60,6 +60,16 @@ function SpendingPicker({categories,choice,onChange}:{categories:Category[];choi
   </span>
  </label>;
 }
+function SpendingReport({report,category,includeProvisional,busy,onView}:{report:Report|null;category:string;includeProvisional:boolean;busy:boolean;onView():void}) {
+  const { t } = useWebLanguage();
+  if(!category||!report)return null;
+  return <><CategoryTotals report={report} includeProvisional={includeProvisional}/><DailyTotals report={report} includeProvisional={includeProvisional}/><button type="button" className="outline-button" disabled={busy} onClick={onView}>{t("View activity")}</button></>;
+}
+function SpendingError({errorKey,onRetry}:{errorKey:Exclude<MessageKey, `${string}{${string}`>|null;onRetry():void}) {
+  const { t } = useWebLanguage();
+  if(!errorKey)return null;
+  return <div role="alert"><p>{t(errorKey)}</p><button type="button" className="outline-button" onClick={onRetry}>{t("Retry")}</button></div>;
+}
 export function CategorySpending({api,accounts=[],from,to,timeZone,includeProvisional,currency,reportingCurrency,onChanged=async()=>{}}:Props) {
   const { t } = useWebLanguage();
  const [categories,setCategories]=useState<Category[]>([]),[category,setCategory]=useState(''),[report,setReport]=useState<Report|null>(null),[items,setItems]=useState<Item[]>([]),[cursor,setCursor]=useState<string|null>(null),[opened,setOpened]=useState(false),[selected,setSelected]=useState<Transaction|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[refresh,setRefresh]=useState(0),[errorKey,setErrorKey]=useState<Exclude<MessageKey, `${string}{${string}`>|null>(null);
@@ -73,5 +83,6 @@ export function CategorySpending({api,accounts=[],from,to,timeZone,includeProvis
  const load=async(next:string|null)=>{const current=generation.current;setBusy(true);setErrorKey(null);try{const params=new URLSearchParams({category,from,to,limit:'50'});if(currency)params.set('currency',currency);if(next)params.set('cursor',next);const page=await api<Page>(`/api/category-activity?${params}`);if(current!==generation.current)return;setItems(previous=>next?[...previous,...page.items]:page.items);setCursor(page.page.nextCursor);setOpened(true);}catch{if(current===generation.current)setErrorKey('Could not load category activity.');}finally{if(current===generation.current)setBusy(false);}};
  const choice=categories.find(item=>item.name===category);
  const parent=categories.find(item=>item.name===choice?.parent);
- return <section className="panel category-spending"><h2>{t("Spending by category")}</h2><p>{t('For {from} to {to}, using your report settings.',{from,to})}</p><div className="category-field">{choice&&<CategoryTile category={choice} parent={parent}/>}<SpendingPicker categories={categories} choice={choice} onChange={setCategory}/></div>{loading?<p role="status">{t("Loading category spending…")}</p>:null}{category&&report?<><CategoryTotals report={report} includeProvisional={includeProvisional}/><DailyTotals report={report} includeProvisional={includeProvisional}/><button type="button" className="outline-button" disabled={busy} onClick={()=>{void load(null);}}>{t("View activity")}</button></>:null}{opened?<CategoryActivity category={choice} parent={parent} items={items} cursor={cursor} busy={busy} load={load} setSelected={setSelected}/>:null}{selected?<TransactionDetail transaction={selected} account={accounts.find(account=>account.id===selected.accountId)} api={api} onChanged={async()=>{await onChanged();setRefresh(current=>current+1);}} onClose={()=>setSelected(null)}/>:null}{errorKey?<div role="alert"><p>{t(errorKey)}</p><button type="button" className="outline-button" onClick={()=>setRefresh(current=>current+1)}>{t("Retry")}</button></div>:null}</section>;
+ const reload=()=>setRefresh(current=>current+1);
+ return <section className="panel category-spending"><h2>{t("Spending by category")}</h2><p>{t('For {from} to {to}, using your report settings.',{from,to})}</p><div className="category-field">{choice&&<CategoryTile category={choice} parent={parent}/>}<SpendingPicker categories={categories} choice={choice} onChange={setCategory}/></div>{loading?<p role="status">{t("Loading category spending…")}</p>:null}<SpendingReport report={report} category={category} includeProvisional={includeProvisional} busy={busy} onView={()=>{void load(null);}}/>{opened?<CategoryActivity category={choice} parent={parent} items={items} cursor={cursor} busy={busy} load={load} setSelected={setSelected}/>:null}{selected?<TransactionDetail transaction={selected} account={accounts.find(account=>account.id===selected.accountId)} api={api} onChanged={async()=>{await onChanged();reload();}} onClose={()=>setSelected(null)}/>:null}<SpendingError errorKey={errorKey} onRetry={reload}/></section>;
 }

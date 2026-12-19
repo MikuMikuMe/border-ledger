@@ -115,21 +115,28 @@ function ReviewEvidence({dark,selected,original,draft,mutation,disabled,onRetry,
   </DetailModal>;
 }
 
-export function ReviewView({dark,state,mutation,selected,housekeeping,draft={category:'',note:''},onRetry,onLoadMore,onOpen,onClose,onResolve,onSave,onDraft}:Base&{state:LoadState<ReviewPage>;housekeeping?:React.ReactNode;selected:Alert|null;draft?:Draft;onOpen(alert:Alert):void;onClose():void;onResolve(alert:Alert,decision:ReviewDecision):void;onSave(alert:Alert):void;onDraft(value:Draft):void}) {
-  const {t:translateUi,language}=useMobileLanguage();
+function OptionalHousekeeping({dark,show,housekeeping}:{dark:boolean;show:boolean;housekeeping?:React.ReactNode}){
+  const {language}=useMobileLanguage();
+  if(!show)return null;
+  return <View style={styles.optional}>
+    <Copy dark={dark} heading>{reviewCopy(language,'optional')}</Copy>
+    {housekeeping??<Copy dark={dark} muted>{reviewCopy(language,'empty')}</Copy>}
+  </View>;
+}
 
-  const disabled=isMutationDisabled(state,mutation);
+export function ReviewView({dark,state,mutation,selected,housekeeping,draft={category:'',note:''},onRetry,onLoadMore,onOpen,onClose,onResolve,onSave,onDraft}:Base&{state:LoadState<ReviewPage>;housekeeping?:React.ReactNode;selected:Alert|null;draft?:Draft;onOpen(alert:Alert):void;onClose():void;onResolve(alert:Alert,decision:ReviewDecision):void;onSave(alert:Alert):void;onDraft(value:Draft):void}) {
+  const {t:translateUi}=useMobileLanguage();
+
+  const unlocked=state.phase!=='locked';
+  const showEvidence=Boolean(selected&&unlocked);
   const original=state.data?.items.find(row=>row.eventId===selected?.linkAction?.targetId);
-  const {remember}=useAccessibilityReturnFocus(!!selected&&state.phase!=='locked');
+  const {remember}=useAccessibilityReturnFocus(showEvidence);
   return <View style={styles.section}>
     <Status dark={dark} state={state} label={translateUi("Review")} onRetry={onRetry} showReadyRefresh={false}/>
     <ReviewList dark={dark} state={state} onOpen={onOpen} onLoadMore={onLoadMore} onActivate={remember}/>
-    {!selected?<MutationStatus dark={dark} mutation={mutation}/>:null}
-    {state.data&&state.phase!=='locked'?<View style={styles.optional}>
-      <Copy dark={dark} heading>{reviewCopy(language,'optional')}</Copy>
-      {housekeeping??<Copy dark={dark} muted>{reviewCopy(language,'empty')}</Copy>}
-    </View>:null}
-    {selected&&state.phase!=='locked'?<ReviewEvidence original={original} key={selected.eventId} onRetry={onRetry} dark={dark} selected={selected} draft={draft} mutation={mutation} disabled={disabled} onClose={onClose} onResolve={onResolve} onSave={onSave} onDraft={onDraft}/>:null}
+    {selected?null:<MutationStatus dark={dark} mutation={mutation}/>}
+    <OptionalHousekeeping dark={dark} show={Boolean(state.data&&unlocked)} housekeeping={housekeeping}/>
+    {showEvidence&&selected?<ReviewEvidence original={original} key={selected.eventId} onRetry={onRetry} dark={dark} selected={selected} draft={draft} mutation={mutation} disabled={isMutationDisabled(state,mutation)} onClose={onClose} onResolve={onResolve} onSave={onSave} onDraft={onDraft}/>:null}
   </View>;
 }
 

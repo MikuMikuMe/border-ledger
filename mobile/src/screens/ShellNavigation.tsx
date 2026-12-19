@@ -214,6 +214,15 @@ const MountedPage = React.memo(PageBody, (before, after) => {
   return before.route === after.route && before.renderPage === after.renderPage && before.dark === after.dark;
 });
 
+function PageSlot({route, path, index, ...props}: Omit<React.ComponentProps<typeof PageBody>, 'route' | 'visible' | 'previous'> & {route: Route; path: Route[]; index: number}) {
+  const visible = index === path.length - 1;
+  if (!visible && !retainedPages.has(route.page)) return null;
+  const previous = index < path.length ? path[index - 1] : undefined;
+  return <View style={visible ? styles.body : styles.hidden} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
+    <MountedPage {...props} route={route} previous={previous} visible={visible} request={visible ? props.request : null}/>
+  </View>;
+}
+
 function PageStack({path, ...props}: Omit<React.ComponentProps<typeof PageBody>, 'route' | 'visible' | 'previous'> & {path: Route[]}) {
   // Keep only visited finance tabs warm. A nested, scoped Activity has its own entry.
   const [visited, setVisited] = useState<Route[]>([]);
@@ -222,13 +231,9 @@ function PageStack({path, ...props}: Omit<React.ComponentProps<typeof PageBody>,
     if (financePages.has(primaryPage)) setVisited(current => current.some(route => route.page === primaryPage) ? current : [...current, {page:primaryPage}]);
   }, [primaryPage]);
   const cached = visited.filter(route => route.page !== primaryPage);
-  return [...path, ...cached].map((route, index) => {
-    const visible = index === path.length - 1;
-    if (!visible && !retainedPages.has(route.page)) return null;
-    return <View key={(index < path.length ? index : 0) + route.page} style={visible ? styles.body : styles.hidden} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
-      <MountedPage {...props} route={route} previous={index < path.length ? path[index-1] : undefined} visible={visible} request={visible ? props.request : null}/>
-    </View>;
-  });
+  return [...path, ...cached].map((route, index) => (
+    <PageSlot key={(index < path.length ? index : 0) + route.page} {...props} route={route} path={path} index={index}/>
+  ));
 }
 
 export function ShellNavigation({dark, initialDestination, isFocused = true, onAbout, onSignOut, renderPage}: Props) {
