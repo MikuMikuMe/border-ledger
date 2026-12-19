@@ -268,6 +268,51 @@ function AnalysisProgress({dark,busy,expanded}:{dark:boolean;busy:boolean;expand
   return <View accessibilityLiveRegion="polite"><Copy dark={dark}>{t("Preparing analysis…")}</Copy></View>;
 }
 
+function resolveCategoryLink(mode:'budget'|'ledger',onCategoryActivity:ContextProps['onCategoryActivity'],from:string,to:string){
+  if(mode!=='ledger'||!onCategoryActivity)return undefined;
+  return (category:string)=>onCategoryActivity({category,from,to});
+}
+
+function ProviderSettingsModal({dark,expanded,busy,error,settings,provider,endpoint,model,credential,onClose,onProvider,onModel,onCredential,onSave,onRemove,onSharing}:{dark:boolean;expanded:boolean;busy:boolean;error:string;settings:AnalysisSettings|null;provider:Provider;endpoint:string;model:string;credential:string;onClose:()=>void;onProvider:(next:Provider)=>void;onModel:(value:string)=>void;onCredential:(value:string)=>void;onSave:()=>void;onRemove:(selected:Provider)=>void;onSharing:(enabled:boolean)=>void}){
+  const {t:translateUi}=useMobileLanguage();
+  if(!expanded)return null;
+  return <DetailModal dark={dark} title={translateUi("Provider and privacy settings")} onClose={onClose} dismissOutside compactClose closeLabel="Close provider and privacy settings">
+    <AnalysisError dark={dark} message={error}/>
+    <AnalysisSettingsView expanded={expanded} dark={dark} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential} busy={busy}
+      onProvider={onProvider} onModel={onModel} onCredential={onCredential} onSave={onSave} onRemove={onRemove} onSharing={onSharing}/>
+  </DetailModal>;
+}
+
+function AnalysisSetupHeader({dark,resolved,ask,scoped,scope,valid,selection,configuration,detailedTransactions,call,categoryLink}:{dark:boolean;resolved:AnalysisSettings|null|undefined;ask:ContextProps['ask'];scoped?:boolean;scope:ContextProps['scope'];valid:boolean;selection:Selection;configuration?:AnalysisConfiguration;detailedTransactions?:boolean;call:AnalysisCall;categoryLink?:(category:string)=>void}){
+  const {t:translateUi}=useMobileLanguage();
+  return <>
+    {resolved===undefined?<Copy dark={dark}>{translateUi('Loading analysis…')}</Copy>:ask?.(configuration,Boolean(detailedTransactions))}
+    {!scoped&&<AnalysisSummary dark={dark} scope={scope} valid={valid} selection={selection} configuration={configuration} call={call} categoryLink={categoryLink}/>}
+  </>;
+}
+
+function RunAnalysisAction({dark,show,busy,valid,onPress}:{dark:boolean;show:boolean;busy:boolean;valid:boolean;onPress:()=>void}){
+  const {t:translateUi}=useMobileLanguage();
+  if(!show)return null;
+  return <Action dark={dark} label={translateUi("Run analysis")} variant="primary" disabled={busy||!valid} onPress={()=>valid&&onPress()}/>;
+}
+
+function AnalysisSetupBody({dark,resolved,ask,scoped,scope,valid,selection,configuration,settings,needsProvider,busy,error,expanded,rememberSettings,call,categoryLink,mode,setMode,from,setFrom,to,setTo,detail,shareMerchants,updatePreferences,reset,onRun,onOpenSettings,settingsModal}:{dark:boolean;resolved:AnalysisSettings|null|undefined;ask:ContextProps['ask'];scoped?:boolean;scope:ContextProps['scope'];valid:boolean;selection:Selection;configuration?:AnalysisConfiguration;settings:AnalysisSettings|null;needsProvider:boolean;busy:boolean;error:string;expanded:boolean;rememberSettings:ReturnType<typeof useAccessibilityReturnFocus>['remember'];call:AnalysisCall;categoryLink?:(category:string)=>void;mode:'budget'|'ledger';setMode:(mode:'budget'|'ledger')=>void;from:string;setFrom:(value:string)=>void;to:string;setTo:(value:string)=>void;detail:boolean;shareMerchants:boolean;updatePreferences:(next:Partial<AnalysisPreferences>)=>void;reset:()=>void;onRun:(configuration:AnalysisConfiguration)=>void;onOpenSettings:()=>void;settingsModal:React.ReactNode}){
+  const showOptions=!scoped&&Boolean(configuration);
+  return <View style={{gap:12,marginTop:20}}>
+    <AnalysisSetupHeader dark={dark} resolved={resolved} ask={ask} scoped={scoped} scope={scope} valid={valid} selection={selection}
+      configuration={configuration} detailedTransactions={settings?.detailedTransactions} call={call} categoryLink={categoryLink}/>
+    <AnalysisError dark={dark} message={error}/>
+    <RunAnalysisAction dark={dark} show={showOptions} busy={busy} valid={valid} onPress={()=>configuration&&onRun(configuration)}/>
+    <ProviderSettingsAction dark={dark} scoped={scoped} needsProvider={needsProvider} busy={busy} rememberSettings={rememberSettings} onOpen={onOpenSettings}/>
+    {settingsModal}
+    {showOptions&&configuration&&<AnalysisControls dark={dark} configuration={configuration} call={call} mode={mode} setMode={setMode}
+      from={from} setFrom={setFrom} to={to} setTo={setTo} detail={detail} detailedTransactions={settings?.detailedTransactions}
+      shareMerchants={shareMerchants} updatePreferences={updatePreferences} reset={reset}/>}
+    <AnalysisProgress dark={dark} busy={busy} expanded={expanded}/>
+  </View>;
+}
+
 export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),scope,onCategoryActivity,active=true,scrollToTop=()=>{},execute=NativeAnalysis.execute}:ContextProps & {dark:boolean;active?:boolean;month:string;through?:string;scrollToTop?():void;execute?:(action:string,body:string)=>Promise<string>}) {
   const localeState=useMobileLanguage(), {t:translateUi}=localeState;
 
@@ -383,29 +428,19 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
   const merchantPatterns:MerchantPatterns=shareMerchants?'share':'local';
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const valid=validAnalysisPeriod(selection);
-  const categoryLink=mode==='ledger'&&onCategoryActivity?(category:string)=>onCategoryActivity({category,from,to}):undefined;
+  const categoryLink=resolveCategoryLink(mode,onCategoryActivity,from,to);
   const verifiedResult=isVerifiedResult({result,configuration,settings});
   useLayoutEffect(()=>{
     if(settings && result && !verifiedResult)reset();
   },[settings,result,verifiedResult,reset]);
   if(verifiedResult&&result) return <VerifiedAnalysisView dark={dark} result={result} categoryLink={categoryLink} error={error} call={call} onError={setError} onReset={reset} scrollToTop={scrollToTop}/>;
-  const showOptions=!scoped&&configuration;
-  return <View style={{gap:12,marginTop:20}}>
-    {resolved===undefined?<Copy dark={dark}>{translateUi('Loading analysis…')}</Copy>:ask?.(configuration,Boolean(settings?.detailedTransactions))}
-    {!scoped&&<AnalysisSummary dark={dark} scope={scope} valid={valid} selection={selection} configuration={configuration} call={call} categoryLink={categoryLink}/>}
-    <AnalysisError dark={dark} message={error}/>
-    {showOptions&&<Action dark={dark} label={translateUi("Run analysis")} variant="primary" disabled={busy||!valid} onPress={()=>valid&&void action(()=>run(selection,configuration))}/>}
-    <ProviderSettingsAction dark={dark} scoped={scoped} needsProvider={needsProvider} busy={busy} rememberSettings={rememberSettings} onOpen={()=>setExpanded(true)}/>
-    {expanded&&<DetailModal dark={dark} title={translateUi("Provider and privacy settings")} onClose={()=>setExpanded(busy)} dismissOutside compactClose closeLabel="Close provider and privacy settings">
-      <AnalysisError dark={dark} message={error}/>
-      <AnalysisSettingsView expanded={expanded} dark={dark} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential} busy={busy}
-        onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={save}
-        onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})}
-        onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/>
-    </DetailModal>}
-    {showOptions&&<AnalysisControls dark={dark} configuration={configuration} call={call} mode={mode} setMode={setMode}
-      from={from} setFrom={setFrom} to={to} setTo={setTo} detail={detail} detailedTransactions={settings?.detailedTransactions}
-      shareMerchants={shareMerchants} updatePreferences={updateAnalysisPreferences} reset={reset}/>}
-    <AnalysisProgress dark={dark} busy={busy} expanded={expanded}/>
-  </View>;
+  const settingsModal=<ProviderSettingsModal dark={dark} expanded={expanded} busy={busy} error={error} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential}
+    onClose={()=>setExpanded(busy)} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={save}
+    onRemove={selected=>void action(async()=>{await call('remove',{provider:selected});reset();await refresh();})}
+    onSharing={enabled=>void action(async()=>{await call('sharing',{enabled});setDetail(false);reset();await refresh();})}/>;
+  return <AnalysisSetupBody dark={dark} resolved={resolved} ask={ask} scoped={scoped} scope={scope} valid={valid} selection={selection}
+    configuration={configuration} settings={settings} needsProvider={needsProvider} busy={busy} error={error} expanded={expanded}
+    rememberSettings={rememberSettings} call={call} categoryLink={categoryLink} mode={mode} setMode={setMode} from={from} setFrom={setFrom}
+    to={to} setTo={setTo} detail={detail} shareMerchants={shareMerchants} updatePreferences={updateAnalysisPreferences} reset={reset}
+    onRun={config=>void action(()=>run(selection,config))} onOpenSettings={()=>setExpanded(true)} settingsModal={settingsModal}/>;
 }
