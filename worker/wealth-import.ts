@@ -208,12 +208,12 @@ function collectMatchedValidationIssues(labels: readonly string[], subjects: Rea
   return { issues, assigned, unmatched };
 }
 
-function attachUnmatchedErrors(rows: readonly CsvPreviewRow[], labels: readonly string[], issues: Map<string, string>, assigned: Set<number>, unmatched: readonly string[]): void {
-  for (const message of unmatched) {
-    const index = rows.findIndex((row, i) => row.record && !row.error && !row.duplicateOf && !assigned.has(i));
+function attachUnmatchedErrors(rows: readonly CsvPreviewRow[], labels: readonly string[], matched: MatchedValidationIssues): void {
+  for (const message of matched.unmatched) {
+    const index = rows.findIndex((row, i) => row.record && !row.error && !row.duplicateOf && !matched.assigned.has(i));
     if (index < 0) break;
-    assigned.add(index);
-    issues.set(labels[index], message);
+    matched.assigned.add(index);
+    matched.issues.set(labels[index], message);
   }
 }
 
@@ -221,7 +221,7 @@ function applyValidationErrors(rows: readonly CsvPreviewRow[], validationErrors:
   if (!validationErrors.length) return [...rows];
   const labels = rows.map(rowValidationSubject);
   const matched = collectMatchedValidationIssues(labels, new Set(labels), validationErrors);
-  attachUnmatchedErrors(rows, labels, matched.issues, matched.assigned, matched.unmatched);
+  attachUnmatchedErrors(rows, labels, matched);
   return rows.map((row, index) => {
     const error = matched.issues.get(labels[index]);
     return error ? { ...row, error } : row;
