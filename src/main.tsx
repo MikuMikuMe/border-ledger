@@ -3,13 +3,16 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { LoginDemo } from './login-demo/LoginDemo';
-import { applyTheme, readTheme } from './theme';
+import { applyTheme, installPulse, readTheme } from './theme';
 import './styles.css';
 
+installPulse();
 applyTheme(readTheme());
 
 const location = new URL(window.location.href);
-const initialRoute = location.pathname === '/'
+const connectionReturn = location.pathname === '/' && ['connected', 'failed'].includes(location.searchParams.get('lunchflow') ?? '');
+if (connectionReturn) window.history.replaceState(null, '', '/app?view=accounts');
+const initialRoute = location.pathname === '/' && !connectionReturn
   ? 'landing'
   : location.pathname === '/mobile/authorize'
     ? 'mobile-authorization'

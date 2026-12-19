@@ -72,6 +72,32 @@ function Assert-ProductionManifest($Manifest) {
     Assert-CallbackRoute $callback[0].'intent-filter'.data '${mobileCallbackHost}' 'Production callback route changed.'
 }
 
+function Get-ThemeParents([string]$Root) {
+    $styles = @{}
+    foreach ($relative in @('android/app/src/main/res/values/themes.xml', 'android/app/src/debug/res/values/themes.xml')) {
+        [xml]$doc = Get-Content -LiteralPath (Join-Path $Root $relative) -Raw
+        foreach ($style in @($doc.resources.style)) {
+            if ($style.name) { $styles[$style.name] = $style.parent }
+        }
+    }
+    return $styles
+}
+
+function Assert-ThemeInheritsAppCompat([string]$Root) {
+    $styles = Get-ThemeParents $Root
+    $current = 'Theme.BorderLedger.ReactNative'
+    if (-not $styles.ContainsKey($current)) { throw 'Debug ReactActivity theme is missing.' }
+    $seen = @{}
+    while ($current -and $current -ne 'Theme.AppCompat.DayNight.NoActionBar') {
+        if ($seen.ContainsKey($current)) { throw 'Debug ReactActivity theme parent cycle detected.' }
+        $seen[$current] = $true
+        $current = $styles[$current]
+    }
+    if ($current -ne 'Theme.AppCompat.DayNight.NoActionBar') {
+        throw 'Debug ReactActivity theme must inherit Theme.AppCompat.DayNight.NoActionBar.'
+    }
+}
+
 function Assert-DebugManifest($Manifest, [string]$Root) {
     $launchers = @(LauncherNames $Manifest)
     if ($launchers.Count -ne 1 -or $launchers[0] -ne 'com.lofuyu.borderledger.react.ReactNativeActivity') {
@@ -82,13 +108,7 @@ function Assert-DebugManifest($Manifest, [string]$Root) {
     if ((Attribute $activity[0] 'theme') -ne '@style/Theme.BorderLedger.ReactNative') {
         throw 'Debug ReactActivity must use its AppCompat-compatible theme.'
     }
-    $debugThemePath = Join-Path $Root 'android/app/src/debug/res/values/themes.xml'
-    [xml]$debugThemes = Get-Content -LiteralPath $debugThemePath -Raw
-    $reactTheme = @($debugThemes.resources.style | Where-Object { $_.name -eq 'Theme.BorderLedger.ReactNative' })
-    if ($reactTheme.Count -ne 1) { throw 'Debug ReactActivity theme is missing.' }
-    if ($reactTheme[0].parent -ne 'Theme.AppCompat.DayNight.NoActionBar') {
-        throw 'Debug ReactActivity theme must inherit Theme.AppCompat.DayNight.NoActionBar.'
-    }
+    Assert-ThemeInheritsAppCompat $Root
     $removed = @($Manifest.manifest.application.activity | Where-Object { (Attribute $_ 'node' $toolsNs) -eq 'remove' } | ForEach-Object { Attribute $_ 'name' })
     if ($removed -contains 'com.lofuyu.borderledger.auth.AuthCallbackActivity') {
         throw 'Debug overlay removes AuthCallbackActivity and breaks App Link routing.'

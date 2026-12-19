@@ -170,6 +170,75 @@ class CaptureOnboardingCoordinatorTest {
         assertEquals(listOf(com.lofuyu.borderledger.api.CaptureScopeConsent("synthetic-source", "synthetic-account", "CAD")), client.lastRequest?.sourceScopes)
     }
 
+    @Test
+    fun refreshRetainsAnUnchangedBoundSourceWithoutReauthorizingIt() = runTest {
+        val client = FakeCaptureApi()
+        val coordinator = authorizeProfile(client, hintedProfile, 7)
+        coordinator.setAppNotificationPermission(AppNotificationPermissionState.Blocked)
+        coordinator.refreshApiHealth()
+        assertEquals("synthetic-account", coordinator.state.value.selected?.accountId)
+        assertEquals("CAD", coordinator.state.value.selected?.currency)
+        assertEquals(CaptureHealth.Ready, coordinator.state.value.health)
+        assertEquals(1, client.issueCalls)
+    }
+
+    @Test
+    fun revokedListenerInvalidatesEvidenceUntilAnotherSourceTest() = runTest {
+        val client = FakeCaptureApi()
+        val coordinator = authorizeProfile(client, profile, 7)
+        coordinator.setNotificationAccess(NotificationAccessState.Missing)
+        coordinator.setNotificationAccess(NotificationAccessState.Granted)
+        coordinator.authorizeCapture(true)
+        assertEquals(1, client.issueCalls)
+        assertEquals(SourceTestResult.NotRun, coordinator.state.value.sourceTest)
+        assertEquals(CaptureHealth.SourceTestRequired, coordinator.state.value.health)
+    }
+
+    @Test
+    fun revokingAccessDuringPairingDiscardsTheResponse() = runTest {
+        val binding = SessionBinding(LedgerIdentity("owner", "personal"), "test-session")
+        val owner = TestOwnerStateProvider(OwnerSessionState.SignedIn("2099-01-01T00:00:00Z", emptyList(), null, binding = binding))
+        val client = FakeCaptureApi()
+        val retired = mutableListOf<Any>()
+        val coordinator = CaptureOnboardingCoordinator(owner, client, retainRevocation = { retired.add(it) })
+        coordinator.setProfiles(listOf(profile))
+        coordinator.select(profile, "CAD")
+        coordinator.setNotificationAccess(NotificationAccessState.Granted)
+        coordinator.observeSourceTest(evidence())
+        client.duringIssue = { coordinator.setNotificationAccess(NotificationAccessState.Missing) }
+        coordinator.authorizeCapture(true)
+        assertEquals(CaptureHealth.NotificationAccessRequired, coordinator.state.value.health)
+        assertEquals(1, retired.size)
+        assertEquals(null, coordinator.state.value.credentialExpiresAt)
+    }
+
+    @Test
+    fun onlyNewMatchingVerifiedWeChatEvidenceCanEnablePairing() = runTest {
+        val binding = SessionBinding(LedgerIdentity("owner", "personal"), "test-session")
+        val owner = TestOwnerStateProvider(OwnerSessionState.SignedIn("2099-01-01T00:00:00Z", emptyList(), null, binding = binding))
+        val client = FakeCaptureApi()
+        val coordinator = CaptureOnboardingCoordinator(owner, client)
+        val source = com.lofuyu.borderledger.capture.SyntheticNotificationFixtures.bocProfile()
+        val offered = hintedProfile.copy(sourceProfileId = source.sourceProfileId)
+        coordinator.setProfiles(listOf(offered))
+        coordinator.select(offered, "CAD")
+        coordinator.setNotificationAccess(NotificationAccessState.Granted)
+        coordinator.requestSourceTest()
+        val now = System.currentTimeMillis()
+        val snapshot = com.lofuyu.borderledger.capture.SyntheticNotificationFixtures.snapshot(postTime = now, capturedAt = now)
+        coordinator.observeNotification(snapshot.copy(isPrivateConversation = null), source)
+        coordinator.observeNotification(snapshot.copy(origin = com.lofuyu.borderledger.capture.ObservationOrigin.ACTIVE_RECOVERY), source)
+        coordinator.observeNotification(snapshot.copy(notificationPostedAtMillis = now - 60_000), source)
+        coordinator.observeNotification(snapshot, source.copy(approved = false))
+        assertEquals(SourceTestResult.Awaiting, coordinator.state.value.sourceTest)
+        coordinator.observeNotification(snapshot, source)
+        assertEquals(SourceTestResult.Passed, coordinator.state.value.sourceTest)
+        assertEquals(0, client.issueCalls)
+        coordinator.authorizeCapture(true)
+        assertEquals("synthetic-account", client.lastRequest?.sourceScopes?.single()?.accountId)
+        assertEquals("CAD", client.lastRequest?.sourceScopes?.single()?.currency)
+    }
+
     private suspend fun authorizeProfile(client: FakeCaptureApi, profile: CaptureSourceProfile, revision: Int): CaptureOnboardingCoordinator {
         val owner = TestOwnerStateProvider(OwnerSessionState.SignedIn("2099-01-01T00:00:00Z", emptyList(), null, binding = com.lofuyu.borderledger.auth.SessionBinding(com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal"), "test-session")))
         val repository = object : CaptureProfileRepository {
@@ -200,6 +269,7 @@ private class TestOwnerStateProvider(initial: OwnerSessionState) : OwnerSessionS
 }
 
 private class FakeCaptureApi : CaptureApi {
+    var duringIssue: () -> Unit = {}
     var issueCalls = 0
     var lastRequest: CapturePairingRequest? = null
 
@@ -207,6 +277,7 @@ private class FakeCaptureApi : CaptureApi {
 
     override suspend fun issueCaptureCredential(input: CapturePairingRequest): CaptureCredentialGrant {
         issueCalls++
+        duringIssue()
         lastRequest = input
         return CaptureCredentialGrant(
             credential = "synthetic-capture",

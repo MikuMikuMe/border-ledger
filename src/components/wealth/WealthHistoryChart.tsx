@@ -1,6 +1,7 @@
+import {wealthLabel} from '../../../shared/i18n/wealth-pulse';
 import { useWebFormats } from '../../i18n/web-formats';
 import { useWebLanguage } from '../../i18n/web-language';
-import { useMemo, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import type { WealthCurrency } from '../../domain/wealth-types';
 
@@ -63,7 +64,8 @@ function historyAmount(point: WealthHistoryPoint, showCadEstimate: boolean, curr
   return showCadEstimate ? point.convertedCadMinor : point.totals[currency] ?? null;
 }
 
-function coverageLabel(t: Translate, language: Locale, point: WealthHistoryPoint): string {
+function coverageLabel(t: Translate, language: Locale, point: WealthHistoryPoint, converted: boolean): string {
+  if (converted && point.convertedCadMinor == null) return t("CAD estimate unavailable · conversion coverage incomplete");
   if (!point.complete) {
     const missingCount = point.missingData.length;
     const subtotal = t("Incomplete · known subtotal");
@@ -75,7 +77,7 @@ function coverageLabel(t: Translate, language: Locale, point: WealthHistoryPoint
 function historyBarHeight({ amount, maximum, signed }: BarGeometryInput): number {
   if (amount === null) return 0;
   const scale = signed ? 50 : 100;
-  return Math.max(4, Math.round((Math.abs(amount) / maximum) * scale));
+  return amount === 0 ? 0 : Math.max(1, Math.round((Math.abs(amount) / maximum) * scale));
 }
 
 function historyBarDirection({ amount, signed }: Pick<BarGeometryInput, 'amount' | 'signed'>): string {
@@ -113,10 +115,10 @@ function HistoryBars({ history, showCadEstimate, barCurrency, maximum, signed }:
   return <div className="wealth-history-bars">{history.map((point) => <HistoryBar key={point.date} point={point} showCadEstimate={showCadEstimate} barCurrency={barCurrency} maximum={maximum} signed={signed} />)}</div>;
 }
 
-function HistoryDataTable({ history, showCadEstimate, currencies, title }: { history: WealthHistoryPoint[]; showCadEstimate: boolean; currencies: string[]; title: string }) {
+function HistoryDataTable({ history, showCadEstimate, currencies, title, children }: { children: ReactNode; history: WealthHistoryPoint[]; showCadEstimate: boolean; currencies: string[]; title: string }) {
   const formats = useWebFormats();
   const { t, language } = useWebLanguage();
-  return <details className="wealth-data-details"><summary>{t("View history data table")}</summary><div className="wealth-table-wrap"><table aria-label={t("Net worth history")}><caption>{t("{title}. Values are dated observations and never backfilled.", {title})}</caption><thead><tr><th scope="col">{t("Date")}</th>{showCadEstimate ? <th scope="col">{t("CAD estimate")}</th> : currencies.map((currency) => <th scope="col" key={currency}>{currency}</th>)}<th scope="col">{t("Coverage")}</th></tr></thead><tbody>{history.map((point) => <tr key={point.date}><th scope="row">{formats.formatDate(point.date)}</th>{showCadEstimate ? <td>{formats.formatWealthMoney(point.convertedCadMinor, 'CAD')}</td> : currencies.map((currency) => <td key={currency}>{formats.formatWealthMoney(point.totals[currency], currency)}</td>)}<td>{coverageLabel(t, language, point)}</td></tr>)}</tbody></table></div></details>;
+  return <details className="wealth-data-details"><summary>{t("View history data table")}</summary>{children}<div className="wealth-table-wrap"><table aria-label={t("Net worth history")}><caption>{t("{title}. Values are dated observations and never backfilled.", {title})}</caption><thead><tr><th scope="col">{t("Date")}</th>{showCadEstimate ? <th scope="col">{t("CAD estimate")}</th> : currencies.map((currency) => <th scope="col" key={currency}>{currency}</th>)}<th scope="col">{t("Coverage")}</th></tr></thead><tbody>{history.map((point) => <tr key={point.date}><th scope="row">{formats.formatDate(point.date)}</th>{showCadEstimate ? <td>{formats.formatWealthMoney(point.convertedCadMinor, 'CAD')}</td> : currencies.map((currency) => <td key={currency}>{formats.formatWealthMoney(point.totals[currency], currency)}</td>)}<td>{coverageLabel(t, language, point, showCadEstimate)}</td></tr>)}</tbody></table></div></details>;
 }
 
 function historyHasNegative({ history, showCadEstimate, currency }: HistoryQuery): boolean {
@@ -142,10 +144,11 @@ function chartNote(t: Translate, { showCadEstimate, currency, allComplete, hasNe
 }
 
 export function WealthHistoryChart({ history, showCadEstimate, preferredCurrency }: WealthHistoryChartProps) {
-  const formats = useWebFormats();
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
+  const [selected, setSelected] = useState<string | null>(null);
   const currencies = useMemo(() => historyCurrencies(history), [history]);
-  const barCurrency = preferredCurrency && currencies.includes(preferredCurrency) ? preferredCurrency : currencies[0] ?? 'CAD';
+  const source = selected ?? preferredCurrency;
+  const barCurrency = showCadEstimate ? 'CAD' : source && currencies.includes(source) ? source : currencies[0] ?? 'CAD';
   const maximum = historyMaximum(history, showCadEstimate, barCurrency);
   const title = chartTitle(t, { showCadEstimate, currency: barCurrency });
   const hasIncomplete = history.some((point) => !point.complete);
@@ -153,5 +156,70 @@ export function WealthHistoryChart({ history, showCadEstimate, preferredCurrency
   const accessibleLabel = chartLabel(t, { title, hasIncomplete, hasNegative });
   const note = chartNote(t, { showCadEstimate, currency: barCurrency, allComplete: !hasIncomplete, hasNegative });
   if (history.length === 0) return <div className="wealth-empty-copy"><strong>{t("No dated net worth history yet.")}</strong><span>{t("Save an account value or valuation to build this timeline. Unknown history is left unavailable.")}</span></div>;
-  return <><div className="wealth-history-chart" role="img" aria-label={accessibleLabel}><div className="wealth-history-axis" aria-hidden="true"><span>{formats.formatWealthMoney(maximum, showCadEstimate ? 'CAD' : currencies[0] ?? 'CAD')}</span><span>{t("midpoint")}</span><span>{t("zero")}</span></div><HistoryBars history={history} showCadEstimate={showCadEstimate} barCurrency={barCurrency} maximum={maximum} signed={hasNegative} /></div><HistoryDataTable history={history} showCadEstimate={showCadEstimate} currencies={currencies} title={title} /><p className="wealth-chart-note"><ArrowUpRight size={14} /> {t("Bars show the {lane} lane.", {lane: note.lane})} <ArrowDownRight size={14} /> {t("Other currencies and debt direction stay visible in the table.")}{note.status}</p></>;
+  return <>
+    {!showCadEstimate && currencies.length > 1 &&
+      <select className="wealth-history-currency" aria-label={wealthLabel(language,'historyCurrency')} value={barCurrency}
+        onChange={event=>setSelected(event.target.value)}>
+        {currencies.map(code=><option key={code}>{code}</option>)}
+      </select>}
+    <ObservationChart history={history} showCadEstimate={showCadEstimate} currency={barCurrency} label={accessibleLabel}/>
+    <HistoryDataTable history={history} showCadEstimate={showCadEstimate} currencies={currencies} title={title}>
+      <div className="wealth-history-chart" aria-hidden="true">
+        <HistoryBars history={history} showCadEstimate={showCadEstimate} barCurrency={barCurrency} maximum={maximum} signed={hasNegative}/>
+      </div>
+      <p className="wealth-chart-note"><ArrowUpRight size={14}/> {t("Bars show the {lane} lane.", {lane: note.lane})} <ArrowDownRight size={14}/> {t("Other currencies and debt direction stay visible in the table.")}{note.status}</p>
+    </HistoryDataTable>
+  </>;
+}
+
+function observationScale({history,showCadEstimate,currency}: HistoryQuery) {
+  const amounts = history.map(row=>historyAmount(row, showCadEstimate, currency));
+  const values = amounts.filter((value): value is number => value != null);
+  const low = Math.min(...values), high = Math.max(...values);
+  const x = (i: number) => history.length === 1 ? 300 : 600*i/(history.length-1);
+  const y = (value: number) => low === high ? 80 : 12+136*(high-value)/(high-low);
+  return {amounts,x,y,zero:low < 0 && high >= 0 ? y(0) : null};
+}
+
+function ObservationTrace({history,amounts,x,y}: Pick<ReturnType<typeof observationScale>,'amounts'|'x'|'y'> & {history: WealthHistoryPoint[]}) {
+  const complete = history.map(point=>point.complete && !point.stale);
+  return amounts.map((amount,i)=>{
+    if (amount==null) return null;
+    const prev = amounts[i-1];
+    const solid = complete[i];
+    return <g key={history[i].date}>
+      {solid && prev!=null && complete[i-1] &&
+        <line x1={x(i-1)} x2={x(i)} y1={y(prev)} y2={y(amount)} stroke="currentColor" strokeWidth="3" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>}
+      <circle cx={x(i)} cy={y(amount)} r={solid?3:5} stroke={solid?'currentColor':'var(--review)'} strokeWidth="2" fill={solid?'currentColor':'var(--canvas)'}/>
+    </g>;
+  });
+}
+
+function ObservationChart({history, showCadEstimate, currency, label}: HistoryQuery & {label: string}) {
+  const [date, setDate] = useState('');
+  const {t, language} = useWebLanguage();
+  const formats = useWebFormats();
+  const selected = history.findIndex(row=>row.date === date);
+  const index = selected < 0 ? history.length-1 : selected;
+  const point = history[index];
+  const {amounts,x,y,zero} = observationScale({history,showCadEstimate,currency});
+  const value = amounts[index];
+  const formatted = formats.formatWealthMoney(value, currency);
+  const coverage = value==null && !showCadEstimate ? t('Unavailable') : coverageLabel(t,language,point,showCadEstimate);
+  return <div className="wealth-trace">
+    <div className="wealth-observation"><strong>{formatted} {currency}</strong><time dateTime={point.date}>{point.date}</time><span>{coverage}</span></div>
+    <div className="wealth-plot">
+      <svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label={label}>
+        {[12,80,148].map(top=><line key={top} x1="0" x2="600" y1={top} y2={top} stroke="var(--deep-rule)" strokeDasharray="3 5" opacity=".55"/>)}
+        {zero != null && <line x2="600" y1={zero} y2={zero} stroke="var(--ink)"/>}
+        <ObservationTrace history={history} amounts={amounts} x={x} y={y}/>
+        <line x1={x(index)} x2={x(index)} y1="0" y2="160" stroke="currentColor" opacity=".5"/>
+      </svg>
+      {value!=null && <span className="wealth-marker" style={{left:x(index)/6+'%',top:y(value)/1.6+'%'}}/>}
+      {history.length>1 && <input type="range" min={0} max={history.length-1} step={1} value={index}
+        aria-label={wealthLabel(language,'date')} aria-valuetext={[point.date,currency,formatted,coverage].join(' · ')}
+        onChange={event=>setDate(history[event.target.valueAsNumber].date)}/>}
+    </div>
+    <div className="wealth-axis"><span>{history[0].date}</span>{history.length>1 && <span>{history[history.length-1].date}</span>}</div>
+  </div>;
 }

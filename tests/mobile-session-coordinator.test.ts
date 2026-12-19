@@ -32,7 +32,95 @@ function fixture() {
     emitDisplay: (value: DisplaySnapshot) => displayListener?.(value) };
 }
 
+const owner: SafeSessionSnapshot = {...signedOut,state:'signed_in',userId:'a',ledgerId:'one',sessionEpoch:'a1'};
+const intermediate = ['direct','resume failure','storage_failure','restoring','signing_in','awaiting_browser','exchanging','callback_rejected','refreshing'] as const;
+const endings = ['signed_out','expired','logout','failed logout','new owner','new ledger','new epoch','recovery'] as const;
+
+async function interruptSession(f:ReturnType<typeof fixture>, via:typeof intermediate[number]) {
+  if (via === 'direct') return;
+  if (via !== 'resume failure') return f.emitSession({...signedOut,state:via});
+  vi.mocked(f.session.refreshOnResume).mockRejectedValueOnce(new Error('temporary'));
+  await f.coordinator.resume();
+  expect(f.coordinator.current().route).toBe('login');
+}
+
+async function settleSession(f:ReturnType<typeof fixture>, end:typeof endings[number]) {
+  switch(end) {
+    case 'new owner': return f.emitSession({...owner,userId:'b'});
+    case 'new ledger': return f.emitSession({...owner,ledgerId:'two'});
+    case 'new epoch': return f.emitSession({...owner,sessionEpoch:'a2'});
+    case 'failed logout':
+      vi.mocked(f.session.signOut).mockRejectedValueOnce(new Error('offline'));
+      return f.coordinator.signOut();
+    case 'logout': return f.coordinator.signOut();
+    case 'recovery': return;
+    default: return f.emitSession({...signedOut,state:end});
+  }
+}
+
 describe('SessionCoordinator', () => {
+  it('clears owner fields during failed resume while preserving authenticated recovery',async()=>{
+    const f=fixture();
+    vi.mocked(f.session.getSnapshot).mockResolvedValueOnce(owner);
+    await f.coordinator.start();
+    await interruptSession(f,'resume failure');
+    const {userId,ledgerId,sessionEpoch}=f.coordinator.current().session;
+    expect([userId,ledgerId,sessionEpoch]).toEqual([undefined,undefined,undefined]);
+    f.emitSession(owner);
+    expect(f.coordinator.current()).toMatchObject({route:'shell',session:owner});
+  });
+
+  it.each(intermediate.flatMap(via=>endings.map(end=>({via,end}))))('binding after $via followed by $end',async({via,end})=>{
+    const f=fixture();
+    vi.mocked(f.session.getSnapshot).mockResolvedValueOnce(owner);
+    await f.coordinator.start();
+    await interruptSession(f,via);
+    await settleSession(f,end);
+    const settled=f.coordinator.current();
+    f.emitSession(owner);
+    if (end==='recovery') expect(f.coordinator.current()).toMatchObject({route:'shell',session:owner});
+    else expect(f.coordinator.current()).toBe(settled);
+    f.emitSession({...owner,sessionEpoch:'fresh'});
+    expect(f.coordinator.current()).toMatchObject({route:'shell',session:{sessionEpoch:'fresh'}});
+    f.coordinator.dispose();
+  });
+
+  it.each(['resume','initial','login'] as const)('invalidates a pending %s read when a later resume finishes',async source=>{
+    const f=fixture();
+    let resolve!:(session:SafeSessionSnapshot)=>void;
+    const pending=new Promise<SafeSessionSnapshot>(finish=>{resolve=finish;});
+    if(source!=='initial')await f.coordinator.start();
+    if(source==='resume')vi.mocked(f.session.refreshOnResume).mockReturnValueOnce(pending);
+    if(source==='initial')vi.mocked(f.session.getSnapshot).mockReturnValueOnce(pending);
+    if(source==='login')vi.mocked(f.session.beginLogin).mockReturnValueOnce(pending);
+    const first=source==='resume'?f.coordinator.resume():source==='initial'?f.coordinator.start():f.coordinator.beginLogin(false);
+    await f.coordinator.resume();
+    resolve(owner);
+    await first;
+    expect(f.coordinator.current()).toMatchObject({route:'login',session:signedOut});
+    expect(f.session.consumePendingDestination).not.toHaveBeenCalled();
+  });
+
+  it.each(['older fails','newer fails'] as const)('uses the latest resume even when the %s',async outcome=>{
+    const f=fixture();
+    await f.coordinator.start();
+    f.emitSession(owner);
+    let complete!:()=>void;
+    const fresh={...owner,sessionEpoch:'fresh'};
+    const resume=vi.mocked(f.session.refreshOnResume);
+    resume.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      complete=()=>outcome==='older fails'?reject(new Error('stale')):resolve(owner);
+    }));
+    if(outcome==='older fails')resume.mockResolvedValueOnce(fresh);
+    else resume.mockRejectedValueOnce(new Error('temporary'));
+    const older=f.coordinator.resume();
+    await f.coordinator.resume();
+    complete();
+    await older;
+    if(outcome==='older fails')expect(f.coordinator.current()).toMatchObject({route:'shell',session:fresh});
+    else expect(f.coordinator.current()).toMatchObject({route:'login',session:{state:'storage_failure'}});
+  });
+
   it('loads safe native snapshots and subscribes to typed changes', async () => {
     const f = fixture();
     await f.coordinator.start();
@@ -52,13 +140,22 @@ describe('SessionCoordinator', () => {
     const starting = f.coordinator.start();
     const signedIn = { ...signedOut, state: 'signed_in', userId: 'fixture-owner', ledgerId: 'fixture-ledger', sessionEpoch: 'fixture-session' } as SafeSessionSnapshot;
     f.emitSession(signedIn);
+    expect(f.coordinator.current().displayReady).toBeFalsy();
     f.emitDisplay({ ...display, reducedMotion: true });
+    expect(f.coordinator.current().displayReady).toBe(true);
     resolveSession(signedOut);
     resolveDisplay(display);
     await starting;
 
     expect(f.coordinator.current().session.state).toBe('signed_in');
     expect(f.coordinator.current().display.reducedMotion).toBe(true);
+  });
+
+  it('allows a system-themed first frame when optional display storage fails', async () => {
+    const f = fixture();
+    f.preferences.getSnapshot.mockRejectedValueOnce(new Error('unavailable'));
+    await f.coordinator.start();
+    expect(f.coordinator.current()).toMatchObject({displayReady: true, display});
   });
 
   it('maps native restore and resume failures to a locked storage-failure state', async () => {
@@ -107,6 +204,87 @@ describe('SessionCoordinator', () => {
     f.emitSession(signedIn);
     await Promise.resolve();
     expect(f.session.consumePendingDestination).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks immediately during sign-out and rejects a late resume and duplicate sign-out', async () => {
+    const f = fixture();
+    await f.coordinator.start();
+    const owner: SafeSessionSnapshot = {...signedOut, state:'signed_in', userId:'a', ledgerId:'ledger', sessionEpoch:'epoch'};
+    f.emitSession(owner);
+    let finishResume!: (value: SafeSessionSnapshot) => void;
+    let finishSignOut!: (value: SafeSessionSnapshot) => void;
+    vi.mocked(f.session.refreshOnResume).mockImplementationOnce(() => new Promise(resolve=>{finishResume=resolve;}));
+    vi.mocked(f.session.signOut).mockImplementationOnce(() => new Promise(resolve=>{finishSignOut=resolve;}));
+    const resume = f.coordinator.resume();
+    const leaving = f.coordinator.signOut();
+    expect(f.coordinator.current()).toMatchObject({route:'login', session:{state:'signing_out'}});
+    void f.coordinator.signOut();
+    finishResume(owner);
+    await resume;
+    f.emitSession(owner);
+    expect(f.coordinator.current().route).toBe('login');
+    expect(f.session.signOut).toHaveBeenCalledTimes(1);
+    finishSignOut(signedOut);
+    await leaving;
+    expect(f.coordinator.current().session.state).toBe('signed_out');
+  });
+
+  it('rejects a late resume after device revocation and resets destinations across equal epochs', async () => {
+    const f=fixture();
+    await f.coordinator.start();
+    const owner: SafeSessionSnapshot = {...signedOut, state:'signed_in', userId:'a', ledgerId:'one', sessionEpoch:'epoch'};
+    f.emitSession(owner);
+    await vi.waitFor(()=>expect(f.coordinator.current().destination).toBe('capture'));
+    vi.mocked(f.session.consumePendingDestination).mockResolvedValueOnce(null);
+    f.emitSession({...owner,ledgerId:'two'});
+    expect(f.coordinator.current().destination).toBe('overview');
+    vi.mocked(f.session.refreshOnResume).mockResolvedValueOnce(owner);
+    const resumed=f.coordinator.resume();
+    f.emitSession({...signedOut,state:'expired',reason:'Revoked'});
+    await resumed;
+    expect(f.coordinator.current()).toMatchObject({route:'login',session:{state:'expired'}});
+  });
+
+  it('rejects retired session events after settled sign-out without suppressing a new login', async () => {
+    const f = fixture();
+    const original: SafeSessionSnapshot = {...signedOut,state:'signed_in',userId:'a',ledgerId:'one',sessionEpoch:'a1'};
+    vi.mocked(f.session.getSnapshot).mockResolvedValueOnce(original);
+    await f.coordinator.start();
+    await f.coordinator.signOut();
+    expect(f.coordinator.current().route).toBe('login');
+    const changed=vi.fn();
+    f.coordinator.listen(changed);
+    f.emitSession(original);
+    expect(changed).not.toHaveBeenCalled();
+    expect(f.coordinator.current()).toMatchObject({route:'login',session:{state:'signed_out'}});
+    expect(f.session.consumePendingDestination).toHaveBeenCalledTimes(1);
+
+    await f.coordinator.beginLogin(false);
+    f.emitSession(original);
+    expect(f.coordinator.current().session.state).toBe('awaiting_browser');
+    f.emitSession({...original,sessionEpoch:'a2'});
+    expect(f.coordinator.current()).toMatchObject({route:'shell',session:{sessionEpoch:'a2'}});
+    expect(f.session.consumePendingDestination).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores retired ledger and owner callbacks after replacement or revocation', async () => {
+    const f=fixture();
+    await f.coordinator.start();
+    const original:SafeSessionSnapshot={...signedOut,state:'signed_in',userId:'a',ledgerId:'one',sessionEpoch:'a1'};
+    const second={...original,ledgerId:'two'};
+    const third={...original,userId:'b',sessionEpoch:'b1'};
+    f.emitSession(original);
+    f.emitSession(second);
+    f.emitSession(original);
+    expect(f.coordinator.current().session).toEqual(second);
+    f.emitSession(third);
+    f.emitSession(second);
+    f.emitSession(original);
+    expect(f.coordinator.current().session).toEqual(third);
+    f.emitSession({...signedOut,state:'expired',reason:'Revoked'});
+    f.emitSession(third);
+    expect(f.coordinator.current().route).toBe('login');
+    expect(f.session.consumePendingDestination).toHaveBeenCalledTimes(3);
   });
 
   it('signs out natively and releases event subscriptions', async () => {
@@ -201,7 +379,7 @@ describe('SessionCoordinator', () => {
     await f.coordinator.start();
     f.emitSession({ ...signedOut, state: 'signed_in', userId: 'fixture-owner', ledgerId: 'fixture-ledger', sessionEpoch: 'fixture-session', pendingDestination: '/capture' });
     f.emitSession(signedOut);
-    f.emitSession({ ...signedOut, state: 'signed_in', userId: 'fixture-owner', ledgerId: 'fixture-ledger', sessionEpoch: 'fixture-session', pendingDestination: 'activity' });
+    f.emitSession({ ...signedOut, state: 'signed_in', userId: 'fixture-owner', ledgerId: 'fixture-ledger', sessionEpoch: 'second-session', pendingDestination: 'activity' });
     await vi.waitFor(() => expect(f.coordinator.current().destination).toBe('activity'));
 
     if (outcome === 'resolve') resolveDestination('/capture');

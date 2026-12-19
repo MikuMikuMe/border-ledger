@@ -1,4 +1,9 @@
 export default {
+  "Last two charges": ["Last two charges","最近两笔扣款","最近兩筆扣款","直近2回の請求","Deux derniers débits","Últimos dos cargos"],
+  "Tax details are unavailable. Amounts are in the original currency.": ["Tax details are unavailable. Amounts are in the original currency.","暂无税费明细。金额以原币种显示。","暫無稅費明細。金額以原幣別顯示。","税額の内訳はありません。元の通貨で表示しています。","Le détail des taxes est indisponible. Les montants sont en devise d’origine.","No hay detalles de impuestos. Los importes se muestran en la moneda original."],
+  "Different currencies. No exchange rate or tax breakdown is available.": ["Different currencies. No exchange rate or tax breakdown is available.","币种不同，暂无汇率或税费明细。","幣別不同，暫無匯率或稅費明細。","通貨が異なります。為替レートと税額の内訳はありません。","Les devises diffèrent. Le taux de change et le détail des taxes sont indisponibles.","Son monedas distintas. No hay tipo de cambio ni desglose de impuestos."],
+  "Forecast replaced by the posted payment": ["Forecast replaced by the posted payment","已入账付款已替代预测金额","已入帳付款已取代預測金額","予測を記帳済みの支払いに置き換えました","Le paiement comptabilisé remplace la prévision","El pago contabilizado sustituye la previsión"],
+  "Compare charges": ["Compare charges","对比扣款","比較扣款","請求を比較","Comparer les débits","Comparar cargos"],
   "Recurring payment": ["Recurring payment","定期付款","定期付款","定期支払い","Paiement récurrent","Pago periódico"],
   "Classification for {merchant}": ["Classification for {merchant}","{merchant} 的分类","{merchant} 的分類","{merchant} の分類","Classement de {merchant}","Clasificación de {merchant}"],
   "Classification for recurring payment": ["Classification for recurring payment","定期付款分类","定期付款分類","定期支払いの分類","Classement du paiement récurrent","Clasificación del pago periódico"],

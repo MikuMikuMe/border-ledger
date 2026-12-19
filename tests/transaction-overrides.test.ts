@@ -153,7 +153,7 @@ describe('transaction overrides',()=>{
    await seedTenants(f.db);
    await editTransaction(f.db,OWNER_LEDGER,{id:'owner-tx-1',revision:0},{...edit,category:'Hobbies'});
    expect(await listCategories(f.db,OWNER_LEDGER)).toContainEqual({name:'Hobbies',archived:false});
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Hobbies','Leisure');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Hobbies',to:'Leisure'});
    expect(preview.transactions).toBe(1);
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Hobbies',to:'Leisure',version:preview.version});
    const page=await readMobileTransactionPage(f.db,OWNER_LEDGER,new URLSearchParams());
@@ -166,7 +166,7 @@ describe('transaction overrides',()=>{
    await seedTenants(f.db);
    await editTransaction(f.db,OWNER_LEDGER,{id:'owner-tx-1',revision:0},{...edit,category:'Hobbies'});
    await deleteTransaction(f.db,OWNER_LEDGER,{id:'owner-tx-1',revision:1,requestId:'delete-operation-5'});
-   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,'Hobbies','Leisure');
+   const preview=await previewCategoryCleanup(f.db,OWNER_LEDGER,{from:'Hobbies',to:'Leisure'});
    await applyCategoryCleanup(f.db,OWNER_LEDGER,{from:'Hobbies',to:'Leisure',version:preview.version});
    await restoreTransaction(f.db,OWNER_LEDGER,{id:'owner-tx-1',revision:2,requestId:'restore-operation5'});
    const page=await readMobileTransactionPage(f.db,OWNER_LEDGER,new URLSearchParams());

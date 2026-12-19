@@ -19,17 +19,27 @@ class ManualTransactionApi(origin: String, environment: String, credentials: Own
         return request("POST", categoriesRoot, JSONObject().put("name", name).toString())
     }
     suspend fun categoryAction(action: String, body: String): String {
-        require(action in setOf("create", "move", "remove", "restore", "archive", "preview", "cleanup"))
+        require(action in setOf(
+            "create", "move", "remove", "restore", "archive", "preview", "cleanup", "icon",
+            "reversal-preview", "reverse", "purge-preview", "purge",
+        ))
         require(body.toByteArray(Charsets.UTF_8).size <= 4096)
         JSONObject(body)
         return request("POST", "$categoriesRoot/$action", body)
+    }
+    suspend fun original(id: String): Map<String, String> {
+        require(id.isNotBlank() && id.length <= 160)
+        val input = JSONObject().put("transactionId", id)
+        val source = JSONObject(request("POST", "$root/original", input.toString()))
+        return listOf("accountId", "date", "merchant", "amountMinor", "currency", "kind")
+            .associateWith { key -> (source.get(key) as String).also { require(it.length <= 512) } }
     }
     suspend fun deleted(): String = request("GET", "$root/deleted", null)
     suspend fun matches(offset: Int): String {
         require(offset in 0..1_000_000)
         return request("GET", "$root/manual-matches?offset=$offset", null)
     }
-    suspend fun write(action: String, body: String): String {
+    suspend fun write(action: String, body: String): String? {
         require(body.toByteArray(Charsets.UTF_8).size <= 16384)
         val input = JSONObject(body)
         val path = when (action) {
@@ -42,7 +52,11 @@ class ManualTransactionApi(origin: String, environment: String, credentials: Own
             }
             else -> throw IllegalArgumentException()
         }
-        return request("POST", path, body)
+        val response = request("POST", path, body)
+        if (action != "create") return null
+        // Older servers may confirm a write without returning an undo target.
+        val id = runCatching { JSONObject(response).opt("id") as? String }.getOrNull()
+        return id?.takeIf { it.isNotBlank() && it.length <= 160 }
     }
     private suspend fun request(method: String, url: String, body: String?): String {
         val request = MobileRequest(method, url, headers = mapOf("Accept" to "application/json", "Content-Type" to "application/json; charset=utf-8"), body = body?.toByteArray(Charsets.UTF_8))

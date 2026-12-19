@@ -1,3 +1,4 @@
+import {systemMessage,translatorFor} from '../../../../shared/i18n';
 import {canAuthorizeConnection,connectionIntent} from '../../../../contracts/lunchflow';
 import type {LunchFlowBinding} from './contracts';
 import type {AccountsData,Alert,Detail,DetailsPorts,LinkSnapshot,LunchFlowAccount,LunchFlowAccounts,LunchFlowSelection,ReviewPage} from './contracts';
@@ -19,19 +20,31 @@ export type LunchFlowSelectionCommand=OperationCommand&{accounts:LunchFlowSelect
 
 type DetailsPhase=LoadState<unknown>['phase'];
 
-export function reviewDisabledReason(alert:Alert,decision:ReviewDecision):string|null {
+const english=translatorFor('mobile','en');
+
+export function reviewDisabledReason(alert:Alert,decision:ReviewDecision,t=english):string|null {
   const state=alert.state.toLowerCase();
-  if(isResolutionDecision(decision))return state==='needs_review'?null:`Only needs_review alerts can be resolved (current state: ${alert.state}).`;
-  if(decision!=='link')return 'Classification is unavailable for alert events. Annotate a verified transaction instead.';
-  if(!isLinkableAlert(state))return `Only provisional or needs_review alerts can be linked (current state: ${alert.state}).`;
-  return linkActionReason(alert);
+  if(isResolutionDecision(decision))return state==='needs_review'?null:t('Only needs_review alerts can be resolved (current state: {value1}).',{value1:alert.state});
+  if(decision!=='link')return t('Classification is unavailable for alert events. Annotate a verified transaction instead.');
+  if(!isLinkableAlert(state))return t('Only provisional or needs_review alerts can be linked (current state: {value1}).',{value1:alert.state});
+  return linkActionReason(alert,t);
 }
 function isResolutionDecision(decision:ReviewDecision){return decision==='keep_separate'||decision==='ignore';}
 function isLinkableAlert(state:string){return state==='needs_review'||state==='provisional';}
-function linkActionReason(alert:Alert):string|null {
+function linkActionReason(alert:Alert,t:typeof english):string|null {
   const action=alert.linkAction;
-  if(!action?.targetId.trim()||!action.candidateTransactionId.trim())return alert.linkDisabledReason??'No bounded link action is available.';
-  return action.relation==='confirms'||action.relation==='refund_of'?null:'This link relation is unsupported.';
+  if(!action?.targetId.trim()||!action.candidateTransactionId.trim())return systemMessage(t,alert.linkDisabledReason??'No bounded link action is available.');
+  if(action.relation==='confirms'||action.relation==='refund_of')return null;
+  if(isBankReversal(alert,action))return null;
+  return t('This link relation is unsupported.');
+}
+function isBankReversal(alert:Alert,action:NonNullable<Alert['linkAction']>){
+  if(alert.eventType!=='authorization_reversal'||!action.allocatedMoney)return false;
+  return action.relation==='cancels'||action.relation==='partially_reverses';
+}
+function needsAlertPage(state:LoadState<ReviewPage>,eventId:string){
+  if(state.phase!=='ready'||!state.data?.nextCursor)return false;
+  return !state.data.items.some(item=>item.eventId===eventId);
 }
 function remember<T>(known:Map<string,T>,rows:T[],id:(v:T)=>string,revision:(v:T)=>number):T[] {
   rows.forEach(row=>{const key=id(row),old=known.get(key);if(!old||revision(old)<=revision(row))known.set(key,row);});return rows.map(row=>known.get(id(row))!);
@@ -135,6 +148,17 @@ export class DetailsController {
     if(!this.available())return;const current=this.review.current();if(!shouldLoadMore(more,current.phase,current.data))return;
     const previous=more?current.data:null;
     await this.review.load(()=>this.readReviewPage(previous));
+  }
+  async refreshReviewAlert(eventId:string){
+    const existing=this.review.current().data;
+    const pages=Math.ceil((existing?.items.length??0)/50);
+    await this.loadReview();
+    for(let page=1;page<pages;page++){
+      if(!needsAlertPage(this.review.current(),eventId))break;
+      await this.loadReview(true);
+    }
+    const fresh=this.review.current();
+    return fresh.phase==='ready'?fresh.data?.items.find(item=>item.eventId===eventId):undefined;
   }
   private async readReviewPage(previous:ReviewPage|null):Promise<ReviewPage>{
     const page=await this.read(()=>this.ports.review.readAlerts(previous?.nextCursor??null,50));

@@ -1,32 +1,44 @@
 import {useMobileLanguage} from '../../i18n/mobile-language';
-import React,{useEffect,useState} from 'react';
-import {Alert} from 'react-native';
+import React,{useState} from 'react';
+import {View} from 'react-native';
+import {Action,Copy} from './FinanceViews';
+import {activityCopy} from '../../../../shared/activity-copy';
 import NativeLedger from '../../native/specs/NativeLedger';
 import NativeSession from '../../native/specs/NativeSession';
 import {ManualEntryForm,type ManualDraft} from './ManualEntryForm';
+import {systemMessage} from '../../i18n/system-message';
+import {formatMoney} from './model';
 import {transactionDraft} from './transactionDraft';
 import type {MutationState,Transaction} from './contracts';
 import type {FinanceController} from './FinanceController';
 import type {CategoryCleanup} from './CategoryPicker';
 
-function confirmRefresh(translateUi:ReturnType<typeof useMobileLanguage>['t'],{controller,current,onLatest,onFailure}:{controller:FinanceController;current:Transaction;onLatest(value:Transaction):void;onFailure():void}) {
- Alert.alert(translateUi('Refresh transaction?'),translateUi('Your unsaved changes will be discarded.'),[{text:translateUi('Keep editing'),style:'cancel'},{text:translateUi('Refresh'),onPress:async()=>{try{const latest=await controller.refreshTransaction(current.id);if(latest)onLatest(latest);else onFailure();}catch{onFailure();}}}]);
+function editorMutation(state:MutationState,conflict:boolean):MutationState {
+ return {...state,blocked:state.blocked||conflict,status:state.status==='revision_conflict'?'ready':state.status};
 }
-function editorMutation(state:MutationState,blocked:boolean,conflict:boolean):MutationState {
- return {...state,blocked:state.blocked||blocked||conflict,status:state.status==='revision_conflict'&&!conflict?'ready':state.status};
-}
-function editorRecovery({pending,conflict,failed,cleanup,refresh}:{pending:CategoryCleanup|null;conflict:boolean;failed:boolean;cleanup(value:CategoryCleanup):Promise<boolean>;refresh():void}) {
- if(pending)return {message:'Category changes could not be refreshed. Refresh before saving.',onRefresh:()=>{void cleanup(pending);}};
+function editorRecovery(conflict:boolean,failed:boolean,refresh:()=>void) {
  if(conflict)return {message:failed?'Transaction unavailable. Close and refresh Activity to find the latest record.':'This transaction changed elsewhere. Refresh to review the latest values.',onRefresh:refresh};
  return undefined;
 }
 type Props={dark:boolean;transaction:Transaction;controller:FinanceController;operationId:()=>string;onClose():void;onCategoryCleanup(cleanup:CategoryCleanup):Promise<boolean>};
-export function TransactionEditor({dark,transaction,controller,operationId,onClose,onCategoryCleanup}:Props) {
- const {t:translateUi}=useMobileLanguage();
+async function reviewLatest(controller:FinanceController,id:string,review:(row:Transaction)=>void,fail:()=>void){
+ try{
+  const row=await controller.refreshTransaction(id);
+  if(!row)return fail();
+  transactionDraft(row);
+  review(row);
+ }catch{fail();}
+}
+
+function availableAccounts(controller:FinanceController){
+ return controller.snapshot.current().data?.accounts??[];
+}
+
+export function TransactionEditor({dark,transaction,controller,operationId,onClose}:Props) {
+
+ const [latest,setLatest]=useState<Transaction|null>(null);
  const [draft,setDraft]=useState<ManualDraft>(()=>transactionDraft(transaction));
  const [current,setCurrent]=useState(transaction),[conflict,setConflict]=useState(false),[refreshFailed,setRefreshFailed]=useState(false),[formVersion,setFormVersion]=useState(0);
- useEffect(()=>setCurrent(transaction),[transaction]);
- const [pendingCleanup,setPendingCleanup]=useState<CategoryCleanup|null>(null);
  const save=async()=>{
   if(current.editRevision==null||conflict)return;
   const id=operationId();
@@ -35,10 +47,30 @@ export function TransactionEditor({dark,transaction,controller,operationId,onClo
   if(controller.mutation.current().status==='completed'){onClose();await controller.reload();}
   else if(controller.mutation.current().status==='revision_conflict')setConflict(true);
  };
- const cleanup=async(value:CategoryCleanup)=>{setPendingCleanup(value);try{const result=await onCategoryCleanup(value);if(result)setPendingCleanup(null);return result;}catch{return false;}};
- const refresh=()=>confirmRefresh(translateUi,{controller,current,onFailure:()=>setRefreshFailed(true),onLatest:latest=>{setCurrent(latest);setDraft(transactionDraft(latest));setFormVersion(value=>value+1);setRefreshFailed(false);setConflict(false);}});
+ const refresh=()=>reviewLatest(controller,current.id,setLatest,()=>setRefreshFailed(true));
+ function choose(value:Transaction,keep:boolean){
+  setCurrent(value);
+  if(!keep){setDraft(transactionDraft(value));setFormVersion(version=>version+1);}
+  setLatest(null);setRefreshFailed(false);setConflict(false);
+ }
+ const accounts=availableAccounts(controller);
+ const comparison=latest&&<ConflictPreview dark={dark} latest={latest} choose={choose} controller={controller}/>;
  const state=controller.mutation.current();
- const mutation=editorMutation(state,Boolean(pendingCleanup),conflict);
- const recovery=editorRecovery({pending:pendingCleanup,conflict,failed:refreshFailed,cleanup,refresh});
- return <ManualEntryForm key={formVersion} dark={dark} mode="edit" accounts={controller.snapshot.current().data?.accounts??[]} draft={draft} onDraft={setDraft} mutation={mutation} recovery={recovery} onSave={()=>{void save();}} onClose={onClose} onCategoryCleanup={cleanup}/>;
+ const mutation=editorMutation(state,conflict);
+ const recovery=latest?undefined:editorRecovery(conflict,refreshFailed,refresh);
+ return <ManualEntryForm key={formVersion} dark={dark} mode="edit" accounts={accounts} receipt={comparison} draft={draft} onDraft={setDraft} mutation={mutation} recovery={recovery} onSave={()=>{void save();}} onClose={onClose}/>;
+}
+
+function ConflictPreview({dark,latest,choose,controller}:Pick<Props,'dark'|'controller'>&{latest:Transaction;choose(value:Transaction,keep:boolean):void}){
+ const {language,t}=useMobileLanguage();
+ const text=activityCopy(language);
+ const accounts=availableAccounts(controller);
+ return <View style={{gap:8}} accessibilityLiveRegion="polite">
+  <Copy dark={dark} heading>{text('current')}</Copy>
+  <Copy dark={dark}>{[latest.merchant,latest.occurredAt.slice(0,10),accounts.find(a=>a.id===latest.accountId)?.displayName,
+   latest.category,systemMessage(t,latest.kind.charAt(0).toUpperCase()+latest.kind.slice(1)),latest.sourceAmountMinor&&formatMoney(latest.sourceAmountMinor,latest.currency,'code',language),latest.note].filter(Boolean).join(' · ')}</Copy>
+  <Copy dark={dark}>{text('review')}</Copy>
+  <Action dark={dark} label={text('keep')} onPress={()=>choose(latest,true)}/>
+  <Action dark={dark} label={text('latest')} onPress={()=>choose(latest,false)}/>
+ </View>;
 }

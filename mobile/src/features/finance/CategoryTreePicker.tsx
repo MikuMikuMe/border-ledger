@@ -1,49 +1,119 @@
+import React,{memo,useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {CategoryTile,CategoryIcon} from './CategoryIcon';
+import {FlatList,TextInput,View} from 'react-native';
 import {useMobileLanguage} from '../../i18n/mobile-language';
-import React,{useCallback,useEffect,useMemo,useState} from 'react';
-import {ScrollView,TextInput,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {categoryRows,type CategoryRow} from '../../../../src/domain/category-tree';
-import {CategoryManager,type CategoryCleanup} from './CategoryTreeManager';
-import {CategoryServicesContext,parseCategorySnapshot,type Category,type CategoryServices} from './categoryServices';
+import {categorySearchKey,useCategoryList,useCreateCategory,type CategoryList} from './useCategoryChoices';
+export {useCategoryList} from './useCategoryChoices';
 import {Action,Copy} from './FinanceViews';
+import type {Transaction} from './contracts';
+import type {CategoryCleanup} from './CategoryTreeManager';
 export type {CategoryCleanup} from './CategoryTreeManager';
 
-function CategoryChoices({dark,search,setSearch,disabled,busy,matches,value,onChange,setOpen,name,exists,create,categories,error}:{dark:boolean;search:string;setSearch(value:string):void;disabled:boolean;busy:boolean;matches:CategoryRow[];value:string;onChange(value:string):void;setOpen(value:boolean):void;name:string;exists:boolean;create():Promise<void>;categories:Category[];error:string}){
-  const {t:translateUi}=useMobileLanguage();
-
- return <View style={{gap:8}}><TextInput accessibilityLabel={translateUi("Search or add a category")} placeholderTextColor={palette(dark).muted} placeholder={translateUi("Search or add a category")} value={search} maxLength={80} editable={!disabled&&!busy} onChangeText={setSearch} style={{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:12,color:palette(dark).text,borderColor:palette(dark).inputBorder,fontFamily:'DMSans',fontSize:16}}/><ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" accessibilityLabel={translateUi("Category options")} style={{maxHeight:240}}>{matches.map(row=><Action key={row.category.name} dark={dark} label={row.path.join(' / ')} text={row.path.join(' / ')} radio selected={value===row.category.name} disabled={disabled||busy} onPress={()=>{onChange(row.category.name);setOpen(false);setSearch('');}}/>)}</ScrollView>{name&&!exists?<Action dark={dark} label={translateUi("Create category")} disabled={disabled||busy} onPress={()=>{void create();}}/>:null}{name&&exists?<Copy dark={dark}>{translateUi("Select the existing category above.")}</Copy>:null}{!categories.length&&!error?<Copy dark={dark}>{translateUi("No categories yet. Enter a name to create one.")}</Copy>:null}</View>;
+type History=Pick<Transaction,'category'|'merchant'|'occurredAt'>;
+function suggestedCategories(history:History[],merchant:string,active:Set<string>) {
+ const payee=categorySearchKey(merchant);
+ const records=history.filter(item=>item.category&&active.has(item.category));
+ const priority=(item:History)=>Number(Boolean(payee)&&categorySearchKey(item.merchant??'')===payee);
+ records.sort((a,b)=>priority(b)-priority(a)||b.occurredAt.localeCompare(a.occurredAt));
+ return [...new Set(records.map(item=>item.category!))].slice(0,3);
 }
-function updateSelectedCategory({value,from,to,onChange}:{value:string;from?:string;to?:string;onChange(value:string):void}){if(from===value&&to)onChange(to);}
-function matchingRows(rows:CategoryRow[],key:string){return rows.filter(row=>!key||row.path.join(' / ').toLocaleLowerCase().includes(key));}
-function hasActiveCategory(categories:Category[],key:string){return categories.some(category=>!category.archived&&category.name.toLocaleLowerCase()===key);}
-function hasArchivedValue(categories:Category[],value:string){return Boolean(value&&categories.some(category=>category.name===value&&category.archived));}
-function useCategorySnapshot(service:CategoryServices){
-  const {t:translateUi}=useMobileLanguage();
 
- const [categories,setCategories]=useState<Category[]>([]),[treeVersion,setTreeVersion]=useState<string|undefined>(),[error,setError]=useState('');
- const load=useCallback(async()=>{try{const snapshot=parseCategorySnapshot(await service.readCategories());setCategories(snapshot.categories);setTreeVersion(snapshot.treeVersion);setError('');}catch{setError(translateUi("Could not load categories."));}},[service]);
- useEffect(()=>{void load();},[load]);
- return {categories,treeVersion,error,setError,load};
+type Props={dark:boolean;value:string;disabled:boolean;onChange(value:string):void;onCleanup?(cleanup:CategoryCleanup):Promise<boolean>|void;
+ open?:boolean;onOpenChange?(open:boolean):void;history?:History[];merchant?:string;amountLabel?:string};
+type Choice=(category:string,path:string)=>React.ReactElement;
+const SearchResult=memo(function SearchResult({row,choice}:{row:CategoryRow;choice:Choice}){
+ return choice(row.category.name,row.path.join(' / '));
+});
+type SearchProps={dark:boolean;search:string;setSearch(value:string):void;busy:boolean;canCreate:boolean;create():void;rows:CategoryRow[];choice:Choice;empty:boolean;cancel?:()=>void};
+function CategorySearch({dark,search,setSearch,busy,canCreate,create,rows,choice,empty,cancel}:SearchProps){
+ const {t}=useMobileLanguage(),colors=palette(dark);
+ return <><TextInput autoFocus multiline submitBehavior="blurAndSubmit" accessibilityLabel={t('Search or add a category')} placeholder={t('Search or add a category')} placeholderTextColor={colors.muted} value={search} maxLength={80} editable={!busy} onChangeText={setSearch} style={{minHeight:48,paddingVertical:0,paddingHorizontal:12,color:colors.text,borderBottomWidth:1,borderColor:colors.accent,fontFamily:'DMSans',fontSize:18}}/>
+  {canCreate?<View style={{flexDirection:'row',alignItems:'center',gap:8}}><CategoryTile dark={dark} category={{name:search.trim()}}/><View style={{flex:1}}><Action dark={dark} label={t('Create “{value1}”',{value1:search.trim()})} variant="primary" disabled={busy} onPress={create}/></View></View>:null}
+  <FlatList data={rows} keyExtractor={row=>row.category.name} accessibilityLabel={t('Category options')} keyboardShouldPersistTaps="handled" removeClippedSubviews initialNumToRender={6} maxToRenderPerBatch={4} windowSize={3} style={{flex:1}} renderItem={({item})=><SearchResult key={item.category.name} row={item} choice={choice}/>}/>
+  {empty?<Copy dark={dark}>{t('No categories yet. Enter a name to create one.')}</Copy>:null}
+  {cancel?<Action dark={dark} label={t('Cancel')} onPress={cancel}/>:null}</>;
 }
-export function CategoryPicker({dark,value,disabled,onChange,onCleanup}:{dark:boolean;value:string;disabled:boolean;onChange(value:string):void;onCleanup?(cleanup:CategoryCleanup):Promise<boolean>|void}){
-  const {t:translateUi}=useMobileLanguage();
+type SelectedProps={icon:React.ReactNode;dark:boolean;value:string;label:string;archived:boolean;disabled:boolean;history?:History[];merchant:string;rows:CategoryRow[];choose:Choice;open():void};
+function SelectedCategory({icon,dark,value,label,archived,disabled,history,merchant,rows,choose,open}:SelectedProps){
+ const suggestions=useMemo(()=>value?[]:suggestedCategories(history??[],merchant,new Set(rows.map(row=>row.category.name))),[history,merchant,rows,value]);
+ const {t}=useMobileLanguage();
+ return <><Copy dark={dark}>{t('Category')}</Copy>
+  <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+   {icon}
+   <View style={{flex:1}}><Action dark={dark} variant="selector" label={t('Choose category')} value={label||t('No category selected')} text={label||t('Choose category')} expanded={false} disabled={disabled} onPress={open}/></View>
+  </View>
+  {archived?<Copy dark={dark}>{t('This removed category is retained on the transaction. Choose an active category to change it.')}</Copy>:null}
+  {!value&&suggestions.length>0?<View style={{gap:8}}>{suggestions.map(category=>choose(category,rows.find(row=>row.category.name===category)!.path.join(' / ')))}</View>:null}
+ </>;
+}
+function StandalonePicker(props:Props){const list=useCategoryList();return <PickerContent {...props} list={list}/>;}
+export function CategoryPicker({list,...props}:Props&{list?:CategoryList}){
+ return list?<PickerContent {...props} list={list}/>:<StandalonePicker {...props}/>;
+}
+function indexCategories(categories:CategoryList['categories']){
+ const names=new Set<string>();
+ const rows=categoryRows(categories).map(row=>{
+  const name=categorySearchKey(row.category.name);
+  names.add(name);
+  return {...row,searchKey:row.depth?categorySearchKey(row.path.join(' / ')):name};
+ });
+ return {rows,names,byName:new Map(categories.map(item=>[item.name,item]))};
+}
+// The draft and its picker mount separately but share the same immutable read.
+const snapshots=new WeakMap<CategoryList['categories'],ReturnType<typeof indexCategories>>();
+function useSearchRows(categories:CategoryList['categories'],search:string){
+ let index=snapshots.get(categories);
+ if(!index){index=indexCategories(categories);snapshots.set(categories,index);}
+ const {rows,names,byName}=index;
+ const name=search.trim(),key=categorySearchKey(name);
+ const exists=names.has(key);
+ const matches=useMemo(()=>key?rows.filter(row=>row.searchKey.includes(key)):rows,[rows,key]);
+ return {name,key,rows,byName,exists,matches,canCreate:Boolean(name)&&!exists};
+}
+function PickerError({dark,error,retry}:{dark:boolean;error:string;retry():void}){
+ const {t}=useMobileLanguage();
+ if(!error)return null;
+ return <View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy><Action dark={dark} label={t('Refresh categories')} onPress={retry}/></View>;
+}
+function pickerLayout(open:boolean,canCreate:boolean){
+ // Leave room for a 48dp result below quick create at 200% text with the keyboard open.
+ return {gap:open&&canCreate?2:6,flex:open?1:undefined};
+}
+function PickerContent({dark,value,disabled,onChange,open:controlled,onOpenChange,history,merchant='',amountLabel,list}:Props&{list:CategoryList}){
+ const {t}=useMobileLanguage(),{categories,error,load}=list;
+ const [localOpen,setLocalOpen]=useState(false),[search,setSearch]=useState('');
+ const session=useRef(0);
+ const open=controlled??localOpen;
+ useEffect(()=>{if(!open)setSearch('');return ()=>{session.current++;};},[open]);
+ const {name,key,rows,byName,exists,matches,canCreate}=useSearchRows(categories,search);
+ const toggle=useCallback((next:boolean)=>{if(controlled===undefined)setLocalOpen(next);onOpenChange?.(next);},[controlled,onOpenChange]);
+ const currentChange=useRef(onChange);
+ currentChange.current=onChange;
+ const choose=useCallback((category:string)=>{currentChange.current(category);toggle(false);},[toggle]);
+ const {busy,create}=useCreateCategory({list,session,name,key,exists,disabled,choose});
+ const locked=disabled||busy;
+ const archived=byName.get(value)?.archived??false;
+ const label=archived?t('{value1} (removed)',{value1:value}):value;
+ const rowChoice=useCallback((category:string,path:string)=>{
+   const item=byName.get(category)!;
+   return <View key={item.categoryId??category} style={{flexDirection:'row',alignItems:'center',gap:8}}>
+    <CategoryTile dark={dark} category={item} parent={byName.get(item.parent??'')}/>
+    <View style={{flex:1}}><Action dark={dark} label={path} radio selected={value===category} disabled={locked} onPress={()=>choose(category)}/></View>
+   </View>;
+ },[dark,locked,value,choose,byName]);
+ return <View style={pickerLayout(open,canCreate)}>
+  {open?<CategorySearch dark={dark} search={search} setSearch={setSearch} busy={locked} canCreate={canCreate} create={()=>{void create();}} rows={matches} choice={rowChoice} empty={!categories.length&&!error} cancel={controlled===undefined?()=>toggle(false):undefined}/>
+  :<SelectedCategory icon={<SelectedIcon {...{list,dark,value,merchant,amountLabel}} disabled={locked}/>} {...{dark,value,label,archived,history,merchant,rows}} disabled={disabled} choose={rowChoice} open={()=>toggle(true)}/>}
+  <PickerError {...{dark,error}} retry={()=>{void load();}}/>
+ </View>;
+}
 
- const service=React.useContext(CategoryServicesContext),[open,setOpen]=useState(false),[search,setSearch]=useState(''),[busy,setBusy]=useState(false),[manage,setManage]=useState(false),{categories,treeVersion,error,setError,load}=useCategorySnapshot(service);
- const rows=useMemo(()=>categoryRows(categories),[categories]),name=search.trim(),key=name.toLocaleLowerCase(),matches=useMemo(()=>matchingRows(rows,key),[rows,key]),exists=hasActiveCategory(categories,key),archivedValue=hasArchivedValue(categories,value);
- const create=useCallback(async()=>{
-  setBusy(true);
-  setError('');
-  try {
-   await service.createCategory(name);
-   onChange(name);
-   setSearch('');
-   setOpen(false);
-   await load();
-  } catch {
-   setError(translateUi("Could not create category. Refresh and try again."));
-  } finally {
-   setBusy(false);
-  }
- },[load,name,onChange,service,setError]);
- return <><Copy dark={dark}>{translateUi("Category")}</Copy><Action dark={dark} variant="selector" label={translateUi("Choose category")} value={value?(archivedValue?`${value} (removed)`:value):'No category selected'} expanded={open} text={value?(archivedValue?translateUi("{value1} (removed)", {value1: String(value)}):value):translateUi("Choose category")} disabled={disabled||busy} onPress={()=>setOpen(!open)}/>{open?<CategoryChoices dark={dark} search={search} setSearch={setSearch} disabled={disabled} busy={busy} matches={matches} value={value} onChange={onChange} setOpen={setOpen} name={name} exists={exists} create={create} categories={categories} error={error}/>:null}{archivedValue?<Copy dark={dark}>{translateUi("This removed category is retained on the transaction. Choose an active category to change it.")}</Copy>:null}<Action dark={dark} label={manage?translateUi("Close category management"):translateUi("Manage categories")} expanded={manage} disabled={disabled||busy} onPress={()=>setManage(!manage)}/>{manage?<CategoryManager dark={dark} categories={categories} treeVersion={treeVersion} onChanged={(from,to)=>{updateSelectedCategory({value,from,to,onChange});void load();}} onCleanup={onCleanup}/>:null}{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy><Action dark={dark} label={translateUi("Refresh categories")} onPress={()=>{void load();}}/></View>:null}</>;
+function SelectedIcon({list,dark,value,merchant,amountLabel,disabled}:Omit<Props,'onChange'>&{list:CategoryList}){
+ const category=list.categories.find(item=>item.name===value&&!item.archived);
+ if(!category)return null;
+ return <CategoryIcon key={category.categoryId} category={category} parent={list.categories.find(c=>c.name===category.parent)}
+   dark={dark} merchant={merchant} amountLabel={amountLabel} disabled={disabled}
+   save={async body=>{await list.service.categoryAction('icon',JSON.stringify(body));await list.load();}}/>;
 }

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useWebLanguage } from '../i18n/web-language';
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -14,7 +15,7 @@ type PickerProps = {
   value: string;
   min?: string | number;
   max?: string | number;
-  anchor: { top: number; right: number };
+  anchor: { top: number; right: number; host: HTMLDialogElement | null };
   onClose(): void;
   onSelect(value: string): void;
 };
@@ -35,7 +36,7 @@ const periodControls = {
   date: { length: 7, unit: 'month', step: 1, className: 'calendar-controls', today: 'Today' },
   month: { length: 4, unit: 'year', step: 12, className: 'calendar-controls calendar-year-controls', today: 'This month' },
 } as const;
-const focusCalendarOption = (dialog: HTMLDialogElement | null) => dialog?.querySelector<HTMLButtonElement>('.calendar-option[tabindex="0"]')?.focus();
+const focusCalendarOption = (dialog: HTMLElement | null) => dialog?.querySelector<HTMLButtonElement>('.calendar-option[tabindex="0"]')?.focus();
 
 function moveDay(key: string, date: CalendarValue) {
   const offset = dayOffsets.get(key);
@@ -60,7 +61,7 @@ function calendarMove(event: KeyboardEvent<HTMLElement>, kind: CalendarKind) {
   return shiftCalendarMonths(date, pages * (kind === 'month' || event.shiftKey ? 12 : 1), kind);
 }
 
-function CalendarOption({ date, label, children, grid }: { date: CalendarValue; label: string; children: string | number; grid: GridProps }) {
+function CalendarOption({ date, label, children, grid }: { date: CalendarValue; label: string; children: React.ReactNode; grid: GridProps }) {
   return <button className="calendar-option" type="button" data-calendar-value={date} tabIndex={date === grid.cursor ? 0 : -1}
     aria-label={label} aria-current={date === grid.today ? 'date' : undefined} aria-pressed={date === grid.value}
     disabled={!withinCalendarBounds(date, grid)} onClick={() => grid.onSelect(date)}>{children}</button>;
@@ -74,7 +75,9 @@ function CalendarDays({ grid }: { grid: GridProps }) {
       if (day === null) return <td key={weekday} />;
       const date = calendarValue({ year, month, day });
       const label = grid.labels.day({ year, month, day });
-      return <td key={weekday}><CalendarOption date={date} label={label} grid={grid}>{day}</CalendarOption></td>;
+      return <td key={weekday}><CalendarOption date={date} label={label} grid={grid}>
+        <span className="calendar-weekday" aria-hidden>{grid.labels.weekdays[weekday].short}</span>{day}
+      </CalendarOption></td>;
     })}</tr>)}</tbody>
   </table>;
 }
@@ -129,19 +132,35 @@ function CalendarControls({ cursor, kind, min, max, labels, onMove }: CalendarCo
 
 function useCalendarModal(anchor: PickerProps['anchor'], onClose: () => void) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const current = useRef(onClose);
+  useLayoutEffect(() => { current.current = onClose; });
 
   useLayoutEffect(() => {
     const modal = dialog.current;
     if (!modal) return;
     modal.style.setProperty('--calendar-top', `${anchor.top}px`);
     modal.style.setProperty('--calendar-right', `${anchor.right}px`);
-    modal.showModal?.();
+    if (!anchor.host) modal.showModal?.();
+    const host = anchor.host;
+    const title = host?.getAttribute('aria-labelledby');
+    function back(event: Event) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      current.current();
+    }
+    host?.setAttribute('aria-labelledby', modal.id + '-title');
+    host?.addEventListener('cancel', back, true);
     focusCalendarOption(modal);
-    return () => { modal.close?.(); };
-  }, [anchor.top, anchor.right]);
+    return () => {
+      if (!host) return modal.close?.();
+      host.removeEventListener('cancel', back, true);
+      if (title) host.setAttribute('aria-labelledby', title);
+      else host.removeAttribute('aria-labelledby');
+    };
+  }, [anchor]);
 
   function dismiss() {
-    dialog.current?.close?.();
+    if (!anchor.host) dialog.current?.close?.();
     onClose();
   }
 
@@ -181,7 +200,7 @@ export function DatePickerDialog({ id, name, kind, value, min, max, anchor, onCl
     },
   };
 
-  return <dialog ref={dialog} id={id} className="date-picker" aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); event.stopPropagation(); dismiss(); }}>
+  const content = <>
     <h2 id={`${id}-title`}>{name}</h2>
     <CalendarControls labels={labels} {...bounds} cursor={cursor} kind={kind} onMove={(months) => move(shiftCalendarMonths(cursor, months, kind))} />
     <p className="calendar-announcement" aria-live="polite">{labels.month(calendarParts(cursor).year, calendarParts(cursor).month)}</p>
@@ -190,5 +209,9 @@ export function DatePickerDialog({ id, name, kind, value, min, max, anchor, onCl
       <button className="calendar-control-button" type="button" disabled={!withinCalendarBounds(today, bounds)} onClick={() => move(today, true)}>{t(periodControls[kind].today)}</button>
       <button className="calendar-control-button" type="button" onClick={dismiss}>{t("Cancel")}</button>
     </div>
-  </dialog>;
+  </>;
+  if (anchor.host) return createPortal(
+    <section className="date-picker calendar-step" id={id} ref={dialog}>{content}</section>, anchor.host);
+  return <dialog ref={dialog} id={id} className="date-picker" aria-labelledby={id + '-title'}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}>{content}</dialog>;
 }

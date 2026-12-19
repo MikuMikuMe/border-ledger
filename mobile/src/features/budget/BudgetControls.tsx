@@ -1,3 +1,4 @@
+import {pulseText} from '../../components/ui/typography';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import React,{useEffect,useRef,useState} from 'react';
@@ -16,15 +17,17 @@ export const budgetSpokenMoney=(value:number|null,currency:string)=>value===null
 export function BudgetActivityRow({dark,date,category,kind,sourceCurrency,sourceMinor,activityMinor,currency,rate,rateDate}:{dark:boolean;date:string;category:string;kind?:string;sourceCurrency:string;sourceMinor:number;activityMinor:number|null;currency:string;rate:string|null;rateDate:string|null}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
- const original=sourceCurrency!==currency||sourceMinor!==activityMinor?` Original ${budgetSpokenMoney(sourceMinor,sourceCurrency)}${sourceCurrency!==currency?`, approximate rate ${rate??'unavailable'}, ${rateDate??'rate date unavailable'}`:''}.`:'';
- return <View accessible accessibilityLabel={`${category}, ${date}, ${budgetSpokenMoney(activityMinor,currency)}.${kind?` ${kind}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{category}</Copy><Copy dark={dark}>{budgetMoney(activityMinor,currency, locale)}</Copy></View><Copy dark={dark}>{date}{kind?` · ${kind}`:''}</Copy>{original?<Copy dark={dark}>{translateUi("Original")} {budgetMoney(sourceMinor,sourceCurrency, locale)}{sourceCurrency!==currency?translateUi(" · Approx. rate {value1} · {value2}", {value1: String(rate??'unavailable'), value2: String(rateDate??'rate unavailable')}):''}</Copy>:null}</View>;
+ const foreign=sourceCurrency!==currency;
+ const rateLabel=rate?translateUi(" · Approx. rate {value1} · {value2}",{value1:rate,value2:rateDate??translateUi("rate date unavailable")}):' · '+translateUi("rate unavailable");
+ const original=foreign||sourceMinor!==activityMinor?` ${translateUi("Original")} ${budgetSpokenMoney(sourceMinor,sourceCurrency)}${foreign?rateLabel:''}.`:'';
+ return <View accessible accessibilityLabel={`${category}, ${date}, ${budgetSpokenMoney(activityMinor,currency)}.${kind?` ${kind}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{category}</Copy><Copy dark={dark}>{budgetMoney(activityMinor,currency, locale)}</Copy></View><Copy dark={dark}>{date}{kind?` · ${kind}`:''}</Copy>{original?<Copy dark={dark}>{translateUi("Original")} {budgetMoney(sourceMinor,sourceCurrency, locale)}{foreign?rateLabel:''}</Copy>:null}</View>;
 }
 export function BudgetField({dark,label,value,onChange,numeric=false}:{dark:boolean;label:string;value:string;onChange(value:string):void;numeric?:boolean}) {
  const colors=palette(dark);
- return <View style={{gap:4,marginTop:8}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} value={value} onChangeText={onChange} keyboardType={numeric?'numeric':'default'} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:12,borderColor:colors.inputBorder,color:colors.text,fontFamily:'DMSans',fontSize:16}}/></View>;
+ return <View style={{gap:4,marginTop:8}}><Copy dark={dark}>{label}</Copy><TextInput accessibilityLabel={label} value={value} onChangeText={onChange} keyboardType={numeric?'numeric':'default'} style={{minHeight:48,borderWidth:1,borderRadius:12,padding:12,borderColor:colors.inputBorder,color:colors.text,...pulseText.body}}/></View>;
 }
-export function useBudgetDisclosure(busy=false) {
- const [expanded,setExpanded]=useState(false);
+export function useBudgetDisclosure(busy=false,initiallyOpen=false) {
+ const [expanded,setExpanded]=useState(initiallyOpen);
  const {remember,suppress}=useAccessibilityReturnFocus(expanded);
  useEffect(()=>{if(!expanded)return;const subscription=BackHandler?.addEventListener('hardwareBackPress',()=>{if(!busy)setExpanded(false);return true;});return()=>subscription?.remove();},[expanded,busy]);
  return {expanded,setExpanded,remember,suppress};

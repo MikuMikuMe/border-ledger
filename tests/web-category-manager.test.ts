@@ -2,9 +2,34 @@
 import {describe,it,expect,vi} from 'vitest';
 import {act,createElement} from 'react';
 import {createRoot} from 'react-dom/client';
+import {LedgerApiError} from '../src/domain/api';
 import {CategoryManager} from '../src/components/CategoryManager';
+import {RouteRefresh} from '../src/workspace-refresh';
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 describe('category management',()=>{
+ it('keeps the tree and focus during a manual refresh until the category request settles',async()=>{
+  const snapshot={treeVersion:'v1',categories:[{name:'Food',archived:false}]};
+  let finish!:(value:typeof snapshot)=>void;
+  const api=vi.fn().mockResolvedValueOnce(snapshot).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const el=document.createElement('div');document.body.append(el);
+  const root=createRoot(el),scope={};
+  let reading=0;
+  const setReading=(next:number|((count:number)=>number))=>{reading=typeof next==='function'?next(reading):next;};
+  const render=(revision:number)=>act(async()=>root.render(createElement(RouteRefresh.Provider,{value:{scope,revision,setReading}},
+    createElement(CategoryManager,{api:api as never,onChanged:vi.fn()}))));
+  try{
+   await render(0);
+   const search=el.querySelector<HTMLInputElement>('input[type=search]')!;
+   search.focus();
+   await render(1);
+   expect(el.querySelector('[data-category-name="Food"]')).toBeTruthy();
+   expect(document.activeElement).toBe(search);
+   expect(reading).toBe(1);
+   await act(async()=>finish(snapshot));
+   expect(reading).toBe(0);
+   expect(api).toHaveBeenCalledTimes(2);
+  }finally{act(()=>root.unmount());el.remove();}
+ });
  it('loads a tree, exposes breadcrumb destinations, and creates a child',async()=>{
   const snapshot={treeVersion:'v1',categories:[
    {name:'Food',archived:false,position:0},
@@ -83,7 +108,7 @@ describe('category management',()=>{
   const changed=vi.fn(),el=document.createElement('div');document.body.append(el);const root=createRoot(el);
   await act(async()=>root.render(createElement(CategoryManager,{api:api as never,categories:[{name:'Food',archived:false}],onChanged:changed})));
   const source=el.querySelector('select')!;act(()=>{source.value='Food';source.dispatchEvent(new Event('change',{bubbles:true}));});
-  const input=el.querySelector('input')!;act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Dining');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const input=el.querySelector('.category-merge-panel input')!;act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Dining');input.dispatchEvent(new Event('input',{bubbles:true}));});
   await act(async()=>{[...el.querySelectorAll('button')].find(x=>x.textContent==='Preview changes')!.click();});
   expect(el.textContent).toContain('2 transactions');expect(el.textContent).toContain('1 budget');
   await act(async()=>{[...el.querySelectorAll('button')].find(x=>x.textContent==='Confirm changes')!.click();});
@@ -92,7 +117,174 @@ describe('category management',()=>{
  it('offers restoration of an archived category',async()=>{
   const api=vi.fn(async()=>({ok:true})),changed=vi.fn(),el=document.createElement('div');document.body.append(el);const root=createRoot(el);
   await act(async()=>root.render(createElement(CategoryManager,{api:api as never,categories:[{name:'Old',archived:true}],onChanged:changed})));
-  await act(async()=>{[...el.querySelectorAll('button')].find(node=>node.textContent==='Restore Old')!.click();});
+  act(()=>el.querySelector<HTMLButtonElement>('[aria-label="Actions for Old"]')!.click());
+  expect(el.textContent).not.toContain('Delete permanently');
+  await act(async()=>{[...el.querySelectorAll('button')].find(node=>node.textContent==='Restore')!.click();});
   expect(api).toHaveBeenCalledWith('/api/categories/restore',expect.objectContaining({method:'POST',body:JSON.stringify({name:'Old'})}));expect(changed).toHaveBeenCalled();act(()=>root.unmount());el.remove();
  });
+});
+
+const organizerRows=[
+ {name:'Skin Care',archived:false,categoryId:'skin',position:0,icon:{choice:'manual' as const,assetId:null,revision:4,fallbackKey:'pump'}},
+ {name:'Travel',archived:false,categoryId:'trip',position:1},
+];
+async function organizer(api=vi.fn(async()=>({ok:true}))){
+ const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+ const render=async(treeVersion:string)=>act(async()=>root.render(createElement(CategoryManager,{api:api as never,categories:organizerRows,treeVersion,onChanged:vi.fn()})));
+ await render('v1');
+ const button=(name:string)=>[...el.querySelectorAll('button')].find(item=>item.ariaLabel===name||item.textContent===name)!;
+ const dispose=()=>{act(()=>root.unmount());el.remove();};
+ return {el,render,button,dispose,api};
+}
+it('shows the saved symbol and one keyboard move grip without up or down commands',async()=>{
+ const {el,button,dispose}=await organizer();
+ try{
+  expect(el.querySelector('[data-category-name="Skin Care"] [data-icon=pump]')).toBeTruthy();
+  act(()=>button('More actions for Skin Care').click());
+  expect(el.textContent).not.toMatch(/Move up|Move down/);
+  act(()=>button('Move Skin Care').click());
+  expect(document.activeElement).toBe(el.querySelector('select.category-destination'));
+  act(()=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+  expect(document.activeElement).toBe(button('Move Skin Care'));
+ }finally{dispose();}
+});
+it('cancels a lifted grip and returns focus when its tree version changes',async()=>{
+ vi.useFakeTimers();
+ const {el,render,button,api,dispose}=await organizer();
+ try{
+  act(()=>button('Move Skin Care').dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,button:0,clientY:22})));
+  act(()=>vi.advanceTimersByTime(360));
+  expect(el.querySelector('.is-dragging')).toBeTruthy();
+  await render('v2');
+  expect(el.querySelector('.is-dragging')).toBeNull();
+  expect(document.activeElement).toBe(button('Move Skin Care'));
+  expect(api).not.toHaveBeenCalled();
+ }finally{dispose();vi.useRealTimers();}
+});
+it('shows the surviving icon and reviews a fresh reversal before undoing a merge',async()=>{
+ const api=vi.fn(async(path:string)=>({
+  '/api/categories/preview':{from:'Travel',to:'Skin Care',version:'merge',transactions:1,budget:{},conflicts:[],survivor:organizerRows[0]},
+  '/api/categories/cleanup':{operationId:'op'},
+  '/api/categories/reversal-preview':{from:'Skin Care',to:'Travel',version:'undo',operationId:'op',transactions:1,budget:{},source:organizerRows[1]},
+  '/api/categories/reverse':{ok:true},
+ }[path]));
+ const {el,button,dispose}=await organizer(api as never);
+ try{
+  act(()=>button('More actions for Travel').click());
+  act(()=>button('Rename or merge…').click());
+  const input=el.querySelector('.category-merge-panel input')!;
+  act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Skin Care');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>button('Preview changes').click());
+  expect(el.querySelector('.category-preview [data-icon=pump]')).toBeTruthy();
+  await act(async()=>button('Confirm changes').click());
+  await act(async()=>button('Undo merge').click());
+  expect(api).toHaveBeenLastCalledWith('/api/categories/reversal-preview',expect.anything());
+  await act(async()=>button('Confirm changes').click());
+  expect(api).toHaveBeenLastCalledWith('/api/categories/reverse',expect.objectContaining({body:JSON.stringify({operationId:'op',version:'undo'})}));
+ }finally{dispose();}
+});
+
+it('keeps Enter in organizer search and rename fields from submitting the enclosing transaction',async()=>{
+ const {el,button,dispose,api}=await organizer();
+ try{
+  act(()=>button('More actions for Travel').click());
+  act(()=>button('Rename or merge…').click());
+  for(const selector of ['input[type="search"]','.category-merge-panel input']){
+   const event=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Enter'});
+   act(()=>el.querySelector(selector)!.dispatchEvent(event));
+   expect(event.defaultPrevented).toBe(true);
+  }
+  expect(api).not.toHaveBeenCalled();
+ }finally{dispose();}
+});
+
+it.each([true,false])('restores focus by identity after a stale move, even if the original still exists = %s',async survives=>{
+ const food={name:'Food',archived:false,categoryId:'source'};
+ const initial=[...organizerRows,food,{name:'Paris',archived:false,parent:'Travel'}];
+ const latest=[...initial.filter(c=>c!==food),{...food,categoryId:'replacement'}];
+ if(survives)latest.push({...food,name:'Dining',parent:'Paris'});
+ const api=vi.fn().mockResolvedValueOnce({treeVersion:'old',categories:initial})
+  .mockRejectedValueOnce(new LedgerApiError(409,'conflict')).mockResolvedValueOnce({treeVersion:'new',categories:latest});
+ const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+ try{
+  await act(async()=>root.render(createElement(CategoryManager,{api})));
+  act(()=>el.querySelector<HTMLButtonElement>('[aria-label="Move Food"]')!.click());
+  const destination=el.querySelector<HTMLSelectElement>('select.category-destination')!;
+  act(()=>{destination.value='Skin Care';destination.dispatchEvent(new Event('change',{bubbles:true}));});
+  await act(async()=>[...el.querySelectorAll('button')].find(button=>button.textContent==='Move category')!.click());
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(document.activeElement).toBe(survives?el.querySelector('[aria-label="Move Dining"]'):el.querySelector('.category-manager-heading button'));
+  if(survives)expect(el.querySelector('[data-category-name="Dining"]')?.getAttribute('aria-level')).toBe('3');
+ }finally{act(()=>root.unmount());el.remove();}
+});
+
+const rent={name:'Rent',categoryId:'rent-id',archived:true};
+const removed={treeVersion:'v1',categories:[...organizerRows,rent,{name:'Merged',categoryId:'merged',archived:true,restorable:false}]};
+const target={name:'Rent',categoryId:'rent-id',treeVersion:'v1'};
+const impact={...target,transactions:2,plans:1,aliases:0,children:['Bills'],retained:true,version:'a'.repeat(64)};
+
+async function removedManager(api=vi.fn()){
+ const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+ const render=async(treeVersion='v1')=>act(async()=>root.render(createElement(CategoryManager,{api,categories:removed.categories,treeVersion})));
+ await render();
+ const button=(name:string)=>[...el.querySelectorAll('button')].find(item=>item.ariaLabel===name||item.textContent===name);
+ const press=async(name:string)=>act(async()=>{expect(button(name)).toBeDefined();button(name)!.click();});
+ const dispose=()=>{act(()=>root.unmount());el.remove();};
+ return {el,render,button,press,dispose,api};
+}
+
+it('discloses actions for one removed category and requires a fresh confirmation after cancel',async()=>{
+ const {el,button,press,api,dispose}=await removedManager(vi.fn().mockResolvedValueOnce(impact).mockResolvedValueOnce(impact).mockResolvedValueOnce({ok:true}));
+ try{
+  expect(button('Actions for Merged')).toBeUndefined();
+  expect(button('Restore')).toBeUndefined();
+  await press('Actions for Rent');
+  expect(button('Restore')).toBeDefined();
+  await press('Delete permanently…');
+  expect(api).toHaveBeenCalledWith('/api/categories/purge-preview',expect.objectContaining({body:JSON.stringify(target)}));
+  expect(el.textContent).toContain('Bills');
+  expect(el.textContent).toContain('transaction history');
+  expect(document.activeElement).toBe(button('Cancel'));
+  await press('Cancel');
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(button('Actions for Rent'));
+  await press('Actions for Rent');
+  await press('Delete permanently…');
+  await press('Delete permanently');
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(api).toHaveBeenLastCalledWith('/api/categories/purge',expect.objectContaining({body:JSON.stringify({...target,version:impact.version,confirm:true})}));
+  expect(el.textContent).toContain('Category permanently deleted.');
+ }finally{dispose();}
+});
+
+it('discards an in-flight preview on Escape or a new tree version',async()=>{
+ for(const cancel of ['escape','refresh']){
+  let resolve!:(value:typeof impact)=>void;
+  const deferred=new Promise<typeof impact>(done=>{resolve=done;});
+  const {el,button,press,api,dispose,render}=await removedManager(vi.fn().mockReturnValueOnce(deferred));
+  try{
+   await press('Actions for Rent');await press('Delete permanently…');
+   if(cancel==='escape')act(()=>el.querySelector('.category-archived button')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+   else await render('v2');
+   await act(async()=>resolve(impact));
+   expect(button('Delete permanently')).toBeUndefined();
+   expect(document.activeElement).toBe(button('Actions for Rent'));
+   expect(api).toHaveBeenCalledTimes(1);
+  }finally{dispose();}
+ }
+});
+
+it('rejects malformed review and write responses without leaving an actionable confirmation',async()=>{
+ const {el,button,press,api,dispose}=await removedManager(vi.fn().mockResolvedValueOnce({...impact,categoryId:'stale'}).mockResolvedValueOnce(impact).mockResolvedValueOnce({ok:false}));
+ try{
+  await press('Actions for Rent');await press('Delete permanently…');
+  expect(button('Delete permanently')).toBeUndefined();
+  expect(el.querySelector('[role=alert]')).toBeTruthy();
+  expect(api).toHaveBeenCalledTimes(1);
+  if(!button('Delete permanently…'))await press('Actions for Rent');
+  await press('Delete permanently…');await press('Delete permanently');
+  expect(el.textContent).not.toContain('Category permanently deleted.');
+  expect(button('Delete permanently')).toBeUndefined();
+  expect(el.querySelector('[role=alert]')).toBeTruthy();
+ }finally{dispose();}
 });

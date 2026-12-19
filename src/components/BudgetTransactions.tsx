@@ -1,14 +1,35 @@
+import { homeCopy } from '../../shared/i18n/pulse-home';
 import { systemMessage } from '../../shared/i18n';
 import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
 import type {BudgetActivity} from './BudgetTypes';
+import type {PlanView} from '../../shared/budget-pulse';
+
+const activityKey=(category:string,income:boolean)=>(income?'income:':'expense:')+category;
+export function categoryActivity(index:Map<string,BudgetActivity[]>,category:string,income:boolean){
+  return index.get(activityKey(category,income))??[];
+}
+export function monthlyActivity(view:PlanView){
+  const index=new Map<string,BudgetActivity[]>();
+  for(const item of view.activity){
+    if(!item.date.startsWith(view.summary.month+'-'))continue;
+    const key=activityKey(item.category,item.kind==='income');
+    const items=index.get(key)??[];
+    items.push(item);
+    index.set(key,items);
+  }
+  return index;
+}
 
 function CountedTransaction({item,currency}:{item:BudgetActivity;currency:string}) {
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
   const { money } = useWebFormats();
- return <div className="budget-balance"><div><strong>{item.category} · {item.date}</strong><p>{item.kind && systemMessage(t,item.kind)}</p><p>{t("Original")} {money(item.sourceMinor,item.sourceCurrency)}{item.sourceCurrency!==currency?<> {t('· Approx. rate')} {item.rate??t('unavailable')} · {t('Rate date')} {item.rateDate??t('unavailable')}</>:''}</p></div><strong>{money(item.activityMinor,currency)}</strong></div>;
+  const conversion=item.rate
+    ? <> {t('· Approx. rate')} {item.rate} · {t('Rate date')} {item.rateDate??t('unavailable')}</>
+    : ' · '+homeCopy(language).text('gap');
+ return <div className="budget-balance"><div><strong>{item.category} · {item.date}</strong><p>{item.kind && systemMessage(t,item.kind)}</p><p>{t("Original")} {money(item.sourceMinor,item.sourceCurrency)}{item.sourceCurrency!==currency&&conversion}</p></div><strong>{money(item.activityMinor,currency)}</strong></div>;
 }
-export function BudgetTransactions({activity,currency,tracking=false}:{activity:BudgetActivity[];currency:string;tracking?:boolean}) {
+export function BudgetTransactions({activity,currency,tracking=false,category=false}:{activity:BudgetActivity[];currency:string;tracking?:boolean;category?:boolean}) {
   const { t } = useWebLanguage();
- return <details className="budget-section"><summary>{t("View counted transactions")}</summary><p>{tracking?t('Confirmed income, spending, fees and refunds for this month.'):t('Confirmed spending and refunds since the budget started.')} {t('Converted amounts use the transaction’s stored date.')}</p>{activity.length?activity.map(item=><CountedTransaction key={item.id} item={item} currency={currency}/>):<p>{t("No confirmed budget activity in this period.")}</p>}</details>;
+ return <details className="budget-section"><summary>{t("View counted transactions")}</summary><p>{category?null:tracking?t('Confirmed income, spending, fees and refunds for this month.'):t('Confirmed spending and refunds since the budget started.')} {t('Converted amounts use the transaction’s stored date.')}</p>{activity.length?activity.map(item=><CountedTransaction key={item.id} item={item} currency={currency}/>):<p>{t("No confirmed budget activity in this period.")}</p>}</details>;
 }

@@ -40,14 +40,15 @@ function readCsvField(input: string, start: number) {
     if (!quoted && ',\r\n'.includes(character)) break;
     field += character;
   }
-  return { value: field.trim(), end: index };
+  return { value: field.trim(), end: index, quoted };
 }
 
-function parseCsvRows(input: string): string[][] {
+function parseCsvRows(input: string): string[][] | string {
   const rows: string[][] = [];
   let row: string[] = [];
   for (let cursor = 0; cursor <= input.length;) {
     const field = readCsvField(input, cursor);
+    if (field.quoted) return `Row ${rows.length + 1}: unmatched quotation marks.`;
     row.push(field.value);
     const delimiter = input[field.end];
     cursor = field.end + (delimiter === '\r' && input[field.end + 1] === '\n' ? 2 : 1);
@@ -123,7 +124,8 @@ function statementValues(row: string[], columns: StatementColumns, options: Impo
 function statementErrors({ values, rowNumber }: { values: ReturnType<typeof statementValues>; rowNumber: number }): string[] {
   const prefix = `Row ${rowNumber}`;
   const errors: string[] = [];
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.date)) errors.push(`${prefix}: date must use YYYY-MM-DD.`);
+  const day = new Date(values.date + 'T00:00:00Z');
+  if (!Number.isFinite(day.valueOf()) || day.toISOString().slice(0, 10) !== values.date) errors.push(`${prefix}: date must use YYYY-MM-DD.`);
   if (!values.merchant) errors.push(`${prefix}: description is empty.`);
   if (values.amountMinor === null) errors.push(`${prefix}: amount is not a valid number.`);
   if (!values.validCurrency) errors.push(`${prefix}: currency must be registered.`);
@@ -185,6 +187,7 @@ export function parseStatementCsv(input: string, options: ImportOptions & { regi
 export function parseStatementCsv(input: string, options: ImportOptions): ImportResult;
 export function parseStatementCsv(input: string, options: ImportOptions): ImportResult<CurrencyCode> {
   const rows = parseCsvRows(input);
+  if (typeof rows === 'string') return { transactions: [], errors: [rows] };
   if (rows.length === 0) return { transactions: [], errors: ['The file has no rows.'] };
   const columns = statementColumns(rows[0]);
   if ([columns.date, columns.description, columns.amount].some((index) => index < 0)) {

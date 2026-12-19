@@ -1,8 +1,9 @@
 package com.lofuyu.borderledger.ui.theme
 
+import android.app.UiModeManager
 import android.content.Context
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class AppearanceMode {
@@ -11,8 +12,17 @@ enum class AppearanceMode {
     Dark,
 }
 
+internal fun AppearanceMode.darkCanvas(systemDark: Boolean) =
+    themeColorSource(this, systemDark, dynamicColorAvailable = false) == ThemeColorSource.BrandDark
+
+internal fun AppearanceMode.applicationNightMode() = when (this) {
+    AppearanceMode.System -> UiModeManager.MODE_NIGHT_AUTO
+    AppearanceMode.Light -> UiModeManager.MODE_NIGHT_NO
+    AppearanceMode.Dark -> UiModeManager.MODE_NIGHT_YES
+}
+
 interface ThemePreferences {
-    val mode: Flow<AppearanceMode>
+    val mode: StateFlow<AppearanceMode>
     suspend fun setMode(value: AppearanceMode)
 }
 
@@ -20,7 +30,7 @@ interface ThemePreferences {
 class SharedPreferencesThemePreferences(context: Context) : ThemePreferences {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val _mode = MutableStateFlow(readMode())
-    override val mode: Flow<AppearanceMode> = _mode.asStateFlow()
+    override val mode: StateFlow<AppearanceMode> = _mode.asStateFlow()
 
     override suspend fun setMode(value: AppearanceMode) {
         preferences.edit().putString(KEY_MODE, value.name).apply()

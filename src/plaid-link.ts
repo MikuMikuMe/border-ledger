@@ -55,6 +55,7 @@ function loadPlaidScript() {
     script.onerror = () => reject(new Error('Plaid Link could not be loaded. Check the browser connection and try again.'));
     if (!existing) document.head.appendChild(script);
   }).catch((error) => {
+    document.getElementById(PLAID_SCRIPT_ID)?.remove();
     plaidLoader = null;
     throw error;
   });
@@ -64,15 +65,26 @@ function loadPlaidScript() {
 
 export async function openPlaidLink(options: {
   token: string;
+  signal?: AbortSignal;
   onSuccess(publicToken: string, metadata: PlaidInstitutionMetadata): Promise<void> | void;
   onExit(error: { error_code?: string; display_message?: string } | null, metadata: PlaidExitMetadata): void;
 }) {
   const plaid = await loadPlaidScript();
+  if(options.signal?.aborted)return;
+  let finished=false;
+  const close=()=>{
+    if(finished)return false;
+    finished=true;
+    options.signal?.removeEventListener('abort',close);
+    handler.destroy();
+    return true;
+  };
   const handler = plaid.create({
     token: options.token,
-    onSuccess: (publicToken, metadata) => { void options.onSuccess(publicToken, metadata); },
-    onExit: options.onExit,
+    onSuccess: (publicToken,metadata)=>{if(close())void options.onSuccess(publicToken,metadata);},
+    onExit: (error,metadata)=>{if(close())options.onExit(error,metadata);},
   });
+  options.signal?.addEventListener('abort',close,{once:true});
   handler.open();
   return handler;
 }

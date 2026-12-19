@@ -1,43 +1,153 @@
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useContext,useEffect,useRef} from 'react';
+import * as Native from 'react-native';
 import {AccessibilityInfo,findNodeHandle,KeyboardAvoidingView,Modal,Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
 import {ReducedMotionContext} from '../../features/auth/presentationPolicy';
+import {SafeAreaView} from 'react-native-safe-area-context';
+import {focus,shape,space} from '../../../../shared/ui/pulse';
+import {pulseText} from './typography';
 import {palette} from './palette';
 
 type Theme={dark:boolean};
 
-export function DetailModal({dark,title,onClose,children,dismissOutside=false,compactClose=false,closeLabel,sheet=false,contentPadding=20}:Theme&{title:string;onClose():void;children:React.ReactNode;dismissOutside?:boolean;compactClose?:boolean;closeLabel?:string;sheet?:boolean;contentPadding?:number}) {
-  const {t:translateUi}=useMobileLanguage();
+function modalMotion(reducedMotion:boolean,sheet:boolean){if(reducedMotion)return 'none';return sheet?'slide':'fade';}
+function modalLayout(fullScreen:boolean,sheet:boolean,hasFooter=false){
+ if(fullScreen){
+  const top='StatusBar' in Native?Native.StatusBar.currentHeight:undefined;
+  return {Surface:View,backdrop:styles.full,body:[styles.full,{paddingTop:top}],scroll:hasFooter?styles.draftScroll:styles.full};
+ }
+ return {Surface:SafeAreaView,backdrop:sheet?styles.sheetBackdrop:styles.dialogBackdrop,body:sheet?styles.sheet:styles.dialog,scroll:{flexShrink:1}};
+}
+function HeaderClose({dark,label,text,onClose}:{dark:boolean;label:string;text:string;onClose():void}){
+ const p=palette(dark),[focused,setFocused]=React.useState(false);
+ return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onClose} android_ripple={{color:p.ripple}} onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}
+    style={[styles.sheetClose,{borderColor:focused?p.comparison:'transparent'}]}><Text style={[styles.closeLabel,{color:p.accent}]}>{text}</Text></Pressable>;
+}
+function ModalContent({children,childStep,padding,layout}:{children:React.ReactNode;childStep?:React.ReactElement;padding:number;layout:ReturnType<typeof modalLayout>}){
+ const inset={paddingHorizontal:padding};
+ return <>
+  <ScrollView keyboardShouldPersistTaps="handled" style={[layout.scroll,childStep&&styles.hidden]} importantForAccessibility={childStep?'no-hide-descendants':'auto'} contentContainerStyle={[styles.sheetContent,inset]}>{children}</ScrollView>
+  {childStep?<View style={[styles.full,inset]}>{childStep}</View>:null}
+ </>;
+}
+type ModalProps=Theme&{title:string;onClose():void;children:React.ReactNode;dismissOutside?:boolean;compactClose?:boolean;closeLabel?:string;inWindow?:boolean;sheet?:boolean;contentPadding?:number;fullScreen?:boolean;footer?:React.ReactNode;childStep?:React.ReactElement};
+type PresentedSheet=ModalProps&{owner:string};
+type Host=((sheet:PresentedSheet|null)=>void)|null;
+const SheetHost=React.createContext<Host>(null);
+const EntryHost=React.createContext<Host>(null);
 
-  const heading=useRef<React.ElementRef<typeof Text>>(null);
-  const previousTitle=useRef(title);
-  const reducedMotion=useContext(ReducedMotionContext),p=palette(dark);
-  const focusHeading=()=>{const node=findNodeHandle(heading.current);if(node)AccessibilityInfo.setAccessibilityFocus(node);};
+// Keep Add in the Activity window that received the tap. A new Dialog can still be acquiring IME focus on show.
+export function EntryLayer({children}:{children:React.ReactNode}){
+  const [entry,setEntry]=React.useState<PresentedSheet|null>(null);
+  return <>
+    <View style={entry?styles.hidden:styles.full} importantForAccessibility={entry?'no-hide-descendants':'auto'}>
+      <EntryHost.Provider value={setEntry}>{children}</EntryHost.Provider>
+    </View>
+    {entry?<SheetWindow key={entry.owner} {...entry} inline/>:null}
+  </>;
+}
+
+export function DetailModal(props:ModalProps) {
+  const owner=React.useId();
+  const entry=useContext(EntryHost);
+  const host=useContext(SheetHost)??(props.inWindow?entry:null);
+  React.useLayoutEffect(()=>{
+    if(!host)return;
+    host({...props,owner});
+    return ()=>host(null);
+  },[host,props,owner]);
+  return host?null:<SheetWindow {...props}/>;
+}
+
+type Heading=React.RefObject<React.ElementRef<typeof Text>|null>;
+
+function focusHeading(heading:Heading) {
+  const node=findNodeHandle(heading.current);
+  if(node)AccessibilityInfo.setAccessibilityFocus(node);
+}
+
+function backFromSheet(close:()=>void){
+  if('Keyboard' in Native&&Native.Keyboard.isVisible?.())Native.Keyboard.dismiss();
+  else close();
+}
+
+function InlineWindow({onClose,children,dark}:Theme&{onClose():void;children:React.ReactNode}){
   useEffect(()=>{
-    if(previousTitle.current!==title)focusHeading();
-    previousTitle.current=title;
-  },[title]);
-  return <Modal transparent visible animationType={reducedMotion?'none':sheet?'slide':'fade'} onRequestClose={onClose} onShow={focusHeading}>
-    <KeyboardAvoidingView behavior="padding" style={[sheet?styles.sheetBackdrop:styles.dialogBackdrop,{backgroundColor:p.scrim}]}>
-      {dismissOutside?<Pressable accessibilityRole="button" accessibilityLabel={translateUi("Dismiss {value1}", {value1: String(title)})} onPress={onClose} style={StyleSheet.absoluteFill}/>:null}
-      <View accessibilityViewIsModal style={[sheet?styles.sheet:styles.dialog,{backgroundColor:p.surface}]}>
-        <View style={styles.sheetHeader}>
-          <Text ref={heading} accessible accessibilityRole="header" style={[styles.modalTitle,{color:p.text}]}>{title}</Text>
-          {compactClose?<Pressable accessibilityRole="button" accessibilityLabel={closeLabel??translateUi("Close {value1}", {value1: String(title)})} onPress={onClose} android_ripple={{color:p.ripple}} style={styles.sheetClose}><Text style={[styles.closeLabel,{color:p.accent}]}>{translateUi("Close")}</Text></Pressable>:null}
-        </View>
-        <ScrollView keyboardShouldPersistTaps="handled" style={{flexShrink:1}} contentContainerStyle={[styles.sheetContent,{paddingHorizontal:contentPadding}]}>{children}</ScrollView>
-      </View>
-    </KeyboardAvoidingView>
+    const subscription=Native.BackHandler.addEventListener('hardwareBackPress',()=>{
+      backFromSheet(onClose);
+      return true;
+    });
+    return ()=>subscription.remove();
+  },[onClose]);
+  // Measure keyboard overlap inside the navigation inset so the two clearances don't stack.
+  return <SafeAreaView style={[styles.full,{backgroundColor:palette(dark).surface}]} edges={['left','right','bottom']}>{children}</SafeAreaView>;
+}
+
+function SheetWindow(props:ModalProps&{inline?:boolean}) {
+  const heading=useRef<React.ElementRef<typeof Text>>(null);
+  const [step,setStep]=React.useState<ModalProps|null>(null);
+  const {dark,sheet=false,fullScreen=false,onClose}=step??props;
+  const layout=modalLayout(fullScreen,sheet),p=palette(dark);
+  const reducedMotion=useContext(ReducedMotionContext);
+  const content=<KeyboardAvoidingView behavior="padding" style={[layout.backdrop,{backgroundColor:p.scrim}]}>
+      <SheetHost.Provider value={setStep}>
+        <SheetBody {...props} primaryHeading={props.inline?undefined:heading} hidden={!!step}/>
+      </SheetHost.Provider>
+      {step?<SheetBody {...step}/>:null}
+    </KeyboardAvoidingView>;
+  if(props.inline)return <InlineWindow dark={dark} onClose={onClose}>{content}</InlineWindow>;
+  return <Modal transparent visible statusBarTranslucent={fullScreen} animationType={modalMotion(reducedMotion,sheet)} onRequestClose={()=>backFromSheet(onClose)} onShow={fullScreen?undefined:()=>focusHeading(heading)}>
+    {content}
   </Modal>;
 }
+
+function SheetHeading({dark,title,heading,compactClose,closeLabel,fullScreen,inWindow,onClose}:ModalProps&{
+  heading:Heading
+}){
+  const {t}=useMobileLanguage();
+  return <View style={[styles.sheetHeader,inWindow&&fullScreen&&styles.entryHeader]}>
+    <Text ref={heading} importantForAccessibility="yes" accessibilityRole="header" style={[styles.modalTitle,{color:palette(dark).text}]}>{title}</Text>
+    {compactClose?<HeaderClose dark={dark} label={closeLabel??t("Close {value1}",{value1:title})}
+      text={fullScreen?(closeLabel===t('Back')?'←':'×'):t('Close')} onClose={onClose}/>:null}
+  </View>;
+}
+
+function SheetBody({hidden,primaryHeading,...props}:ModalProps&{hidden?:boolean;primaryHeading?:Heading}){
+  const {dark,title,onClose,children,dismissOutside=false,sheet=false,contentPadding=20,fullScreen=false,footer,childStep}=props;
+
+  const layout=modalLayout(fullScreen,sheet,!!footer);
+  const {t}=useMobileLanguage();
+  const childHeading=useRef<React.ElementRef<typeof Text>>(null);
+  const heading=primaryHeading??childHeading;
+  const previousTitle=useRef(primaryHeading?title:undefined);
+  const p=palette(dark);
+  useEffect(()=>{
+    if(!fullScreen&&previousTitle.current!==title)focusHeading(heading);
+    previousTitle.current=title;
+  },[title,fullScreen,heading]);
+  return <>
+      {!hidden&&dismissOutside?<Pressable accessibilityLabel={t('Dismiss {value1}',{value1:title})} accessible={false} focusable={false} importantForAccessibility="no" onPress={onClose} style={StyleSheet.absoluteFill}/>:null}
+      <layout.Surface edges={['left','right','bottom']} accessibilityViewIsModal={!hidden} importantForAccessibility={hidden?'no-hide-descendants':'auto'} style={[layout.body,{backgroundColor:p.surface},hidden&&styles.hidden]}>
+        <SheetHeading {...props} heading={heading}/>
+        <ModalContent layout={layout} padding={contentPadding} childStep={childStep}>{children}</ModalContent>
+        {footer?<View style={[styles.footer,{borderColor:p.border}]}>{footer}</View>:null}
+      </layout.Surface>
+  </>;
+}
 const styles=StyleSheet.create({
+  full:{flex:1},hidden:{display:'none'},
+  // Keep the focused editor mounted while Android updates the IME inset during rotation.
+  draftScroll:{flex:1,minHeight:shape.target},
+  footer:{paddingHorizontal:20,paddingVertical:8,borderTopWidth:StyleSheet.hairlineWidth},
   sheetBackdrop:{flex:1,justifyContent:'flex-end'},
   dialogBackdrop:{flex:1,justifyContent:'center',padding:18},
-  sheet:{maxHeight:'85%',borderTopLeftRadius:20,borderTopRightRadius:20},
+  sheet:{maxHeight:'85%',borderTopLeftRadius:shape.sheet,borderTopRightRadius:shape.sheet},
   dialog:{maxHeight:'90%',borderRadius:16},
   sheetHeader:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8,paddingHorizontal:20,paddingTop:12,paddingBottom:8},
-  modalTitle:{flex:1,fontFamily:'Newsreader',fontSize:26,lineHeight:32},
-  sheetClose:{minHeight:48,minWidth:48,maxWidth:'100%',justifyContent:'center',alignItems:'center',paddingHorizontal:8},
-  sheetContent:{paddingBottom:24,gap:10},
-  closeLabel:{fontFamily:'DMSans',fontSize:15,lineHeight:22,fontWeight:'600'},
+  entryHeader:{paddingEnd:space.related},
+  // Android's nonlinear font scaling needs the font's own descender metrics.
+  modalTitle:{flex:1,...pulseText.section,lineHeight:undefined},
+  sheetClose:{borderWidth:focus.width,borderRadius:shape.control,minHeight:shape.target,minWidth:shape.target,maxWidth:'100%',justifyContent:'center',alignItems:'center',paddingHorizontal:8},
+  sheetContent:{paddingBottom:space.section,gap:space.related},
+  closeLabel:{...pulseText.amount},
 });

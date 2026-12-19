@@ -37,7 +37,7 @@ export function RecentlyDeleted({dark,controller,operationId}:Props) {
   </Pressable>
   {panel&&<DetailModal dark={dark} title={panel==='options'?translateUi("Activity options"):translateUi("Recently deleted")} onClose={()=>setPanel(null)} dismissOutside compactClose>
    {panel==='options'
-    ? <Action dark={dark} label={translateUi("Recently deleted")} onPress={()=>setPanel('deleted')}/>
+    ? <><Action dark={dark} label={translateUi("Refresh")} onPress={()=>{setPanel(null);void controller.reload();}}/><Action dark={dark} label={translateUi("Recently deleted")} onPress={()=>setPanel('deleted')}/></>
     : <DeletedTransactionList dark={dark} controller={controller} operationId={operationId}/>}
   </DetailModal>}
  </>;

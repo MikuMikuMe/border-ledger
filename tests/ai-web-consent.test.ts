@@ -42,11 +42,11 @@ function fixture(initial:typeof configuration|null=configuration,initialPermissi
   });
 }
 
-async function mountPanel(api:ApiMock) {
+async function mountPanel(api:ApiMock,period?:{from:string;to:string}) {
   const node=document.createElement('div');
   document.body.append(node);
   const root=createRoot(node);
-  await act(async()=>{root.render(createElement(AnalysisPanel,{api:api as LedgerApi,month:'2026-10'}));});
+  await act(async()=>{root.render(createElement(AnalysisPanel,{api:api as LedgerApi,month:'2026-10',period}));});
   const button=(label:string)=>[...node.querySelectorAll('button')].find(item=>item.textContent===label)!;
   return {
     node,button,
@@ -67,6 +67,18 @@ function enterKey(panel:Awaited<ReturnType<typeof mountPanel>>,model='new model'
   act(()=>{setInput(fields[0],model);setInput(fields[1],credential);});
   return {model:fields[0],credential:fields[1]};
 }
+
+it('rejects an unversioned Budget preview before sending',async()=>{
+  const api=fixture();
+  const panel=await mountPanel(api);
+  try{
+    const mode=panel.node.querySelector<HTMLOptionElement>('option[value="budget"]')!.closest('select')!;
+    act(()=>{mode.value='budget';mode.dispatchEvent(new Event('change',{bubbles:true}));});
+    await panel.click('Run analysis');
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/preview`]);
+    expect(panel.node.querySelector('[role="alert"]')?.textContent).toMatch(/budget/i);
+  }finally{panel.close();}
+});
 
 it('associates the merchant fields shared with the optional checkbox', async()=>{
   const panel=await mountPanel(fixture());
@@ -151,6 +163,33 @@ it('prompts once for an existing unconfirmed key and makes no request on cancell
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(api.mock.calls.slice(4).map(([path])=>path)).toEqual([`${base}/preview`,`${base}/run`]);
   } finally {panel.close();}
+});
+
+it('does not send a budget when a ledger preview unexpectedly changes scope',async()=>{
+  const respond=fixture();
+  const api=vi.fn<ApiMock>(async(path,init)=>{
+    const value=await respond(path,init);
+    return path.endsWith('/preview')?{...value as object,mode:'budget',budgetRevision:42}:value;
+  });
+  const panel=await mountPanel(api);
+  try{
+    await panel.click('Run analysis');
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/preview`]);
+  }finally{panel.close();}
+});
+it('forwards the reviewed budget revision to the provider run',async()=>{
+  const respond=fixture();
+  const api=vi.fn<ApiMock>(async(path,init)=>{
+    const value=await respond(path,init);
+    return path.endsWith('/preview')?{...value as object,budgetRevision:42}:value;
+  });
+  const panel=await mountPanel(api);
+  try{
+    const mode=panel.node.querySelector<HTMLSelectElement>('option[value="budget"]')!.parentElement as HTMLSelectElement;
+    act(()=>{mode.value='budget';mode.dispatchEvent(new Event('change',{bubbles:true}));});
+    await panel.click('Run analysis');
+    expect(JSON.parse(String(api.mock.lastCall?.[1]?.body))).toMatchObject({mode:'budget',budgetRevision:42});
+  }finally{panel.close();}
 });
 
 it('does not send after a provider revision changes between consent and preview',async()=>{
@@ -268,5 +307,14 @@ it('keeps a newer credential draft after a pending save finishes',async()=>{
     await act(async()=>{finish({});});
     expect(credential.value).toBe('newer key draft');
     expect(panel.button('Save or replace key').disabled).toBe(false);
+  } finally {panel.close();}
+});
+
+it('opens scoped Ask at the selected dates with no automatic send',async()=>{
+  const api=fixture();
+  const panel=await mountPanel(api,{from:'2026-09-28',to:'2026-10-04'});
+  try {
+    expect([...panel.node.querySelectorAll<HTMLInputElement>('input[type="date"]')].map(input=>input.value)).toEqual(['2026-09-28','2026-10-04']);
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
   } finally {panel.close();}
 });

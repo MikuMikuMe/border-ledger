@@ -402,7 +402,7 @@ jobs:
       - name: Install read-only production gate tooling
         run: npm ci --ignore-scripts
 
-      - name: Require activated compatible backend before public Android publication
+      - name: Require activation, compatible backend and feature schema before public Android publication
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           HOSTED_USERS_ACTIVATION_SHA256: ${{ secrets.HOSTED_USERS_ACTIVATION_SHA256 }}

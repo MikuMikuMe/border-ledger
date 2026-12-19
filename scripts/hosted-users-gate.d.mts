@@ -14,3 +14,4 @@ export function checkDeployment(state: unknown, target: unknown, mode?: string):
 export function readState(query: Query): Promise<Record<string, unknown>>;
 export function financialSnapshot(query: Query): Promise<FinancialSnapshot>;
 export function checkAndroidPublication(state: unknown, target: unknown, health: unknown): void;
+export function checkFeatureSchema(query: Query): Promise<void>;

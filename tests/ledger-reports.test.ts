@@ -40,8 +40,11 @@ describe('ledger report and owner snapshot reads', () => {
       { currency: 'USD', confirmedMinorUnits: 1234, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
     ]);
     expect(report.sourceCoverage).toEqual({ statement: 1 });
+    expect(report.rows.map(row => row.id)).toEqual(['report-visible']);
 
     const snapshot = await readOwnerLedgerSnapshot(fixture.db, OWNER_LEDGER);
+    expect(snapshot.report).not.toHaveProperty('rows');
+    expect(snapshot.report).not.toHaveProperty('scope');
     expect(snapshot.transactions.map((transaction) => transaction.id)).toEqual(['report-visible']);
     expect(snapshot.report.sourceCoverage).toEqual({ statement: 1 });
   });

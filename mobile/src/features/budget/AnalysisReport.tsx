@@ -1,6 +1,6 @@
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React from 'react';
-import {StyleSheet,Text,View} from 'react-native';
+import {Pressable,StyleSheet,Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {analysisPeriodLabel,spendingComparisonText} from '../../../../shared/spending-comparison';
 import type {AnalysisReportData} from '../../../../shared/analysis-report';
@@ -17,8 +17,10 @@ function PeriodAmount({label,amount,theme}:{label:string;amount:string;theme:The
   </View>;
 }
 
-function CategoryChange({row,theme}:{row:Spending['changes'][number];theme:Theme}) {
-  return <View style={[styles.comparisonRow,{borderTopColor:theme.border}]}>
+type CategoryLink={onCategory?:(category:string)=>void};
+function CategoryChange({row,theme,onCategory}:CategoryLink & {row:Spending['changes'][number];theme:Theme}) {
+  const {t}=useMobileLanguage();
+  const details=<View style={[styles.comparisonRow,{borderTopColor:theme.border}]}>
     <View style={styles.rowText}>
       <Text style={[styles.label,{color:theme.text}]}>{row.category}</Text>
       <Text style={[styles.caption,styles.numeric,{color:theme.muted}]}>{row.amounts}</Text>
@@ -28,9 +30,13 @@ function CategoryChange({row,theme}:{row:Spending['changes'][number];theme:Theme
       <Text style={[styles.caption,styles.numeric,{color:theme.muted}]}>{row.difference}</Text>
     </View>
   </View>;
+  return onCategory?<Pressable accessibilityRole="button" accessibilityLabel={t("View category activity: {category}",{category:row.category})}
+    accessibilityHint={row.amounts} onPress={()=>onCategory(row.category)} style={{minHeight:48}}>{details}
+    <Text style={[styles.caption,{color:theme.accent}]}>{t("View category activity")}</Text>
+  </Pressable>:details;
 }
 
-function CurrencySpending({line,theme}:{line:Spending;theme:Theme}) {
+function CurrencySpending({line,theme,onCategory}:CategoryLink & {line:Spending;theme:Theme}) {
   const {t:translateUi}=useMobileLanguage();
 
   return <View style={styles.currency}>
@@ -41,24 +47,24 @@ function CurrencySpending({line,theme}:{line:Spending;theme:Theme}) {
         ? <Text style={[styles.caption,styles.noBaseline,{color:theme.muted}]}>{translateUi("No spending recorded last period")}</Text>
         : <PeriodAmount label={translateUi("Previous period")} amount={line.previous} theme={theme}/>}
     </View>
-    {line.changes.map(row=><CategoryChange key={row.category} row={row} theme={theme}/>)}
+    {line.changes.map(row=><CategoryChange key={row.category} row={row} theme={theme} onCategory={onCategory}/>)}
   </View>;
 }
 
-export function SpendingChanges({dark,preview}:{dark:boolean;preview:AnalysisPeriod|null}) {
-  const {t:translateUi}=useMobileLanguage();
+export function SpendingChanges({dark,preview,onCategory}:CategoryLink & {dark:boolean;preview:AnalysisPeriod|null}) {
+  const {t:translateUi,language}=useMobileLanguage();
 
   if(!preview?.comparison) return null;
   const {comparison,from,to}=preview;
   const theme=palette(dark);
-  const summaries=spendingComparisonText(comparison);
+  const summaries=spendingComparisonText(comparison,language);
   return <View style={styles.report}>
     <View style={styles.reportHeading}>
       <Text accessibilityRole="header" style={[styles.title,{color:theme.text}]}>{translateUi("Spending changes")}</Text>
-      <Text style={[styles.caption,{color:theme.muted}]}>{analysisPeriodLabel(from,to)} {translateUi("vs")} {analysisPeriodLabel(comparison.from,comparison.to)}</Text>
+      <Text style={[styles.caption,{color:theme.muted}]}>{analysisPeriodLabel(from,to,language)} {translateUi("vs")} {analysisPeriodLabel(comparison.from,comparison.to,language)}</Text>
     </View>
     {summaries.length===0 && <Text style={[styles.caption,{color:theme.muted}]}>{translateUi("No confirmed spending in these periods.")}</Text>}
-    {summaries.map(line=><CurrencySpending key={line.currency} line={line} theme={theme}/>)}
+    {summaries.map(line=><CurrencySpending key={line.currency} line={line} theme={theme} onCategory={onCategory}/>)}
   </View>;
 }
 

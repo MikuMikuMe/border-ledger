@@ -418,11 +418,14 @@ async function prepareBatchStatements(db: D1Database, context: CaptureContext, p
   const statements = [capturePublicationGuard(db, context)];
   const insertIndexes: number[] = [];
   const reservedMatches = new Set<string>();
+  const preferences = await db.prepare('SELECT reporting_timezone FROM ledger_preferences WHERE ledger_id = ?')
+    .bind(context.ledgerId).first<{ reporting_timezone: string }>();
   for (const { scoped } of pending) {
     statements.push(capturePublicationGuard(db, context, eventScope(scoped)));
     insertIndexes.push(statements.length);
     statements.push(eventInsert(db, scoped), digestStatement(db, scoped));
-    const projection = deriveAlertProjection({ ...scoped.event, eventId: scoped.internalId }, scoped.mapping, []);
+    const mapping = { ...scoped.mapping, reportingZone: preferences?.reporting_timezone };
+    const projection = deriveAlertProjection({ ...scoped.event, eventId: scoped.internalId }, mapping, []);
     const resolution = await resolveStatement(db, scoped, projection, reservedMatches);
     statements.push(...projectionStatements(db, scoped, projection, resolution));
   }

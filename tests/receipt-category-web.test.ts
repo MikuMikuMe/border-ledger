@@ -13,7 +13,7 @@ it('fills the category in the draft without saving the transaction',async()=>{
   await act(async()=>{root.render(createElement(ManualTransactions,{accounts:[{id:'a',name:'Account',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}}));await Promise.resolve();});
   await act(async()=>{[...host.querySelectorAll('button')].find(button=>button.textContent==='Add transaction')!.click();await Promise.resolve();});
   act(()=>[...host.querySelectorAll('button')].find(button=>button.textContent==='Apply AI result')!.click());
-  expect((host.querySelector('select[aria-label="Category"]') as HTMLSelectElement).value).toBe('Groceries');
+  expect((host.querySelector('input[aria-label="Category"]') as HTMLInputElement).value).toBe('Groceries');
   expect(writes).toEqual([]);
  }finally{act(()=>root.unmount());host.remove();}
 });

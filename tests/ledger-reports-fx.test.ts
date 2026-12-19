@@ -1,8 +1,11 @@
-import { OWNER_LEDGER } from './helpers/tenants';
+import { OWNER_LEDGER, SECOND_LEDGER, seedTenants, tenantOwner } from './helpers/tenants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { computeFxSnapshotDigest, FxSnapshotIntegrityError, readLedgerReport } from '../worker/ledger-reports';
+import { computeFxSnapshotDigest, FxSnapshotIntegrityError, readLedgerReport, readRequestedReport } from '../worker/ledger-reports';
 import { createSqliteD1Fixture } from './helpers/sqlite-d1';
 import type { D1Database } from '../worker/db-types';
+import { LedgerAccessError } from '../worker/tenant-context';
+import { readOwnerLedgerSnapshot } from '../worker/owner-ledger-snapshot';
+import { canCompareReportScopes } from '../shared/report-evidence';
 
 const fixtures: Array<{ close(): void }> = [];
 const NOW = new Date('2026-10-14T12:00:00.000Z');
@@ -71,6 +74,140 @@ async function snapshot(db: D1Database, input: {
 }
 
 describe('FX ledger report aggregation', () => {
+  it('reads all legacy source aggregates together even if an import commits immediately after the read', async () => {
+    const { db } = fixture();
+    await seedTenants(db);
+    let reads = 0;
+    const watched: D1Database = {
+      batch: db.batch.bind(db),
+      prepare(sql) {
+        const statement = db.prepare(sql);
+        const all = statement.all.bind(statement);
+        statement.all = async <T>() => {
+          const result = await all<T>();
+          if (++reads === 1) {
+            await db.prepare("UPDATE transactions SET status='needs_review',source='statement' WHERE id='owner-tx-1'").run();
+          }
+          return result;
+        };
+        return statement;
+      },
+    };
+    const report = await readRequestedReport(watched, tenantOwner(OWNER_LEDGER), {});
+    expect(report).toMatchObject({
+      currencyTotals: [{ currency: 'CAD', confirmedMinorUnits: 200, confirmedCount: 2 }],
+      dailyTotals: [{ date: '2026-10-24', currency: 'CAD', confirmedMinorUnits: 200 }],
+      reviewCount: 0, excludedCount: 0, sourceCoverage: { manual: 2 },
+    });
+    expect(reads).toBe(1);
+    expect(await readRequestedReport(db, OWNER_LEDGER, {})).toMatchObject({
+      dailyTotals: [{ confirmedMinorUnits: 100 }], reviewCount: 1, sourceCoverage: { manual: 1, statement: 1 },
+    });
+  });
+
+  it('keeps converted legacy summaries scoped and discards edits or revoked access during FX lookup', async () => {
+    const { db } = fixture();
+    await seedTenants(db);
+    const owner = tenantOwner(OWNER_LEDGER);
+    const read = (sql: string) => readRequestedReport(db, owner, { reportingCurrency: 'CNY' }, {
+      fetcher: async () => { await db.prepare(sql).run(); throw Error('offline'); },
+    });
+    await expect(read("UPDATE transactions SET amount_minor=-850 WHERE id='owner-tx-2'")).rejects.toThrow(/changed/i);
+    await expect(read("UPDATE owner_session_families SET revoked_at=CURRENT_TIMESTAMP WHERE ledger_id='personal'"))
+      .rejects.toBeInstanceOf(LedgerAccessError);
+  });
+
+  it('identifies only the unresolved CNY payment when two lock dates differ', async () => {
+    const { db } = fixture();
+    await account(db, 'foreign', 'Synthetic bank', ['CNY']);
+    await transaction(db, { id: 'covered', accountId: 'foreign', currency: 'CNY', amountMinor: -8800 });
+    await transaction(db, { id: 'pending', accountId: 'foreign', currency: 'CNY', date: '2026-10-11' });
+    await snapshot(db, { effectiveDate: '2026-10-09', rates: { CAD: '1.9', CNY: '10' } });
+    const report = await readLedgerReport(db, OWNER_LEDGER, { reportingCurrency: 'CAD' }, {
+      fetcher: async () => { throw Error('offline'); },
+    });
+
+    expect(report.rows).toMatchObject([
+      { id: 'covered', requestedDate: '2026-10-10', effectiveDate: '2026-10-09', convertedMinorUnits: 1672, reason: 'converted' },
+      { id: 'pending', requestedDate: '2026-10-11', effectiveDate: null, convertedMinorUnits: null, reason: 'snapshot_unavailable' },
+    ]);
+    expect(report.scope).toMatchObject({ coverage: 'partial', reportingCurrency: 'CAD', accountIds: ['foreign'] });
+    expect(canCompareReportScopes(report.scope, report.scope)).toBe(false);
+  });
+
+  it('pins immutable effective evidence to this owner, ledger, lens and data revision', async () => {
+    const { db } = fixture();
+    await seedTenants(db);
+    const owner = tenantOwner(OWNER_LEDGER);
+    const input = { from: '2026-10-01', to: '2026-10-31', timeZone: 'UTC', category: 'Food', currency: 'CAD' };
+    const report = await readLedgerReport(db, owner, input);
+    expect(report.scope).toEqual({
+      ownerId: 'owner', ledgerId: 'personal', accountIds: ['owner-account'], from: '2026-10-01', to: '2026-10-31',
+      timeZone: 'UTC', timeBasis: 'accounting_date', lens: 'confirmed', transferPolicy: 'exclude',
+      filters: { category: 'Food', currency: 'CAD' }, reportingCurrency: null, coverage: 'original', revision: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(report.rows.map(row => row.id)).toEqual(['owner-tx-1', 'owner-tx-2']);
+    expect(report.rows[0]).toMatchObject({
+      id: 'owner-tx-1', sourceMinorUnits: -100, spendingMinorUnits: 100, currency: 'CAD', accountId: 'owner-account',
+      convertedMinorUnits: null, reason: 'original', revision: 0, annotationRevision: 0, snapshotDigest: null,
+    });
+    for (const part of [report.scope, report.scope.accountIds, report.scope.filters, report.rows, report.rows[0]]) {
+      expect(Object.isFrozen(part)).toBe(true);
+    }
+    await db.prepare("INSERT INTO transaction_overrides(ledger_id,transaction_id,revision,amount_minor) VALUES ('personal','owner-tx-1',1,-230)").run();
+    const edited = await readLedgerReport(db, owner, input);
+    expect(edited.scope.revision).not.toBe(report.scope.revision);
+    expect(canCompareReportScopes(report.scope, edited.scope)).toBe(false);
+    expect(canCompareReportScopes(edited.scope, { ...edited.scope, from: '2026-09-01', to: '2026-09-30', revision: report.scope.revision })).toBe(true);
+    expect(edited.rows[0]).toMatchObject({ revision: 1, spendingMinorUnits: 230 });
+    expect((await readLedgerReport(db, SECOND_LEDGER)).rows.map(row => row.id)).toEqual(['second-tx-1', 'second-tx-2']);
+  });
+
+  it('keeps an in-flight owner snapshot bound to the original credential', async () => {
+    const { db } = fixture();
+    await seedTenants(db);
+    const context = tenantOwner(OWNER_LEDGER);
+    const pending = readOwnerLedgerSnapshot(db, context);
+    Object.assign(context, tenantOwner(SECOND_LEDGER));
+    const snapshot = await pending;
+    expect(snapshot.report.ledgerId).toBe('personal');
+    expect(snapshot.transactions.map(row => row.id).sort()).toEqual(['owner-tx-1', 'owner-tx-2']);
+    expect(snapshot.report).not.toHaveProperty('rows');
+  });
+
+  it('denies mismatched ledgers and expired authority before returning row evidence', async () => {
+    const { db } = fixture();
+    await seedTenants(db);
+    const wrongLedger = { ...OWNER_LEDGER, ledgerId: SECOND_LEDGER.ledgerId };
+    await expect(readLedgerReport(db, wrongLedger)).rejects.toBeInstanceOf(LedgerAccessError);
+    const owner = tenantOwner(OWNER_LEDGER);
+    await db.prepare("UPDATE owner_session_families SET access_expires_at='2000-01-01T00:00:00Z'").run();
+    await expect(readLedgerReport(db, owner)).rejects.toBeInstanceOf(LedgerAccessError);
+  });
+
+  it('discards a pending conversion if its underlying transaction changes or access is revoked', async () => {
+    const { db } = fixture();
+    await seedTenants(db);
+    const owner = tenantOwner(OWNER_LEDGER);
+    const duringRateFetch = (sql: string) => readLedgerReport(db, owner, { reportingCurrency: 'CNY' }, {
+      fetcher: async () => { await db.prepare(sql).run(); throw Error('offline'); },
+    });
+    await expect(duringRateFetch("UPDATE transactions SET amount_minor=-850 WHERE id='owner-tx-2'")).rejects.toThrow(/changed/i);
+    await db.prepare("UPDATE transactions SET status='needs_review' WHERE id='owner-tx-2'").run();
+    await expect(duringRateFetch("UPDATE transactions SET status='confirmed',kind='transfer' WHERE id='owner-tx-2'"))
+      .rejects.toThrow(/changed/i);
+    await expect(duringRateFetch("UPDATE owner_session_families SET revoked_at=CURRENT_TIMESTAMP WHERE ledger_id='personal'"))
+      .rejects.toBeInstanceOf(LedgerAccessError);
+  });
+
+  it('rejects a signed observation later than the requested lock date', async () => {
+    const { db } = fixture();
+    await account(db, 'future', 'Synthetic bank', ['USD']);
+    await transaction(db, { id: 'future-usd', accountId: 'future' });
+    await snapshot(db, { effectiveDate: '2026-10-11' });
+    await expect(readLedgerReport(db, OWNER_LEDGER, { reportingCurrency: 'CAD' })).rejects.toBeInstanceOf(FxSnapshotIntegrityError);
+  });
+
   it('keeps source totals and adds exact complete CAD totals plus the narrow BOC band', async () => {
     const { db } = fixture();
     await account(db, 'regular', 'Synthetic bank', ['USD', 'CNY', 'EUR']);
@@ -152,6 +289,9 @@ describe('FX ledger report aggregation', () => {
       { currency: 'USD', confirmedMinorUnits: 100, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 },
     ]);
     expect(report.convertedTotals).toEqual({ confirmedMinorUnits: 150, provisionalMinorUnits: 0, confirmedCount: 1, provisionalCount: 0 });
+    expect(report.rows.find(row => row.id === 'partial-boc-usd')).toMatchObject({
+      reason: 'rate_unavailable', convertedMinorUnits: null, effectiveDate: '2026-10-10', snapshotDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
     expect(report.fx).toMatchObject({
       complete: false,
       unavailableSourceCurrencies: ['USD'],
@@ -235,6 +375,7 @@ describe('FX ledger report aggregation', () => {
 
     expect(report.convertedTotals?.confirmedMinorUnits).toBe(75);
     expect(report.convertedDailyTotals).toEqual([{ date: '2026-10-11', confirmedMinorUnits: 75, provisionalMinorUnits: 0 }]);
+    expect(report.rows[0]).toMatchObject({ date: '2026-10-11', requestedDate: '2026-10-10', effectiveDate: '2026-10-10' });
     expect(report.fx).toMatchObject({ lockedDateCount: 1, observedDateRange: { earliest: '2026-10-10', latest: '2026-10-10' } });
   });
 

@@ -5,6 +5,7 @@ const React=require('react');const {create,act}=require('react-test-renderer');
 const {alert,nativeFocus}=vi.hoisted(()=>({alert:vi.fn(),nativeFocus:vi.fn()}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert},NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:{tag?:number})=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
 vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:{execute:async()=>'{"configurations":[],"detailedTransactions":false}'}}));
+type AnalysisExecute=typeof import('../mobile/src/native/specs/NativeAnalysis').default.execute;
 const {AnalysisContent}=await import('../mobile/src/features/budget/AnalysisContent');
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 
@@ -16,9 +17,10 @@ const analysis={analysis:'Synthetic analysis result.'};
 
 beforeEach(()=>{alert.mockClear();});
 
-async function renderAnalysis(execute?:(action:string,body:string)=>Promise<string>) {
+async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unknown>={}) {
   let tree:ReturnType<typeof create>;
-  await act(async()=>{tree=create(React.createElement(AnalysisContent,{dark:true,month:'2026-10',execute}),{
+  const element=(active:boolean)=>React.createElement(AnalysisContent,{dark:true,month:'2026-10',through:preview.to,execute,...props,active});
+  await act(async()=>{tree=create(element(true),{
     createNodeMock:(element:{props:{accessibilityLabel?:string}})=>({tag:['Set up an AI provider','Show provider and privacy settings'].includes(element.props.accessibilityLabel??'')?111:17}),
   });});
   const control=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
@@ -27,7 +29,8 @@ async function renderAnalysis(execute?:(action:string,body:string)=>Promise<stri
   const text=()=>tree.root.findAllByType('Text').map((node:{children:string[]})=>node.children.join(''));
   const labels=()=>tree.root.findAll((node:{props:{accessibilityLabel?:string}})=>Boolean(node.props.accessibilityLabel))
     .map((node:{props:{accessibilityLabel:string}})=>node.props.accessibilityLabel);
-  return {control,enter,press,text,labels,unmount:()=>act(()=>tree.unmount())};
+  const focus=(active:boolean)=>act(async()=>{tree.update(element(active));});
+  return {control,enter,press,text,labels,focus,unmount:()=>act(()=>tree.unmount())};
 }
 
 async function answerConsent(label:'Allow'|'Cancel') {
@@ -35,6 +38,25 @@ async function answerConsent(label:'Allow'|'Cancel') {
   expect(button).toBeDefined();
   await act(async()=>{button.onPress();});
 }
+
+it('opens Ask only with the final provider scope so a saved update survives startup',async()=>{
+  let ready!:(body:string)=>void;
+  const pending=new Promise<string>(resolve=>{ready=resolve;});
+  const ask=(config?:typeof configuration)=>React.createElement('Text',null,config?.model??'Local Ask');
+  const screen=await renderAnalysis(()=>pending,{ask,scoped:true});
+  try{
+    expect(screen.text()).not.toContain('Local Ask');
+    await act(async()=>ready(JSON.stringify(initialSettings)));
+    expect(screen.text()).toContain(configuration.model);
+  }finally{screen.unmount();}
+});
+
+it('keeps local Ask available after Android provider settings fail',async()=>{
+  const ask=()=>React.createElement('Text',null,'Local Ask');
+  const screen=await renderAnalysis(async()=>{throw Error('offline');},{ask,scoped:true});
+  try{expect(screen.text()).toContain('Local Ask');}
+  finally{screen.unmount();}
+});
 
 it('runs an approved provider once from one action and renders result context',async()=>{
   let finishPreview!:(value:string)=>void;
@@ -67,6 +89,35 @@ it('runs an approved provider once from one action and renders result context',a
   } finally {screen.unmount();}
 });
 
+it.each([undefined,null,-1,1.5,'2'])('rejects an incompatible Budget preview revision %s before sending',async budgetRevision=>{
+  const execute=vi.fn<AnalysisExecute>(async action=>JSON.stringify(action==='preview'
+    ? {...preview,mode:'budget',budgetRevision}:action==='run'?analysis:initialSettings));
+  const screen=await renderAnalysis(execute);
+  try{
+    screen.press('Switch to budget');
+    await act(async()=>screen.control('Run analysis').props.onPress());
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preview']);
+    expect(screen.text().join(' ')).toMatch(/budget analysis/i);
+  }finally{screen.unmount();}
+});
+
+it('keeps the reviewed Android budget revision on run and follow-up',async()=>{
+  const budget={...preview,mode:'budget',budgetRevision:42};
+  const execute=vi.fn<AnalysisExecute>(async action=>{
+    if(action==='settings')return JSON.stringify(initialSettings);
+    return JSON.stringify(action==='preview'?budget:analysis);
+  });
+  const screen=await renderAnalysis(execute);
+  try{
+    screen.press('Switch to budget');
+    await act(async()=>screen.control('Run analysis').props.onPress());
+    screen.enter('Question about this spending','How much remains?');
+    await act(async()=>screen.control('Ask').props.onPress());
+    for(const action of ['run','chat']){
+      expect(JSON.parse(execute.mock.calls.find(([name])=>name===action)![1])).toMatchObject({mode:'budget',budgetRevision:42});
+    }
+  }finally{screen.unmount();}
+});
 it('cancels a pending Android analysis when the date changes',async()=>{
   let finishPreview!:(value:string)=>void;
   const execute=vi.fn((action:string)=>action==='preview'
@@ -133,7 +184,7 @@ it.each([
   {configurations:[{...configuration,provider:'anthropic'}],expected:'anthropic'},
   {configurations:[{...configuration,provider:'anthropic'},configuration],expected:'openai'},
 ])('puts Run analysis before optional context and defaults to $expected',async({configurations,expected})=>{
-  const execute=vi.fn(async(action:string,body:string)=>JSON.stringify(action==='settings'?
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>JSON.stringify(action==='settings'?
     {...initialSettings,configurations}:action==='preview'?{...preview,...JSON.parse(body)}:analysis));
   const screen=await renderAnalysis(execute);
   try {
@@ -204,7 +255,7 @@ it('returns focus to provider settings after closing',async()=>{
 
 it.each([false,true])('keeps detailed data opt-in when saved Android permission is %s',async(initiallyAllowed)=>{
   let detailedTransactions=initiallyAllowed;
-  const execute=vi.fn(async(action:string,body:string)=>{
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
     if(action==='sharing') detailedTransactions=JSON.parse(body).enabled;
     return JSON.stringify({...initialSettings,detailedTransactions});
   });
@@ -229,5 +280,260 @@ it.each([false,true])('keeps detailed data opt-in when saved Android permission 
     expect(request().value).toBe(false);
     expect(request().disabled).toBe(true);
     expect(execute.mock.calls.filter(([action])=>action==='preview'||action==='run')).toEqual([]);
+  } finally {screen.unmount();}
+});
+
+it('opens a filtered period with local evidence and no provider calls',async()=>{
+  const scope={from:'2026-10-01',to:'2026-10-10',widerScope:true};
+  const onCategoryActivity=vi.fn();
+  const comparison={from:'2026-09-01',to:'2026-09-10',currencies:[{currency:'CAD',currentMinor:300,previousMinor:100,changes:[{category:'Books',currentMinor:300,previousMinor:100,deltaMinor:200}]}]};
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>JSON.stringify(action==='settings'?initialSettings:{...preview,merchantPatterns:undefined,...JSON.parse(body),comparison}));
+  const screen=await renderAnalysis(execute,{scope,onCategoryActivity});
+  try {
+    expect(screen.control('To (YYYY-MM-DD)').props.value).toBe(scope.to);
+    expect(screen.text()).toContain('Analysis includes confirmed activity across all categories and source currencies.');
+    screen.press('View category activity: Books');
+    expect(onCategoryActivity).toHaveBeenCalledWith({from:scope.from,to:scope.to,category:'Books'});
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preview']);
+  } finally {screen.unmount();}
+});
+it('keeps invalid contextual dates editable and blocks preview and run',async()=>{
+  const execute=vi.fn(async()=>JSON.stringify(initialSettings));
+  const screen=await renderAnalysis(execute,{scope:{from:'2025-02-30',to:'2026-10-01'}});
+  try {
+    expect(screen.text()).toContain('Choose a valid period of up to one year.');
+    expect(screen.control('Run analysis').props.accessibilityState.disabled).toBe(true);
+    screen.press('Run analysis');
+    expect(execute.mock.calls).toHaveLength(1);
+  } finally {screen.unmount();}
+});
+
+it('discards a late provider answer when the signed-in shell changes owner',async()=>{
+  let finish!:(value:string)=>void;
+  const scrollToTop=vi.fn();
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
+    if(action==='run')return new Promise<string>(resolve=>{finish=resolve;});
+    return JSON.stringify(action==='settings'?initialSettings:{...preview,...JSON.parse(body)});
+  });
+  const first=await renderAnalysis(execute,{scrollToTop});
+  await act(async()=>{first.control('Run analysis').props.onPress();});
+  expect(execute.mock.calls.filter(([action])=>action==='run')).toHaveLength(1);
+  first.unmount();
+  const other=await renderAnalysis(execute);
+  try {
+    await act(async()=>{finish(JSON.stringify(analysis));});
+    expect(scrollToTop).not.toHaveBeenCalled();
+    expect(other.text()).not.toContain(analysis.analysis);
+    expect(other.labels()).toContain('Run analysis');
+    expect(execute.mock.calls.filter(([action])=>action==='run')).toHaveLength(1);
+  } finally {other.unmount();}
+});
+
+it.each([{detail:true},{merchantPatterns:'share'},{from:'2026-09-01'},{provider:'anthropic'}])('keeps a mismatched preview out of the provider request (%j)',async change=>{
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>JSON.stringify(action==='settings'?initialSettings:action==='run'?analysis:{...preview,...JSON.parse(body),...change}));
+  const screen=await renderAnalysis(execute);
+  try {
+    await act(async()=>{screen.control('Run analysis').props.onPress();});
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preview']);
+  } finally {screen.unmount();}
+});
+
+it.each([
+  {name:'same revision',next:configuration,restored:true},
+  {name:'rotated credential',next:{...configuration,revision:'rotated'},restored:false},
+  {name:'revoked sharing',next:{...configuration,sharingConfirmed:false},restored:false},
+])('checks $name before showing a retained analysis after returning from evidence',async({next,restored})=>{
+  let readSettings=()=>Promise.resolve(JSON.stringify(initialSettings));
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
+    if(action==='settings')return readSettings();
+    return JSON.stringify(action==='preview'?{...preview,...JSON.parse(body)}:analysis);
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    await act(async()=>{screen.control('Run analysis').props.onPress();});
+    expect(screen.text()).toContain(analysis.analysis);
+    await screen.focus(false);
+    let finish!:(value:string)=>void;
+    readSettings=()=>new Promise<string>(resolve=>{finish=resolve;});
+    await screen.focus(true);
+    expect(screen.text()).not.toContain(analysis.analysis);
+    await act(async()=>finish(JSON.stringify({...initialSettings,configurations:[next]})));
+    expect(screen.text().includes(analysis.analysis)).toBe(restored);
+
+    await screen.focus(false);
+    readSettings=()=>Promise.resolve(JSON.stringify(initialSettings));
+    await screen.focus(true);
+    expect(screen.text().includes(analysis.analysis)).toBe(restored);
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preview','run','settings','settings']);
+  } finally {screen.unmount();}
+});
+
+it('drops an in-flight preview on blur and never runs it after returning',async()=>{
+  let finish!:(value:string)=>void;
+  const execute=vi.fn<AnalysisExecute>(async(action)=>{
+    if(action==='preview')return new Promise<string>(resolve=>{finish=resolve;});
+    return JSON.stringify(initialSettings);
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    screen.press('Run analysis');
+    await screen.focus(false);
+    await screen.focus(true);
+    await act(async()=>finish(JSON.stringify(preview)));
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preview','settings']);
+    expect(screen.labels()).toContain('Run analysis');
+  } finally {screen.unmount();}
+});
+
+it('restores analysis display preferences and saves the next choice for the ledger',async()=>{
+  let preferences={merchantSummary:false,transactionDetails:true,revision:4};
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
+    if(action==='settings')return JSON.stringify({...initialSettings,detailedTransactions:true,preferences});
+    if(action==='preferences'){
+      const request=JSON.parse(body) as {merchantSummary:boolean;transactionDetails:boolean;expectedRevision:number};
+      expect(request.expectedRevision).toBe(preferences.revision);
+      preferences={...preferences,merchantSummary:request.merchantSummary,transactionDetails:request.transactionDetails,revision:preferences.revision+1};
+      return JSON.stringify(preferences);
+    }
+    return JSON.stringify(action==='preview'?{...preview,...JSON.parse(body),comparison:{from:'2026-09-01',to:'2026-09-10',currencies:[]}}:analysis);
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    expect(screen.control('Include transaction details').props.value).toBe(true);
+    expect(screen.control('Share merchant summaries with AI').props.value).toBe(false);
+    await act(async()=>screen.control('Share merchant summaries with AI').props.onValueChange(true));
+    expect(preferences.merchantSummary).toBe(true);
+    await act(async()=>{screen.control('Run analysis').props.onPress();});
+    screen.press('New analysis');
+    expect(screen.control('Share merchant summaries with AI').props.value).toBe(true);
+    expect(screen.control('Include transaction details').props.value).toBe(true);
+    expect(JSON.parse(execute.mock.calls.find(([action])=>action==='preferences')![1])).toMatchObject({merchantSummary:true,transactionDetails:true,expectedRevision:4});
+  } finally {screen.unmount();}
+});
+
+it('reloads authoritative preferences after a failed preference write',async()=>{
+  const preferences={merchantSummary:false,transactionDetails:false,revision:2};
+  let writes=0;
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
+    if(action==='settings')return JSON.stringify({...initialSettings,preferences});
+    if(action==='preferences'){
+      writes++;
+      if(writes===1)throw new Error('offline');
+      return JSON.stringify({...preferences,...JSON.parse(body),revision:3});
+    }
+    return JSON.stringify(action==='preview'?preview:analysis);
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    await act(async()=>screen.control('Share merchant summaries with AI').props.onValueChange(true));
+    expect(screen.control('Share merchant summaries with AI').props.value).toBe(false);
+    expect(screen.text()).toContain('Analysis preferences could not be saved.');
+    expect(execute.mock.calls.filter(([action])=>action==='settings').length).toBeGreaterThan(1);
+    await act(async()=>screen.control('Share merchant summaries with AI').props.onValueChange(true));
+    expect(screen.control('Share merchant summaries with AI').props.value).toBe(true);
+    expect(screen.text()).not.toContain('Analysis preferences could not be saved.');
+  } finally {screen.unmount();}
+});
+
+it('keeps a newer preference choice when an earlier write fails',async()=>{
+  const initial={merchantSummary:false,transactionDetails:false,revision:2};
+  let settingsReads=0,preferenceWrites=0;
+  let rejectFirst!:(error:Error)=>void,resolveSecond!:(value:string)=>void;
+  const execute=vi.fn<AnalysisExecute>((action,body)=>{
+    if(action==='settings'){
+      settingsReads++;
+      return Promise.resolve(JSON.stringify({...initialSettings,detailedTransactions:true,preferences:initial}));
+    }
+    if(action==='preferences'){
+      preferenceWrites++;
+      if(preferenceWrites===1)return new Promise<string>((_resolve,reject)=>{rejectFirst=reject;});
+      return new Promise<string>(resolve=>{resolveSecond=resolve;});
+    }
+    return Promise.resolve(JSON.stringify(action==='preview'?{...preview,...JSON.parse(body),comparison:{from:'2026-09-01',to:'2026-09-10',currencies:[]}}:analysis));
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    act(()=>screen.control('Share merchant summaries with AI').props.onValueChange(true));
+    act(()=>screen.control('Include transaction details').props.onValueChange(true));
+    await act(async()=>{await Promise.resolve();});
+    expect(preferenceWrites).toBe(1);
+    await act(async()=>{rejectFirst(new Error('offline'));await Promise.resolve();await Promise.resolve();});
+    expect(preferenceWrites).toBe(2);
+    await act(async()=>resolveSecond(JSON.stringify({...initial,merchantSummary:true,transactionDetails:true,revision:3})));
+    expect(settingsReads).toBe(1);
+    expect(screen.control('Share merchant summaries with AI').props.value).toBe(true);
+    expect(screen.control('Include transaction details').props.value).toBe(true);
+    expect(screen.text()).not.toContain('Analysis preferences could not be saved.');
+  } finally {screen.unmount();}
+});
+
+it('sends an explicit follow-up question with the retained analysis scope',async()=>{
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
+    if(action==='settings')return JSON.stringify(initialSettings);
+    if(action==='chat')return JSON.stringify({analysis:'Synthetic follow-up.'});
+    return JSON.stringify(action==='preview'?{...preview,...JSON.parse(body),comparison:{from:'2026-09-01',to:'2026-09-10',currencies:[]}}:analysis);
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    await act(async()=>screen.control('Run analysis').props.onPress());
+    const question=screen.control('Question about this spending');
+    expect(question.props.multiline).toBe(true);
+    expect(question.props.onSubmitEditing).toBeUndefined();
+    act(()=>question.props.onChangeText('Which category changed most?'));
+    await act(async()=>screen.control('Ask').props.onPress());
+    const [action,body]=execute.mock.calls.find(([name])=>name==='chat')!;
+    expect(action).toBe('chat');
+    expect(JSON.parse(body)).toMatchObject({
+      provider:'openai',configurationRevision:configuration.revision,from:preview.from,to:preview.to,detail:false,mode:'ledger',merchantPatterns:'local',confirmed:true,consentMode:'provider',
+      messages:[{role:'assistant',content:analysis.analysis},{role:'user',content:'Which category changed most?'}],
+    });
+    expect(screen.labels()).toContain('AI: Synthetic follow-up.');
+  } finally {screen.unmount();}
+});
+
+it('keeps merchant grouping proposals separate from saved names until approval and supports undo',async()=>{
+  const pair={alias:'Metro Inc',canonical:'Metro'};
+  const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
+    if(action==='settings')return JSON.stringify(initialSettings);
+    if(action==='merchant_suggest')return JSON.stringify({suggestions:[pair]});
+    if(action==='merchant_update')return JSON.stringify({aliases:JSON.parse(body).remove?[]:[pair]});
+    return JSON.stringify({aliases:[]});
+  });
+  const screen=await renderAnalysis(execute);
+  const press=async(label:string)=>act(async()=>{screen.control(label).props.onPress();});
+  try {
+    await press('Group merchant names');
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','merchants']);
+    await press('Find matches with AI');
+    expect(execute.mock.calls.at(-1)).toEqual(['merchant_suggest',JSON.stringify({
+      provider:'openai',configurationRevision:configuration.revision,confirmed:true,consentMode:'provider',
+    })]);
+    await press('Group as Metro');
+    expect(screen.labels()).toContain('Undo grouping for Metro Inc');
+    await press('Undo grouping for Metro Inc');
+    expect(screen.labels()).not.toContain('Undo grouping for Metro Inc');
+    expect(execute.mock.calls.filter(([action])=>action==='merchant_update').map(([,body])=>JSON.parse(body)))
+      .toEqual([{...pair,source:'ai'},{alias:'Metro Inc',canonical:'Metro',remove:true}]);
+  } finally {screen.unmount();}
+});
+
+it('waits for the pending preference write before reading settings again on return',async()=>{
+  let preferences={merchantSummary:false,transactionDetails:false,revision:2};
+  let finish!:()=>void;
+  const execute=vi.fn<AnalysisExecute>(async action=>{
+    if(action==='settings')return JSON.stringify({...initialSettings,preferences});
+    if(action!=='preferences')throw new Error(action);
+    await new Promise<void>(resolve=>{finish=resolve;});
+    preferences={...preferences,merchantSummary:true,revision:3};
+    return JSON.stringify(preferences);
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    await act(async()=>screen.control('Share merchant summaries with AI').props.onValueChange(true));
+    await screen.focus(false);
+    await screen.focus(true);
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preferences']);
+    await act(async()=>finish());
+    expect(screen.control('Share merchant summaries with AI').props.value).toBe(true);
   } finally {screen.unmount();}
 });

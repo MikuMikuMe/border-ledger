@@ -1,10 +1,11 @@
+import {dark, light} from '../../../../shared/ui/pulse';
 import {createContext} from 'react';
 export const ReducedMotionContext=createContext(false);
-export const LOGIN_ACTION_COLORS = { background: '#174B37', foreground: '#F4F0E6' } as const;
-export const DARK_TEXT_COLORS = { muted: '#A5B2AA', accent: '#83C9B1', warning: '#D7B77E', error: '#FFB4A9' } as const;
+export const LOGIN_ACTION_COLORS = { background: light.accent, foreground: light.onAccent } as const;
+export const DARK_TEXT_COLORS = { muted: dark.muted, accent: dark.accent, warning: dark.attention, error: dark.danger } as const;
 
-export function statusBarStyle(screen: 'login' | 'about' | 'shell', dark: boolean): 'light-content' | 'dark-content' {
-  return screen === 'login' || dark ? 'light-content' : 'dark-content';
+export function statusBarStyle(_screen: 'login' | 'about' | 'shell', dark: boolean): 'light-content' | 'dark-content' {
+  return dark ? 'light-content' : 'dark-content';
 }
 
 type MotionPort = {

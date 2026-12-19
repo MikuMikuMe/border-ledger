@@ -1,246 +1,290 @@
-import {useMobileLanguage} from '../i18n/mobile-language';
+import {focus, icon, shape, space} from '../../../shared/ui/pulse';
+import {EntryLayer} from '../components/ui/DetailModal';
+import {PulseMark} from '../components/ui/PulseMark';
+import {pulseText} from '../components/ui/typography';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {BackHandler, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
-
-import {focusAccessibility, useAccessibilityReturnFocus, type FocusTarget} from '../features/finance/accessibilityFocus';
+import {useMobileLanguage} from '../i18n/mobile-language';
 import {palette} from '../components/ui/palette';
+import {RouteRefreshFrame} from '../components/ui/RouteRefresh';
+import {focusAccessibility, useAccessibilityReturnFocus, type FocusTarget} from '../features/finance/accessibilityFocus';
 import type {AddRequest} from '../features/finance/ManualTransactions';
-
 import type {ShellDestination} from '@/features/auth/authModel';
 
 export type Page = ShellDestination | 'more' | 'devices' | 'files' | 'budget' | 'wealth' | 'analysis' | 'categories';
+import type {SpendingAnalysisScope, CategoryEvidence} from '../features/budget/AnalysisContent';
+import type {EvidenceScope} from '../../../shared/pulse-navigation';
+export type RouteScope = EvidenceScope & {period?: SpendingAnalysisScope; category?: CategoryEvidence};
+type Route = RouteScope & {page: Page};
+export type Open = (page: Page, scope?: RouteScope) => void;
 const titles = {
-  analysis: 'AI analysis', budget: 'Budget', overview: 'Overview', activity: 'Activity', review: 'Review', more: 'More',
-  accounts: 'Accounts', recurring: 'Recurring', settings: 'Settings', categories: 'Categories',
-  capture: 'Notification capture', devices: 'Connected devices', files: 'Import and export', wealth: 'Wealth',
+  overview: 'Pulse', activity: 'Activity', review: 'Review', more: 'More',
+  analysis: 'Ask your ledger', budget: 'Budget', accounts: 'Accounts', recurring: 'Recurring',
+  settings: 'Settings', categories: 'Categories', capture: 'Notification capture',
+  devices: 'Connected devices', files: 'Import and export', wealth: 'Wealth',
 } as const satisfies Record<Page, string>;
-const pageHeading = {...titles, overview: 'Spending'} as const;
 const primary: Page[] = ['overview', 'activity', 'review', 'more'];
-const ledgerLinks: Page[] = ['analysis', 'budget', 'accounts', 'recurring', 'wealth'];
-const organizationLinks: Page[] = ['categories'];
+const ledgerLinks: Page[] = ['budget', 'recurring', 'wealth', 'accounts', 'categories', 'analysis'];
 const settingsLinks: Page[] = ['capture', 'devices'];
 const descriptions = {
   analysis: 'Spending patterns', budget: 'Category plans', accounts: 'Balances and bank connections', recurring: 'Upcoming payments',
-  files: 'Statements and backups', settings: 'Appearance and reporting',
+  files: 'Statements and backups', settings: 'Appearance and reporting', categories: 'Ledger organization',
   capture: 'Automatic capture setup', devices: 'Ledger access', wealth: 'Assets and net worth',
-} as const satisfies Partial<Record<Page, string>>;
-export function initialPath(destination: Page): Page[] {
-  return primary.includes(destination) ? [destination] : ['more', destination];
-}
-export function backPath(path: Page[]): Page[] {
-  return path.length > 1 ? path.slice(0, -1) : ['overview'];
-}
-function NavigationRow({page, dark, onOpen}: {page: Page; dark: boolean; onOpen(page: Page): void}) {
-  const {t:translateUi}=useMobileLanguage();
-  const description=Object.hasOwn(descriptions,page)?descriptions[page as keyof typeof descriptions]:undefined;
-  return <Pressable accessibilityRole="button" onPress={() => onOpen(page)} style={({pressed}) => [styles.row, themeStyles[Number(dark)].rule, pressed && styles.pressed]}>
-    <Text style={[styles.rowTitle, themeStyles[Number(dark)].text]}>{translateUi(titles[page])}</Text>
-    {description ? <Text style={[styles.description, themeStyles[Number(dark)].muted]}>{translateUi(description)}</Text> : null}
-  </Pressable>;
-}
-function BottomItem({page, active, dark, onSelect}: {page: Page; active: boolean; dark: boolean; onSelect(page: Page): void}) {
-  const {t:translateUi}=useMobileLanguage();
-  const p = palette(dark);
-  const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="tab" accessibilityState={{selected: active}} onPress={() => onSelect(page)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={({pressed}) => [styles.tab, {borderColor: focused ? p.accent : 'transparent'}, active && {backgroundColor: p.selected}, pressed && styles.pressed]}>
-    <Text style={[styles.tabText, {color: p.muted}, active && [styles.activeText, {color: p.accent}]]}>{translateUi(titles[page])}</Text>
-  </Pressable>;
-}
-function BottomBar({selected, dark, onSelect, hidden}: {selected: Page; dark: boolean; onSelect(page: Page): void; hidden: boolean}) {
-  const active = primary.includes(selected) ? selected : 'more';
-  return <View accessibilityRole="tablist" importantForAccessibility={hidden ? "no-hide-descendants" : "auto"} style={[styles.bar, themeStyles[Number(dark)].rule, {backgroundColor: palette(dark).surface}]}>
-    {primary.map(page => <BottomItem key={page} page={page} active={active === page} dark={dark} onSelect={onSelect}/>)}
-  </View>;
-}
-type Props = {
-  dark: boolean;
-  initialDestination: ShellDestination;
-  isFocused?: boolean;
-  onAbout(): void;
-  onSignOut(): Promise<void>;
-  renderPage(page: Page, onOpen: (page: Page) => void, addRequest: AddRequest | null, scrollToTop: () => void): React.ReactNode;
-};
-function MorePage({dark, onOpen, onAbout, onSignOut, busy, status}: {dark: boolean; onOpen(page: Page): void; onAbout(): void; onSignOut(): void; busy: boolean; status: string}) {
-  const {t:translateUi}=useMobileLanguage();
+} as const;
 
+const financePages = new Set<Page>(['activity', 'overview']);
+const retainedPages = new Set<Page>([...financePages, 'analysis', 'settings']);
+
+function initialPath(page: Page): Route[] {
+  return primary.includes(page) ? [{page}] : [{page: 'more'}, {page}];
+}
+function backPath(path: Route[]): Route[] {
+  return path.length > 1 ? path.slice(0, -1) : [{page: 'overview'}];
+}
+
+function DirectoryRow({dark, title, description, onPress}: {dark: boolean; title: string; description?: typeof descriptions[keyof typeof descriptions]; onPress(target: FocusTarget): void}) {
+  const p = palette(dark);
+  const {t} = useMobileLanguage();
+  const target = useRef<React.ComponentRef<typeof View>>(null);
+  return <Pressable ref={target} accessibilityRole="button" onPress={() => onPress(target)} android_ripple={{color: p.ripple}}
+    style={({pressed}) => [styles.row, {borderColor: p.border}, pressed && styles.pressed]}>
+    <View style={styles.rowCopy}>
+      <Text style={[styles.rowTitle, {color: p.text}]}>{title}</Text>
+      {description && <Text style={[styles.description, {color: p.muted}]}>{t(description)}</Text>}
+    </View>
+    <View accessible={false} style={[styles.chevron, {borderColor: p.muted}]}/>
+  </Pressable>;
+}
+type DirectoryProps = {dark: boolean; onOpen: Open; onAbout(): void};
+function DirectorySection({dark, title, pages, onOpen, remember}: {dark: boolean; title: string; pages: Page[]; onOpen: Open; remember?(target: FocusTarget): void}) {
+  const {t} = useMobileLanguage();
   return <>
-    <NavigationRow page="files" dark={dark} onOpen={onOpen}/>
-    <NavigationRow page="settings" dark={dark} onOpen={onOpen}/>
-    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>{translateUi("Your ledger")}</Text>
-    {ledgerLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}
-    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>{translateUi("App and account")}</Text>
-    <AboutLink dark={dark} onAbout={onAbout}/>
-    <Pressable accessibilityRole="button" accessibilityState={{disabled: busy}} disabled={busy} onPress={onSignOut} android_ripple={themeStyles[Number(dark)].ripple} style={[styles.row, themeStyles[Number(dark)].rule]}><Text style={[styles.signOut, themeStyles[Number(dark)].error]}>{busy ? translateUi("Signing out…") : translateUi("Sign out")}</Text></Pressable>
-    {status ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.signOut, themeStyles[Number(dark)].error]}>{status}</Text> : null}
+    <Text accessibilityRole="header" style={[styles.section, {color: palette(dark).text}]}>{title}</Text>
+    {pages.map(page => <DirectoryRow key={page} dark={dark} title={t(titles[page])} description={descriptions[page as keyof typeof descriptions]} onPress={target => {remember?.(target); onOpen(page);}}/>)}
   </>;
 }
-function useShellPath(initialDestination: ShellDestination, isFocused: boolean, menuOpen: boolean, closeMenu: () => void) {
-  const [path, setPath] = useState<Page[]>(() => initialPath(initialDestination));
-  const selected = path[path.length - 1];
-  useEffect(() => setPath(initialPath(initialDestination)), [initialDestination]);
+function MorePage({dark, onOpen, onAbout, onSignOut}: DirectoryProps & {onSignOut(): Promise<void>}) {
+  const {t} = useMobileLanguage();
+  const p = palette(dark);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const signOut = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try { await onSignOut(); } catch { setFailed(true); } finally { setBusy(false); }
+  };
+  return <>
+    <DirectorySection dark={dark} title={t('Your ledger')} pages={ledgerLinks} onOpen={onOpen}/>
+    <DirectorySection dark={dark} title={t('App and account')} pages={['files', 'settings']} onOpen={onOpen}/>
+    <DirectoryRow dark={dark} title={t('About Border Ledger')} onPress={onAbout}/>
+    <Pressable accessibilityRole="button" disabled={busy} accessibilityState={{disabled: busy}} onPress={() => {void signOut();}}
+      android_ripple={{color: p.ripple}} style={styles.signOut}>
+      <Text style={[styles.actionText, {color: p.error}]}>{t(busy ? 'Signing out…' : 'Sign out')}</Text>
+    </Pressable>
+    {failed && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{color: p.error}}>{t('Sign-out could not finish. Please try again.')}</Text>}
+  </>;
+}
+function SettingsLinks({dark, onOpen, onAbout, visible}: DirectoryProps & {visible: boolean}) {
+  const {t} = useMobileLanguage();
+  const origin = useRef<FocusTarget | null>(null);
+  const remember = (target: FocusTarget) => {origin.current = target;};
+  useEffect(() => {
+    if (!visible) return;
+    focusAccessibility(origin.current);
+    origin.current = null;
+  }, [visible]);
+  return <>
+    <DirectorySection dark={dark} title={t('Ledger organization')} pages={['categories']} onOpen={onOpen} remember={remember}/>
+    <DirectorySection dark={dark} title={t('Capture and access')} pages={settingsLinks} onOpen={onOpen} remember={remember}/>
+    <DirectoryRow dark={dark} title={t('About Border Ledger')} onPress={onAbout}/>
+  </>;
+}
+function ShellIcon({page, color}: {page: Page | 'add'; color: string}) {
+  const stroke = {backgroundColor: color, borderRadius: 2, height: icon.stroke};
+  const box = {borderColor: color, borderWidth: icon.stroke, borderRadius: 3};
+  return <View accessible={false} pointerEvents="none" style={styles.glyph}>
+    {page === 'overview' && [9, 19, 13, 17].map(height => <View key={height} style={[stroke, {width: 2.5, height, alignSelf: 'flex-end'}]}/>)}
+    {page === 'activity' && <View style={{gap: 4}}>
+      {[18, 14, 18].map((width, index) => <View key={index} style={[stroke, {width}]}/>)}
+    </View>}
+    {page === 'review' && <View style={[box, {width: 19, height: 19, alignItems: 'center'}]}>
+      <View style={{width: 10, height: 6, marginTop: 3, borderColor: color, borderBottomWidth: icon.stroke, borderLeftWidth: icon.stroke, transform: [{rotate: '-45deg'}]}}/>
+    </View>}
+    {page === 'more' && [0,1,2].map(i => <View key={i} style={[stroke, {width: 4, height: 4}]}/>)}
+    {page === 'add' && <><View style={[stroke, {width: 18}]}/><View style={[stroke, {width: 18, position: 'absolute', transform: [{rotate:'90deg'}]}]}/></>}
+  </View>;
+}
+function BottomItem({page, active, dark, twoColumns, onSelect}: {page: Page; active: boolean; dark: boolean; twoColumns: boolean; onSelect(page: Page): void}) {
+  const {t} = useMobileLanguage();
+  const p = palette(dark);
+  const [focused, setFocused] = useState(false);
+  return <Pressable accessibilityRole="tab" accessibilityState={{selected: active}} onPress={() => onSelect(page)}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} android_ripple={{color: p.ripple}}
+    style={({pressed}) => [styles.tab, twoColumns && styles.tabHalf, {borderColor: focused ? p.accent : 'transparent'}, pressed && styles.pressed]}>
+    <View style={[styles.indicator, twoColumns && styles.inlineIndicator, {backgroundColor: active ? p.selection : 'transparent'}]}><ShellIcon page={page} color={active ? p.accent : p.muted}/></View>
+    <Text style={[styles.tabText, {color: active ? p.accent : p.muted}, active && styles.activeText]}>{t(titles[page])}</Text>
+  </Pressable>;
+}
+function EntryAction({dark, onChoose, target}: {dark: boolean; onChoose(ref: FocusTarget): void; target: FocusTarget}) {
+  const {t} = useMobileLanguage();
+
+  const p = palette(dark);
+  return <Pressable ref={target} accessibilityRole="button" accessibilityLabel={t('Add transaction')}
+    onPress={() => onChoose(target)} android_ripple={{color: p.ripple}}
+    style={({pressed}) => [styles.entryButton, {backgroundColor: p.selection}, pressed && styles.pressed]}>
+    <ShellIcon page="add" color={p.accent}/>
+  </Pressable>;
+}
+type Props = {
+  dark: boolean; initialDestination: ShellDestination; isFocused?: boolean; onAbout(): void; onSignOut(): Promise<void>;
+  renderPage(page: Page, onOpen: Open, addRequest: AddRequest | null, scrollToTop: () => void, scope: RouteScope, visible: boolean, add: () => void): React.ReactNode;
+};
+function useHeaderLayout(title: string, page: Page, previous?: Route, actions?: React.ReactNode) {
+  const {width, fontScale} = useWindowDimensions();
+  if (!previous) return 'wrap';
+  if (width / fontScale < 320 || title.length > 12) return 'stacked';
+  return actions && !primary.includes(page) ? 'inline' : 'wrap';
+}
+function HeaderBackButton({previous,dark,back}:{previous:Route;dark:boolean;back():void}){
+  const {t} = useMobileLanguage();
+  const p = palette(dark);
+  return <Pressable accessibilityRole="button" accessibilityLabel={t('Back to {value1}', {value1: t(titles[previous.page])})}
+    onPress={back} android_ripple={{color: p.ripple}} style={styles.back}><Text style={[styles.actionText, {color: p.accent}]}>{t('Back')}</Text></Pressable>;
+}
+function StackedHeader({dark,backButton,actions,title}:{dark:boolean;backButton:React.ReactNode;actions?:React.ReactNode;title:string}){
+  return <View style={[styles.header, styles.stackedHeader]}>
+    {backButton}{actions}
+    <Text accessibilityRole="header" style={[styles.stackedTitle, {color: palette(dark).text}]}>{title}</Text>
+  </View>;
+}
+function PageHeader({page, previous, dark, back, actions}: {page: Page; previous?: Route; dark: boolean; back(): void; actions?: React.ReactNode}) {
+  const {t} = useMobileLanguage();
+  const p = palette(dark);
+  const spending = page === 'overview';
+  const title = t(spending ? 'Border Ledger' : titles[page]);
+  const layout = useHeaderLayout(title, page, previous, actions);
+  const backButton = previous ? <HeaderBackButton previous={previous} dark={dark} back={back}/> : null;
+  if (layout === 'stacked') return <StackedHeader dark={dark} backButton={backButton} actions={actions} title={title}/>;
+  const secondaryMenu = layout === 'inline';
+  return <View style={[styles.header, secondaryMenu && styles.secondaryHeader, spending && {backgroundColor: p.chartField}]}>
+    {spending && <PulseMark color={p.accent}/>}
+    {backButton}
+    <Text accessibilityRole="header" style={[styles.title, secondaryMenu && styles.secondaryTitle, spending && styles.brand, {color: p.text}]}>{title}</Text>
+    {actions}
+  </View>;
+}
+function PageBody({route, previous, back, dark, onOpen, onAbout, onSignOut, renderPage, request, visible, onChoose}: DirectoryProps & Pick<Props, 'onSignOut' | 'renderPage'> & {route: Route; previous?: Route; back(): void; request: AddRequest | null; visible: boolean; onChoose(ref: FocusTarget): void}) {
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const addTarget = useRef<React.ComponentRef<typeof View>>(null);
+  const scrollToTop = useCallback(() => scroll.current?.scrollTo({y: 0, animated: false}), []);
+  const {page} = route;
+  const header = (actions?: React.ReactNode) => visible && <PageHeader page={page} previous={previous} back={back} dark={dark} actions={actions}/>;
+  if (financePages.has(page)) return <>{visible && header(<EntryAction dark={dark} onChoose={onChoose} target={addTarget}/>)}{renderPage(page, onOpen, request, scrollToTop, route, visible, () => onChoose(addTarget))}</>;
+  return <RouteRefreshFrame dark={dark} scrollRef={scroll} contentStyle={page==='categories'?[styles.content,styles.categoryViewport]:styles.content} header={header}>
+    {page === 'more' ? <MorePage dark={dark} onOpen={onOpen} onAbout={onAbout} onSignOut={onSignOut}/> : renderPage(page, onOpen, null, scrollToTop, route, visible, () => onChoose(addTarget))}
+    {page === 'settings' && <SettingsLinks dark={dark} onOpen={onOpen} onAbout={onAbout} visible={visible}/>}
+  </RouteRefreshFrame>;
+}
+
+function useHardwareBack({isFocused,pathLength,selected,request,back}:{isFocused:boolean;pathLength:number;selected:Page;request:AddRequest|null;back():void}) {
   useEffect(() => {
     if (!isFocused) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (menuOpen) { closeMenu(); return true; }
-      if (path.length === 1 && selected === 'overview') return false;
-      setPath(backPath(path));
+      if (request) {request.onClose(); return true;}
+      if (pathLength === 1 && selected === 'overview') return false;
+      back();
       return true;
     });
     return () => subscription.remove();
-  }, [isFocused, path, selected, menuOpen, closeMenu]);
-  return {path, setPath, selected};
+  }, [isFocused, pathLength, selected, request, back]);
 }
-function AboutLink({dark, onAbout}: {dark: boolean; onAbout(): void}) {
-  const {t:translateUi}=useMobileLanguage();
 
-  const theme = themeStyles[Number(dark)];
-  return <Pressable accessibilityRole="button" onPress={onAbout} android_ripple={theme.ripple} style={[styles.row, theme.rule]}><Text style={[styles.rowTitle, theme.text]}>{translateUi("About Border Ledger")}</Text></Pressable>;
-}
-function SettingsLinks({dark, onOpen, onAbout}: {dark: boolean; onOpen(page: Page): void; onAbout(): void}) {
-  const {t:translateUi}=useMobileLanguage();
-
-  return <>
-    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>{translateUi("Ledger organization")}</Text>
-    {organizationLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}
-    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>{translateUi("Capture and access")}</Text>
-    {settingsLinks.map(page => <NavigationRow key={page} page={page} dark={dark} onOpen={onOpen}/>)}
-    <Text accessibilityRole="header" style={[styles.section, themeStyles[Number(dark)].muted]}>{translateUi("App information")}</Text>
-    <AboutLink dark={dark} onAbout={onAbout}/>
-  </>;
-}
-const addChoices = [['manual', 'Enter manually'], ['scan', 'Scan receipt']] as const;
-const addActionLabel = 'Add transaction';
-type AddChoice = AddRequest['mode'];
-function QuickAddMenu({dark, onChoose}: {dark: boolean; onChoose(mode: AddChoice): void}) {
-  const {t:translateUi}=useMobileLanguage();
-  const firstOption = useRef<React.ComponentRef<typeof View>>(null);
-  useEffect(() => {
-    const timer = setTimeout(() => focusAccessibility(firstOption), 0);
-    return () => clearTimeout(timer);
-  }, []);
-  return <>{addChoices.map(([mode, label]) => <Pressable key={mode} ref={mode === 'manual' ? firstOption : undefined} accessibilityRole="button" accessibilityLabel={translateUi(label)} onPress={() => onChoose(mode)} style={({pressed}) => [styles.addMenu, {backgroundColor: palette(dark).surface, borderColor: palette(dark).border}, pressed && styles.pressed]}>
-    <Text style={[styles.addLabel, themeStyles[Number(dark)].text]}>{translateUi(label)}</Text>
-  </Pressable>)}</>;
-}
-function QuickAdd({dark, open, onToggle, trigger, remember}: {dark: boolean; open: boolean; onToggle(open: boolean): void; trigger: FocusTarget; remember(ref: FocusTarget): void}) {
-  const {t:translateUi}=useMobileLanguage();
-  const p = palette(dark);
-  return <Pressable
-    ref={trigger}
-    accessibilityRole="button"
-    accessibilityLabel={translateUi(addActionLabel)}
-    accessibilityState={{expanded: open}}
-    onPress={() => {if (!open) remember(trigger); onToggle(!open);}}
-    style={({pressed}) => [styles.addButton, {backgroundColor: p.accent}, pressed && styles.addButtonPressed]}
-  >
-    <Text style={[styles.addLabel, styles.addButtonLabel, {color: p.onAccent}]}>{translateUi(addActionLabel)}</Text>
-  </Pressable>;
-}
-function useAddRequest(selected: Page, isFocused: boolean, closeMenu: () => void, onAccounts: () => void) {
+function useShellNavigation(initialDestination: ShellDestination, isFocused: boolean) {
+  const [path, setPath] = useState(() => initialPath(initialDestination));
   const [request, setRequest] = useState<AddRequest | null>(null);
   const {remember} = useAccessibilityReturnFocus(request !== null);
-  useEffect(() => { closeMenu(); setRequest(null); }, [selected, isFocused, closeMenu]);
-  const choose = (mode: AddChoice, ref: FocusTarget) => {
-    closeMenu();
+  const selected = path[path.length - 1].page;
+  useEffect(() => setPath(initialPath(initialDestination)), [initialDestination]);
+  useEffect(() => {setRequest(null);}, [path, isFocused]);
+  const back = useCallback(() => setPath(backPath), []);
+  useHardwareBack({isFocused, pathLength: path.length, selected, request, back});
+  const open: Open = (page, scope) => setPath(previous => [...previous, {page, ...scope}]);
+  const choose = (ref: FocusTarget) => {
     remember(ref);
-    const next: AddRequest = {
-      mode,
-      onClose: () => setRequest(current => current === next ? null : current),
-      onAccounts,
-    };
+    const next: AddRequest = {mode: 'manual', onAccounts: () => open('accounts'), onClose: () => setRequest(current => current === next ? null : current)};
     setRequest(current => current ?? next);
   };
-  return {request, choose};
+  return {path, request, choose, back, open, select: (page: Page) => setPath([{page}])};
 }
-function HeaderContent({title, dark, accessibility, children}: React.PropsWithChildren<{title: string; dark: boolean; accessibility: 'auto' | 'no-hide-descendants'}>) {
-  const {width, fontScale} = useWindowDimensions();
-  const titleNeedsOwnLine = width < 280 * fontScale;
-  return <View style={styles.headerContent}>
-    <Text importantForAccessibility={accessibility} accessibilityRole="header" style={[styles.title, titleNeedsOwnLine && styles.fullWidthTitle, themeStyles[Number(dark)].text]}>{title}</Text>
-    {children}
+
+const MountedPage = React.memo(PageBody, (before, after) => {
+  if (before.visible || after.visible) return false;
+  return before.route === after.route && before.renderPage === after.renderPage && before.dark === after.dark;
+});
+
+function PageSlot({route, path, index, ...props}: Omit<React.ComponentProps<typeof PageBody>, 'route' | 'visible' | 'previous'> & {route: Route; path: Route[]; index: number}) {
+  const visible = index === path.length - 1;
+  if (!visible && !retainedPages.has(route.page)) return null;
+  const previous = index < path.length ? path[index - 1] : undefined;
+  return <View style={visible ? styles.body : styles.hidden} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
+    <MountedPage {...props} route={route} previous={previous} visible={visible} request={visible ? props.request : null}/>
   </View>;
 }
+
+function PageStack({path, ...props}: Omit<React.ComponentProps<typeof PageBody>, 'route' | 'visible' | 'previous'> & {path: Route[]}) {
+  // Keep only visited finance tabs warm. A nested, scoped Activity has its own entry.
+  const [visited, setVisited] = useState<Route[]>([]);
+  const primaryPage = path[0].page;
+  useEffect(() => {
+    if (financePages.has(primaryPage)) setVisited(current => current.some(route => route.page === primaryPage) ? current : [...current, {page:primaryPage}]);
+  }, [primaryPage]);
+  const cached = visited.filter(route => route.page !== primaryPage);
+  return [...path, ...cached].map((route, index) => (
+    <PageSlot key={(index < path.length ? index : 0) + route.page} {...props} route={route} path={path} index={index}/>
+  ));
+}
+
 export function ShellNavigation({dark, initialDestination, isFocused = true, onAbout, onSignOut, renderPage}: Props) {
-  const {t:translateUi}=useMobileLanguage();
-
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [headerBottom, setHeaderBottom] = useState(0);
-  const addTrigger = useRef<React.ComponentRef<typeof View>>(null);
-  const {remember, suppress} = useAccessibilityReturnFocus(menuOpen);
-  const closeMenu = useCallback(() => setMenuOpen(false), []);
-  const {path, setPath, selected} = useShellPath(initialDestination, isFocused, menuOpen, closeMenu);
-  const {request: addRequest, choose: chooseAdd} = useAddRequest(selected, isFocused, closeMenu, () => setPath(['more', 'accounts']));
-  const [status, setStatus] = useState('');
-  const [busy, setBusy] = useState(false);
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const canGoBack = path.length > 1;
-  const scrollToTop = useCallback(() => scroll.current?.scrollTo({y: 0, animated: false}), []);
-  useEffect(scrollToTop, [selected, scrollToTop]);
-  const open = (page: Page) => setPath(previous => [...previous, page]);
-  const signOut = async () => {
-    if (busy) return;
-    setBusy(true); setStatus('');
-    try { await onSignOut(); } catch { setStatus(translateUi("Sign-out could not finish. Please try again.")); }
-    finally { setBusy(false); }
-  };
-  const selectAdd = (mode: AddChoice) => {
-    suppress();
-    chooseAdd(mode, addTrigger);
-  };
-  const backgroundAccessibility = menuOpen ? "no-hide-descendants" : "auto";
-  return <SafeAreaView style={[styles.safe, themeStyles[Number(dark)].safe]} edges={['top', 'bottom', 'left', 'right']}>
-    <View style={styles.header} onLayout={({nativeEvent: {layout}}) => setHeaderBottom(layout.y + layout.height)}>
-      {canGoBack ? <Pressable importantForAccessibility={backgroundAccessibility} accessibilityRole="button" accessibilityLabel={translateUi("Back to {value1}", {value1: translateUi(pageHeading[path[path.length - 2]])})} onPress={() => setPath(backPath(path))} android_ripple={themeStyles[Number(dark)].ripple} style={styles.back}><Text style={[styles.backText, themeStyles[Number(dark)].text]}>{translateUi("Back")}</Text></Pressable> : null}
-      <HeaderContent title={translateUi(pageHeading[selected])} dark={dark} accessibility={backgroundAccessibility}>
-        {selected === 'activity' ? <QuickAdd dark={dark} open={menuOpen} onToggle={setMenuOpen} trigger={addTrigger} remember={remember}/> : null}
-      </HeaderContent>
+  const {path, request, choose, back, open, select} = useShellNavigation(initialDestination, isFocused);
+  const {width, fontScale} = useWindowDimensions();
+  const twoColumns = width / fontScale < 280;
+  const p = palette(dark);
+  const activeTab = path[0].page;
+  return <EntryLayer><SafeAreaView style={[styles.safe, {backgroundColor: p.background}]} edges={['top', 'bottom', 'left', 'right']}>
+    <PageStack path={path} onChoose={choose} back={back} dark={dark} request={request} onOpen={open} onAbout={onAbout} onSignOut={onSignOut} renderPage={renderPage}/>
+    <View accessibilityRole="tablist" style={[styles.bar, {borderColor: p.border, backgroundColor: p.surface}]}>
+      {primary.map(page => <BottomItem key={page} page={page} active={activeTab === page} dark={dark} twoColumns={twoColumns} onSelect={select}/>)}
     </View>
-    <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" importantForAccessibility={backgroundAccessibility} style={styles.mainScroll} contentContainerStyle={styles.content}>
-      {selected === 'more' ? <MorePage dark={dark} onOpen={open} onAbout={onAbout} onSignOut={() => {void signOut();}} busy={busy} status={status}/> : renderPage(selected, open, addRequest, scrollToTop)}
-      {selected === 'settings' ? <SettingsLinks dark={dark} onOpen={open} onAbout={onAbout}/> : null}
-
-    </ScrollView>
-    <BottomBar selected={selected} dark={dark} hidden={menuOpen} onSelect={page => setPath([page])}/>
-    {menuOpen ? <>
-      <Pressable accessible={false} importantForAccessibility="no" accessibilityLabel={translateUi("Dismiss add menu")} onPress={closeMenu} style={[styles.menuBackdrop, {top: headerBottom}]}/>
-      <View pointerEvents="box-none" style={[styles.addPopover, {top: headerBottom + 4}]}><QuickAddMenu dark={dark} onChoose={selectAdd}/></View>
-    </> : null}
-  </SafeAreaView>;
+  </SafeAreaView></EntryLayer>;
 }
 const styles = StyleSheet.create({
-  safe: {flex: 1},
-  header: {paddingHorizontal: 22, paddingVertical: 8, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 16},
-  headerContent: {flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 16, rowGap: 8},
-  title: {flexGrow: 1, flexShrink: 0, maxWidth: '100%', fontFamily: 'Newsreader', fontSize: 34, lineHeight: 39},
-  fullWidthTitle: {width: '100%'},
-  back: {minWidth: 48, minHeight: 48, justifyContent: 'center'},
-  backText: {fontFamily: 'DMSans', fontSize: 16},
-  content: {width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 22, paddingBottom: 32},
-  mainScroll: {flex: 1},
-  menuBackdrop: {position: 'absolute', bottom: 0, left: 0, right: 0},
-  addPopover: {position: 'absolute', end: 22, maxWidth: '90%', gap: 8},
-  addButton: {minHeight: 48, minWidth: 48, maxWidth: '100%', marginStart: 'auto', paddingHorizontal: 16, paddingVertical: 8, justifyContent: 'center', alignItems: 'center', borderRadius: 12},
-  addButtonLabel: {textAlign: 'center'},
-  addButtonPressed: {opacity: 0.85},
-  addMenu: {minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8, borderWidth: 1},
-  addLabel: {fontFamily: 'DMSans', fontSize: 16, fontWeight: '600'},
-  section: {fontFamily: 'Newsreader', fontSize: 23, marginTop: 28, marginBottom: 8},
-  row: {minHeight: 56, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth},
-  rowTitle: {fontFamily: 'DMSans', fontSize: 18, fontWeight: '500'},
-  description: {fontFamily: 'DMSans', fontSize: 14, lineHeight: 21, marginTop: 4},
-  bar: {flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8, paddingVertical: 6, gap: 4, borderTopWidth: StyleSheet.hairlineWidth},
-  tab: {flexGrow: 1, minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingVertical: 8, borderWidth: 2},
-  tabText: {fontFamily: 'DMSans', fontSize: 13, fontWeight: '500', textAlign: 'center'},
-  activeText: {fontWeight: '700'},
-  signOut: {fontFamily: 'DMSans', fontSize: 16},
-  pressed: {opacity: 0.65},
+  safe: {flex: 1}, body: {flex: 1}, hidden: {display: 'none'},
+  header: {paddingHorizontal: space.gutter, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 16, rowGap: 6},
+  stackedHeader: {justifyContent: 'space-between'},
+  stackedTitle: {width: '100%', flexShrink: 0, ...pulseText.page, lineHeight: undefined},
+  secondaryHeader: {flexWrap: 'nowrap'},
+  secondaryTitle: {flexBasis: 0, flexShrink: 1},
+  title: {flexGrow: 1, flexShrink: 0, maxWidth: '100%', ...pulseText.page},
+  back: {minWidth: shape.target, minHeight: shape.target, justifyContent: 'center'},
+  content: {width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: space.gutter, paddingBottom: 32},
+  categoryViewport: {flex: 1, paddingBottom: 0},
+  brand: pulseText.amount,
+  entryButton: {minWidth: shape.target, minHeight: shape.target, justifyContent: 'center', alignItems: 'center', borderRadius: shape.target / 2},
+  actionText: pulseText.amount,
+  section: {...pulseText.section, marginTop: space.section, marginBottom: space.related},
+  row: {minHeight: 54, paddingVertical: 13, flexDirection: 'row', alignItems: 'center', gap: 16, borderBottomWidth: StyleSheet.hairlineWidth},
+  rowCopy: {flex: 1}, rowTitle: pulseText.body,
+  description: {...pulseText.support, marginTop: space.grid},
+  chevron: {width: 8, height: 8, borderTopWidth: icon.stroke, borderRightWidth: icon.stroke, transform: [{rotate: '45deg'}], marginEnd: 4},
+  signOut: {alignSelf: 'flex-start', minHeight: shape.target, justifyContent: 'center', marginTop: 18},
+  bar: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch', paddingHorizontal: 6, paddingVertical: 2, borderTopWidth: StyleSheet.hairlineWidth},
+  tab: {flex: 1, minWidth: shape.target, minHeight: shape.target, alignItems: 'center', justifyContent: 'center', paddingHorizontal: focus.offset, paddingVertical: focus.offset, borderWidth: focus.width, borderRadius: 6},
+  tabHalf: {flexBasis: '50%', flexGrow: 0, flexShrink: 0, flexDirection: 'row', flexWrap: 'wrap', columnGap: space.related, alignContent: 'center'},
+  inlineIndicator: {width: 32, marginBottom: 0},
+  indicator: {width: 52, height: 32, marginBottom: 2, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
+  glyph: {width: icon.size, height: icon.size, flexDirection: 'row', gap: 3, alignItems: 'center', justifyContent: 'center'},
+  tabText: {...pulseText.support, textAlign: 'center'},
+  activeText: {fontFamily: pulseText.section.fontFamily}, pressed: {opacity: 0.7},
 });
-const themeStyles = [palette(false), palette(true)].map(p => ({
-  text: {color: p.text},
-  muted: {color: p.muted},
-  rule: {borderColor: p.border},
-  safe: {backgroundColor: p.background},
-  error: {color: p.error},
-  ripple: {color: p.ripple},
-}));

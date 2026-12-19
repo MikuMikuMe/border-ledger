@@ -1,6 +1,7 @@
 import {describe,expect,it} from 'vitest';
 import {createSqliteD1Fixture} from './helpers/sqlite-d1';
 import {readAiLedgerSummary} from '../worker/ai-summary';
+import {removeMerchantAlias,saveMerchantAlias} from '../worker/merchant-aliases';
 const owner={userId:'owner',ledgerId:'personal'};
 describe('analysis summaries',()=>{
   it('defaults to aggregates and only includes transaction details when requested',async()=>{
@@ -39,5 +40,24 @@ describe('analysis summaries',()=>{
       expect(result.groups).toEqual(expect.arrayContaining([{category:'Food',currency:'CAD',kind:'refund',amountMinor:1000,count:2},{category:'Food',currency:'CAD',kind:'expense',amountMinor:600,count:2},{category:'Food',currency:'CAD',kind:'transfer',amountMinor:-60,count:2}]));
       expect(result.transactions?.map(row=>row.amountMinor)).toEqual([-300,300,500,-500,-100,40]);
     }finally{f.close();}
+  });
+  it('applies a reversible ledger-wide merchant alias only inside analysis',async()=>{
+    const f=createSqliteD1Fixture();try {
+      await f.db.prepare("INSERT INTO accounts(id,name,institution,kind,status,currency,ledger_id) VALUES('a','Cash','Bank','chequing','connected','CAD','personal')").run();
+      await f.db.prepare(`INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id) VALUES
+        ('manual','a','2026-10-05','Metro',-3000,'CAD','Transport','expense','confirmed','manual','manual','personal'),
+        ('synced','a','2026-10-06','Metro Inc',-5000,'CAD','Transport','expense','confirmed','plaid','synced','personal')`).run();
+      await saveMerchantAlias(f.db,owner,{alias:'Metro Inc',canonical:'Metro'});
+      const summary=await readAiLedgerSummary(f.db,owner,{from:'2026-10-01',to:'2026-10-31',detail:true,includeMerchants:true});
+      expect(summary.groups).toEqual([{category:'Transport',currency:'CAD',kind:'expense',amountMinor:8000,count:2}]);
+      expect(summary.transactions?.map(row=>row.merchant)).toEqual(['Metro','Metro']);
+      expect(summary.merchants?.[0].topSpending).toEqual([{merchant:'Metro',amountMinor:8000,payments:2}]);
+      const stored=await f.db.prepare('SELECT merchant FROM transactions ORDER BY id').all<{merchant:string}>();
+      expect(stored.results.map(row=>row.merchant)).toEqual(['Metro','Metro Inc']);
+      await expect(removeMerchantAlias(f.db,owner,{alias:'Metro Inc',canonical:'Stale'})).rejects.toThrow('grouping changed');
+      await removeMerchantAlias(f.db,owner,{alias:'Metro Inc',canonical:'Metro'});
+      const restored=await readAiLedgerSummary(f.db,owner,{from:'2026-10-01',to:'2026-10-31',detail:true});
+      expect(restored.transactions?.map(row=>row.merchant)).toEqual(['Metro','Metro Inc']);
+    } finally {f.close();}
   });
 });

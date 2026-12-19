@@ -152,13 +152,25 @@ async function readAlertPageRows(db: D1Database, context: FinancialContext, quer
       p.reason_codes_json, p.counted_currency, p.counted_amount_minor, e.event_type, e.event_time_basis,
       e.notification_posted_at, e.captured_at, e.source_profile_id, e.parser_version, e.bank_reference,
       e.merchant, e.account_id, e.direction, e.event_money_currency, e.event_money_amount_minor,
-      t.date AS transaction_date, e.created_at
+      t.date AS transaction_date, e.created_at,
+      CASE WHEN e.event_type = 'authorization_reversal' AND e.direction = 'none'
+        AND p.state = 'needs_review' AND length(trim(e.bank_reference)) BETWEEN 1 AND 128 THEN (
+        SELECT CASE WHEN count(*) = 1 THEN min(original.event_id) END
+        FROM alert_events original
+        WHERE original.ledger_id = e.ledger_id AND original.account_id = e.account_id
+          AND original.source_profile_id = e.source_profile_id
+          AND original.instrument_hint_kind IS e.instrument_hint_kind
+          AND original.instrument_hint_value IS e.instrument_hint_value
+          AND original.event_type = 'purchase_notice' AND original.direction = 'outflow'
+          AND original.event_money_currency = e.event_money_currency
+          AND lower(trim(original.bank_reference)) = lower(trim(e.bank_reference))
+      ) END AS original_event_id
     FROM alert_projections p
     JOIN alert_events e ON e.event_id = p.event_id AND e.ledger_id = p.ledger_id
     LEFT JOIN transactions t ON t.id = p.transaction_id AND t.account_id = e.account_id AND t.ledger_id = p.ledger_id
     WHERE ${clauses.join(' AND ')}
     ORDER BY e.created_at DESC, COALESCE(e.raw_event_id,e.event_id) DESC
-    LIMIT ?`).bind(...bindings, limit + 1).all<AlertPageRow>();
+    LIMIT ?`).bind(...bindings, limit + 1).all<AlertPageRow & { original_event_id: string | null }>();
   return result.results ?? [];
 }
 
@@ -283,7 +295,36 @@ function pageCandidates(row: AlertPageRow, evidence: AlertEvidence, links: Retur
   };
 }
 
-function pageItem(row: AlertPageRow, evidence: AlertEvidence) {
+function fitsReversal(allocation: NonNullable<ReturnType<typeof eventMoney>>, remaining: NonNullable<ReturnType<typeof countedMoney>>) {
+  return allocation.currency === remaining.currency && allocation.amountMinor <= remaining.amountMinor;
+}
+
+function affectedMoney(row: AlertPageRow) {
+  if (row.state === 'provisional') return countedMoney(row) ?? eventMoney(row);
+  return eventMoney(row) ?? countedMoney(row);
+}
+
+function reversalRelation(original: AlertPageRow, amount: number) {
+  return amount === original.event_money_amount_minor ? 'cancels' as const : 'partially_reverses' as const;
+}
+
+function reversalAction(row: AlertPageRow, original?: AlertPageRow) {
+  if (!original?.transaction_id || original.state !== 'provisional') return null;
+  if (original.revision > row.revision) return null;
+  const allocation = eventMoney(row);
+  const remaining = countedMoney(original);
+  if (!allocation || !remaining) return null;
+  if (!fitsReversal(allocation, remaining)) return null;
+  return {
+    targetId: original.raw_event_id,
+    candidateTransactionId: original.transaction_id,
+    relation: reversalRelation(original, allocation.amountMinor),
+    allocatedMoney: allocation,
+  };
+}
+
+function pageItem(row: AlertPageRow, evidence: AlertEvidence, original?: AlertPageRow) {
+  const reversal = reversalAction(row, original);
   const provenance = (evidence.provenanceByProjection.get(row.id) ?? []).map(pageProvenance);
   const links = (evidence.linksByEvent.get(row.event_id) ?? []).map(pageLink);
   const { transactionId, annotation, reason: annotationDisabledReason } = pageAnnotation(row, evidence);
@@ -292,9 +333,10 @@ function pageItem(row: AlertPageRow, evidence: AlertEvidence) {
     eventId: row.raw_event_id,
     transactionId,
     eventType: row.event_type,
+    direction: row.direction,
     state: row.state,
     countedMoney: countedMoney(row),
-    affectedMoney: eventMoney(row) ?? countedMoney(row),
+    affectedMoney: affectedMoney(row),
     reportingDate: reportingDate(row),
     revision: Number(row.revision),
     reasonCodes: boundedJsonStrings(row.reason_codes_json, MAX_REASON_CODES),
@@ -311,8 +353,8 @@ function pageItem(row: AlertPageRow, evidence: AlertEvidence) {
     provenance,
     candidates,
     links,
-    linkAction,
-    linkDisabledReason,
+    linkAction: reversal ?? linkAction,
+    linkDisabledReason: reversal ? null : linkDisabledReason,
     annotation: annotation ?? null,
     annotationDisabledReason,
   };
@@ -327,10 +369,11 @@ export async function readMobileAlertPage(db: D1Database, suppliedContext: Finan
   const hasMore = rows.length > limit;
   const visibleRows = hasMore ? rows.slice(0, limit) : rows;
   const last = visibleRows.at(-1);
+  const byId = new Map(visibleRows.map((row) => [row.event_id, row]));
   const evidence = await readAlertEvidence(db, context, visibleRows);
   await assertFinancialAuthority(db, context, 'ledger:read');
   return {
-    items: visibleRows.map((row) => pageItem(row, evidence)),
+    items: visibleRows.map((row) => pageItem(row, evidence, row.original_event_id ? byId.get(row.original_event_id) : undefined)),
     page: {
       nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, eventId: last.raw_event_id }) : null,
       limit,

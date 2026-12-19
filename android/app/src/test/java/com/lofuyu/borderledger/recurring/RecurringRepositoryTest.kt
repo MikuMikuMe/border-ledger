@@ -6,6 +6,19 @@ import org.junit.Test
 
 class RecurringRepositoryTest {
     @Test
+    fun sendsObservedAndMissingEstimateCurrenciesToTheRecurringView() {
+        val summary = RecurringJson.decodeSummary(
+            """{"monthlyByCurrency":{"CAD":0,"CNY":0},"yearlyByCurrency":{"CAD":0,"CNY":0},
+                "observedMonthlyEstimateCurrencies":["CAD"],"missingMonthlyEstimateCurrencies":["CNY","CAD"],
+                "subscriptionByCurrency":{},"actualCostByCurrency":{},"upcoming":[],"latestPaymentChanges":[],
+                "streamCount":3,"coverageWarnings":[],"state":"incomplete"}""".encodeToByteArray(),
+        )
+        val payload = com.lofuyu.borderledger.react.BridgePayloads.recurringSummary(summary)
+        assertEquals(listOf("CAD"), payload["observedMonthlyEstimateCurrencies"])
+        assertEquals(listOf("CNY", "CAD"), payload["missingMonthlyEstimateCurrencies"])
+    }
+
+    @Test
     fun decodesInitialCurrenciesAndPreservesSourceValues() {
         val page = RecurringJson.decodePage(
             """

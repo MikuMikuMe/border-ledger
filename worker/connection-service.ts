@@ -5,7 +5,7 @@ import type { D1Database, D1Statement } from './db-types';
 import type { OwnerContext } from './mobile-auth';
 import { requireRecentOwnerApproval } from './mobile-auth';
 import { decryptAccessToken, encryptAccessToken } from './plaid';
-import type { CurrencyCode } from '../src/domain/currencies';
+import {mobileAccount,readAccountOverview} from './account-overview';
 import { nonEmptyString } from './input-bounds';
 import {
   ConnectionServiceError,
@@ -404,17 +404,12 @@ export function createConnectionService(env: ConnectionServiceEnv, provider: Pla
     owner=immutableFinancialContext(owner);
     await assertFinancialAuthority(env.DB,owner,'ledger:read');
     const boundedLimit = Math.min(Math.max(limit, 1), 100);
-    const rows = await env.DB.prepare(`SELECT a.id, a.name, a.institution, a.kind, a.status, a.currency AS default_currency,
-      a.last_synced_at, GROUP_CONCAT(DISTINCT ac.currency) AS allowed_currencies
-      FROM accounts a LEFT JOIN account_currencies ac ON ac.account_id = a.id AND ac.ledger_id=a.ledger_id
-      WHERE a.ledger_id=? AND a.id > COALESCE(?, '') GROUP BY a.id ORDER BY a.id LIMIT ?`).bind(owner.ledgerId,cursor ?? null, boundedLimit + 1).all<{
-        id: string; name: string; institution: string; kind: string; status: string; default_currency: CurrencyCode; last_synced_at: string | null; allowed_currencies: string | null;
-      }>();
+    const rows=await readAccountOverview(env.DB,owner,{cursor,limit:boundedLimit+1});
     await assertFinancialAuthority(env.DB,owner,'ledger:read');
-    const page = rows.results.slice(0, boundedLimit);
+    const page = rows.slice(0, boundedLimit);
     return {
-      accounts: page.map((row) => ({ id: row.id, name: row.name, institution: row.institution, kind: row.kind, status: row.status, defaultCurrency: row.default_currency, allowedCurrencies: (row.allowed_currencies ?? row.default_currency).split(','), lastSyncedAt: row.last_synced_at })),
-      nextCursor: rows.results.length > boundedLimit ? page.at(-1)?.id ?? null : null,
+      accounts: page.map(mobileAccount),
+      nextCursor: rows.length > boundedLimit ? page.at(-1)?.id ?? null : null,
       limit: boundedLimit,
     };
   }

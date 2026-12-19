@@ -3,62 +3,218 @@ import {beforeEach,describe,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');
 const {create,act}=require('react-test-renderer');
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({NativeModules:{NativeReceiptScanner:{scan:()=>native.scan()}},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
-const native=vi.hoisted(()=>({write:vi.fn(async()=>({status:'completed'})),matches:[] as unknown[],operations:[] as unknown[],settings:vi.fn(async()=>{throw new Error('unavailable');}),scan:vi.fn<()=>Promise<string|null>>(async()=> 'COFFEE SHOP\n2026-11-20\nTOTAL $12.50')}));
+const backHandlers=new Set<()=>boolean>();
+const back=()=>act(()=>[...backHandlers].reverse().some(handler=>handler()));
+const keyboard={isVisible:vi.fn(()=>false),dismiss:vi.fn()};
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({
+  useWindowDimensions:()=>({width:360,fontScale:2}),Keyboard:keyboard,Alert:{alert:(...args:unknown[])=>native.alert(...args)},
+  BackHandler:{addEventListener:(_:string,handler:()=>boolean)=>{backHandlers.add(handler);return {remove:()=>backHandlers.delete(handler)};}},
+  StatusBar:{currentHeight:27},Image:'Image',FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),NativeModules:{NativeReceiptScanner:{scan:()=>native.scan()}},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+const native=vi.hoisted(()=>({alert:vi.fn(),write:vi.fn(async()=>({status:'completed',operationId:'op'})),matches:[] as unknown[],operations:[] as unknown[],settings:vi.fn(async()=>{throw new Error('unavailable');}),scan:vi.fn<()=>Promise<string|null>>(async()=> 'COFFEE SHOP\n2026-11-20\nTOTAL $12.50')}));
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:{readCategories:async()=>JSON.stringify({categories:[{name:"Food",archived:false}]}),readManualMatches:async()=>JSON.stringify({matches:native.matches}),startManualWrite:native.write,onChanged:()=>({remove(){}})}}));
 vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:{readOperations:async()=>native.operations}}));
 vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:{execute:native.settings}}));
 const {CategoryServicesContext}=await import('../mobile/src/features/finance/categoryServices');
 const categoryServices={readCategories:async()=>JSON.stringify({categories:[{name:'Food',archived:false}]}),categoryAction:async(action:string)=>JSON.stringify(action==='preview'?{from:'Food',to:'Dining',transactions:1,budget:{},conflicts:[],version:'v1'}:{ok:true})};
+const {EntryLayer}=await import('../mobile/src/components/ui/DetailModal');
+const {ShellNavigation}=await import('../mobile/src/screens/ShellNavigation');
 const {ManualTransactions}=await import('../mobile/src/features/finance/ManualTransactions');
 import type {AddRequest} from '../mobile/src/features/finance/ManualTransactions';
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
 const account={id:'boc',displayName:'Bank of China',institution:null,instrument:null,currencies:['CNY'],lastSuccessfulSyncAt:null};
 const snapshot=(accounts:any[])=>({accounts,transactions:[]});
-const makeController=(state:any,mutation={blocked:false,status:'completed'})=>({snapshot:{current:()=>state},mutation:{current:()=>mutation,submit:async(_:string,write:()=>Promise<unknown>)=>{await write();}},reload:vi.fn(),recover:vi.fn()});
+const makeController=(state:any,mutation={blocked:false,status:'completed'})=>({snapshot:{current:()=>state},mutation:{current:()=>mutation,submit:async(_:string,write:()=>Promise<unknown>)=>write()},reload:vi.fn(),recover:vi.fn()});
 const settle=()=>act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
-beforeEach(()=>{native.scan.mockReset().mockResolvedValue('COFFEE SHOP\n2026-11-20\nTOTAL $12.50');native.write.mockClear();});
+beforeEach(()=>{keyboard.dismiss.mockClear();native.alert.mockClear();native.scan.mockReset().mockResolvedValue('COFFEE SHOP\n2026-11-20\nTOTAL $12.50');native.write.mockReset().mockResolvedValue({status:'completed',operationId:'op'});});
 async function render(state:any,onCategoryCleanup?:()=>Promise<boolean>,mode:AddRequest['mode']='manual',mutation?:{blocked:boolean;status:string}){
   const controller=makeController(state,mutation),onAccounts=vi.fn();
   let tree:any,request:AddRequest|null=null;
-  const element=()=>React.createElement(CategoryServicesContext.Provider,{value:categoryServices},React.createElement(ManualTransactions,{dark:false,controller,operationId:()=> 'op',addRequest:request,onCategoryCleanup}));
+  const element=()=>React.createElement(EntryLayer,null,React.createElement(CategoryServicesContext.Provider,{value:categoryServices},
+    React.createElement(ManualTransactions,{dark:false,controller,operationId:()=> 'op',addRequest:request,onCategoryCleanup})));
   const update=()=>tree.update(element());
   const open=(next:AddRequest['mode'])=>{
     request={mode:next,onAccounts,onClose:()=>{request=null;update();}};
     update();
   };
-  await act(async()=>{tree=create(element());});
+  const focus=vi.fn();
+  const createNodeMock=({props}:any)=>props.accessibilityLabel==='Amount'?{focus}:null;
+  await act(async()=>{tree=create(element(),{createNodeMock});});
   await act(async()=>{open(mode);});
   await settle();
-  return {tree,controller,update,open,onAccounts};
+  return {tree,controller,update,open,onAccounts,focus};
 }
 describe('manual transaction account states',()=>{
-  it('refreshes Activity after category cleanup even when the entry is canceled',async()=>{
-    native.write.mockClear();const onCategoryCleanup=vi.fn(async()=>true),{tree}=await render({phase:'ready',data:snapshot([account]),message:null},onCategoryCleanup);
-    act(()=>tree.root.findByProps({accessibilityLabel:'Manage categories'}).props.onPress());
-    act(()=>tree.root.findByProps({accessibilityLabel:'Manage Food'}).props.onPress());
-    act(()=>tree.root.findByProps({accessibilityLabel:'Rename or merge into'}).props.onChangeText('Dining'));
-    await act(async()=>tree.root.findByProps({accessibilityLabel:'Preview changes'}).props.onPress());
-    await act(async()=>tree.root.findByProps({accessibilityLabel:'Confirm changes'}).props.onPress());
-    expect(onCategoryCleanup).toHaveBeenCalledWith({from:'Food',to:'Dining'});
-    act(()=>tree.root.findByProps({accessibilityLabel:'Cancel'}).props.onPress());
-    expect(native.write).not.toHaveBeenCalled();act(()=>tree.unmount());
+  it.each(['overview','activity'])('opens Add in the focused %s window and protects edits on Back',async(initialDestination)=>{
+    const state={phase:'ready',data:snapshot([account]),message:null},controller=makeController(state);
+    const renderPage=(_:unknown,__:unknown,addRequest:AddRequest|null)=>React.createElement(ManualTransactions,{dark:false,controller,operationId:()=> 'op',addRequest});
+    const focus=vi.fn();
+    let tree:any;
+    await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:categoryServices},
+      React.createElement(ShellNavigation,{dark:false,initialDestination,renderPage})),
+      {createNodeMock:({props}:any)=>props.accessibilityLabel==='Amount'?{focus}:null});});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    const hiddenNavigation=()=>tree.root.findAllByProps({importantForAccessibility:'no-hide-descendants'})
+      .some((node:any)=>node.findAllByProps({accessibilityRole:'tablist'}).length);
+    try{
+      await act(async()=>field('Add transaction').props.onPress());
+      expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+      expect(hiddenNavigation()).toBe(true);
+      act(()=>field('Amount').props.onLayout());
+      act(()=>field('Amount').props.onLayout());
+      expect(focus).toHaveBeenCalledOnce();
+      act(()=>field('Amount').props.onChangeText('8.91'));
+      back();
+      expect(native.alert.mock.lastCall?.[0]).toBe('Discard transaction?');
+      act(()=>native.alert.mock.lastCall?.[2][1].onPress());
+      expect(tree.root.findAllByProps({accessibilityLabel:'Amount'})).toHaveLength(0);
+      expect(hiddenNavigation()).toBe(false);
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
   });
-
+  it('keeps an editor viewport during rotation without refocusing Amount after keyboard dismissal',async()=>{
+    const {tree,focus}=await render({phase:'ready',data:snapshot([account])});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    try{
+      const amount=field('Amount'),description=field('Description');
+      act(()=>amount.props.onLayout());
+      act(()=>amount.props.onChangeText('42'));
+      act(()=>description.props.onChangeText('Coffee'));
+      keyboard.isVisible.mockReturnValueOnce(true);
+      back();
+      expect(keyboard.dismiss).toHaveBeenCalledOnce();
+      act(()=>amount.props.onLayout());
+      expect(focus).toHaveBeenCalledOnce();
+      expect(field('Amount')).toBe(amount);
+      expect(field('Description')).toBe(description);
+      expect(amount.props.value).toBe('42');
+      expect(description.props.value).toBe('Coffee');
+      const scroll=tree.root.findByType('ScrollView');
+      expect(Object.assign({},...scroll.props.style).minHeight).toBeGreaterThanOrEqual(48);
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
+  it('previews a description in the same window and returns to the draft without saving',async()=>{
+    const {tree}=await render({phase:'ready',data:{...snapshot([{...account,currencies:['CAD']}]),timeZone:'America/Toronto'}});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    try{
+      expect(tree.root.findAllByProps({accessibilityLabel:'Describe purchase'})).toHaveLength(1);
+      act(()=>field('Describe purchase').props.onPress());
+      expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+      act(()=>field('Purchase description').props.onChangeText('Lunch at Metro yesterday CAD 23.50'));
+      back();
+      expect(field('Amount').props.value).toBe('');
+      act(()=>field('Describe purchase').props.onPress());
+      act(()=>field('Purchase description').props.onChangeText('Lunch at Metro yesterday CAD 23.50'));
+      act(()=>field('Use details').props.onPress());
+      expect(field('Amount').props.value).toBe('23.50');
+      expect(field('Description').props.value).toBe('Metro');
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
+  it('returns from a search to an intact draft with Save outside the scrolling fields',async()=>{
+    const {tree,focus}=await render({phase:'ready',data:snapshot([account]),message:null});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    try{
+      act(()=>field('Amount').props.onLayout());
+      act(()=>field('Amount').props.onChangeText('8.91'));
+      act(()=>field('Choose category').props.onPress());
+      expect(tree.root.findAllByProps({accessibilityLabel:'Amount'})).toHaveLength(0);
+      expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+      expect(tree.root.findAllByType('ScrollView').some((scroll:any)=>scroll.findAllByType('FlatList').length)).toBe(false);
+      keyboard.isVisible.mockReturnValueOnce(true);
+      back();
+      expect(keyboard.dismiss).toHaveBeenCalledOnce();
+      expect(field('Search or add a category')).toBeTruthy();
+      back();
+      expect(field('Amount').props.value).toBe('8.91');
+      act(()=>field('Amount').props.onLayout());
+      expect(focus).toHaveBeenCalledOnce();
+      const inset=tree.root.findByType('SafeAreaView');
+      expect(inset.props.edges).toContain('bottom');
+      expect(inset.findAllByType('KeyboardAvoidingView')).toHaveLength(1);
+      expect(inset.findByProps({accessibilityLabel:'Save transaction'})).toBeTruthy();
+      expect(tree.root.findAllByType('ScrollView').some((scroll:any)=>scroll.findAllByProps({accessibilityLabel:'Save transaction'}).length)).toBe(false);
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
+  it('reuses the loaded category tree and search keys across typing, selection and reopen',async()=>{
+    const categories=['Food','Groceries','Rent',...Array.from({length:97},(_,i)=>'Category '+i)]
+      .map((name,position)=>({name,position,archived:false,parent:name==='Groceries'?'Food':null}));
+    const read=vi.spyOn(categoryServices,'readCategories').mockResolvedValue(JSON.stringify({categories}));
+    const {tree,focus}=await render({phase:'ready',data:snapshot([account])});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    const rows=vi.spyOn(await import('../src/domain/category-tree'),'categoryRows');
+    const normalize=vi.spyOn(String.prototype,'normalize');
+    const icons=vi.spyOn(await import('../shared/category-symbols'),'resolveIcon');
+    try{
+      act(()=>field('Amount').props.onLayout());
+      act(()=>field('Amount').props.onChangeText('8.91'));
+      act(()=>field('Choose category').props.onPress());
+      const search=field('Search or add a category');
+      icons.mockClear();
+      act(()=>search.props.onChangeText('r'));
+      expect(field('Food / Groceries').props.disabled).toBe(false);
+      act(()=>search.props.onChangeText('ＲＥＮＴ'));
+      expect(tree.root.findAllByProps({accessibilityLabel:'Create “ＲＥＮＴ”'})).toHaveLength(0);
+      expect(icons.mock.calls.map(([category])=>category.name)).not.toContain('Rent');
+      icons.mockClear();
+      act(()=>field('Rent').props.onPress());
+      expect(icons.mock.calls.map(([category])=>category.name)).toEqual(['Rent']);
+      expect(field('Amount').props.value).toBe('8.91');
+      expect(field('Choose category').props.accessibilityValue.text).toBe('Rent');
+      act(()=>field('Choose category').props.onPress());
+      expect(field('Search or add a category').props.value).toBe('');
+      expect(field('Rent').props.accessibilityState.checked).toBe(true);
+      expect(focus).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledOnce();
+      const folded=normalize.mock.contexts.filter(value=>String(value)==='Category 96');
+      expect({rebuilds:rows.mock.calls.length,refolded:folded.length}).toEqual({rebuilds:0,refolded:0});
+    }finally{rows.mockRestore();normalize.mockRestore();icons.mockRestore();read.mockRestore();act(()=>tree.unmount());}
+  });
+  it('fits the category title and localized hint without changing the Return action',async()=>{
+    const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
+    try{
+      act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
+      const search=tree.root.findByProps({accessibilityLabel:'Search or add a category'});
+      expect(search.props).toMatchObject({placeholder:'Search or add a category',multiline:true,submitBehavior:'blurAndSubmit'});
+      const heading=tree.root.findByProps({accessibilityRole:'header'});
+      expect(Object.assign({},...heading.props.style.flat()).lineHeight).toBeUndefined();
+    }finally{act(()=>tree.unmount());}
+  });
+  it('insets the full-height form and lets the amount row start a local scan without losing a typed amount',async()=>{
+    const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
+    expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+    const body=tree.root.findByProps({accessibilityViewIsModal:true});
+    expect(body.props.style.flat(2)).toContainEqual({paddingTop:27});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    const fields=body.findAll((node:any)=>node.type==='TextInput'||node.type==='Pressable').map((node:any)=>node.props.accessibilityLabel);
+    expect(fields.indexOf('Amount')).toBeLessThan(fields.indexOf('Scan receipt'));
+    act(()=>field('Amount').props.onChangeText('19.50'));
+    expect(tree.root.findAllByProps({accessibilityLabel:'Receipt options'})).toHaveLength(1);
+    await act(async()=>{field('Scan receipt').props.onPress();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(native.scan).toHaveBeenCalledOnce();expect(native.write).not.toHaveBeenCalled();
+    expect(field('Amount').props.value).toBe('19.50');
+    act(()=>tree.unmount());
+  });
   it('opens the form with accounts without visiting Accounts',async()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
     expect(tree.root.findByProps({accessibilityLabel:'Description'})).toBeTruthy();
     expect(JSON.stringify(tree.toJSON())).not.toContain('Add an account before');
     act(()=>tree.unmount());
   });
-  it('saves a manually entered transaction and reports success',async()=>{
-    native.write.mockClear();const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
+  it('saves once when a manual transaction receives two quick Save taps',async()=>{
+    native.write.mockClear();const {tree,controller,update}=await render({phase:'ready',data:snapshot([account]),message:null});
+    const {MutationGate}=await import('../mobile/src/features/finance/model');
+    const gate=new MutationGate(update);Object.assign(controller,{mutation:gate});
+    await act(async()=>gate.recover(async()=>[]));
     for(const [label,value] of [['Description','Coffee'],['Amount','12.34']]){
       act(()=>tree.root.findByProps({accessibilityLabel:label}).props.onChangeText(value));
     }
     act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
     act(()=>tree.root.findByProps({accessibilityLabel:'Food'}).props.onPress());
-    await act(async()=>{tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.onPress();await new Promise(resolve=>setTimeout(resolve,0));});
+    const save=tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.onPress;
+    await act(async()=>{save();save();await new Promise(resolve=>setTimeout(resolve,0));});
     expect(native.write).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(tree.toJSON())).toContain('Transaction saved.');act(()=>tree.unmount());
   });
@@ -66,9 +222,23 @@ describe('manual transaction account states',()=>{
     native.write.mockClear();const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('COFFEE SHOP');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('12.50');
+    act(()=>tree.root.findByProps({accessibilityLabel:'Transaction details'}).props.onPress());
     expect(tree.root.findByProps({accessibilityLabel:'Date (YYYY-MM-DD)'}).props.value).toBe('2026-11-20');
     expect(tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.disabled).toBe(true);
     act(()=>tree.root.findByProps({accessibilityLabel:'Confirm receipt currency'}).props.onPress());
+    expect(native.write).not.toHaveBeenCalled();act(()=>tree.unmount());
+  });
+  it('keeps the account currency for an unsupported receipt currency until the user chooses and confirms',async()=>{
+    native.scan.mockResolvedValueOnce('SHOP\n2026-11-20\nTOTAL EUR 12.50');
+    const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    expect(field('Currency').props.accessibilityValue.text).toBe('CNY');
+    expect(field('Confirm receipt currency')).toBeTruthy();
+    act(()=>field('Currency').props.onPress());act(()=>field('More currencies').props.onPress());
+    act(()=>field('Search currencies').props.onChangeText('EUR'));act(()=>field('EUR').props.onPress());
+    expect(field('Currency').props.accessibilityValue.text).toBe('EUR');
+    act(()=>field('Confirm receipt currency').props.onPress());
+    expect(tree.root.findAllByProps({accessibilityLabel:'Confirm receipt currency'})).toHaveLength(0);
     expect(native.write).not.toHaveBeenCalled();act(()=>tree.unmount());
   });
   it('finishes local scanning while optional AI settings remain unavailable',async()=>{
@@ -105,8 +275,13 @@ describe('manual transaction account states',()=>{
     const {tree,open}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     let complete!:(value:string)=>void;native.scan.mockImplementationOnce(()=>new Promise<string>(resolve=>{complete=resolve;}));
     act(()=>tree.root.findByProps({accessibilityLabel:'Scan again'}).props.onPress());
+    for(const accessibilityLabel of ['Transaction details','Choose date'])act(()=>tree.root.findByProps({accessibilityLabel}).props.onPress());
+    const calendar={accessibilityLabel:'Dismiss Choose date'};
+    expect(tree.root.findAllByProps(calendar)).toHaveLength(1);
     await act(async()=>{open('manual');});
+    expect(tree.root.findAllByProps(calendar)).toHaveLength(0);
     await act(async()=>{complete('OLD RECEIPT\n2026-11-20\nTOTAL 12.50');await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(tree.root.findAllByType('Text').map((item:any)=>item.children.join('')).join(' ')).not.toContain('OLD RECEIPT');
     expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('');
     act(()=>tree.unmount());
@@ -162,6 +337,22 @@ describe('manual transaction account states',()=>{
     expect(onAccounts).toHaveBeenCalledOnce();
     act(()=>tree.unmount());
   });
+  it('returns focus to the existing amount on an explicit manual receipt fallback',async()=>{
+    const {tree,focus}=await render({phase:'ready',data:snapshot([account]),message:null});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    try{
+      act(()=>field('Amount').props.onLayout());
+      expect(focus).toHaveBeenCalledOnce();
+      native.scan.mockRejectedValueOnce(Error('offline'));
+      await act(async()=>field('Scan receipt').props.onPress());
+      expect(focus).toHaveBeenCalledOnce();
+      act(()=>field('Enter manually').props.onPress());
+      expect(focus).toHaveBeenCalledTimes(2);
+      act(()=>field('Amount').props.onLayout());
+      expect(focus).toHaveBeenCalledTimes(2);
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
   it('keeps edited receipt fields and currency confirmation when a rescan is canceled',async()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     act(()=>tree.root.findByProps({accessibilityLabel:'Description'}).props.onChangeText('My edited merchant'));
@@ -177,8 +368,10 @@ describe('manual transaction account states',()=>{
   });
   it('dismisses the account loading dialog outside',async()=>{
     const {tree}=await render({phase:'loading',data:null,message:null});
-    act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Add transaction'}).props.onPress());
-    expect(tree.root.findAllByType('Modal')).toHaveLength(0);act(()=>tree.unmount());
+    const dismiss={accessibilityLabel:'Dismiss Add transaction'};
+    expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+    act(()=>tree.root.findByProps(dismiss).props.onPress());
+    expect(tree.root.findAllByProps(dismiss)).toHaveLength(0);act(()=>tree.unmount());
   });
   it('keeps duplicate review and submitted-change recovery visible',async()=>{
     native.matches=[{manualId:'manual',bankId:'bank',accountId:'boc',manualDate:'2026-11-08',bankDate:'2026-11-08',manualMerchant:'Coffee',bankMerchant:'Coffee',amountMinor:100,currency:'CNY',category:'Food',note:null,decision:'open',revision:1}];
@@ -192,4 +385,98 @@ describe('manual transaction account states',()=>{
     const {tree}=await render({phase:'ready',data:snapshot([]),message:null});
     expect(JSON.stringify(tree.toJSON())).toContain('Add an account before');act(()=>tree.unmount());
   });
+});
+
+it('offers an explicit local merchant match, saves and undoes exactly the returned revision-zero payment',async()=>{
+  const data={accounts:[account],transactions:[{merchant:'Sephora',category:'Food',occurredAt:'2026-12-15'}]};
+  native.write.mockResolvedValueOnce({status:'completed',resultId:'saved-payment',operationId:'op'} as never);
+  const {tree}=await render({phase:'ready',data,message:null});
+  const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+  try{
+    act(()=>field('Amount').props.onChangeText('30'));
+    act(()=>field('Description').props.onChangeText('Seph'));
+    act(()=>field('Sephora').props.onPress());
+    expect(field('Description').props.value).toBe('Sephora');
+    act(()=>field('Food').props.onPress());
+    expect(native.write).not.toHaveBeenCalled();
+    await act(async()=>field('Save transaction').props.onPress());
+    await act(async()=>field('Undo').props.onPress());
+    expect(native.write).toHaveBeenCalledTimes(2);
+    expect(native.write).toHaveBeenLastCalledWith('op','delete',expect.stringContaining('"transactionId":"saved-payment"'));
+    expect(native.write).toHaveBeenLastCalledWith('op','delete',expect.stringContaining('"expectedRevision":0'));
+  }finally{act(()=>tree.unmount());}
+});
+it('leaves bottom sheet titles room for descenders at enlarged font sizes',async()=>{
+  const {DetailModal}=await import('../mobile/src/components/ui/DetailModal');
+  let tree:any;
+  act(()=>{tree=create(React.createElement(DetailModal,{title:'Find suggestions',dark:false,sheet:true,onClose:vi.fn()},null));});
+  try{
+    const title=tree.root.findByProps({accessibilityRole:'header'});
+    expect(Object.assign({},...title.props.style.flat()).lineHeight).toBeUndefined();
+  }finally{act(()=>tree.unmount());}
+});
+it('uses the tabular Pulse amount face and a compact full-screen dismiss control',async()=>{
+  const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
+  try{
+    const amount=tree.root.findByProps({accessibilityLabel:'Amount'});
+    expect(Object.assign({},...[amount.props.style].flat(5))).toMatchObject({fontFamily:'Manrope-670',fontVariant:['tabular-nums']});
+    const title=tree.root.findByProps({accessibilityRole:'header'});
+    const titleStyle=Object.assign({},...title.props.style.flat());
+    expect(titleStyle.fontFamily).toBe('Manrope-700');
+    expect(titleStyle.lineHeight).toBeUndefined();
+    expect(Object.assign({},...[title.parent.props.style].flat())).toMatchObject({paddingHorizontal:20,paddingEnd:8,gap:8});
+    const close=tree.root.findByProps({accessibilityLabel:'Close'});
+    expect(close.findAllByType('Text').map((item:any)=>item.children.join(''))).not.toContain('Close');
+  }finally{act(()=>tree.unmount());}
+});
+
+it.each(['completed','rejected'])('retains a draft after a lost response and resumes only the pending operation until %s',async status=>{
+  native.write.mockRejectedValueOnce(Error('offline'));
+  const {default:ledger}=await import('../mobile/src/native/specs/NativeLedger');
+  const resume=vi.fn(async()=>({status,operationId:'op',kind:'manual_create',resultId:'actual-id'}));
+  Object.assign(ledger,{resumeManualWrite:resume});
+  const {tree,controller,update}=await render({phase:'ready',data:snapshot([account]),message:null});
+  const {MutationGate}=await import('../mobile/src/features/finance/model');
+  const gate=new MutationGate(update);Object.assign(controller,{mutation:gate,recover:()=>gate.recover(async()=>[])});
+  const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+  try{
+    await act(async()=>gate.recover(async()=>[]));
+    act(()=>field('Amount').props.onChangeText('30'));
+    act(()=>field('Description').props.onChangeText('Sephora'));
+    act(()=>field('Choose category').props.onPress());
+    act(()=>field('Food').props.onPress());
+    await act(async()=>field('Save transaction').props.onPress());
+    expect(field('Amount').props.value).toBe('30');
+    const retry=field('Retry submitted manual change').props.onPress;
+    await act(async()=>{retry();retry();});
+    expect(resume).toHaveBeenCalledExactlyOnceWith('op');
+    expect(native.write).toHaveBeenCalledOnce();
+    if(status==='completed'){
+      expect(field('Undo')).toBeTruthy();
+      expect(tree.root.findAllByProps({accessibilityLabel:'Amount'})).toHaveLength(0);
+    }else{
+      expect(field('Save transaction').props.disabled).toBe(false);
+      expect(field('Amount').props.value).toBe('30');
+      expect(tree.root.findAllByProps({accessibilityLabel:'Undo'})).toHaveLength(0);
+    }
+  }finally{act(()=>tree.unmount());}
+});
+
+it('does not confirm or undo a response for a different operation',async()=>{
+  native.write.mockResolvedValueOnce({status:'completed',operationId:'different',kind:'manual_create',resultId:'another-payment'} as never);
+  const {tree,controller,update}=await render({phase:'ready',data:snapshot([account]),message:null});
+  const {MutationGate}=await import('../mobile/src/features/finance/model');
+  const gate=new MutationGate(update);Object.assign(controller,{mutation:gate});
+  const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+  try{
+    await act(async()=>gate.recover(async()=>[]));
+    act(()=>field('Amount').props.onChangeText('30'));
+    act(()=>field('Description').props.onChangeText('Sephora'));
+    act(()=>field('Choose category').props.onPress());
+    act(()=>field('Food').props.onPress());
+    await act(async()=>field('Save transaction').props.onPress());
+    expect(tree.root.findAllByProps({accessibilityLabel:'Undo'})).toHaveLength(0);
+    expect(field('Retry submitted manual change')).toBeTruthy();
+    expect(native.write).toHaveBeenCalledOnce();
+  }finally{act(()=>tree.unmount());}
 });

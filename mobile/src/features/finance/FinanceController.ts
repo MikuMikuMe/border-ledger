@@ -1,7 +1,14 @@
-import type {Snapshot,ActivityQuery,Report,Transactions,Transaction,Stream,Reporting,Lens,RecurringData,FinancePorts,Page,Summary} from './contracts';
+import type {Snapshot,ActivityQuery,Report,ReportQuery,Reporting,Transactions,Transaction,Stream,Lens,RecurringData,FinancePorts,Page,Summary} from './contracts';
 export type {FinancePorts} from './contracts';
 import {mergeRows,MutationGate,previousReportQuery,reportQuery,Resource,type LoadState} from './model';
+import {reportingDateForInstant} from '../../../../src/domain/alert-lifecycle';
 const PAGE_SIZE=50;
+function readOnce<T>(pending:Map<string,Promise<T>>,key:string,read:()=>Promise<T>):Promise<T>{
+  const existing=pending.get(key);
+  if(existing)return existing;
+  const request=read().finally(()=>pending.delete(key));
+  pending.set(key,request);return request;
+}
 // The page controls membership/order; previously observed higher revisions
 // control the value for IDs that reappear on refresh or under another filter.
 function rememberRows<T extends {id:string;revision:number}>(known:Map<string,T>,rows:T[]):T[] {
@@ -19,7 +26,7 @@ function recurringPaginationBlocked(state:LoadState<RecurringData>,more:boolean)
   return !state.data?.page.nextCursor;
 }
 function activityQuery(filters:Partial<ActivityQuery>,cursor:string|null):ActivityQuery {
-  return {cursor,limit:PAGE_SIZE,query:filters.query||null,currency:filters.currency??null,status:filters.status??null,source:filters.source??null,category:filters.category??null};
+  return {cursor,limit:PAGE_SIZE,query:filters.query||null,currency:filters.currency??null,status:filters.status??null,source:filters.source??null,category:filters.category??null,...(filters.from&&filters.to?{from:filters.from,to:filters.to}:{})};
 }
 function recurringQuery(filters:{currency?:string|null;classification?:string|null},cursor:string|null){
   return {cursor,limit:PAGE_SIZE,currency:filters.currency??null,classification:filters.classification??null};
@@ -38,33 +45,122 @@ export class FinanceController {
   readonly snapshot:Resource<Snapshot|null>;readonly report:Resource<Report>;readonly previousReport:Resource<Report>;readonly activity:Resource<Transactions>;readonly recurring:Resource<RecurringData>;readonly mutation:MutationGate;
   lens:Lens={window:'Month',include:false,source:null};
   activityFilters:Partial<ActivityQuery>={};recurringFilters:{currency?:string|null;classification?:string|null}={};
-  private reportSequence=0;private preferences:Reporting|null=null;private subscriptions:{remove():void}[]=[];private disposed=false;
+  private reportSequence=0;private subscriptions:{remove():void}[]=[];private disposed=false;
   private transactions=new Map<string,Transaction>();private streams=new Map<string,Stream>();
+  private reportReads=new Map<string,Promise<Report>>();
+  private transactionReads=new Map<string,Promise<Transactions>>();
+  private preferenceReads=new Map<string,Promise<Reporting>>();
+  private changeScheduled=false;
+  private notifyChanged=()=>{
+    if(this.changeScheduled)return;
+    this.changeScheduled=true;
+    Promise.resolve().then(()=>{
+      this.changeScheduled=false;
+      if(!this.disposed)this.changed();
+    });
+  };
+  private readReport(query:ReportQuery){
+    return readOnce(this.reportReads,JSON.stringify(query),()=>this.ports.ledger.readReport(query));
+  }
   get activityFacetRows():Transaction[]{return [...this.transactions.values()];}
   constructor(private ports:FinancePorts,private changed:()=>void=()=>{},private now:()=>Date=()=>new Date()) {
-    this.snapshot=new Resource(changed);this.report=new Resource(changed);this.previousReport=new Resource(changed);this.activity=new Resource(changed);this.recurring=new Resource(changed);this.mutation=new MutationGate(changed);
+    this.snapshot=new Resource(this.notifyChanged);this.report=new Resource(this.notifyChanged);this.previousReport=new Resource(this.notifyChanged);this.activity=new Resource(this.notifyChanged);this.recurring=new Resource(this.notifyChanged);this.mutation=new MutationGate(this.notifyChanged);
+  }
+  destination:'overview'|'activity'|'recurring'|'all'='all';
+  private reloadFlight:Promise<void>|null=null;
+  private readingViews=false;
+  private snapshotRefresh=false;
+  private needsSnapshotRefresh=false;
+  get refreshing(){return this.reloadFlight!==null;}
+  private pendingChange=false;
+
+  private focused=true;
+  private hiddenChange=false;
+  private reportNeedsRefresh(){
+    if(this.destination!=='overview')return false;
+    const {phase,data}=this.report.current();
+    if(phase!=='ready')return phase==='offline'||phase==='error';
+    if(this.lens.window==='Custom'||!data?.timeZone)return false;
+    try{return data.to!==reportingDateForInstant(this.now().toISOString(),data.timeZone);}
+    catch{return true;}
+  }
+  setFocused(focused:boolean){
+    this.focused=focused;
+    if(!focused)return;
+    if(this.hiddenChange||this.reportNeedsRefresh()){this.hiddenChange=false;this.revalidate();}
+  }
+  revalidate(){
+    if(!this.focused){this.hiddenChange=true;return;}
+    if(this.reloadFlight){this.pendingChange=this.readingViews;return;}
+    void this.reload(false);
   }
   async start() {
-    this.subscriptions=[this.ports.ledger.onChanged(()=>{void this.reload(false);}),this.ports.recurring.onChanged(()=>{void this.loadRecurring();})];
-    await Promise.all([this.recover(),this.reload(false)]);
+    this.subscriptions=[
+      this.ports.ledger.onChanged(()=>this.revalidate()),
+      this.ports.recurring.onChanged(()=>{if(this.destination==='recurring')this.revalidate();}),
+    ];
+    await Promise.all([this.recover(),this.snapshot.load(()=>this.ports.ledger.getSnapshot())]);
     if(!this.disposed)await this.reload();
   }
   async recover(){await this.mutation.recover((offset,limit)=>this.ports.session.readOperations(offset,limit));}
-  async reload(refresh=true) {
-    await this.snapshot.load(()=>refresh?this.ports.ledger.refreshSnapshot():this.ports.ledger.getSnapshot());
-    if(this.disposed)return;
-    await Promise.all([this.loadReport(),this.loadActivity()]);
+  reload(refresh=true) {
+    if(this.reloadFlight){
+      if(refresh&&!this.snapshotRefresh)this.needsSnapshotRefresh=true;
+      return this.reloadFlight;
+    }
+    this.snapshotRefresh=refresh;
+    this.reloadFlight=Promise.resolve().then(()=>this.refreshViews(refresh||this.needsSnapshotRefresh)).finally(()=>{
+      this.reloadFlight=null;
+      this.notifyChanged();
+    });
+    this.notifyChanged();
+    return this.reloadFlight;
+  }
+  private async refreshViews(refresh:boolean) {
+    do {
+      this.pendingChange=false;this.needsSnapshotRefresh=false;this.snapshotRefresh=refresh;
+      await this.snapshot.load(()=>refresh?this.ports.ledger.refreshSnapshot():this.ports.ledger.getSnapshot());
+      if(this.disposed)return;
+      if(this.snapshot.current().phase==='locked'){
+        this.lock();
+        return;
+      }
+      this.readingViews=true;
+      try{await this.loadDestination();}finally{this.readingViews=false;}
+      if(this.disposed)return;
+      refresh=this.needsSnapshotRefresh;
+    }while(this.pendingChange||refresh);
+  }
+  lock=()=>{
+    this.reportSequence++;
+    this.transactions=new Map();this.streams=new Map();
+    this.reportReads=new Map();this.transactionReads=new Map();this.preferenceReads=new Map();
+    for(const resource of [this.snapshot,this.activity,this.report,this.previousReport,this.recurring])resource.lock();
+  }
+  async loadDestination() {
+    switch(this.destination){
+      case 'overview':await this.loadReport();break;
+      case 'activity':await this.loadActivity();break;
+      case 'recurring':await this.loadRecurring();break;
+      default:await Promise.all([this.loadReport(),this.loadActivity()]);
+    }
+  }
+  private loadPreviousReport(query:ReportQuery,sequence:number) {
+    // Pulse compares dated evidence in HomeOutlet. Only the combined legacy view needs both summaries.
+    if(this.destination!=='all')return;
+    if(sequence!==this.reportSequence||this.disposed)return;
+    void this.previousReport.load(()=>this.readReport(previousReportQuery(query)),false);
   }
   async loadReport(reset=false) {
     const sequence=++this.reportSequence,lens={...this.lens},now=this.now();
-    this.previousReport.reset();
     await this.report.load(async()=>{
-      const preferences=await this.ports.preferences.readReporting();this.preferences=preferences;
+      const preferences=await readOnce(this.preferenceReads,'reporting',()=>this.ports.preferences.readReporting());
       const query=reportQuery({window:lens.window==='Custom'?'Month':lens.window,now,preferences,includeProvisional:lens.include,currency:lens.source,reportingCurrency:preferences.preferredCurrency});
       if(lens.window==='Custom'){query.startDate=lens.startDate;query.endDate=lens.endDate;}
-      if(sequence===this.reportSequence&&!this.disposed)void this.previousReport.load(()=>this.ports.ledger.readReport(previousReportQuery(query)),false);
-      return this.ports.ledger.readReport(query);
+      this.loadPreviousReport(query,sequence);
+      return this.readReport(query);
     },!reset);
+    if(this.report.current().phase==='locked')this.lock();
   }
   async setLens(lens:Lens){this.lens=lens;this.changed();await this.loadReport(true);}
   async loadActivity(more=false,reset=false) {
@@ -72,16 +168,16 @@ export class FinanceController {
     const previous=more?current.data:null,query=activityQuery(this.activityFilters,previous?.nextCursor??null);
     const loadedCount=more||reset?0:current.data?.items.length??0;
     // The cached owner snapshot is the offline fallback, never a fabricated feed.
-    const snapshot=this.snapshot.current().data;if(shouldSeedActivity(current,more,reset,snapshot))this.activity.seed({items:rememberRows(this.transactions,snapshot!.transactions),nextCursor:null,limit:PAGE_SIZE});
+    const snapshot=this.snapshot.current().data;if(!Object.values(this.activityFilters).some(Boolean)&&shouldSeedActivity(current,more,reset,snapshot))this.activity.seed({items:rememberRows(this.transactions,snapshot!.transactions),nextCursor:null,limit:PAGE_SIZE});
     await this.activity.load(()=>this.readActivityWindow(query,previous,loadedCount),!reset);
-    this.clearActivityCacheWhenLocked();
+    if(this.activity.current().phase==='locked')this.lock();
   }
   async filterActivity(filters:Partial<ActivityQuery>){this.activityFilters=filters;await this.loadActivity(false,true);}
   async loadRecurring(more=false,reset=false) {
     const current=this.recurring.current();if(recurringPaginationBlocked(current,more))return;
     const previous=more?current.data:null,query=recurringQuery(this.recurringFilters,previous?.page.nextCursor??null);
     await this.recurring.load(()=>this.readRecurringPage(query,previous),!reset);
-    if(this.recurring.current().phase==='locked')this.streams.clear();
+    if(this.recurring.current().phase==='locked')this.lock();
   }
   async filterRecurring(filters:{currency?:string|null;classification?:string|null}){this.recurringFilters=filters;await this.loadRecurring(false,true);}
   async annotate(id:string,transaction:Transaction,draft:{category:string;note:string}) {
@@ -95,10 +191,12 @@ export class FinanceController {
     if(!this.disposed&&this.mutation.current().status==='completed')await this.loadRecurring();
   }
   async refreshTransaction(id:string) {
+    const cache=this.transactions;
     let cursor:string|null=null;const seen=new Set<string>();
     do {
       const page=await this.ports.ledger.readTransactions({cursor,limit:100,query:id,currency:null,status:null,source:null,category:null});
-      const match=rememberRows(this.transactions,page.items).find(transaction=>transaction.id===id);
+      if(this.disposed||cache!==this.transactions)return null;
+      const match=rememberRows(cache,page.items).find(transaction=>transaction.id===id);
       if(match)return match;
       cursor=page.nextCursor;
       if(cursor&&seen.has(cursor))throw new Error('Transaction search pagination repeated.');
@@ -106,28 +204,30 @@ export class FinanceController {
     }while(cursor);
     return null;
   }
-  private async readActivityPage(query:ActivityQuery,previous:Transactions|null):Promise<Transactions>{
-    const page=await this.ports.ledger.readTransactions(query),items=rememberRows(this.transactions,page.items);
-    return {...page,items:previous?mergeRows(rememberRows(this.transactions,previous.items),items):items};
+  private async readActivityPage(query:ActivityQuery,previous:Transactions|null,cache:Map<string,Transaction>):Promise<Transactions>{
+    const page=await readOnce(this.transactionReads,JSON.stringify(query),()=>this.ports.ledger.readTransactions(query)),items=rememberRows(cache,page.items);
+    return {...page,items:previous?mergeRows(rememberRows(cache,previous.items),items):items};
   }
   private async readActivityWindow(query:ActivityQuery,previous:Transactions|null,loadedCount:number):Promise<Transactions>{
-    let page=await this.readActivityPage(query,previous);
+    const cache=this.transactions;
+    let page=await this.readActivityPage(query,previous,cache);
     const cursors=new Set<string>();
     while(page.nextCursor&&page.items.length<loadedCount){
+      if(this.disposed||cache!==this.transactions)break;
       const cursor=page.nextCursor;
       if(cursors.has(cursor))throw new Error('Activity pagination repeated.');
       cursors.add(cursor);
-      page=await this.readActivityPage({...query,cursor},page);
+      page=await this.readActivityPage({...query,cursor},page,cache);
     }
     return page;
   }
-  private clearActivityCacheWhenLocked(){if(this.activity.current().phase!=='locked')return;this.transactions.clear();this.changed();}
   private async readRecurringPage(query:ReturnType<typeof recurringQuery>,previous:RecurringData|null):Promise<RecurringData>{
+    const cache=this.streams;
     const range=recurringRange(this.now()),summaryPromise=previous?Promise.resolve(previous.summary):this.ports.recurring.readSummary(range.start,range.end);
     const [page,summary]=await Promise.all([this.ports.recurring.readPage(query),summaryPromise]);
-    rememberRows(this.streams,[...page.items,...(summary?.upcoming.map(item=>item.stream)??[]),...(summary?.latestPaymentChanges??[])]);
-    const items=rememberRows(this.streams,page.items),mergedPage:Page={...page,items:previous?mergeRows(rememberRows(this.streams,previous.page.items),items):items};
-    return {page:mergedPage,summary:summary?mergeSummary(summary,this.streams):null};
+    rememberRows(cache,[...page.items,...(summary?.upcoming.map(item=>item.stream)??[]),...(summary?.latestPaymentChanges??[])]);
+    const items=rememberRows(cache,page.items),mergedPage:Page={...page,items:previous?mergeRows(rememberRows(cache,previous.page.items),items):items};
+    return {page:mergedPage,summary:summary?mergeSummary(summary,cache):null};
   }
   dispose(){this.disposed=true;this.subscriptions.forEach(s=>s.remove());this.snapshot.dispose();this.report.dispose();this.previousReport.dispose();this.activity.dispose();this.recurring.dispose();this.transactions.clear();this.streams.clear();}
 }

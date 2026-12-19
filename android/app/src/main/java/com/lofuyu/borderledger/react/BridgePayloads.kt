@@ -60,7 +60,10 @@ object BridgePayloads {
     fun recurringDetail(v: RecurringDetailDto) = mapOf("stream" to stream(v.stream), "history" to v.history.map { mapOf("providerTransactionId" to it.providerTransactionId, "pendingProviderTransactionId" to it.pendingProviderTransactionId,
         "date" to it.date, "amountMinor" to it.amountMinor.toString(), "currency" to it.currency, "status" to it.status, "kind" to it.kind) }, "nextCursor" to v.page.nextCursor, "limit" to v.page.limit, "classification" to v.classification)
     private fun moneyMap(v: Map<String, Long>) = v.map { mapOf("currency" to it.key, "amountMinor" to it.value.toString()) }
-    fun recurringSummary(v: RecurringSummaryDto) = mapOf("monthlyByCurrency" to moneyMap(v.monthlyByCurrency), "yearlyByCurrency" to moneyMap(v.yearlyByCurrency), "subscriptionByCurrency" to moneyMap(v.subscriptionByCurrency),
+    fun recurringSummary(v: RecurringSummaryDto) = mapOf(
+        "observedMonthlyEstimateCurrencies" to v.observedMonthlyEstimateCurrencies,
+        "missingMonthlyEstimateCurrencies" to v.missingMonthlyEstimateCurrencies,
+        "monthlyByCurrency" to moneyMap(v.monthlyByCurrency), "yearlyByCurrency" to moneyMap(v.yearlyByCurrency), "subscriptionByCurrency" to moneyMap(v.subscriptionByCurrency),
         "actualCostByCurrency" to moneyMap(v.actualCostByCurrency), "upcoming" to v.upcoming.map { mapOf("stream" to stream(it.stream), "nextExpectedAmountMinor" to it.nextExpectedAmountMinor?.toString()) },
         "latestPaymentChanges" to v.latestPaymentChanges.map(::stream), "streamCount" to v.streamCount, "coverageWarnings" to v.coverageWarnings, "checkedAt" to v.checkedAt, "sourceUpdatedAt" to v.sourceUpdatedAt, "lastError" to v.lastError?.let { "source_error" }, "state" to v.state)
     fun money(v: ReviewMoney) = mapOf("currency" to v.currency, "amountMinor" to v.amountMinor.toString())
@@ -74,7 +77,12 @@ object BridgePayloads {
         "links" to v.links.map { mapOf("id" to it.id, "targetEventId" to it.targetEventId, "targetTransactionId" to it.targetTransactionId, "relation" to it.relation.wireValue, "allocatedMoney" to it.allocatedMoney?.let(::money), "evidenceBasis" to it.evidenceBasis, "revision" to it.revision) },
         "linkAction" to v.linkAction?.let { mapOf("targetId" to it.targetId, "candidateTransactionId" to it.candidateTransactionId, "relation" to it.relation.wireValue, "allocatedMoney" to it.allocatedMoney?.let(::money)) },
         "linkDisabledReason" to v.linkDisabledReason, "transactionId" to v.transactionId, "annotation" to v.annotation?.let { mapOf("transactionId" to it.transactionId, "expectedRevision" to it.expectedRevision, "category" to it.category, "note" to it.note) }, "annotationDisabledReason" to v.annotationDisabledReason)
-    fun account(v: BankAccount) = mapOf("providerAccountId" to v.providerAccountId, "name" to v.name, "mask" to v.mask, "subtype" to v.subtype, "currency" to v.currency, "kind" to v.kind)
+    fun account(v: BankAccount) = mapOf(
+        "providerAccountId" to v.providerAccountId, "name" to v.name, "mask" to v.mask, "subtype" to v.subtype,
+        "currency" to v.currency, "kind" to v.kind, "institution" to v.institution, "status" to v.status,
+        "lastSyncedAt" to v.lastSyncedAt, "balanceMinor" to v.balanceMinor,
+        "balanceObservedAt" to v.balanceObservedAt, "balanceStale" to v.balanceStale,
+    )
     fun accountPage(v: AccountPage) = mapOf("accounts" to v.accounts.map(::account), "nextCursor" to v.nextCursor, "limit" to v.limit)
     fun lunchFlowConnection(v: com.lofuyu.borderledger.accounts.LunchFlowConnection) = mapOf(
         "userId" to v.userId,"ledgerId" to v.ledgerId,"connectionId" to v.connectionId,"generation" to v.generation?.toDouble(),

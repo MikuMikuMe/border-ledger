@@ -1,3 +1,4 @@
+import {pulseText} from './typography';
 import { cn } from '@/lib/utils';
 import { Slot } from '@rn-primitives/slot';
 import { cva, type VariantProps } from 'class-variance-authority';
@@ -6,7 +7,7 @@ import { Platform, Text as RNText, type Role } from 'react-native';
 
 const textVariants = cva(
   cn(
-    'font-body text-foreground text-base',
+    'text-foreground',
     Platform.select({
       web: 'select-text',
     })
@@ -15,25 +16,19 @@ const textVariants = cva(
     variants: {
       variant: {
         default: '',
-        h1: cn(
-          'font-display text-4xl font-normal',
-          Platform.select({ web: 'scroll-m-20 text-balance' })
-        ),
-        h2: cn(
-          'font-display text-3xl font-normal',
-          Platform.select({ web: 'scroll-m-20 first:mt-0' })
-        ),
-        h3: cn('font-display text-2xl font-normal', Platform.select({ web: 'scroll-m-20' })),
-        h4: cn('text-xl font-semibold tracking-tight', Platform.select({ web: 'scroll-m-20' })),
-        p: 'mt-3 leading-7 sm:mt-6',
+        h1: Platform.select({ web: 'scroll-m-20 text-balance' }) ?? '',
+        h2: Platform.select({ web: 'scroll-m-20 first:mt-0' }) ?? '',
+        h3: Platform.select({ web: 'scroll-m-20' }) ?? '',
+        h4: 'tracking-tight',
+        p: 'mt-3 sm:mt-6',
         blockquote: 'mt-4 border-l-2 pl-3 italic sm:mt-6 sm:pl-6',
         code: cn(
           'bg-muted relative rounded px-[0.3rem] py-[0.2rem] font-mono text-sm font-semibold'
         ),
         lead: 'text-muted-foreground text-xl',
         large: 'text-lg font-semibold',
-        small: 'text-sm font-medium leading-none',
-        muted: 'text-muted-foreground text-sm',
+        small: '',
+        muted: 'text-muted-foreground',
       },
     },
     defaultVariants: {
@@ -62,12 +57,20 @@ const ARIA_LEVEL: Partial<Record<TextVariant, string>> = {
   h4: '4',
 };
 
+const roles: Partial<Record<TextVariant, React.ComponentProps<typeof RNText>['style']>> = {
+  default: pulseText.body, p: pulseText.body, h1: pulseText.page,
+  h2: pulseText.section, h3: pulseText.section, h4: pulseText.section,
+  small: pulseText.support, muted: pulseText.support,
+  lead: pulseText.section, large: pulseText.section, blockquote: pulseText.body,
+};
+
 const TextClassContext = React.createContext<string | undefined>(undefined);
 
 function Text({
   className,
   asChild = false,
   variant = 'default',
+  style,
   ...props
 }: React.ComponentProps<typeof RNText> &
   React.RefAttributes<typeof RNText> &
@@ -81,6 +84,7 @@ function Text({
       className={cn(textVariants({ variant }), textClass, className)}
       role={variant ? ROLE[variant] : undefined}
       aria-level={variant ? ARIA_LEVEL[variant] : undefined}
+      style={[variant ? roles[variant] : undefined, style]}
       {...props}
     />
   );

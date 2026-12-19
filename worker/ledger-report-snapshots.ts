@@ -38,14 +38,18 @@ function parseStoredRates(row: FxRateSnapshotRow) {
   return validated;
 }
 
-async function decodeStoredSnapshot(row: FxRateSnapshotRow): Promise<ValidatedFxRates> {
+export interface ReportSnapshot extends ValidatedFxRates {
+  contentDigest: string;
+}
+
+async function decodeStoredSnapshot(row: FxRateSnapshotRow): Promise<ReportSnapshot> {
   const expectedDigest = await computeFxSnapshotDigest(row.effective_date, row.rates_json);
-  if (row.content_digest.toLowerCase() !== expectedDigest) {
+  if (row.effective_date > row.requested_date || row.content_digest.toLowerCase() !== expectedDigest) {
     throw new FxSnapshotIntegrityError(`The FX snapshot for ${row.requested_date} failed integrity validation.`);
   }
 
   try {
-    return parseStoredRates(row);
+    return { ...parseStoredRates(row), contentDigest: expectedDigest };
   } catch {
     throw new FxSnapshotIntegrityError(`The FX snapshot for ${row.requested_date} is malformed.`);
   }
@@ -59,7 +63,7 @@ interface SnapshotRequest {
 async function loadFxSnapshot(
   db: D1Database,
   { requestedDate, dependencies }: SnapshotRequest,
-): Promise<ValidatedFxRates | null> {
+): Promise<ReportSnapshot | null> {
   const existing = await readFxSnapshot(db, requestedDate);
   if (existing) return decodeStoredSnapshot(existing);
 

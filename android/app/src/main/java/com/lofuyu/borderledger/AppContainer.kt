@@ -51,7 +51,6 @@ import com.lofuyu.borderledger.ui.settings.HttpWorkerReportingPreferencesReposit
 import com.lofuyu.borderledger.ui.settings.ReportingPreferencesRepository
 import com.lofuyu.borderledger.ui.settings.SharedPreferencesDeviceDisplayPreferences
 import com.lofuyu.borderledger.ui.settings.DeviceDisplayPreferencesStore
-import com.lofuyu.borderledger.sync.CaptureUploadScheduler
 import com.lofuyu.borderledger.sync.WorkManagerCaptureUploadScheduler
 import com.lofuyu.borderledger.sync.SchedulingCaptureCredentialProvider
 import com.lofuyu.borderledger.sync.CaptureUploadCoordinator
@@ -76,6 +75,7 @@ class AppContainer(
     val captureProfiles: CaptureSourceProfileProvider = captureProfileProvider
     val captureWork = com.lofuyu.borderledger.auth.CaptureWorkBoundary(storedCaptureCredentialProvider, owner = { ownerSessionManager.currentBinding() }, commit = { binding, block -> ownerSessionManager.commitIfCurrent(binding, block) },
         prepareOwner = { if (ownerSessionManager.state.value is com.lofuyu.borderledger.auth.OwnerSessionState.Restoring) ownerSessionManager.restore() },
+        listenerGranted = { captureHealth.isListenerEnabled(appContext, com.lofuyu.borderledger.capture.BankNotificationListenerService::class.java) },
         workContext = captureHealth::context)
     val captureIntakeStore = EncryptedCaptureIntakeStore(com.lofuyu.borderledger.auth.CaptureIdentityRecords(records, captureWork))
     val captureIntake = BankNotificationIntake(
@@ -112,12 +112,6 @@ class AppContainer(
         health = captureHealth,
         boundary = captureWork,
     )
-    val notificationListenerRuntime = createCaptureNotificationListenerRuntime(
-        profiles = captureProfiles,
-        health = captureHealth,
-        intake = captureIntake,
-        uploadScheduler = captureUploadScheduler,
-    )
     val ownerReadCache = EncryptedOwnerReadCache(records)
     val statementDocumentReader = StatementDocumentReader(
         ContentResolverStatementDocumentSource(appContext.contentResolver),
@@ -151,6 +145,7 @@ class AppContainer(
         environment = BuildConfig.MOBILE_ENVIRONMENT,
         deviceId = deviceId,
     )
+    internal val reminders by lazy { com.lofuyu.borderledger.reminder.ReminderService(appContext, this) }
     val analysisRepository = HttpWorkerAnalysisApi(BuildConfig.MOBILE_API_ORIGIN, BuildConfig.MOBILE_ENVIRONMENT, ownerSessionManager)
     val budgetRepository = HttpWorkerBudgetApi(BuildConfig.MOBILE_API_ORIGIN, BuildConfig.MOBILE_ENVIRONMENT, ownerSessionManager)
     val manualTransactions = com.lofuyu.borderledger.api.ManualTransactionApi(BuildConfig.MOBILE_API_ORIGIN, BuildConfig.MOBILE_ENVIRONMENT, ownerSessionManager)
@@ -232,20 +227,15 @@ class AppContainer(
         profileRepository = captureProfileRepository,
         retainRevocation = localDataPolicy::queueRevocation,
     )
+    val notificationListenerRuntime = BankNotificationListenerRuntime(
+        profiles = captureProfiles,
+        health = captureHealth,
+        intake = captureIntake,
+        uploadScheduler = captureUploadScheduler,
+        onboarding = captureOnboarding,
+    )
     val apiEnvironment = ApiEnvironment(
         canonicalOrigin = "https://${BuildConfig.MOBILE_CALLBACK_HOST}",
         environment = BuildConfig.MOBILE_ENVIRONMENT,
     )
 }
-
-internal fun createCaptureNotificationListenerRuntime(
-    profiles: CaptureSourceProfileProvider,
-    health: CaptureHealthStore,
-    intake: BankNotificationIntake,
-    uploadScheduler: CaptureUploadScheduler,
-): BankNotificationListenerRuntime = BankNotificationListenerRuntime(
-    profiles = profiles,
-    health = health,
-    intake = intake,
-    uploadScheduler = uploadScheduler,
-)

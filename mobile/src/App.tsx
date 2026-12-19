@@ -95,7 +95,7 @@ type RootScreenProps = {
 
 function AboutTitle() {
   const {t} = useMobileLanguage();
-  return <Text style={{color:useTheme().colors.text,fontFamily:'DMSans',fontWeight:'600',fontSize:20}}>{t('About')}</Text>;
+  return <Text style={{color:useTheme().colors.text,fontFamily:'Manrope-700',fontSize:20}}>{t('About')}</Text>;
 }
 
 function renderLoginScreens({ snapshot, dark, active, systemReducedMotion, onSignIn, onAppearance }: RootScreenProps) {
@@ -126,6 +126,8 @@ function renderShellScreens({ snapshot, dark, onSignOut }: RootScreenProps) {
           <AppShellScreen
             dark={dark}
             initialDestination={snapshot.destination}
+            identity={snapshot.session.userId && snapshot.session.ledgerId
+              ? {userId: snapshot.session.userId, ledgerId: snapshot.session.ledgerId} : null}
             onAbout={() => navigation.navigate('About')}
             onSignOut={onSignOut}
           />
@@ -185,6 +187,7 @@ function MobileRoot() {
     Uniwind.setTheme(theme);
   }, [snapshot.display.appearanceMode]);
 
+  if (!snapshot.displayReady) return null;
   const route = snapshot.route;
   const dark = usesDarkTheme(snapshot.display.appearanceMode, systemScheme === 'dark');
   const navTheme = themedNavigation(dark);
@@ -198,12 +201,12 @@ function MobileRoot() {
           <AppUpdateCenter dark={dark} active={active} sensitive={sensitive} about={about}>
             <NavigationContainer theme={navTheme} onStateChange={state => setAbout(state?.routes[state.index]?.name === 'About')}>
               <Stack.Navigator
-                key={`${route}:${snapshot.session.sessionEpoch ?? "locked"}`}
+                key={JSON.stringify([route, snapshot.session.sessionEpoch, snapshot.session.userId, snapshot.session.ledgerId])}
                 screenOptions={{
                   headerShadowVisible: false,
                   headerStyle: { backgroundColor: navTheme.colors.background },
                   headerTintColor: navTheme.colors.text,
-                  headerTitleStyle: { fontFamily: 'DMSans', fontWeight: '600' },
+                  headerTitleStyle: { fontFamily: 'Manrope-700' },
                 }}
               >
                 {renderRootScreens({

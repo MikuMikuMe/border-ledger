@@ -29,6 +29,7 @@ vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/inde
 vi.mock('../mobile/node_modules/uniwind/dist/module/index.js', () => ({ Uniwind: { setTheme() {} } }));
 vi.mock('../mobile/src/native/specs/NativeSession', () => ({ default: {
   getSnapshot: async () => native.session,
+  signOut: async () => native.session,
   onStateChanged: (listener: (value: unknown) => void) => {
     native.listener = listener;
     return { remove() { native.listener = undefined; } };
@@ -84,6 +85,18 @@ afterEach(() => {
 });
 
 describe('native app root navigation', () => {
+  it('keeps the real root locked on replayed NativeSession events after sign-out', async () => {
+    const owner={...native.session,state:'signed_in',userId:'a',ledgerId:'one',sessionEpoch:'a1'};
+    await act(async()=>{tree=create(React.createElement(App));});
+    await act(async()=>native.listener?.(owner));
+    await act(async()=>tree.root.findByType('Shell').props.onSignOut());
+    expect(tree.root.findByType('Login').props.session.state).toBe('signed_out');
+    await act(async()=>native.listener?.(owner));
+    expect(tree.root.findAllByType('Shell')).toHaveLength(0);
+    await act(async()=>native.listener?.({...owner,sessionEpoch:'a2'}));
+    expect(tree.root.findByType('Shell').props.identity).toMatchObject({userId:'a',ledgerId:'one'});
+  });
+
   it('mounts login, navigates to About, and replaces it with the shell after sign-in', async () => {
     await act(async () => { tree = create(React.createElement(App)); });
     expect(tree.root.findByType('Login').props.session.state).toBe('signed_out');

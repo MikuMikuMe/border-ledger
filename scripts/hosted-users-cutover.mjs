@@ -4,7 +4,7 @@ import { readFile, mkdtemp, writeFile, unlink, rmdir, realpath } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkDeployment, checkAndroidPublication, financialSnapshot, parseWranglerResults, readState, requireGate } from './hosted-users-gate.mjs';
+import { checkDeployment, checkAndroidPublication, checkFeatureSchema, checkMigrationWriter, financialSnapshot, parseWranglerResults, readState, requireGate } from './hosted-users-gate.mjs';
 import { activationSql, loadManifest, preparationSql, readPrivateFile, validateCompletion, validatePreparation } from './hosted-users-evidence.mjs';
 
 export function runWrangler(args) {
@@ -57,9 +57,20 @@ async function prepareOrActivate(command, args, target, query) {
   checkDeployment(active, target);
   requireGate(active.receipts[0].completion_sha256 === completion, 'activation_completion_conflict');
 }
+async function deployedHealth() {
+  const clientId = process.env.CLOUDFLARE_ACCESS_CLIENT_ID;
+  const clientSecret = process.env.CLOUDFLARE_ACCESS_CLIENT_SECRET;
+  requireGate(clientId && clientSecret, 'health_credentials');
+  const response = await fetch('https://pf.lofuyu.com/api/health', {
+    headers: { 'CF-Access-Client-Id': clientId, 'CF-Access-Client-Secret': clientSecret },
+    redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(30_000),
+  });
+  requireGate(response.ok, 'backend_unavailable');
+  return response.json();
+}
 export async function main(args = process.argv.slice(2)) {
   const [command, ...rest] = args;
-  requireGate(['preflight', 'android-publication', 'bootstrap-check', 'prepare', 'activate', 'snapshot'].includes(command), 'unknown_command');
+  requireGate(['preflight', 'writer-preflight', 'feature-schema', 'android-publication', 'bootstrap-check', 'prepare', 'activate', 'snapshot'].includes(command), 'unknown_command');
   const target = await targetFromConfig();
   const query = queryAdapter(target);
   if (command === 'snapshot') {
@@ -69,19 +80,18 @@ export async function main(args = process.argv.slice(2)) {
     const root = resolve(process.cwd());
     requireGate(!output.toLowerCase().startsWith(root.toLowerCase() + '/') && !output.toLowerCase().startsWith(root.toLowerCase() + '\\'), 'private_output_required');
     await writeFile(output, JSON.stringify(await financialSnapshot(query)), { flag: 'wx', mode: 0o600 });
+  } else if (command === 'writer-preflight') {
+    const state = await readState(query);
+    checkDeployment(state, target);
+    checkMigrationWriter(state, await deployedHealth(), process.env.PULSE_BRIDGE_REVISION);
   } else if (command === 'android-publication') {
     const state = await readState(query);
     checkDeployment(state, target);
     requireGate(process.env.SOURCE_SHA === target.revision, 'android_source_revision');
-    const clientId = process.env.CLOUDFLARE_ACCESS_CLIENT_ID;
-    const clientSecret = process.env.CLOUDFLARE_ACCESS_CLIENT_SECRET;
-    requireGate(clientId && clientSecret, 'android_health_credentials');
-    const response = await fetch('https://pf.lofuyu.com/api/health', {
-      headers: { 'CF-Access-Client-Id': clientId, 'CF-Access-Client-Secret': clientSecret },
-      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(30_000),
-    });
-    requireGate(response.ok, 'android_backend_unavailable');
-    checkAndroidPublication(state, target, await response.json());
+    checkAndroidPublication(state, target, await deployedHealth());
+    await checkFeatureSchema(query);
+  } else if (command === 'feature-schema') {
+    await checkFeatureSchema(query);
   } else if (command === 'preflight') {
     checkDeployment(await readState(query), target);
   } else if (command === 'bootstrap-check') {

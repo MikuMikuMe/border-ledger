@@ -1,0 +1,26 @@
+// Use only with the disposable probe signing key and an isolated checkout.
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.pluginManager.withPlugin('com.android.application') {
+        project.extensions.getByName('androidComponents').finalizeDsl { android ->
+            def keystore = project.providers.gradleProperty('borderLedgerDebugKeystore').get()
+            def signing = android.signingConfigs.getByName('debug')
+            signing.storeFile = project.file(keystore)
+            signing.storePassword = 'android'
+            signing.keyAlias = 'androiddebugkey'
+            signing.keyPassword = 'android'
+            def release = android.buildTypes.getByName('release')
+            release.applicationIdSuffix = '.probeprofile'
+            release.profileable = true
+            release.signingConfig = signing
+            release.buildConfigField('String', 'MOBILE_API_ORIGIN', '"https://127.0.0.1:9"')
+        }
+    }
+    project.pluginManager.withPlugin('com.facebook.react') {
+        def mobileRoot = project.providers.gradleProperty('uxProbeMobileRoot').map { project.file(it) }.getOrElse(project.file('../../mobile'))
+        def react = project.extensions.getByName('react')
+        react.root.set(mobileRoot)
+        react.entryFile.set(new File(mobileRoot, 'index.js'))
+        react.bundleConfig.set(new File(mobileRoot, 'qa/metro.config.cjs'))
+    }
+}

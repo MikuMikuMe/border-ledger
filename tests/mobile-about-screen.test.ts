@@ -43,12 +43,12 @@ describe('About screen light theme typography',()=>{
   it('keeps section headings and body copy at their intended hierarchy',()=>{
     const tree=render();
     expect(textStyle(tree,'Designed around consent')).toMatchObject({
-      color:'#192722',fontFamily:'Newsreader',fontSize:23,lineHeight:28,marginTop:18,
+      color:'#092324',fontFamily:'Manrope-700',fontSize:20,lineHeight:26,marginTop:18,
     });
     const consentCopy='Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. '
       +'Financial data stays locked whenever the owner session is unavailable.';
     expect(textStyle(tree,consentCopy)).toMatchObject({
-      color:'#52605A',fontFamily:'DMSans',fontSize:15,lineHeight:23,marginTop:9,
+      color:'#43635F',fontFamily:'Manrope-500',fontSize:16,lineHeight:24,marginTop:9,
     });
   });
 });

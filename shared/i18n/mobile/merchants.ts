@@ -1,0 +1,18 @@
+export default {
+  "Group merchant names": ["Group merchant names","合并商户名称","合併商家名稱","加盟店名をまとめる","Regrouper les noms de commerçants","Agrupar nombres de comercios"],
+  "Analysis combines payments under one name. Original transactions stay unchanged.": ["Analysis combines payments under one name. Original transactions stay unchanged.","分析时同一商户的付款合并统计，原始交易保持不变。","分析時同一商家的付款合併統計，原始交易保持不變。","分析では支払いを同じ名前で集計します。元の取引は変更されません。","L’analyse regroupe les paiements sous un seul nom. Les opérations restent intactes.","El análisis agrupa los pagos bajo un nombre. Las transacciones originales no cambian."],
+  "Send merchant names from this ledger to {provider} to find matches. You choose which to group.": ["Send merchant names from this ledger to {provider} to find matches. You choose which to group.","将此账本的商户名称发送给 {provider} 查找匹配项。由你决定合并哪些名称。","將此帳本的商家名稱傳給 {provider} 尋找相符項目。由你決定合併哪些名稱。","この台帳の加盟店名を {provider} に送り、候補を探します。まとめる名前は自分で選べます。","Envoyez les noms de ce registre à {provider} pour trouver des correspondances. Vous choisissez les regroupements.","Envía nombres de comercios de este libro a {provider} para buscar coincidencias. Tú eliges cuáles agrupar."],
+  "Find matches with AI": ["Find matches with AI","用 AI 查找匹配项","用 AI 尋找相符項目","AI で候補を探す","Trouver des correspondances avec l’IA","Buscar coincidencias con IA"],
+  "No matching names found.": ["No matching names found.","没有找到匹配的名称。","找不到相符的名稱。","一致する名前が見つかりません。","Aucun nom correspondant.","No se encontraron coincidencias."],
+  "Saved groupings": ["Saved groupings","已保存的分组","已儲存的群組","保存済みのグループ","Regroupements enregistrés","Agrupaciones guardadas"],
+  "Group manually": ["Group manually","手动合并","手動合併","手動でまとめる","Regrouper manuellement","Agrupar manualmente"],
+  "Original merchant name": ["Original merchant name","原商户名称","原商家名稱","元の加盟店名","Nom d’origine du commerçant","Nombre original del comercio"],
+  "Name in analysis": ["Name in analysis","分析中显示的名称","分析中顯示的名稱","分析で使う名前","Nom dans l’analyse","Nombre en el análisis"],
+  "Group as {name}": ["Group as {name}","合并为 {name}","合併為 {name}","{name} にまとめる","Regrouper sous {name}","Agrupar como {name}"],
+  "Undo grouping for {name}": ["Undo grouping for {name}","取消合并 {name}","取消合併 {name}","{name} のグループを解除","Dissocier {name}","Desagrupar {name}"],
+  "Save grouping": ["Save grouping","保存分组","儲存群組","グループを保存","Enregistrer le regroupement","Guardar agrupación"],
+  "Check the names and try again.": ["Check the names and try again.","请检查名称后重试。","請檢查名稱後再試。","名前を確認して再試行してください。","Vérifiez les noms et réessayez.","Comprueba los nombres e inténtalo de nuevo."],
+  "Review provider sharing before finding matches.": ["Review provider sharing before finding matches.","查找匹配项前，请先确认服务商共享设置。","尋找相符項目前，請先確認供應商分享設定。","候補を探す前に共有設定を確認してください。","Vérifiez le partage avec le fournisseur avant la recherche.","Revisa los permisos del proveedor antes de buscar coincidencias."],
+  "Merchant names unavailable. Try again.": ["Merchant names unavailable. Try again.","无法获取商户名称，请重试。","無法取得商家名稱，請重試。","加盟店名を取得できません。再試行してください。","Noms indisponibles. Réessayez.","Nombres no disponibles. Inténtalo de nuevo."],
+  "Suggested groupings": ["Suggested groupings","建议分组","建議群組","グループの候補","Regroupements proposés","Agrupaciones sugeridas"],
+} satisfies Record<string, [string, string, string, string, string, string]>

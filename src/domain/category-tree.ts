@@ -1,4 +1,7 @@
+import type {IconChoice} from '../../shared/category-symbols';
 export type Category = {
+  categoryId?: string;
+  icon?: IconChoice;
   name: string;
   archived: boolean;
   parent?: string | null;
@@ -52,6 +55,12 @@ export function categoryRows(categories: readonly Category[]): CategoryRow[] {
   return rows;
 }
 
+export function currentCategoryRow(rows: readonly CategoryRow[], source: Category) {
+  return rows.find(({category}) => source.categoryId
+    ? category.categoryId === source.categoryId
+    : category.name === source.name);
+}
+
 export function visibleCategoryRows(rows: readonly CategoryRow[], expanded: ReadonlySet<string>) {
   let collapsedDepth = Infinity;
   return rows.filter(row => {
@@ -70,6 +79,10 @@ function nextSiblingName(siblings: readonly CategoryRow[], name: string) {
   return siblings[index + 1]?.category.name ?? null;
 }
 
+function consistentDepth(row: CategoryRow, size: number) {
+  return row.depth < size && row.path.length === row.depth + 1 && row.path.at(-1) === row.category.name;
+}
+
 function dropDestination(
   rows: readonly CategoryRow[],
   name: string,
@@ -79,6 +92,7 @@ function dropDestination(
   if (target === null) return placement === 'inside' ? {parent: null, before: null} : null;
   const row = rows.find(candidate => candidate.category.name === target);
   if (!row || row.path.includes(name)) return null;
+  if (!consistentDepth(row, rows.length)) return null;
   if (placement === 'inside') return {parent: target, before: null};
   const parent = row.path.at(-2) ?? null;
   if (placement === 'before') return {parent, before: target};

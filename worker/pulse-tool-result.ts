@@ -1,0 +1,139 @@
+import type {PulseCitation,PulseToolDisclosure,PulseToolResult} from '../shared/pulse-tools';
+import {getSymbol} from '../shared/category-symbols';
+import {imageResult} from './pulse-tool-image';
+import {validateHost} from './ai-endpoint-host';
+import {redactCredential} from './ai-secret-scrub';
+import {boundedText} from './ai-provider-response';
+import {ToolFailure,providerFailure} from './pulse-tool-error';
+
+type Fields=Record<string,unknown>;
+type ReadContext={plan:PulseToolDisclosure;credential:string};
+type TextSpec={limit:number;credential:string};
+type EnvelopeSpec={limit:number;credential:string};
+function invalid():never {throw new ToolFailure('invalid_result');}
+function record(value:unknown):Fields {
+  if(!value || typeof value!=='object') invalid();
+  if(Array.isArray(value)) invalid();
+  return value as Fields;
+}
+function list(value:unknown,bounds:{max:number}) {
+  if(!Array.isArray(value)) invalid();
+  if(!value.length || value.length>bounds.max) invalid();
+  return value.map(record);
+}
+function assertSafeText(value:string,credential:string) {
+  if(!value.trim()) invalid();
+  if(/[<>\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/u.test(value)) invalid();
+  if(redactCredential(value,credential)!==value) invalid();
+}
+function plain(value:unknown,{limit,credential}:TextSpec) {
+  if(typeof value!=='string' || value.length>limit) invalid();
+  assertSafeText(value,credential);
+  return value;
+}
+
+function citationUrl(value:unknown,{sources,credential}:CitationScope) {
+  const url=plain(value,{limit:2048,credential});
+  if(!sources.has(url) || !/^https:\/\/[a-z0-9.-]+\/[^?#\\\s]*$/i.test(url)) invalid();
+  const parsed=new URL(url);
+  validateHost(parsed.hostname);
+  if(parsed.href!==url) invalid();
+  return url;
+}
+function position(value:unknown,bounds:{limit:number}) {
+  if(typeof value!=='number' || !Number.isInteger(value)) invalid();
+  if(value<0 || value>bounds.limit) invalid();
+  return value;
+}
+type CitationScope={text:string;sources:Set<unknown>;credential:string};
+function citationSpan(entry:Fields,text:string) {
+  const bounds={limit:text.length};
+  const start=position(entry.start_index,bounds);
+  const end=position(entry.end_index,bounds);
+  if(start>=end) invalid();
+  return {start,end};
+}
+function citation(entry:Fields,scope:CitationScope):PulseCitation {
+  if(entry.type!=='url_citation') invalid();
+  const {start,end}=citationSpan(entry,scope.text);
+  return {start,end,title:plain(entry.title,{limit:250,credential:scope.credential}),url:citationUrl(entry.url,scope)};
+}
+
+function searchSources(action:Fields) {
+  if(action.type!=='search') invalid();
+  return new Set(list(action.sources,{max:100}).filter(item=>item.type==='url').map(item=>item.url));
+}
+
+function searchResult(call:Fields,content:Fields|undefined,{credential}:ReadContext) {
+  const sources=searchSources(record(call.action));
+  if(content?.type!=='output_text') invalid();
+  const text=plain(content.text,{limit:8192,credential});
+  const scope={text,sources,credential};
+  const citations=list(content.annotations,{max:24}).map(item=>citation(item,scope));
+  if(/(?:https?|javascript|data|file):|\]\s*\(/i.test(text)) invalid();
+  return {tool:'web_search',text,citations} as const;
+}
+
+function assistantContent(message:Fields) {
+  if(message.role!=='assistant' || message.status!=='completed') invalid();
+  const content=list(message.content,{max:1})[0];
+  if(content.type==='refusal') throw new ToolFailure('refused',{reason:null});
+  if(content.type!=='output_text') invalid();
+  return content;
+}
+function preset(content:Fields|undefined,calls:Fields[],{credential}:ReadContext){
+  if(calls.length)invalid();
+  const result=record(JSON.parse(plain(content?.text,{limit:512,credential})));
+  const key=plain(result.key,{limit:64,credential});
+  const reason=plain(result.reason,{limit:120,credential});
+  if(Object.keys(result).length!==2||!getSymbol(key))invalid();
+  if(!/^[\p{L}\p{M} ,.'’!？。、，。！-]+$/u.test(reason))invalid();
+  return {tool:'icon_suggestion',key,reason} as const;
+}
+function splitOutput(value:unknown) {
+  const output=list(value,{max:8}).filter(item=>item.type!=='reasoning');
+  const messages=output.filter(item=>item.type==='message');
+  if(messages.length>1) invalid();
+  const content=messages.length?assistantContent(messages[0]):undefined;
+  const calls=output.filter(item=>item.type!=='message');
+  return {content,calls};
+}
+function assertCompletedCall(calls:Fields[],plan:PulseToolDisclosure) {
+  if(calls.length!==1) invalid();
+  if(calls[0].type!==plan.tool+'_call' || calls[0].status!=='completed') invalid();
+  return calls[0];
+}
+function parseOutput(value:unknown,ctx:ReadContext) {
+  const {content,calls}=splitOutput(value);
+  if(ctx.plan.tool==='icon_suggestion') return preset(content,calls,ctx);
+  const call=assertCompletedCall(calls,ctx.plan);
+  return ctx.plan.tool==='web_search'?searchResult(call,content,ctx):imageResult(call.result,!!ctx.plan.target);
+}
+
+async function envelope(response:Response,{limit,credential}:EnvelopeSpec) {
+  let data:Fields;
+  try {data=record(JSON.parse(await boundedText(response,limit)));}
+  catch {if(!response.ok) throw providerFailure(response,null,credential);invalid();}
+  if(!response.ok || data.error) throw providerFailure(response,data.error,credential);
+  return data;
+}
+
+function completedOutput(data:Fields,plan:PulseToolDisclosure) {
+  if(data.object!=='response' || data.model!==plan.model) invalid();
+  if(data.status==='incomplete') throw new ToolFailure('incomplete',{reason:null});
+  if(data.status!=='completed' || data.incomplete_details) invalid();
+  return data.output;
+}
+
+export async function readToolResult(response:Response,plan:PulseToolDisclosure,credential:string):Promise<PulseToolResult> {
+  const limit=plan.tool==='image_generation' && response.ok?5*1024*1024:262144;
+  const data=await envelope(response,{limit,credential});
+  const output=completedOutput(data,plan);
+  try {
+    const result=await parseOutput(output,{plan,credential});
+    return {...result,model:plan.model,configurationRevision:plan.configurationRevision,accountAccess:'verified'};
+  } catch(error) {
+    if(error instanceof ToolFailure) throw error;
+    invalid();
+  }
+}

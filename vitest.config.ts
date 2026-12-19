@@ -1,6 +1,7 @@
 export default {
   test: {
     environment: 'node',
+    setupFiles: ['tests/helpers/native-safe-area.ts'],
     include: ['tests/**/*.test.ts'],
     // Each D1-backed test creates a fresh Miniflare instance and applies its
     // migration history inside the test body. Windows CI needs a bounded

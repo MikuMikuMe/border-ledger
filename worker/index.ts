@@ -1,11 +1,15 @@
-import {purgeExpiredTransactionOverrides} from './transaction-overrides';
+import {decideWebReview,readWebReview,reviewNoticeCount} from './web-review';
+import {removePlaidItem} from './native-plaid-provider';
+import {readAccountOverview} from './account-overview';
+import {originalTransaction,transactionErrors,writeTransaction} from './transaction-activity';
+import {listDeletedTransactions,purgeExpiredTransactionOverrides} from './transaction-overrides';
 import { parseWebTransactionSourceTime, readWebCategoryActivity, webTransactionSourceTime } from './web-transaction-source';
 import {handleCategoryApi} from './category-http';
 import { annotateMobileTransaction, MobileReviewError } from './mobile-review';
 import type {AiEgressBinding} from './ai-egress';
 import { createManualTransaction, listManualMatches, decideManualMatch, manualMatchOffset, ManualTransactionConflict } from './manual-transactions';
 import { notSupersededAlertTransactionPredicate } from './ledger-reports';
-import { handleAiApi } from './ai-http';
+import { handleAiApi, pulseMode } from './ai-http';
 import { handleBudgetApi } from './budget-http';
 import { handlePlanApi } from './recurring-plans-http';
 import { handleWealthApi } from './wealth-http';
@@ -66,7 +70,7 @@ import { handleMobileRequest, isMobileAuthConfigured } from './mobile';
 import type { AccessIdentity } from './mobile-auth';
 import { applyAlertReview, commitStatementRows, ReconciliationConflictError, ReconciliationReviewError } from './reconciliation-store';
 import type { ValidatedImportPayload } from './validation';
-import { readLedgerReport, warmFxSnapshot } from './ledger-reports';
+import { readRequestedReport, warmFxSnapshot } from './ledger-reports';
 import { isFxProviderError } from './fx-rates';
 import { getCurrencyMeta, type CurrencyCode } from '../src/domain/currencies';
 import { readPreferences, updatePreferences, PreferenceRevisionConflictError } from './preferences-store';
@@ -92,6 +96,8 @@ interface Env {
   PLAID_SECRET?: string;
   PLAID_ENV?: string;
   AI_CREDENTIAL_ENCRYPTION_KEY?: string;
+  PULSE_MERCHANT_SOURCES?: string;
+  PULSE_PROVIDER_MODE?: string;
   RECEIPT_AZURE_ENDPOINT?: string;
   RECEIPT_AZURE_KEY?: string;
   WEALTH_CREDENTIAL_ENCRYPTION_KEY?: string;
@@ -465,7 +471,7 @@ async function institutionNameFor(env: Env, institutionId: string | null | undef
 
 async function revokePlaidAccessToken(env: Env, accessToken: string) {
   try {
-    await plaidPostWithAccessToken(env, '/item/remove', accessToken);
+    await removePlaidItem(env,accessToken);
   } catch (error) {
     console.warn('plaid_item_cleanup_failed', error instanceof PlaidApiError ? error.code : 'unknown');
   }
@@ -574,7 +580,8 @@ async function handlePlaidDisconnect(request:Request,env:Env,_url:URL,context:Le
   const fence=await beginPlaidDisconnect(env.DB,context,itemId);
   if(!fence)return json({error:'Plaid connection not found.'},{status:404});
   await assertFinancialAuthority(env.DB,context,'connections:manage');
-  await plaidPostWithAccessToken(env,'/item/remove',token);
+  try {await removePlaidItem(env,token);}
+  catch {return json({code:'provider_revoke_failed',disconnected:false,itemId},{status:502});}
   await env.DB.batch(disconnectPublicationStatements(env.DB,context,itemId,fence.revision));
   return json({disconnected:true,itemId});
 }
@@ -785,13 +792,17 @@ async function readTransactions(env: Env, context: LedgerContext, url: URL) {
   if (from) { clauses.push('t.date >= ?'); bindings.push(from); }
   if (to) { clauses.push('t.date <= ?'); bindings.push(to); }
   if (currency) { clauses.push('currency = ?'); bindings.push(currency); }
+  const id=url.searchParams.get('id');
+  if(id!==null){clauses.push('t.id = ?');bindings.push(id);}
+  const offset=Number(url.searchParams.get('offset')??0);
+  if(!Number.isSafeInteger(offset)||offset<0)throw new RequestValidationError(transactionErrors.offset);
   const where = `WHERE ${clauses.join(' AND ')}`;
   const statement = env.DB.prepare(`SELECT t.*, ar.revision AS annotation_revision, ${webTransactionSourceTime} AS source_time
     FROM effective_transactions t LEFT JOIN annotation_revisions ar ON ar.id = (
       SELECT latest.id FROM annotation_revisions latest
       WHERE latest.ledger_id=t.ledger_id AND latest.transaction_id=t.id
       ORDER BY latest.revision DESC LIMIT 1
-    ) ${where} ORDER BY t.date DESC, t.created_at DESC LIMIT 500`).bind(...bindings);
+    ) ${where} ORDER BY t.date DESC, t.created_at DESC,t.id DESC LIMIT 500 OFFSET ?`).bind(...bindings,offset);
   const result = await statement.all<WebTransactionRow>();
   return result.results.map(projectWebTransaction);
 }
@@ -990,20 +1001,13 @@ async function dispatchAuthorizedRoutes(handlers: readonly AuthorizedRouteDispat
 }
 
 async function handleAccountsListRoute(_request: Request, env: Env, _url: URL, context: LedgerContext) {
-  const result = await env.DB.prepare(`SELECT accounts.*,
-    (SELECT json_group_array(currency) FROM account_currencies WHERE ledger_id=accounts.ledger_id AND account_id=accounts.id) AS currencies_json,
-    (SELECT item_id FROM plaid_accounts WHERE ledger_id = accounts.ledger_id AND account_id = accounts.id LIMIT 1) AS plaid_item_id,
-    CASE
-      WHEN EXISTS (SELECT 1 FROM lunchflow_accounts WHERE ledger_id = accounts.ledger_id AND account_id = accounts.id) THEN 'lunchflow'
-      WHEN EXISTS (SELECT 1 FROM plaid_accounts WHERE ledger_id = accounts.ledger_id AND account_id = accounts.id) THEN 'plaid'
-      ELSE NULL
-    END AS provider
-    FROM accounts WHERE ledger_id = ? ORDER BY institution, name`).bind(context.ledgerId).all();
-  return json({ accounts: result.results });
+  return json({accounts:await readAccountOverview(env.DB,context)});
 }
 
 async function handleTransactionsRoute(_request: Request, env: Env, url: URL, context: LedgerContext) {
-  return json({ transactions: await readTransactions(env, context, url) });
+  const transactions = await readTransactions(env, context, url);
+  const reviewCount = url.search ? undefined : await reviewNoticeCount(env.DB, context);
+  return json({ transactions, reviewCount });
 }
 
 type AuthorizedRouteHandler = (request: Request, env: Env, url: URL, context: LedgerContext) => Promise<Response | null>;
@@ -1014,12 +1018,21 @@ const accountRouteHandlers: ReadonlyMap<string, AuthorizedRouteHandler> = new Ma
   ['GET /api/preferences', (request, env, _url, context) => handlePreferencesRequest(request, env, context)],
   ['PATCH /api/preferences', (request, env, _url, context) => handlePreferencesRequest(request, env, context)],
   ['GET /api/transactions', handleTransactionsRoute],
+  ['GET /api/transactions/deleted', async (_request,env,_url,context)=>json({items:await listDeletedTransactions(env.DB,context)})],
+  ['POST /api/transactions/original', async (request,env,_url,context)=>{
+    const row=await originalTransaction(env.DB,context,await readJsonBody<unknown>(request,2048));
+    return row?json(row):json({error:transactionErrors.notFound},{status:404});
+  }],
   ['POST /api/transactions', async (request, env, _url, context) => json(await createManualTransaction(env.DB, context, await readJsonBody<unknown>(request, 16 * 1024)), { status: 201 })],
   ['GET /api/transactions/manual-matches', async (_request, env, url, context) => json({ matches: await listManualMatches(env.DB, context, manualMatchOffset(url.searchParams)) })],
   ['POST /api/transactions/manual-matches', async (request, env, _url, context) => json(await decideManualMatch(env.DB, context, await readJsonBody<unknown>(request, 16 * 1024)))],
 ]);
 
 async function handleAccountRoutes(request: Request, env: Env, url: URL, context: LedgerContext) {
+  const override = /^\/api\/transactions\/by-id\/(edit|delete|restore)$/.exec(url.pathname);
+  if(request.method==='POST'&&override){
+    return json(await writeTransaction(env.DB,context,override[1],await readJsonBody<unknown>(request,16*1024)));
+  }
   const annotation = url.pathname.match(/^\/api\/transactions\/([^/]+)\/annotation$/);
   if (request.method === 'PATCH' && annotation) {
     let id:string;try {id=decodeURIComponent(annotation[1]);} catch {throw new RequestValidationError('The transaction id is not valid.');}
@@ -1035,7 +1048,7 @@ function reportCurrency(params: URLSearchParams) {
   return currency;
 }
 
-function reportSummary(report: Awaited<ReturnType<typeof readLedgerReport>>, currencyCodes: readonly string[]) {
+function reportSummary(report: Awaited<ReturnType<typeof readRequestedReport>>, currencyCodes: readonly string[]) {
   const summary = Object.fromEntries(currencyCodes.map((code) => [code, 0])) as Record<string, number>;
   for (const total of report.currencyTotals) {
     summary[total.currency] = total.confirmedMinorUnits + (report.includeProvisional ? total.provisionalMinorUnits : 0);
@@ -1047,7 +1060,8 @@ function reportSummary(report: Awaited<ReturnType<typeof readLedgerReport>>, cur
 async function reportResponse(env: Env, context: LedgerContext, url: URL) {
   const params = url.searchParams;
   const currencyCodes = await registeredCurrencyCodes(env);
-  const report = await readLedgerReport(env.DB, context, {
+  const report = await readRequestedReport(env.DB, context, {
+    evidence: params.getAll('evidence'),
     from: params.get('from'),
     to: params.get('to'),
     currency: currencyFilter(params, currencyCodes),
@@ -1088,6 +1102,8 @@ async function handleRecurringRoutes(request: Request, env: Env, url: URL, conte
 }
 
 const importAndPlaidRouteHandlers: ReadonlyMap<string, AuthorizedRouteHandler> = new Map([
+  ['GET /api/review/alerts', async (_request, env, url, context) => json(await readWebReview(env.DB, context, url.searchParams))],
+  ['PATCH /api/review/alerts', async (request, env, _url, context) => json(await decideWebReview(env.DB, context, await readJsonBody(request, 16 * 1024)))],
   ['POST /api/imports/commit', handleImportCommit],
   ['POST /api/imports/review', handleImportReview],
   ['POST /api/plaid/link-token', handleCreateLinkToken],
@@ -1101,15 +1117,15 @@ async function handleImportAndPlaidRoutes(request: Request, env: Env, url: URL, 
   return handler ? handler(request, env, url, context) : null;
 }
 
-async function handleAuthorizedApiRequest(request: Request, env: Env, url: URL, context: LedgerContext) {
+async function handleAuthorizedApiRequest(request: Request, env: Env, url: URL, {context,identity:web}: WebSession) {
   try {
     const response = await dispatchAuthorizedRoutes([
       () => handleLunchFlowRequest(request, env, context),
       () => handleAccountRoutes(request, env, url, context),
       () => handleReportRoutes(request, env, url, context),
       () => handleBudgetApi(request, env.DB, context, '/api/budget'),
-      () => handleCategoryApi(request, env.DB, context, '/api/categories'),
-      () => handleAiApi(request, {db:env.DB,context,root:'/api/analysis',env:{secret:env.AI_CREDENTIAL_ENCRYPTION_KEY??'',origin:env.LEDGER_APP_ORIGIN??'',allowedHosts:env.AI_ALLOWED_ENDPOINT_HOSTS,egress:env.AI_EGRESS,egressSecret:env.AI_EGRESS_AUTH_KEY,azureEndpoint:env.RECEIPT_AZURE_ENDPOINT,azureKey:env.RECEIPT_AZURE_KEY}}),
+      () => handleCategoryApi(request, env.DB, context, {root:'/api/categories',sessionKey:env.MOBILE_SESSION_ENCRYPTION_KEY??env.AI_CREDENTIAL_ENCRYPTION_KEY}),
+      () => handleAiApi(request, {db:env.DB,context,root:'/api/analysis',web,sessionKey:env.MOBILE_SESSION_ENCRYPTION_KEY??env.AI_CREDENTIAL_ENCRYPTION_KEY,env:{secret:env.AI_CREDENTIAL_ENCRYPTION_KEY??'',origin:env.LEDGER_APP_ORIGIN??'',allowedHosts:env.AI_ALLOWED_ENDPOINT_HOSTS,merchantSources:env.PULSE_MERCHANT_SOURCES,providerMode:env.PULSE_PROVIDER_MODE,egress:env.AI_EGRESS,egressSecret:env.AI_EGRESS_AUTH_KEY,azureEndpoint:env.RECEIPT_AZURE_ENDPOINT,azureKey:env.RECEIPT_AZURE_KEY}}),
       () => handlePlanApi(request, env.DB, context, '/api/recurring-plans'),
       () => handleRecurringRoutes(request, env, url, context),
       () => handleImportAndPlaidRoutes(request, env, url, context),
@@ -1192,7 +1208,7 @@ async function handleSessionApi(request: Request, env: Env, url: URL, session: W
     }
     const response = url.pathname === '/api/session' && request.method === 'GET'
       ? json({ userId: context.userId, ledgerId: context.ledgerId })
-      : await handleAuthorizedApiRequest(request, env, url, context);
+      : await handleAuthorizedApiRequest(request, env, url, session);
     return bindWebResponse(response, identity);
 }
 
@@ -1232,6 +1248,7 @@ function healthResponse(env: Env) {
     ok: true,
     service: 'border-ledger-api',
     deploymentRevision: env.DEPLOYMENT_REVISION ?? null,
+    pulseMode: pulseMode(env.PULSE_PROVIDER_MODE),
     mobileAuthConfigured: isMobileAuthConfigured(env),
     mobileProtocol: Number(NATIVE_PROTOCOL),
     time: new Date().toISOString(),

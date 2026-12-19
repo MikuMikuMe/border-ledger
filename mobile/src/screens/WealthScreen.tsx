@@ -1,3 +1,4 @@
+import {useRouteRefresh} from '../components/ui/RouteRefresh';
 import {useMobileLanguage} from '../i18n/mobile-language';
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
@@ -212,6 +213,11 @@ function writeWealthAction({ action, body, draftId, runtime }: WealthRuntimeActi
   void runtime.controller.write({ action, body: payload, operationId: identity ?? operationId() }).then(operation => completeWealthWrite({ action, draftId, identity, operation, runtime }));
 }
 
+function showMutationStatus(action: string, status: string) {
+  if (status === 'ready' || status === 'checking') return false;
+  return action !== 'csv-preview' || !['saving', 'completed'].includes(status);
+}
+
 export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const {t:translateUi}=useMobileLanguage();
 
@@ -230,6 +236,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const [investmentEvents, setInvestmentEvents] = useState<WealthEventRow[] | null>(null);
   const [investmentEventsError, setInvestmentEventsError] = useState('');
   const [detailLoading, setDetailLoading] = useState(false);
+  const [mutationAction, setMutationAction] = useState('');
   const [csvPreview, setCsvPreview] = useState<WealthCsvState | null>(null);
   const [csvSourceOperationId, setCsvSourceOperationId] = useState<string | null>(null);
   const [detailError, setDetailError] = useState('');
@@ -392,6 +399,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
 
   const startCsvImport = () => {
     const id = operationId();
+    setMutationAction('csv-preview');
     pendingCsvImport.current = id;
     void controller.importCsv({ operationId: id }).then(raw => {
       if (pendingCsvImport.current !== id) return;
@@ -409,6 +417,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
     const source = csvSourceOperationId;
     const operation = operationId();
     if (!source) return;
+    setMutationAction('csv-preview');
     pendingCsvImport.current = operation;
     void controller.remapCsv({ sourceOperationId: source, operationId: operation, mapping }).then(raw => {
       if (pendingCsvImport.current !== operation) return;
@@ -417,7 +426,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
     });
   };
 
-  const saveCsvTemplate = () => { void controller.saveCsvTemplate({ operationId: operationId() }); };
+  const saveCsvTemplate = () => { setMutationAction('csv-template'); void controller.saveCsvTemplate({ operationId: operationId() }); };
 
   const onAction = (action: string, body?: string, draftId?: string) => {
     const routed = routeWealthAction({ command: { action, body, draftId }, routing: {
@@ -427,6 +436,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
       openDetail: detail => { setInvestmentOperation(undefined); setInvestmentDetail(null); chooseView('investments'); if (detail) loadInvestmentDetail({ body: detail }); },
     } });
     if (routed) return;
+    setMutationAction(action);
     setInvestmentOperation(undefined);
     writeWealthAction({ action, body, draftId, runtime: { controller, operationIdentities: operationIdentities.current, refreshQuoteSettings, applyQuoteReceipt, refreshInvestmentEvents, clearCsvPreview: () => setCsvPreview(null), setWriteError } });
   };
@@ -435,6 +445,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const state = controller.state.current();
   const data = state.data;
   const mutation = controller.mutation.current();
+  useRouteRefresh(isFocused && !detailOpen.current && !investmentOperation && !mutation.blocked ? ()=>controller.load() : undefined);
   const message = controller.message();
   const overviewCoverage = selected === 'overview' && state.phase === 'ready' && (data?.stale || data?.missingData?.length);
   const retry = () => { void controller.load(); };
@@ -449,7 +460,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
       {selected === 'investments' ? <WealthInvestments dark={dark} data={data} revision={data.revision} events={investmentEvents ?? data.events} eventsError={investmentEventsError} bankAccounts={bankAccounts} bankTransactions={bankTransactions} quote={quoteSettings ?? data.quote} csv={csvPreview ?? data.csv} csvSourceOperationId={csvSourceOperationId} detail={investmentDetail} detailError={detailError} detailLoading={detailLoading} operation={investmentOperation} onCsvImport={detailService.startCsvImport ? startCsvImport : undefined} onCsvRemap={detailService.startCsvRemap ? remapCsv : undefined} onCsvTemplate={detailService.startCsvTemplate ? saveCsvTemplate : undefined} onRetryDetail={() => { if (detailBody) loadInvestmentDetail({ body: detailBody }); }} onRetryEvents={refreshInvestmentEvents} onCloseDetail={closeInvestmentDetail} onAction={onAction}/> : null}
       {selected === 'cash-flow' ? <WealthCashFlow dark={dark} data={data} periodStart={periodStart} periodEnd={periodEnd} periodError={periodError} onPeriod={choosePeriod} onAction={onAction}/> : null}
       {writeError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.mutation, { color: colors.error }]}>{translateUi("Wealth save could not be applied:")} {writeError}</Text> : null}
-      {mutation.status !== 'ready' && mutation.status !== 'checking' ? <Text accessibilityLiveRegion="polite" style={[styles.mutation, { color: mutation.status === 'completed' ? colors.accent : colors.error }]}>{mutation.status === 'saving' ? translateUi("Saving Wealth change…") : mutation.status === 'completed' ? translateUi("Saved. Refreshing server-calculated Wealth…") : translateUi("Wealth action {value1}. Review the current report before retrying.", {value1: String(mutation.status.replaceAll('_', ' '))})}</Text> : null}
+      {showMutationStatus(mutationAction, mutation.status) ? <Text accessibilityLiveRegion="polite" style={[styles.mutation, { color: mutation.status === 'completed' ? colors.accent : colors.error }]}>{mutation.status === 'saving' ? translateUi("Saving Wealth change…") : mutation.status === 'completed' ? translateUi("Saved. Refreshing server-calculated Wealth…") : translateUi("Wealth action {value1}. Review the current report before retrying.", {value1: String(mutation.status.replaceAll('_', ' '))})}</Text> : null}
     </> : null}
   </View>;
 }

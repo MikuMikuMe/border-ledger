@@ -25,6 +25,12 @@ data class BankAccount(
     val subtype: String?,
     val currency: String,
     val kind: String,
+    val institution: String? = null,
+    val status: String? = null,
+    val lastSyncedAt: String? = null,
+    val balanceMinor: String? = null,
+    val balanceObservedAt: String? = null,
+    val balanceStale: Boolean = false,
 )
 
 private val LUNCH_FLOW_KINDS = setOf("chequing", "savings", "credit")
@@ -450,6 +456,12 @@ internal class AccountJsonDecoder {
             subtype = value.optString("subtype").takeIf { it.isNotBlank() },
             currency = value.optString("currency", value.optString("defaultCurrency")),
             kind = value.optString("kind"),
+            institution = nullableString(value, "institution"),
+            status = nullableString(value, "status"),
+            lastSyncedAt = nullableString(value, "lastSyncedAt"),
+            balanceMinor = nullableString(value, "balanceMinor"),
+            balanceObservedAt = nullableString(value, "balanceObservedAt"),
+            balanceStale = value.optBoolean("balanceStale", false),
         ))
     }
 

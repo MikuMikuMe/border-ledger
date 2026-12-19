@@ -6,7 +6,7 @@ const {act, create} = require('react-test-renderer');
 const core = require('@react-navigation/core');
 const device = vi.hoisted(() => ({handlers: [] as Array<() => boolean>}));
 vi.mock('../mobile/node_modules/react-native/index.js', () => ({
-  Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView',
+  Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl',
   StyleSheet: {create: (value: unknown) => value, hairlineWidth: 1},
   useWindowDimensions: () => ({width: 411, fontScale: 1}),
   BackHandler: {addEventListener: (_: string, handler: () => boolean) => {
@@ -17,7 +17,7 @@ vi.mock('../mobile/node_modules/react-native/index.js', () => ({
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView'}));
 vi.mock('../mobile/node_modules/@react-navigation/native/lib/module/index.js', () => require('@react-navigation/core'));
 vi.mock('../mobile/src/screens/AnalysisScreen', () => ({AnalysisScreen: () => React.createElement('AnalysisDestination')}));
-vi.mock('../mobile/src/screens/BudgetScreen', () => ({BudgetScreen: () => null}));
+vi.mock('../mobile/src/features/budget/BudgetRoute', () => ({BudgetRoute: () => null}));
 vi.mock('../mobile/src/screens/FinanceScreen', () => ({FinanceScreen: () => null}));
 vi.mock('../mobile/src/screens/WealthScreen', () => ({WealthScreen: (props: {isFocused?: boolean}) => React.createElement('WealthFocus', {isFocused: props.isFocused})}));
 vi.mock('../mobile/src/screens/DetailsScreen', () => ({DetailsScreen: () => null}));
@@ -55,7 +55,7 @@ it('system Back dismisses About in one press and preserves the mounted More page
       React.createElement(Stack.Screen, {name: 'About'}, () => React.createElement('About')),
     )));});
   press('More');
-  press('AI analysis');
+  press('Ask your ledger');
   expect(tree.root.findByType('AnalysisDestination')).toBeDefined();
   systemBack();
   expect(tree.root.findAllByType('AnalysisDestination')).toHaveLength(0);
@@ -69,7 +69,7 @@ it('system Back dismisses About in one press and preserves the mounted More page
   expect(more.props.accessibilityState.selected).toBe(true);
   // The shell must resume handling Back after regaining focus.
   systemBack();
-  expect(tree.root.findAllByType('Pressable').find((node: any) => label(node) === 'Overview').props.accessibilityState.selected).toBe(true);
+  expect(tree.root.findAllByType('Pressable').find((node: any) => label(node) === 'Pulse').props.accessibilityState.selected).toBe(true);
 });
 
 it('forwards native-stack focus to Wealth so its detail Back handler cannot consume blurred Back', async () => {

@@ -3,9 +3,10 @@ import { useWebLanguage } from '../i18n/web-language';
 import {useId} from 'react';
 import type {LedgerApi} from '../domain/api';
 import type {CategoryRow} from '../domain/category-tree';
+import {CategoryIcon,CategoryTile} from './CategoryIcon';
 import {CategoryManager} from './CategoryManager';
 import {useCategoryPicker} from './useCategoryPicker';
-type CategoryPickerProps={api:LedgerApi;value:string;onChange(value:string):void;disabled:boolean;onCleanup?():void};
+type CategoryPickerProps={merchant?:string;amountLabel?:string;api:LedgerApi;value:string;onChange(value:string):void;disabled:boolean;onCleanup?():void};
 function pathLabel(row:CategoryRow) { return row.path.join(' / '); }
 function PickerOptions({value,label,matches}:{value:string;label:string;matches:CategoryRow[]}) {
   const { t } = useWebLanguage();
@@ -21,7 +22,7 @@ function PickerSearch({searchId,search,setSearch,createName,exists,disabled,onCr
  return <details className="category-picker-extra">
   <summary>{t("Search or create a category")}</summary>
   <label htmlFor={searchId}>{t("Search categories or add a new name")}<input id={searchId} aria-label={t("Search categories")} maxLength={80} value={search} disabled={disabled} onChange={event=>setSearch(event.target.value)} /></label>
-  {createName&&!exists?<button type="button" className="outline-button" disabled={disabled} onClick={onCreate}>{t("Create category")}</button>:null}
+  {createName&&!exists?<button type="button" className="outline-button" disabled={disabled} onClick={onCreate}><CategoryTile category={{name:createName}}/>{t("Create category")}</button>:null}
   {createName&&exists?<p>{t("Select the existing category above.")}</p>:null}
  </details>;
 }
@@ -33,7 +34,7 @@ function PickerStatus({loaded,empty,error,onRetry}:{loaded:boolean;empty:boolean
  return <div role="alert"><p>{systemMessage(t,error)}</p><button type="button" className="quiet-button" onClick={onRetry}>{t("Retry")}</button></div>;
 }
 
-export function CategoryPicker({api,value,onChange,disabled,onCleanup}:CategoryPickerProps) {
+export function CategoryPicker({api,value,onChange,disabled,onCleanup,merchant,amountLabel}:CategoryPickerProps) {
   const { t } = useWebLanguage();
  const selectId=useId(),searchId=useId();
  const {snapshot,error,load,search,setSearch,busy,matches,selectedRow,selectedArchived,createName,exists,create,managerChanged}=useCategoryPicker(api,value,onChange,onCleanup);
@@ -46,6 +47,9 @@ export function CategoryPicker({api,value,onChange,disabled,onCleanup}:CategoryP
   <select id={selectId} aria-label={t("Category")} required value={value} disabled={unavailable} onChange={event=>onChange(event.target.value)}>
    <PickerOptions value={value} label={selectedLabel} matches={matches}/>
   </select>
+  {selectedRow&&<CategoryIcon key={selectedRow.category.categoryId} category={selectedRow.category} merchant={merchant}
+    amountLabel={amountLabel} disabled={unavailable} parent={snapshot?.categories.find(c=>c.name===selectedRow.category.parent)}
+    save={async body=>{await api('/api/categories/icon',{method:'POST',body:JSON.stringify(body)});await load(false);}}/>}
   <PickerSearch searchId={searchId} search={search} setSearch={setSearch} createName={createName} exists={exists} disabled={unavailable} onCreate={()=>{void create();}}/>
   <PickerStatus loaded={Boolean(snapshot)} empty={snapshot?.categories.length===0} error={error} onRetry={()=>{void load();}}/>
   {snapshot?<details className="category-picker-manage"><summary>{t("Manage categories")}</summary><CategoryManager api={api} categories={snapshot.categories} treeVersion={snapshot.treeVersion} onChanged={managerChanged}/></details>:null}

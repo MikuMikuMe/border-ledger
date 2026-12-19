@@ -1,9 +1,9 @@
 import {redactCredential} from './ai-secret-scrub';
 import type {AiProvider} from './ai-crypto';
-async function boundedText(response:Response):Promise<string> {
+export async function boundedText(response:Response,maxBytes=262144):Promise<string> {
   if(!response.body) return '';
   const reader=response.body.getReader(); const decoder=new TextDecoder(); let text=''; let size=0;
-  try {while(true) {const {done,value}=await reader.read(); if(done) return text+decoder.decode(); size+=value.byteLength; if(size>262144) throw new Error('Provider response was too large'); text+=decoder.decode(value,{stream:true});}} finally {await reader.cancel().catch(()=>{});}
+  try {while(true) {const {done,value}=await reader.read(); if(done) return text+decoder.decode(); size+=value.byteLength; if(size>maxBytes) throw new Error('Provider response was too large'); text+=decoder.decode(value,{stream:true});}} finally {await reader.cancel().catch(()=>{});}
 }
 function responseChoices(value:unknown,provider:AiProvider):unknown[] {
   if(!value || typeof value!=='object') throw new Error('Provider returned an invalid response');

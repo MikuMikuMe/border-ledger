@@ -55,6 +55,7 @@ internal class BridgeSupport(private val runtime: NativeServiceRuntime) {
             is TransportFailure.Unauthorized -> "unauthorized|Owner authorization is required."
             is TransportFailure.Offline,
             is com.lofuyu.borderledger.ui.settings.ReportingPreferencesRepository.Offline -> "offline|The service is offline."
+            is com.lofuyu.borderledger.budget.BudgetRevisionConflict,
             is com.lofuyu.borderledger.recurring.RecurringRevisionConflict,
             is com.lofuyu.borderledger.review.ReviewRevisionConflict,
             is com.lofuyu.borderledger.wealth.WealthRevisionConflict -> "revision_conflict|Refresh before saving."

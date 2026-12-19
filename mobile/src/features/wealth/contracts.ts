@@ -113,7 +113,11 @@ export type WealthWireSnapshot = {
   asOf: string | null;
   stale: boolean;
   missingData?: string[];
-  accounts: WealthAccount[];
+  accounts: (WealthAccount & {
+    valueMinor?: number | null;
+    valueObservedAt?: string | null;
+    valueState?: 'fresh' | 'stale' | 'missing';
+  })[];
   positions: WealthValuedPosition[];
   cash: WealthCashBalance[];
   totalByCurrency: Record<string, number | null>;
