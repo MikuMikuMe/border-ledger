@@ -26,6 +26,7 @@ const labels={
   estimated:['Estimated amount','预估金额','預估金額','見積額','Montant estimé','Importe estimado'],
   pending:['Pending','待处理','待處理','保留中','En attente','Pendiente'],
   more:['Load more','加载更多','載入更多','さらに読み込む','Afficher plus','Cargar más'],
+  fewer:['Show fewer','收起','收起','表示を減らす','Afficher moins','Mostrar menos'],
   revision:['Revision','版本','版本','版','Version','Revisión'],
   stale:['This selection changed. Return to the chart and select it again.','所选内容已更新，请返回图表重新选择。','所選內容已更新，請返回圖表重新選擇。','選択内容が変わりました。グラフで再度選択してください。','La sélection a changé. Sélectionnez-la à nouveau dans le graphique.','La selección cambió. Vuelve a seleccionarla en el gráfico.'],
 } satisfies Record<string,CatalogRow>;

@@ -5,7 +5,14 @@ import { useWebFormats } from './i18n/web-formats';
 import { LanguagePicker } from './i18n/LanguagePicker';
 import { useWebLanguage } from './i18n/web-language';
 import {useDismissible} from './components/useDismissible';
-import { reviewCountLabel } from './components/TransactionRecords';
+import { ActivityRecords, reviewCountLabel } from './components/TransactionRecords';
+import { activityCopy } from '../shared/activity-copy';
+import { ChevronDown } from 'lucide-react';
+import { PulseSheet } from './components/PulseControls';
+import { TransactionFacts } from './components/TransactionDetail';
+import { demoAccounts } from './domain/demo-data';
+import './components/transaction-records.css';
+import './components/pulse-controls.css';
 import { ImportsView } from './components/ImportsView';
 import {AnalysisPanel} from './components/AnalysisPanel';
 import {BudgetView} from './components/BudgetView';
@@ -32,6 +39,7 @@ import {
 } from 'lucide-react';
 import { calculateSpending } from './domain/ledger';
 import { demoTransactions } from './domain/demo-data';
+import { LandingCurrencyExplorer } from './CurrencyExplorer';
 
 import { LedgerApiError } from './domain/api';
 import { fileCopy } from '../shared/i18n/pulse-files';
@@ -66,11 +74,11 @@ export { mapApiReport, reportRequestPath } from './workspace-report';
 
 type UtilityPanel = 'notifications' | 'profile' | null;
 type AppRoute = 'landing' | 'workspace' | 'mobile-authorization';
-const landingWindows: ReportWindow[] = [
+const landingWindows = [
   { key: 'today', label: 'Today', start: '2026-10-12', end: '2026-10-12' },
   { key: 'week', label: 'This week', start: '2026-10-06', end: '2026-10-12' },
   { key: 'month', label: 'This month', start: '2026-10-01', end: '2026-10-12' },
-];
+] as const satisfies ReportWindow[];
 
 const navItems = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -547,18 +555,19 @@ function LandingPage() {
   const { t } = useWebLanguage();
   const [selectedWindow, setSelectedWindow] = useState<ReportWindow>(landingWindows[2]);
   const [includeProvisional, setIncludeProvisional] = useState(false);
+  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const windowTransactions = useMemo(() => landingTransactionsForWindow(selectedWindow), [selectedWindow]);
   const summary = useMemo(
     () => calculateSpending(windowTransactions, { includeProvisional }),
     [includeProvisional, windowTransactions],
   );
-  const reviewCount = windowTransactions.filter((transaction) => transaction.status !== 'confirmed').length;
+  const reviewCount = windowTransactions.filter((transaction) => transaction.status === 'needs_review').length;
 
   return (
     <main className="landing-page">
       <header className="landing-header">
-        <a className="landing-brand" href="/" aria-label={t("Border Ledger home")}>
-          <PulseMark/>
+        <a className="landing-brand" href="/" aria-label={t("Border Ledger home")} aria-current="page">
+          <span className="landing-pocket-mask" aria-hidden="true" />
           <span><strong>{t("Border Ledger")}</strong><small>{t("private spending desk")}</small></span>
         </a>
         <LanguagePicker />
@@ -572,23 +581,29 @@ function LandingPage() {
         <section className="landing-hero" aria-labelledby="landing-title">
           <div className="landing-hero-copy">
             <h1 id="landing-title">{t("Your spending, across currencies.")}</h1>
-            <p className="landing-lede">{t("Track spending in CAD and CNY. See which transactions are confirmed and which still need review.")}</p>
+            <p className="landing-lede">{t("Track spending across many currencies. See which transactions are confirmed and which still need review.")}</p>
             <div className="landing-actions">
               <a className="primary-button landing-primary-action" href="/app">{t("Enter private ledger")} <ArrowUpRight size={16} /></a>
+              <a className="text-button landing-fx-link" href="#currency-explorer">{t("Try the currency explorer")}</a>
             </div>
             <div className="landing-trust-note"><ShieldCheck size={16} /><span>{t("Bank passwords never enter the ledger.")}</span></div>
           </div>
 
           <LandingLedgerSnapshot
             selectedWindow={selectedWindow}
-            setSelectedWindow={setSelectedWindow}
+            setSelectedWindow={(window) => { setSelectedTransaction(null); setSelectedWindow(window); }}
             includeProvisional={includeProvisional}
             onToggleProvisional={() => setIncludeProvisional((current) => !current)}
             windowTransactions={windowTransactions}
             summary={summary}
             reviewCount={reviewCount}
+            onOpen={setSelectedTransaction}
           />
         </section>
+
+        <div id="currency-explorer" className="landing-fx-anchor">
+          <LandingCurrencyExplorer sampleTotals={summary} sampleFrom="CAD" sampleTo="CNY" />
+        </div>
 
         <section id="how-it-works" className="landing-story" aria-labelledby="story-title">
           <div className="landing-story-intro">
@@ -606,7 +621,7 @@ function LandingPage() {
             </article>
             <article className="landing-sequence-row">
               <div className="landing-sequence-icon"><ShieldCheck size={19} /></div>
-              <div><h3>{t("Trust the shape of it")}</h3><p>{t("Read CAD and CNY side by side, then choose when a converted view is useful—and see the rate date with it.")}</p></div>
+              <div><h3>{t("Trust the shape of it")}</h3><p>{t("Keep every currency side by side, then choose when a converted view is useful—and see the rate date with it.")}</p></div>
             </article>
           </div>
         </section>
@@ -618,7 +633,7 @@ function LandingPage() {
           </div>
           <div className="landing-boundary-table">
             <div><span>{t("Source of truth")}</span><strong>{t("Statements stay reviewable")}</strong></div>
-            <div><span>{t("Currency policy")}</span><strong>{t("CAD and CNY stay separate")}</strong></div>
+            <div><span>{t("Currency policy")}</span><strong>{t("Currencies stay separate")}</strong></div>
             <div><span>{t("Access boundary")}</span><strong>{t("Private workspace via Cloudflare Access")}</strong></div>
           </div>
         </section>
@@ -633,6 +648,7 @@ function LandingPage() {
         <span>{t("Border Ledger · private spending desk")}</span>
         <span>{t("Public page values are representative. Your ledger stays private.")}</span>
       </footer>
+      {selectedTransaction ? <SampleTransactionSheet transaction={selectedTransaction} onClose={() => setSelectedTransaction(null)} /> : null}
     </main>
   );
 }
@@ -645,6 +661,7 @@ function LandingLedgerSnapshot({
   windowTransactions,
   summary,
   reviewCount,
+  onOpen,
 }: {
   selectedWindow: ReportWindow;
   setSelectedWindow: (window: ReportWindow) => void;
@@ -653,19 +670,22 @@ function LandingLedgerSnapshot({
   windowTransactions: Transaction[];
   summary: CurrencyTotals;
   reviewCount: number;
+  onOpen: (transaction: Transaction) => void;
 }) {
   const { formatMoney } = useWebFormats();
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
+  const [expanded, setExpanded] = useState(false);
   const statusLabel = includeProvisional ? 'Provisional included' : 'Confirmed only';
-  const activity = windowTransactions.slice(0, 3);
+  const visible = expanded ? windowTransactions : windowTransactions.slice(0, 3);
+  const hasMore = windowTransactions.length > 3;
 
   return (
     <section className="landing-snapshot" aria-label={t("Interactive ledger snapshot")}>
       <h2>{t("Sample spending")}</h2>
       <div className="landing-window-picker" role="group" aria-label={t("Snapshot reporting window")}>
         {landingWindows.map((window) => (
-          <button key={window.key} type="button" className={selectedWindow.key === window.key ? 'is-selected' : ''} onClick={() => setSelectedWindow(window)} aria-pressed={selectedWindow.key === window.key}>
-            {t(window.key === 'today' ? 'Today' : window.key === 'week' ? 'This week' : 'This month')}
+          <button key={window.key} type="button" className={selectedWindow.key === window.key ? 'is-selected' : ''} onClick={() => { setExpanded(false); setSelectedWindow(window); }} aria-pressed={selectedWindow.key === window.key}>
+            {t(window.label)}
           </button>
         ))}
       </div>
@@ -676,13 +696,39 @@ function LandingLedgerSnapshot({
       <p className="landing-snapshot-basis">{t(statusLabel)} · {t('Transfers excluded, refunds netted')}</p>
       <div className="landing-snapshot-controls">
         <button type="button" className="landing-toggle" onClick={onToggleProvisional} aria-pressed={includeProvisional}><span className={`landing-toggle-track ${includeProvisional ? 'is-on' : ''}`} aria-hidden="true"><span /></span>{t("Include provisional alerts")}</button>
-        <span>{t('{count} held outside confirmed totals', {count: reviewCount})}</span>
+        <span>{reviewCountLabel(reviewCount, language)}</span>
       </div>
       <div className="landing-activity">
-        <div className="landing-activity-heading"><span>{t("Recent ledger entries")}</span><span>{t('{count} records', {count: windowTransactions.length})}</span></div>
-        {activity.map((transaction) => <div className="landing-activity-row" key={transaction.id}><span className={`landing-activity-mark ${transaction.currency.toLowerCase()}`} /><strong>{transaction.merchant}</strong><span>{formatMoney(Math.abs(transaction.amountMinor), transaction.currency, { signDisplay: 'never' })}</span><small className={`landing-activity-state ${transaction.status}`}>{transaction.status === 'needs_review' ? t("Review") : transaction.status === 'provisional' ? t("Provisional") : t("Confirmed")}</small></div>)}
+        <div className="landing-activity-heading">
+          <span>{t("Recent ledger entries")}</span>
+          {hasMore ? (
+            <button type="button" className="landing-expand text-button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded}>
+              {expanded ? activityCopy(language)('fewer') : activityCopy(language)('more')}{' '}
+              <ChevronDown size={15} aria-hidden="true" className={expanded ? 'landing-expand-icon is-collapsed' : 'landing-expand-icon'} />
+            </button>
+          ) : null}
+        </div>
+        <ActivityRecords transactions={visible} onOpen={onOpen} />
+        <p className="landing-activity-summary" role="status">{t('Showing {shown} of {total}', { shown: visible.length, total: windowTransactions.length })}</p>
       </div>
     </section>
+  );
+}
+
+function SampleTransactionSheet({ transaction, onClose }: { transaction: Transaction; onClose: () => void }) {
+  const { formatOriginalAmount } = useWebFormats();
+  const { t } = useWebLanguage();
+  const account = demoAccounts.find((item) => item.id === transaction.accountId);
+  return (
+    <PulseSheet label={transaction.merchant} onClose={onClose}>
+      <div className="activity-payment landing-sample-detail">
+        <bdi className="record-amount">{formatOriginalAmount(transaction.amountMinor, transaction.currency)}</bdi>
+        <TransactionFacts transaction={transaction} account={account} />
+        <p>{transaction.category}{transaction.note ? ' · ' + transaction.note : ''}</p>
+        <p className="landing-sample-note">{t("Public sample — not your ledger.")}</p>
+        <button type="button" className="text-button" onClick={onClose}>{t('Close')}</button>
+      </div>
+    </PulseSheet>
   );
 }
 
