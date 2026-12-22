@@ -73,11 +73,11 @@ export { mapApiReport, reportRequestPath } from './workspace-report';
 
 type UtilityPanel = 'notifications' | 'profile' | null;
 type AppRoute = 'landing' | 'workspace' | 'mobile-authorization';
-const landingWindows: ReportWindow[] = [
+const landingWindows = [
   { key: 'today', label: 'Today', start: '2026-10-12', end: '2026-10-12' },
   { key: 'week', label: 'This week', start: '2026-10-06', end: '2026-10-12' },
   { key: 'month', label: 'This month', start: '2026-10-01', end: '2026-10-12' },
-];
+] as const satisfies ReportWindow[];
 
 const navItems = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -679,7 +679,7 @@ function LandingLedgerSnapshot({
       <div className="landing-window-picker" role="group" aria-label={t("Snapshot reporting window")}>
         {landingWindows.map((window) => (
           <button key={window.key} type="button" className={selectedWindow.key === window.key ? 'is-selected' : ''} onClick={() => { setExpanded(false); setSelectedWindow(window); }} aria-pressed={selectedWindow.key === window.key}>
-            {t(window.key === 'today' ? 'Today' : window.key === 'week' ? 'This week' : 'This month')}
+            {t(window.label)}
           </button>
         ))}
       </div>
