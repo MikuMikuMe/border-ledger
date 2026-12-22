@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { calculateSpending } from './domain/ledger';
 import { demoTransactions } from './domain/demo-data';
+import { LandingCurrencyExplorer } from './CurrencyExplorer';
 
 import { LedgerApiError } from './domain/api';
 import { fileCopy } from '../shared/i18n/pulse-files';
@@ -580,9 +581,10 @@ function LandingPage() {
         <section className="landing-hero" aria-labelledby="landing-title">
           <div className="landing-hero-copy">
             <h1 id="landing-title">{t("Your spending, across currencies.")}</h1>
-            <p className="landing-lede">{t("Track spending in CAD and CNY. See which transactions are confirmed and which still need review.")}</p>
+            <p className="landing-lede">{t("Track spending across many currencies. See which transactions are confirmed and which still need review.")}</p>
             <div className="landing-actions">
               <a className="primary-button landing-primary-action" href="/app">{t("Enter private ledger")} <ArrowUpRight size={16} /></a>
+              <a className="text-button landing-fx-link" href="#currency-explorer">{t("Try the currency explorer")}</a>
             </div>
             <div className="landing-trust-note"><ShieldCheck size={16} /><span>{t("Bank passwords never enter the ledger.")}</span></div>
           </div>
@@ -598,6 +600,10 @@ function LandingPage() {
             onOpen={setSelectedTransaction}
           />
         </section>
+
+        <div id="currency-explorer" className="landing-fx-anchor">
+          <LandingCurrencyExplorer sampleTotals={summary} sampleFrom="CAD" sampleTo="CNY" />
+        </div>
 
         <section id="how-it-works" className="landing-story" aria-labelledby="story-title">
           <div className="landing-story-intro">
@@ -615,7 +621,7 @@ function LandingPage() {
             </article>
             <article className="landing-sequence-row">
               <div className="landing-sequence-icon"><ShieldCheck size={19} /></div>
-              <div><h3>{t("Trust the shape of it")}</h3><p>{t("Read CAD and CNY side by side, then choose when a converted view is useful—and see the rate date with it.")}</p></div>
+              <div><h3>{t("Trust the shape of it")}</h3><p>{t("Keep every currency side by side, then choose when a converted view is useful—and see the rate date with it.")}</p></div>
             </article>
           </div>
         </section>
@@ -627,7 +633,7 @@ function LandingPage() {
           </div>
           <div className="landing-boundary-table">
             <div><span>{t("Source of truth")}</span><strong>{t("Statements stay reviewable")}</strong></div>
-            <div><span>{t("Currency policy")}</span><strong>{t("CAD and CNY stay separate")}</strong></div>
+            <div><span>{t("Currency policy")}</span><strong>{t("Currencies stay separate")}</strong></div>
             <div><span>{t("Access boundary")}</span><strong>{t("Private workspace via Cloudflare Access")}</strong></div>
           </div>
         </section>
