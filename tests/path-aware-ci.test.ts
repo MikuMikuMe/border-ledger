@@ -203,7 +203,7 @@ describe('path-aware PR change classifier', () => {
 describe('classifier CLI safety', () => {
   it('ignores CHANGED_PATHS env override and fails closed without diff SHAs', () => {
     const script = resolve(process.cwd(), 'scripts/classify-pr-changes.mjs');
-    const env = { ...process.env, EVENT_NAME: 'pull_request', CHANGED_PATHS: '["public/brand.svg"]', GITHUB_OUTPUT: '' };
+    const env: NodeJS.ProcessEnv = { ...process.env, EVENT_NAME: 'pull_request', CHANGED_PATHS: '["public/brand.svg"]', GITHUB_OUTPUT: '' };
     delete env.BASE_SHA;
     delete env.HEAD_SHA;
     const result = spawnSync(process.execPath, [script], { cwd: process.cwd(), encoding: 'utf8', env });
@@ -216,7 +216,7 @@ describe('classifier CLI safety', () => {
 
   it('defaults to full validation when EVENT_NAME is missing', () => {
     const script = resolve(process.cwd(), 'scripts/classify-pr-changes.mjs');
-    const env = { ...process.env, GITHUB_OUTPUT: '' };
+    const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_OUTPUT: '' };
     delete env.EVENT_NAME;
     delete env.CHANGED_PATHS;
     const result = spawnSync(process.execPath, [script], { cwd: process.cwd(), encoding: 'utf8', env });
