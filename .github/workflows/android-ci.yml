@@ -10,6 +10,25 @@ permissions:
   contents: read
 
 jobs:
+  classify-pr-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      needs_android: ${{ steps.detect.outputs.needs_android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Classify pull request changes
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/classify-pr-changes.mjs
+
   static-release-gates:
     runs-on: ubuntu-latest
     outputs:
@@ -34,8 +53,8 @@ jobs:
           }
 
   android-debug:
-    needs: static-release-gates
-    if: needs.static-release-gates.outputs.toolchain_available == 'true' && github.event_name != 'push'
+    needs: [static-release-gates, classify-pr-changes]
+    if: ${{ !cancelled() && needs.static-release-gates.result == 'success' && needs.static-release-gates.outputs.toolchain_available == 'true' && github.event_name != 'push' && !(github.event_name == 'pull_request' && needs.classify-pr-changes.result == 'success' && needs.classify-pr-changes.outputs.needs_android == 'false') }}
     runs-on: ubuntu-latest
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
@@ -97,8 +116,8 @@ jobs:
         run: bash gradlew lintDebug testDebugUnitTest :sharedCore:testAndroidHostTest assembleDebug --no-daemon
 
   android-release-build:
-    needs: static-release-gates
-    if: needs.static-release-gates.outputs.toolchain_available == 'true' && github.event_name != 'push'
+    needs: [static-release-gates, classify-pr-changes]
+    if: ${{ !cancelled() && needs.static-release-gates.result == 'success' && needs.static-release-gates.outputs.toolchain_available == 'true' && github.event_name != 'push' && !(github.event_name == 'pull_request' && needs.classify-pr-changes.result == 'success' && needs.classify-pr-changes.outputs.needs_android == 'false') }}
     runs-on: ubuntu-latest
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
@@ -154,8 +173,8 @@ jobs:
           pwsh -NoProfile -File react-native-host-check.ps1 -Merged
 
   android-build:
-    needs: [static-release-gates, android-debug, android-release-build]
-    if: always() && github.event_name != 'push' && needs.static-release-gates.outputs.toolchain_available == 'true'
+    needs: [static-release-gates, classify-pr-changes, android-debug, android-release-build]
+    if: ${{ always() && github.event_name != 'push' && needs.static-release-gates.result == 'success' && needs.static-release-gates.outputs.toolchain_available == 'true' && !(github.event_name == 'pull_request' && needs.classify-pr-changes.result == 'success' && needs.classify-pr-changes.outputs.needs_android == 'false') }}
     runs-on: ubuntu-latest
     steps:
       - name: Require both Android build jobs
@@ -165,6 +184,8 @@ jobs:
           test "${{ needs.android-release-build.result }}" = success
 
   ios-core:
+    if: ${{ !cancelled() && (needs.classify-pr-changes.result != 'success' || needs.classify-pr-changes.outputs.needs_android != 'false') }}
+    needs: classify-pr-changes
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
@@ -210,7 +231,8 @@ jobs:
           if-no-files-found: error
 
   android-instrumentation:
-    if: github.event_name != 'push'
+    if: ${{ !cancelled() && github.event_name != 'push' && !(github.event_name == 'pull_request' && needs.classify-pr-changes.result == 'success' && needs.classify-pr-changes.outputs.needs_android == 'false') }}
+    needs: classify-pr-changes
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
