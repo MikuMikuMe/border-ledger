@@ -28,4 +28,6 @@ export default {
   "Sample spending": ["Sample spending","示例支出","範例支出","支出のサンプル","Exemple de dépenses","Ejemplo de gastos"],
   "Recent ledger entries": ["Recent ledger entries","近期账目","近期帳目","最近の帳簿記録","Écritures récentes","Asientos recientes"],
   "Border Ledger login concept": ["Border Ledger login concept","Border Ledger 登录演示","Border Ledger 登入示範","Border Ledger ログインのデモ","Maquette de connexion Border Ledger","Demostración de acceso a Border Ledger"],
+  "Showing {shown} of {total}": ["Showing {shown} of {total}","显示 {shown} / {total} 条","顯示 {shown} / {total} 筆","{total} 件中 {shown} 件を表示中","Affichage de {shown} sur {total}","Mostrando {shown} de {total}"],
+  "Public sample — not your ledger.": ["Public sample — not your ledger.","公开示例，并非您的账本。","公開範例，並非您的帳本。","公開サンプルです。あなたの帳簿ではありません。","Exemple public — et non votre registre.","Muestra pública: no es tu registro."],
 } satisfies Record<string, [string, string, string, string, string, string]>;

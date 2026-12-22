@@ -5,7 +5,14 @@ import { useWebFormats } from './i18n/web-formats';
 import { LanguagePicker } from './i18n/LanguagePicker';
 import { useWebLanguage } from './i18n/web-language';
 import {useDismissible} from './components/useDismissible';
-import { reviewCountLabel } from './components/TransactionRecords';
+import { ActivityRecords, reviewCountLabel } from './components/TransactionRecords';
+import { activityCopy } from '../shared/activity-copy';
+import { ChevronDown } from 'lucide-react';
+import { PulseSheet } from './components/PulseControls';
+import { TransactionFacts } from './components/TransactionDetail';
+import { demoAccounts } from './domain/demo-data';
+import './components/transaction-records.css';
+import './components/pulse-controls.css';
 import { ImportsView } from './components/ImportsView';
 import {AnalysisPanel} from './components/AnalysisPanel';
 import {BudgetView} from './components/BudgetView';
@@ -547,18 +554,19 @@ function LandingPage() {
   const { t } = useWebLanguage();
   const [selectedWindow, setSelectedWindow] = useState<ReportWindow>(landingWindows[2]);
   const [includeProvisional, setIncludeProvisional] = useState(false);
+  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const windowTransactions = useMemo(() => landingTransactionsForWindow(selectedWindow), [selectedWindow]);
   const summary = useMemo(
     () => calculateSpending(windowTransactions, { includeProvisional }),
     [includeProvisional, windowTransactions],
   );
-  const reviewCount = windowTransactions.filter((transaction) => transaction.status !== 'confirmed').length;
+  const reviewCount = windowTransactions.filter((transaction) => transaction.status === 'needs_review').length;
 
   return (
     <main className="landing-page">
       <header className="landing-header">
-        <a className="landing-brand" href="/" aria-label={t("Border Ledger home")}>
-          <PulseMark/>
+        <a className="landing-brand" href="/" aria-label={t("Border Ledger home")} aria-current="page">
+          <span className="landing-pocket-mask" aria-hidden="true" />
           <span><strong>{t("Border Ledger")}</strong><small>{t("private spending desk")}</small></span>
         </a>
         <LanguagePicker />
@@ -581,12 +589,13 @@ function LandingPage() {
 
           <LandingLedgerSnapshot
             selectedWindow={selectedWindow}
-            setSelectedWindow={setSelectedWindow}
+            setSelectedWindow={(window) => { setSelectedTransaction(null); setSelectedWindow(window); }}
             includeProvisional={includeProvisional}
             onToggleProvisional={() => setIncludeProvisional((current) => !current)}
             windowTransactions={windowTransactions}
             summary={summary}
             reviewCount={reviewCount}
+            onOpen={setSelectedTransaction}
           />
         </section>
 
@@ -633,6 +642,7 @@ function LandingPage() {
         <span>{t("Border Ledger · private spending desk")}</span>
         <span>{t("Public page values are representative. Your ledger stays private.")}</span>
       </footer>
+      {selectedTransaction ? <SampleTransactionSheet transaction={selectedTransaction} onClose={() => setSelectedTransaction(null)} /> : null}
     </main>
   );
 }
@@ -645,6 +655,7 @@ function LandingLedgerSnapshot({
   windowTransactions,
   summary,
   reviewCount,
+  onOpen,
 }: {
   selectedWindow: ReportWindow;
   setSelectedWindow: (window: ReportWindow) => void;
@@ -653,18 +664,21 @@ function LandingLedgerSnapshot({
   windowTransactions: Transaction[];
   summary: CurrencyTotals;
   reviewCount: number;
+  onOpen: (transaction: Transaction) => void;
 }) {
   const { formatMoney } = useWebFormats();
-  const { t } = useWebLanguage();
+  const { t, language } = useWebLanguage();
+  const [expanded, setExpanded] = useState(false);
   const statusLabel = includeProvisional ? 'Provisional included' : 'Confirmed only';
-  const activity = windowTransactions.slice(0, 3);
+  const visible = expanded ? windowTransactions : windowTransactions.slice(0, 3);
+  const hasMore = windowTransactions.length > 3;
 
   return (
     <section className="landing-snapshot" aria-label={t("Interactive ledger snapshot")}>
       <h2>{t("Sample spending")}</h2>
       <div className="landing-window-picker" role="group" aria-label={t("Snapshot reporting window")}>
         {landingWindows.map((window) => (
-          <button key={window.key} type="button" className={selectedWindow.key === window.key ? 'is-selected' : ''} onClick={() => setSelectedWindow(window)} aria-pressed={selectedWindow.key === window.key}>
+          <button key={window.key} type="button" className={selectedWindow.key === window.key ? 'is-selected' : ''} onClick={() => { setExpanded(false); setSelectedWindow(window); }} aria-pressed={selectedWindow.key === window.key}>
             {t(window.key === 'today' ? 'Today' : window.key === 'week' ? 'This week' : 'This month')}
           </button>
         ))}
@@ -676,13 +690,39 @@ function LandingLedgerSnapshot({
       <p className="landing-snapshot-basis">{t(statusLabel)} · {t('Transfers excluded, refunds netted')}</p>
       <div className="landing-snapshot-controls">
         <button type="button" className="landing-toggle" onClick={onToggleProvisional} aria-pressed={includeProvisional}><span className={`landing-toggle-track ${includeProvisional ? 'is-on' : ''}`} aria-hidden="true"><span /></span>{t("Include provisional alerts")}</button>
-        <span>{t('{count} held outside confirmed totals', {count: reviewCount})}</span>
+        <span>{reviewCountLabel(reviewCount, language)}</span>
       </div>
       <div className="landing-activity">
-        <div className="landing-activity-heading"><span>{t("Recent ledger entries")}</span><span>{t('{count} records', {count: windowTransactions.length})}</span></div>
-        {activity.map((transaction) => <div className="landing-activity-row" key={transaction.id}><span className={`landing-activity-mark ${transaction.currency.toLowerCase()}`} /><strong>{transaction.merchant}</strong><span>{formatMoney(Math.abs(transaction.amountMinor), transaction.currency, { signDisplay: 'never' })}</span><small className={`landing-activity-state ${transaction.status}`}>{transaction.status === 'needs_review' ? t("Review") : transaction.status === 'provisional' ? t("Provisional") : t("Confirmed")}</small></div>)}
+        <div className="landing-activity-heading">
+          <span>{t("Recent ledger entries")}</span>
+          {hasMore ? (
+            <button type="button" className="landing-expand text-button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded}>
+              {expanded ? activityCopy(language)('fewer') : activityCopy(language)('more')}{' '}
+              <ChevronDown size={15} aria-hidden="true" className={expanded ? 'landing-expand-icon is-collapsed' : 'landing-expand-icon'} />
+            </button>
+          ) : null}
+        </div>
+        <ActivityRecords transactions={visible} onOpen={onOpen} />
+        <p className="landing-activity-summary" role="status">{t('Showing {shown} of {total}', { shown: visible.length, total: windowTransactions.length })}</p>
       </div>
     </section>
+  );
+}
+
+function SampleTransactionSheet({ transaction, onClose }: { transaction: Transaction; onClose: () => void }) {
+  const { formatOriginalAmount } = useWebFormats();
+  const { t } = useWebLanguage();
+  const account = demoAccounts.find((item) => item.id === transaction.accountId);
+  return (
+    <PulseSheet label={transaction.merchant} onClose={onClose}>
+      <div className="activity-payment landing-sample-detail">
+        <bdi className="record-amount">{formatOriginalAmount(transaction.amountMinor, transaction.currency)}</bdi>
+        <TransactionFacts transaction={transaction} account={account} />
+        <p>{transaction.category}{transaction.note ? ' · ' + transaction.note : ''}</p>
+        <p className="landing-sample-note">{t("Public sample — not your ledger.")}</p>
+        <button type="button" className="text-button" onClick={onClose}>{t('Close')}</button>
+      </div>
+    </PulseSheet>
   );
 }
 
