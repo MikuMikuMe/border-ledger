@@ -46,35 +46,42 @@ function validateInk({ink,edges}:InkStats){
   if(ink<160||ink>930)invalid();
   if(edges>220||edges<40)invalid();
 }
+const inked=(mask:Uint8Array,i:number)=>mask[i]>=128;
+const longerSide=({left,top,right,bottom}:Box)=>Math.max(right-left,bottom-top)+1;
 function shape(mask:Uint8Array,side:number){
   const box={left:side,top:side,right:-1,bottom:-1};
   let ink=0,edges=0;
   for(let i=0;i<mask.length;i++){
-    if(mask[i]<128)continue;
+    if(!inked(mask,i))continue;
     const x=i%side,y=Math.floor(i/side);
     ink++;
     box.left=Math.min(box.left,x);box.right=Math.max(box.right,x);box.top=Math.min(box.top,y);box.bottom=Math.max(box.bottom,y);
-    if(x===0||mask[i-1]<128)edges++;
-    if(mask[i-side]===undefined||mask[i-side]<128)edges++;
+    if(x===0||!inked(mask,i-1))edges++;
+    if(!inked(mask,i-side))edges++;
   }
   return {ink,edges,box};
+}
+
+function disc(radius:number){
+  const reach=Math.ceil(radius),near:number[]=[];
+  for(let y=-reach;y<=reach;y++)for(let x=-reach;x<=reach;x++)if(x*x+y*y<=radius*radius)near.push(y*cells+x);
+  return near;
 }
 
 // A provider often draws thinner lines than the presets. Widen them by the same amount on every side.
 function widen(mask:Uint8Array,radius:number){
   if(radius<=0)return mask;
-  const out=new Uint8Array(mask.length),reach=Math.ceil(radius),near:number[]=[];
-  for(let y=-reach;y<=reach;y++)for(let x=-reach;x<=reach;x++)if(x*x+y*y<=radius*radius)near.push(y*cells+x);
+  const out=new Uint8Array(mask.length),near=disc(radius);
   for(let i=0;i<mask.length;i++){
-    if(mask[i]<128)continue;
+    if(!inked(mask,i))continue;
     for(const step of near)if(i+step>=0&&i+step<out.length)out[i+step]=255;
   }
   return out;
 }
 
 // Centre the drawing and let its longer side fill the same space as a preset.
-function fit(mask:Uint8Array,{left,top,right,bottom}:Box){
-  const span=Math.max(right-left,bottom-top)+1,step=span/live;
+function fit(mask:Uint8Array,box:Box){
+  const {left,top,right,bottom}=box,step=longerSide(box)/live;
   const x0=(left+right+1-step*size)/2,y0=(top+bottom+1-step*size)/2,parts=4;
   const at=(x:number,y:number)=>x<0||y<0||x>=cells||y>=cells?0:mask[Math.floor(y)*cells+Math.floor(x)];
   return Uint8Array.from({length:size*size},(_,i)=>{
@@ -91,7 +98,7 @@ export function iconMask(bytes:Uint8Array){
   const sums=new Uint32Array(cells*cells),previous=new Uint8Array(1024);
   for(let y=0;y<1024;y++)scanRow(bytes,{y,previous,sums});
   const drawn=Uint8Array.from(sums,sum=>Math.round(sum/16)),found=shape(drawn,cells),{box}=found;
-  const span=Math.max(box.right-box.left,box.bottom-box.top)+1;
+  const span=longerSide(box);
   if(span<cells/4)invalid();
   const wanted=line*span/live,missing=(wanted-thickness(found))/2;
   const wide=widen(drawn,Math.min(missing*live/(live-line),margin/4));
