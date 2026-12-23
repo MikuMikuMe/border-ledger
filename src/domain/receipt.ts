@@ -112,13 +112,19 @@ export function markReceiptEdits(before:ReceiptDraft,after:ReceiptDraft,edits:Se
 function removeEditedSuggestions(suggestion:ReceiptSuggestion,edits:Set<ReceiptEditField>):ReceiptSuggestion {
   return {...suggestion,merchant:edits.has('merchant')?null:suggestion.merchant,date:edits.has('date')?null:suggestion.date,amount:edits.has('amount')?null:suggestion.amount,currency:edits.has('accountId')||edits.has('currency')?null:suggestion.currency};
 }
+function unread(suggestion:ReceiptSuggestion,edits:Set<ReceiptEditField>,field:'merchant'|'amount') {
+  return !edits.has(field) && suggestion[field]===null;
+}
+function categoryToFill(current:ReceiptDraft,suggestion:ReceiptSuggestion,edits:Set<ReceiptEditField>) {
+  if(current.category || edits.has('category'))return null;
+  return suggestion.category?{category:suggestion.category}:null;
+}
 export function mergeReceiptScan<T extends ReceiptDraft>(current:T,suggestion:ReceiptSuggestion,edits:Set<ReceiptEditField>,{allowed,clearMissingDate=true,clearMissingAmount=false}:{allowed:readonly string[];clearMissingDate?:boolean;clearMissingAmount?:boolean}):T {
   const safe=removeEditedSuggestions(suggestion,edits);
   const fields=applyReceiptSuggestions(current,current,safe,clearMissingDate&&!edits.has('date'));
-  const reconciled=clearMissingAmount && !edits.has('amount') && safe.amount===null?{...fields,amount:''}:fields;
+  const noAmount=clearMissingAmount && unread(safe,edits,'amount')?{amount:''}:null;
   // A new scan must not keep the previous receipt's shop.
-  const unread=clearMissingDate && !edits.has('merchant') && safe.merchant===null;
-  const named=unread?{...reconciled,merchant:''}:reconciled;
-  const category=!current.category && !edits.has('category') && safe.category?{...named,category:safe.category}:named;
-  return applyReceiptCurrency(current,category,safe.currency,allowed);
+  const noShop=clearMissingDate && unread(safe,edits,'merchant')?{merchant:''}:null;
+  const merged:T={...fields,...noAmount,...noShop,...categoryToFill(current,safe,edits)};
+  return applyReceiptCurrency(current,merged,safe.currency,allowed);
 }

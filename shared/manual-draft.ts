@@ -24,8 +24,8 @@ export function draftCopy(locale:Locale,key:keyof typeof copy){
   return copy[key][localeTags.indexOf(locale)];
 }
 
-function searchKey(value:string){
-  return value.trim().normalize('NFKC').toLowerCase();
+function searchKey(merchant:EntryHistory['merchant']){
+  return (merchant??'').trim().normalize('NFKC').toLowerCase();
 }
 
 export function merchantMatches(history:EntryHistory[],query:string){
@@ -44,7 +44,7 @@ export function merchantMatches(history:EntryHistory[],query:string){
 
 export function merchantCategory(history:EntryHistory[],merchant:string){
   const key=searchKey(merchant);
-  return key?history.find(row=>row.category&&searchKey(row.merchant??'')===key)?.category:null;
+  return key?history.find(row=>row.category&&searchKey(row.merchant)===key)?.category:null;
 }
 
 function postingCurrency(account?:Account,last?:PostingChoice){
@@ -57,7 +57,7 @@ function postingCurrency(account?:Account,last?:PostingChoice){
 export const draftToday=(timeZone?:string)=>reportingDateForInstant(new Date().toISOString(),timeZone??Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 /** A comma typed as the decimal mark. A currency with three decimals is left alone, because “1,234” could then mean either. */
-export function typedAmount(value:string,currency:string){
+export function typedAmount(value:string,currency:PostingChoice['currency']){
   return getCurrencyMeta(currency)?.minorUnitDigits===2?value.replace(/^(\s*\d+),(\d{0,2}\s*)$/,'$1.$2'):value;
 }
 
