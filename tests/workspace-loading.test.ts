@@ -129,24 +129,25 @@ describe('private workspace data states', () => {
     {gesture: 'horizontal', x: 120, refreshes: 0},
     {gesture: 'touchcancel', x: 0, refreshes: 0},
     {gesture: 'two stationary fingers', x: 0, refreshes: 0},
-    {gesture: 'mouse released outside', x: 0, refreshes: 1},
-    {gesture: 'mouse lost focus', x: 0, refreshes: 0},
+    {gesture: 'mouse selecting text', x: 0, refreshes: 0},
+    {gesture: 'pen released outside', x: 0, refreshes: 1},
+    {gesture: 'pen lost focus', x: 0, refreshes: 0},
   ])('handles a workspace pull with $gesture', async ({gesture, x, refreshes}) => {
     const fetchSpy = privateFetchSpy().mockImplementation(async input => emptyWorkspace(input));
     await act(async () => renderApp());
     const workspace = container!.querySelector('#workspace')!;
     const reads = () => fetchSpy.mock.calls.filter(([url]) => String(url) === '/api/transactions').length;
     const initial = reads();
-    const mouse = gesture.startsWith('mouse');
+    const pointerType = ['mouse', 'pen'].find(type => gesture.startsWith(type)) ?? 'touch';
     const pointer = (type: string, clientY = 0) => Object.assign(new MouseEvent(type, {clientY}), {
-      pointerType: mouse ? 'mouse' : 'touch', pointerId: 1,
+      pointerType, pointerId: 1,
     });
     const end = {clientX: x, clientY: 80} as Touch;
     await act(async () => {
       workspace.dispatchEvent(pointer('pointerdown'));
-      if (mouse) {
+      if (pointerType !== 'touch') {
         document.body.dispatchEvent(pointer('pointermove', 80));
-        if(gesture==='mouse lost focus')window.dispatchEvent(new Event('blur'));
+        if(gesture==='pen lost focus')window.dispatchEvent(new Event('blur'));
         document.body.dispatchEvent(pointer('pointerup', 80));
         return;
       }

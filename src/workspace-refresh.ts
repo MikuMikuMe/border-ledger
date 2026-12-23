@@ -169,8 +169,9 @@ export function usePullToRefresh(
     function onPointerDown(event: PointerEvent) {
       // Native panning can cancel a touch pointer while touch events continue.
       if (event.pointerType === 'touch' && 'TouchEvent' in window) return;
+      // Dragging a mouse selects text.
+      if (event.pointerType === 'mouse') return;
       if (!canStart(event)) return;
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
       source = 'pointer';
       pointerId = event.pointerId;
       startX = event.clientX;
