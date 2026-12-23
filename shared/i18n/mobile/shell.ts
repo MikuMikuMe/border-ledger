@@ -3,6 +3,8 @@ export default {
   "Ask your ledger": ["Ask your ledger", "问问账本", "問問帳本", "家計簿に聞く", "Interroger le registre", "Pregunta al registro"],
   "Skip to content": ["Skip to content", "跳到正文", "跳至內容", "本文に移動", "Aller au contenu", "Saltar al contenido"],
   "Refresh failed. Try again.": ["Refresh failed. Try again.", "刷新失败，请重试。", "重新整理失敗，請再試一次。", "更新できませんでした。もう一度お試しください。", "Échec de l’actualisation. Réessayez.", "No se pudo actualizar. Vuelve a intentarlo."],
+  "This page could not be shown.": ["This page could not be shown.", "无法显示此页面。", "無法顯示此頁面。", "このページを表示できませんでした。", "Impossible d’afficher cette page.", "No se pudo mostrar esta página."],
+  "Try again": ["Try again", "重试", "再試一次", "再試行", "Réessayer", "Reintentar"],
   "A private workspace for understanding cross-border spending without turning every decision into a dashboard.": ["A private workspace for understanding cross-border spending without turning every decision into a dashboard.", "一个了解跨界支出的私人工作空间，而不把每一项决定都变成一个仪表板。", "一個瞭解跨界支出的私人工作空間，而不把每一項決定都變成一個儀表板。", "すべての決定をダッシュボードに変えずにクロスボーダー支出を理解するためのプライベートなワークスペース。", "Un espace de travail privé pour comprendre les dépenses transfrontalières sans transformer chaque décision en tableau de bord.", "Un espacio de trabajo privado para entender el gasto transfronterizo sin convertir cada decisión en un panel de control."],
   "About": ["About", "关于", "關於", "このアプリについて", "À propos", "Acerca de"],
   "About Border Ledger": ["About Border Ledger", "关于 Border Ledger", "關於 Border Ledger", "Border Ledger について", "À propos de Border Ledger", "Acerca de Border Ledger"],

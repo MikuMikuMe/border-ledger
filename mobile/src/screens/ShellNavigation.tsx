@@ -1,5 +1,6 @@
 import {focus, icon, shape, space} from '../../../shared/ui/pulse';
 import {EntryLayer} from '../components/ui/DetailModal';
+import {PageBoundary} from '../components/ui/PageBoundary';
 import {PulseMark} from '../components/ui/PulseMark';
 import {PulseIcon} from '../components/ui/PulseIcon';
 import {pulseText} from '../components/ui/typography';
@@ -171,9 +172,11 @@ function PageBody({route, previous, back, dark, onOpen, onAbout, onSignOut, rend
   const scrollToTop = useCallback(() => scroll.current?.scrollTo({y: 0, animated: false}), []);
   const {page} = route;
   const header = (actions?: React.ReactNode) => <PageHeader page={page} previous={previous} back={back} dark={dark} actions={actions}/>;
-  if (financePages.has(page)) return <>{header(<EntryAction dark={dark} onChoose={onChoose} target={addTarget}/>)}{renderPage(page, onOpen, request, scrollToTop, route, visible, () => onChoose(addTarget))}</>;
+  const resetKey = `${page}:${JSON.stringify(previous ?? null)}:${visible}`;
+  const content = (children: React.ReactNode) => <PageBoundary dark={dark} resetKey={resetKey}>{children}</PageBoundary>;
+  if (financePages.has(page)) return <>{header(<EntryAction dark={dark} onChoose={onChoose} target={addTarget}/>)}{content(renderPage(page, onOpen, request, scrollToTop, route, visible, () => onChoose(addTarget)))}</>;
   return <RouteRefreshFrame dark={dark} scrollRef={scroll} contentStyle={page==='categories'?[styles.content,styles.categoryViewport]:styles.content} header={header}>
-    {page === 'more' ? <MorePage dark={dark} onOpen={onOpen} onAbout={onAbout} onSignOut={onSignOut}/> : renderPage(page, onOpen, null, scrollToTop, route, visible, () => onChoose(addTarget))}
+    {page === 'more' ? <MorePage dark={dark} onOpen={onOpen} onAbout={onAbout} onSignOut={onSignOut}/> : content(renderPage(page, onOpen, null, scrollToTop, route, visible, () => onChoose(addTarget)))}
     {page === 'settings' && <SettingsLinks dark={dark} onOpen={onOpen} onAbout={onAbout} visible={visible}/>}
   </RouteRefreshFrame>;
 }

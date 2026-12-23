@@ -98,6 +98,7 @@ export default {
   "Try again": ["Try again","重试","再試一次","再試行","Réessayer","Reintentar"],
   "Loading page…": ["Loading page…","正在加载页面…","正在載入頁面…","ページを読み込み中…","Chargement de la page…","Cargando página…"],
   "This page could not load.": ["This page could not load.","无法加载此页面。","無法載入此頁面。","このページを読み込めませんでした。","Impossible de charger cette page.","No se pudo cargar esta página."],
+  "This page could not be shown.": ["This page could not be shown.","无法显示此页面。","無法顯示此頁面。","このページを表示できませんでした。","Impossible d’afficher cette page.","No se pudo mostrar esta página."],
   "Reload page": ["Reload page","重新加载页面","重新載入頁面","ページを再読み込み","Recharger la page","Volver a cargar la página"],
   "Retry": ["Retry","重试","重試","再試行","Réessayer","Reintentar"],
   "Remove": ["Remove","移除","移除","削除","Supprimer","Eliminar"],

@@ -11,6 +11,7 @@ import './components/statement-import.css';
 import './components/ask-ledger.css';
 import './components/budget-progress.css';
 import { PrivateSession, useLedgerApi } from './components/PrivateSession';
+import { PageBoundary } from './components/PageBoundary';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowUpRight,
@@ -597,31 +598,35 @@ function WorkspaceApp() {
           aria-busy={pullDistance>0?true:undefined}>
           {pullDistance>0 ? <div className="pull-to-refresh-indicator" aria-hidden="true" style={{height:pullDistance}}><WorkspaceRefresh busy={busy} subscribe={subscribe}/></div> : null}
           <ManualTransactions loaded={workspaceStatus==='ready'} accounts={accounts} history={transactions} timeZone={reportingTimezone} api={ledgerApi} onChanged={()=>refreshWorkspace(true)} header={addSlot} activity={activeView === 'transactions'}/>
-          <HomeOutlet home={home} ledgerApi={ledgerApi} reportingWindows={reportingWindows} monthWindow={monthWindow}
-            preferredCurrency={preferredCurrency} reportingTimezone={reportingTimezone} transactions={transactions}
-            accounts={accounts} workspaceStatus={workspaceStatus} workspaceError={failure instanceof LedgerApiError ? connectionErrorMessage(failure) : null}
-            refreshWorkspace={refreshWorkspace} onNavigate={setActiveView}/>
-          {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>{t("Ask your ledger")}</h1></header><AnalysisPanel onLoaded={onViewLoaded} api={ledgerApi} identity={home.identity} evidence={entry.evidence} visit={entry.visit} onEvidence={(scope,visit)=>{entry.visit=visit;home.openActivity(scope);}} reportingTimezone={reportingTimezone} preferredCurrency={preferredCurrency} accountIds={accounts.map(a=>a.id).sort()} period={entry.evidence?.selection} month={monthWindow.end.slice(0,7)} through={monthWindow.end}/></div> : null}
-          {activeView === 'budget' ? <BudgetView onLoaded={onViewLoaded} api={ledgerApi} entry={entry} home={{...home,visible:true}} accountIds={accounts.map(a=>a.id)} reportingTimezone={reportingTimezone} through={monthWindow.end} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /> : null}
-          {activeView === 'recurring' ? <RecurringView onLoaded={onViewLoaded} today={monthWindow.end} startDate={monthWindow.start} endDate={monthWindow.end} accounts={accounts} onOpenConnections={() => setActiveView('accounts')} /> : null}
-          {activeView === 'wealth' ? <WealthView onLoaded={onViewLoaded} api={ledgerApi} linkedAccounts={accounts} /> : null}
-          {activeView === 'transactions' ? <ActivityOutlet status={workspaceStatus} onAsk={home.ask} key={entry.key} entry={entry}
+          <PageBoundary resetKey={entry.key}>
+            <HomeOutlet home={home} ledgerApi={ledgerApi} reportingWindows={reportingWindows} monthWindow={monthWindow}
+              preferredCurrency={preferredCurrency} reportingTimezone={reportingTimezone} transactions={transactions}
+              accounts={accounts} workspaceStatus={workspaceStatus} workspaceError={failure instanceof LedgerApiError ? connectionErrorMessage(failure) : null}
+              refreshWorkspace={refreshWorkspace} onNavigate={setActiveView}/>
+          </PageBoundary>
+          {activeView === 'analysis' ? <PageBoundary resetKey={entry.key}><div className="budget-page"><header className="page-intro"><h1>{t("Ask your ledger")}</h1></header><AnalysisPanel onLoaded={onViewLoaded} api={ledgerApi} identity={home.identity} evidence={entry.evidence} visit={entry.visit} onEvidence={(scope,visit)=>{entry.visit=visit;home.openActivity(scope);}} reportingTimezone={reportingTimezone} preferredCurrency={preferredCurrency} accountIds={accounts.map(a=>a.id).sort()} period={entry.evidence?.selection} month={monthWindow.end.slice(0,7)} through={monthWindow.end}/></div></PageBoundary> : null}
+          {activeView === 'budget' ? <PageBoundary resetKey={entry.key}><BudgetView onLoaded={onViewLoaded} api={ledgerApi} entry={entry} home={{...home,visible:true}} accountIds={accounts.map(a=>a.id)} reportingTimezone={reportingTimezone} through={monthWindow.end} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /></PageBoundary> : null}
+          {activeView === 'recurring' ? <PageBoundary resetKey={entry.key}><RecurringView onLoaded={onViewLoaded} today={monthWindow.end} startDate={monthWindow.start} endDate={monthWindow.end} accounts={accounts} onOpenConnections={() => setActiveView('accounts')} /></PageBoundary> : null}
+          {activeView === 'wealth' ? <PageBoundary resetKey={entry.key}><WealthView onLoaded={onViewLoaded} api={ledgerApi} linkedAccounts={accounts} /></PageBoundary> : null}
+          {activeView === 'transactions' ? <PageBoundary resetKey={entry.key}><ActivityOutlet status={workspaceStatus} onAsk={home.ask} key={entry.key} entry={entry}
             openPayment={paymentId=>setActiveView('transactions',{...entry.evidence,paymentId})}
-            closePayment={closePayment} accounts={accounts} transactions={transactions} onExport={ledgerExport.save} cancelExport={ledgerExport.busy?ledgerExport.cancel:undefined} api={ledgerApi} onChanged={() => refreshWorkspace(true)} /> : null}
+            closePayment={closePayment} accounts={accounts} transactions={transactions} onExport={ledgerExport.save} cancelExport={ledgerExport.busy?ledgerExport.cancel:undefined} api={ledgerApi} onChanged={() => refreshWorkspace(true)} /></PageBoundary> : null}
           {activeView === 'imports' ? (
-            <ImportsView
-              onLoaded={onViewLoaded}
-              statement={statement}
-              accounts={accounts}
-              reviewTransactions={reviewTransactions}
-              api={ledgerApi}
-              notice={noticeText(importNotice, t, language)}
-              onChanged={() => refreshWorkspace(true)}
-              onImport={handleImport}
-              onClearNotice={() => setImportNotice(null)}
-            />
+            <PageBoundary resetKey={entry.key}>
+              <ImportsView
+                onLoaded={onViewLoaded}
+                statement={statement}
+                accounts={accounts}
+                reviewTransactions={reviewTransactions}
+                api={ledgerApi}
+                notice={noticeText(importNotice, t, language)}
+                onChanged={() => refreshWorkspace(true)}
+                onImport={handleImport}
+                onClearNotice={() => setImportNotice(null)}
+              />
+            </PageBoundary>
           ) : null}
-          {activeView === 'accounts' ? <AccountsView onLoaded={onViewLoaded} identity={home.identity} api={ledgerApi} accounts={accounts} connectionBusy={plaidBusy} connectionNotice={noticeText(plaidNotice, t, language)} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} reportingFailure={reportingFailure} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onWorkspaceRefresh={refreshWorkspace} /> : null}
+          {activeView === 'accounts' ? <PageBoundary resetKey={entry.key}><AccountsView onLoaded={onViewLoaded} identity={home.identity} api={ledgerApi} accounts={accounts} connectionBusy={plaidBusy} connectionNotice={noticeText(plaidNotice, t, language)} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} reportingFailure={reportingFailure} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onWorkspaceRefresh={refreshWorkspace} /></PageBoundary> : null}
         </div>
         </RouteRefresh.Provider>
       </main>
