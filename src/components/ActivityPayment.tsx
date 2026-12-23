@@ -13,7 +13,7 @@ import {TransactionFacts} from './TransactionDetail';
 import {transactionKinds} from './TransactionTable';
 
 type Refresh={api:LedgerApi;onChanged():Promise<void>;onClose():void};
-type Props=Omit<Refresh,'onClose'>&{onClose(change?:PaymentChange):void;transaction:Transaction;accounts:AppAccount[];onAsk?():void};
+type Props=Omit<Refresh,'onClose'>&{onClose(change?:PaymentChange,deleted?:{id:string;revision:number}):void;transaction:Transaction;accounts:AppAccount[];onAsk?():void};
 type Entry=ComponentProps<typeof EntryForm>['entry'];
 type Source=Pick<Transaction,'date'|'currency'|'merchant'|'kind'|'accountId'>&{amountMinor:string|number};
 
@@ -215,7 +215,8 @@ export function ActivityPayment(props:Props){
     setBusy(true);
     try{
       await api('/api/transactions/by-id/delete',{method:'POST',body:JSON.stringify({transactionId:transaction.id,expectedRevision:transaction.editRevision,requestId:requestId.current})});
-      await onChanged();onClose('delete');
+      const deletedRevision=transaction.editRevision;
+      await onChanged();onClose('delete',deletedRevision===undefined?undefined:{id:transaction.id,revision:deletedRevision});
     }catch{setError(text('unavailable'));}
     finally{setBusy(false);}
   }

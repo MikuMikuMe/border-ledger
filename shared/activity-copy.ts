@@ -14,6 +14,7 @@ const labels={
   review:['Review the changes before you save again.','请核对更改后再保存。','請核對變更後再儲存。','変更を確認してから再度保存してください。','Vérifiez les modifications avant d’enregistrer à nouveau.','Revisa los cambios antes de volver a guardar.'],
   changed:['This transaction changed elsewhere.','此交易已在其他地方更改。','此交易已在其他地方變更。','この取引は他の場所で変更されました。','Cette opération a été modifiée ailleurs.','Esta transacción se modificó en otro lugar.'],
   restore:['Restore','恢复','還原','復元','Restaurer','Restaurar'],
+  undo:['Undo','撤销','復原','元に戻す','Annuler','Deshacer'],
   deleted:['Recently deleted','最近删除','最近刪除','最近削除した取引','Suppressions récentes','Eliminados recientemente'],
   policy:['Transactions can be restored for 365 days.','交易可在 365 天内恢复。','交易可在 365 天內還原。','取引は365日間復元できます。','Vous avez 365 jours pour restaurer une opération.','Puedes restaurar transacciones durante 365 días.'],
   empty:['No recently deleted transactions.','没有最近删除的交易。','沒有最近刪除的交易。','最近削除した取引はありません。','Aucune suppression récente.','No hay transacciones eliminadas recientemente.'],

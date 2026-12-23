@@ -221,9 +221,26 @@ it('confirms a restore, then replaces it with the confirmation of a delete',asyn
   await click('Delete transaction');
   const back=new Promise<void>(resolve=>window.addEventListener('popstate',()=>resolve(),{once:true}));
   await act(async()=>{button('Delete')!.click();await back;});
-  expect(notices()).toEqual(['Transaction deleted.']);
+  expect(notices()).toEqual(['Transaction deleted.Undo']);
   const banner=document.querySelector('.activity-sticky-notice');
   expect(banner?.tagName).toBe('DIV');
   expect(banner?.getAttribute('role')).toBe('status');
   expect(banner?.classList.contains('notice-banner')).toBe(true);
+});
+
+it('undoes a delete from the Transactions message through the restore call',async()=>{
+  const {write}=await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
+  await click('Close');
+  await act(async()=>document.querySelector<HTMLButtonElement>('[data-focus="payment:tx"]')!.click());
+  await click('Delete transaction');
+  const back=new Promise<void>(resolve=>window.addEventListener('popstate',()=>resolve(),{once:true}));
+  await act(async()=>{button('Delete')!.click();await back;});
+  expect(button('Undo')).toBeDefined();
+  const writesBefore=write.mock.calls.length;
+  await click('Undo');
+  expect(write.mock.calls.length).toBeGreaterThan(writesBefore);
+  const bodies=write.mock.calls.map(call=>JSON.parse(String((call[0] as RequestInit)?.body)));
+  expect(bodies.at(-1)).toMatchObject({transactionId:'tx',expectedRevision:0});
+  expect(document.querySelector('.activity-sticky-notice')?.textContent).toBe('Transaction restored.');
+  expect(button('Undo')).toBeUndefined();
 });

@@ -15,9 +15,10 @@ export type ActivityFilters = {
 };
 export type PaymentChange = 'edit' | 'delete';
 export type PaymentNotice = 'deletedDone' | 'restoredDone';
+export type DeletedPayment = {id: string; revision: number};
 type Entry = {
   key: string; view: View; home: HomeState; evidence?: EvidenceScope; visit?: AskVisit;
-  filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean; notice?: PaymentNotice;
+  filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean; notice?: PaymentNotice; deletedPayment?: DeletedPayment;
 };
 
 function directView(): View {
@@ -109,10 +110,11 @@ function noticeFor(change?: PaymentChange): PaymentNotice | undefined {
   return change === 'delete' ? 'deletedDone' : undefined;
 }
 
-function returnToList(current: Entry, entry: Entry, list: Entry | undefined, change?: PaymentChange) {
+function returnToList(current: Entry, entry: Entry, list: Entry | undefined, change?: PaymentChange, deleted?: DeletedPayment) {
   if (current !== entry) return;
   // The list is rebuilt on return, so it carries the confirmation.
   if (list) list.notice = noticeFor(change);
+  if (list) list.deletedPayment = change === 'delete' ? deleted : undefined;
   if (change && list?.fromOverview) {
     list.refreshActivity = true;
     if (change === 'delete') list.focus = 'deleted';
@@ -152,9 +154,9 @@ function useWorkspaceHistory() {
     if (hosted) recordEntry(next, false);
     setEntry(next);
   }
-  function closePayment(change?: PaymentChange) {
-    if (hosted && entry.evidence?.returnKey) returnToList(current.current, entry, entries.current.get(entry.evidence.returnKey), change);
-    else setEntry(active => ({...active, evidence:undefined}));
+  function closePayment(change?: PaymentChange, deleted?: DeletedPayment) {
+    if (hosted && entry.evidence?.returnKey) returnToList(current.current, entry, entries.current.get(entry.evidence.returnKey), change, deleted);
+    else setEntry(active => ({...active, evidence:undefined, deletedPayment:change==='delete'?deleted:undefined, notice:change==='delete'?'deletedDone':active.notice}));
   }
   return {entry, setEntry, current, push, closePayment};
 }
