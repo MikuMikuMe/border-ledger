@@ -15,6 +15,8 @@ export type HomeState = {
   scroll: number;
   focus?: string;
   includeProvisional: boolean;
+  /** The person finished their look, so Home hides its amounts until asked. */
+  done?: boolean;
 };
 
 export function freshHome(): HomeState {

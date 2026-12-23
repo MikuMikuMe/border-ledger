@@ -1,4 +1,5 @@
 import {formatMoney,formatDate} from '../src/domain/format';
+import {budgetSum} from '../src/domain/budget-tracking';
 import {analysisPeriodLabel} from './spending-comparison';
 import type {CatalogRow} from './i18n';
 import {localeTags,type Locale} from './i18n/locales';
@@ -27,9 +28,20 @@ const labels={
   what:['What if…','试算','試算','もしも…','Et si…','¿Y si…?'],
   reserve:['Reserve a separate bill here','在此类别为另一笔账单预留','在此類別為另一筆帳單預留','このカテゴリーで別の請求に取り置く','Réserver ici pour une facture distincte','Reservar aquí para otra factura'],
   omit:['Leave out one purchase','少算一笔消费','少算一筆消費','購入を1件除く','Retirer un achat','Excluir una compra'],
-  left:['Plan balance in this scenario','试算后的计划余额','試算後的計畫餘額','試算後の予算残高','Solde prévu dans ce scénario','Saldo del plan en este escenario'],
+  left:['Balance in this scenario','试算后的余额','試算後的餘額','試算後の残高','Solde dans ce scénario','Saldo en este escenario'],
   unchanged:['Your plan and payments stay unchanged.','计划和付款保持不变。','計畫和付款維持不變。','予算と支払いは変更されません。','Le budget et les paiements restent inchangés.','El plan y los pagos no cambian.'],
   discard:['Discard scenario','放弃试算','捨棄試算','試算を破棄','Annuler la simulation','Descartar escenario'],
+  pilotQuestion:['How much can I spend on {category} this month?','本月 {category} 还能花多少？','本月 {category} 還能花多少？','今月 {category} にいくら使えますか？','Combien puis-je dépenser pour {category} ce mois-ci ?','¿Cuánto puedo gastar en {category} este mes?'],
+  recentIncluded:['{recentAmount} from {recentRange} is included in the {spent} you have spent in {category} this month.','{recentRange} 的 {recentAmount} 已包含在本月 {category} 已花费的 {spent} 中。','{recentRange} 的 {recentAmount} 已包含在本月 {category} 已花費的 {spent} 中。','{recentRange}の{recentAmount}は、今月{category}で使った{spent}に含まれています。','Les {recentAmount} du {recentRange} sont inclus dans les {spent} dépensés ce mois-ci pour {category}.','Los {recentAmount} del {recentRange} están incluidos en los {spent} gastados este mes en {category}.'],
+  leftThisMonth:['You have {remaining} left in {category} this month.','本月 {category} 还剩 {remaining}。','本月 {category} 還剩 {remaining}。','今月{category}の残りは{remaining}です。','Il vous reste {remaining} ce mois-ci pour {category}.','Te quedan {remaining} este mes en {category}.'],
+  overThisMonth:['You are {over} over in {category} this month.','本月 {category} 已超出 {over}。','本月 {category} 已超出 {over}。','今月{category}は{over}超過しています。','Vous dépassez de {over} ce mois-ci pour {category}.','Te has excedido en {over} este mes en {category}.'],
+  carriedPart:['That includes {carried} carried over from earlier months. This month’s plan alone has {planLeft} left.','其中包含从前几个月结转的 {carried}。仅本月计划还剩 {planLeft}。','其中包含從前幾個月結轉的 {carried}。僅本月計畫還剩 {planLeft}。','前月までの繰越 {carried} を含みます。今月の予算だけの残りは {planLeft} です。','Ce montant inclut {carried} reportés des mois précédents. Le budget de ce mois seul laisse {planLeft}.','Esto incluye {carried} arrastrados de meses anteriores. El plan de este mes por sí solo deja {planLeft}.'],
+  reserveChosen:['If you set aside {amount} for {merchant} due {due}, you will have {after} left in {category} this month.','如果为 {due} 到期的 {merchant} 预留 {amount}，本月 {category} 还剩 {after}。','如果為 {due} 到期的 {merchant} 預留 {amount}，本月 {category} 還剩 {after}。','{due}の{merchant}に{amount}を取り分ければ、今月{category}の残りは{after}になります。','Si vous mettez de côté {amount} pour {merchant} dû le {due}, il vous restera {after} ce mois-ci pour {category}.','Si apartas {amount} para {merchant} con vencimiento el {due}, te quedarán {after} este mes en {category}.'],
+  reserveChosenOver:['If you set aside {amount} for {merchant} due {due}, you will be {after} over in {category} this month.','如果为 {due} 到期的 {merchant} 预留 {amount}，本月 {category} 将超出 {after}。','如果為 {due} 到期的 {merchant} 預留 {amount}，本月 {category} 將超出 {after}。','{due}の{merchant}に{amount}を取り分ければ、今月{category}は{after}の超過になります。','Si vous mettez de côté {amount} pour {merchant} dû le {due}, vous dépasserez de {after} ce mois-ci pour {category}.','Si apartas {amount} para {merchant} con vencimiento el {due}, te excederás en {after} este mes en {category}.'],
+  reservePreviewOver:['Setting aside {amount} for {merchant} due {due} would put {category} {after} over this month.','为 {due} 到期的 {merchant} 预留 {amount} 后，本月 {category} 将超出 {after}。','為 {due} 到期的 {merchant} 預留 {amount} 後，本月 {category} 將超出 {after}。','{due}の{merchant}に{amount}を取り分けると、今月{category}は{after}の超過になります。','Mettre de côté {amount} pour {merchant} dû le {due} ferait dépasser {category} de {after} ce mois-ci.','Apartar {amount} para {merchant} con vencimiento el {due} dejaría {category} con un exceso de {after} este mes.'],
+  carriedOver:['That includes {carried} carried over from earlier months. This month’s plan alone is {planLeft} over.','其中包含从前几个月结转的 {carried}。仅本月计划已超出 {planLeft}。','其中包含從前幾個月結轉的 {carried}。僅本月計畫已超出 {planLeft}。','前月までの繰越 {carried} を含みます。今月の予算だけでは {planLeft} の超過です。','Ce montant inclut {carried} reportés des mois précédents. Le budget de ce mois seul est dépassé de {planLeft}.','Esto incluye {carried} arrastrados de meses anteriores. El plan de este mes por sí solo se excede en {planLeft}.'],
+  reservePreview:['Setting aside {amount} for {merchant} due {due} would leave {after} in {category} this month.','为 {due} 到期的 {merchant} 预留 {amount} 后，本月 {category} 将剩 {after}。','為 {due} 到期的 {merchant} 預留 {amount} 後，本月 {category} 將剩 {after}。','{due}の{merchant}に{amount}を取り分けると、今月{category}の残りは{after}になります。','Mettre de côté {amount} pour {merchant} dû le {due} laisserait {after} ce mois-ci pour {category}.','Apartar {amount} para {merchant} con vencimiento el {due} dejaría {after} este mes en {category}.'],
+  factsSummary:['View the basis for these numbers','查看这些数字的依据','查看這些數字的依據','これらの金額の根拠を見る','Voir le détail de ces montants','Ver el detalle de estas cifras'],
 } satisfies Record<string,CatalogRow>;
 
 export function guideCopy(locale:Locale){
@@ -64,5 +76,60 @@ export function guideCopy(locale:Locale){
     for(const bill of foreign)lines.push(text('foreign')+' · '+item(bill,bill.currency));
     return lines;
   }
-  return {text,money,option,facts,history};
+  type NarrativePart={text:string;accent?:string};
+  function fill(template:string,values:Record<string,string>){
+    return template.replace(/\{(\w+)\}/g,(_,key)=>values[key]);
+  }
+  function recentPart(guide:Guide,category:string,spentText:string){
+    const {recent,currency}=guide;
+    if(!recent)return null;
+    return {text:fill(text('recentIncluded'),{
+      recentAmount:money(recent.amount,currency),
+      recentRange:analysisPeriodLabel(recent.from,recent.to,locale),
+      spent:spentText,category})};
+  }
+  function reservePart(guide:Guide,category:string){
+    const {choices,currency,remaining}=guide;
+    const reserve=guide.scenario?.chosen??choices.find(choice=>choice.kind==='reserve');
+    if(reserve?.kind!=='reserve')return null;
+    const after=guide.scenario?.after??budgetSum([remaining,-reserve.amount]);
+    const afterText=money(Math.abs(after),currency);
+    const outcome=guide.scenario?['reserveChosen','reserveChosenOver'] as const:['reservePreview','reservePreviewOver'] as const;
+    return {text:fill(text(outcome[Number(after<0)]),{
+      amount:money(reserve.amount,currency),merchant:reserve.merchant,
+      due:formatDate(reserve.date,undefined,locale),after:afterText,category}),accent:afterText};
+  }
+  function balancePart({remaining,currency}:Guide,category:string){
+    const accent=money(Math.abs(remaining),currency);
+    return {text:remaining<0?fill(text('overThisMonth'),{over:accent,category}):fill(text('leftThisMonth'),{remaining:accent,category}),accent};
+  }
+  function carriedPart({remaining,planLeft,currency}:Guide){
+    const carried=budgetSum([remaining,-planLeft]);
+    // Money carried in made an overspend smaller, so it is no part of it.
+    if(!carried||remaining<0&&carried>0)return null;
+    return {text:fill(text(planLeft<0?'carriedOver':'carriedPart'),{carried:money(carried,currency),planLeft:money(Math.abs(planLeft),currency)})};
+  }
+  function uncertaintyLines(guide:Guide){
+    const {pending,foreign,uncertain}=guide;
+    return [
+      ...(pending?[text('pending')+' · '+pending+'.']:[]),
+      ...(uncertain?[text('uncertain')]:[]),
+      ...foreign.map(bill=>text('foreign')+' · '+item(bill,bill.currency)+'.'),
+    ];
+  }
+  function narrative(guide:Guide,category:string,spent:number|null){
+    if(spent===null)return null;
+    const spentText=money(spent,guide.currency);
+    const parts=[
+      recentPart(guide,category,spentText),
+      balancePart(guide,category),
+      carriedPart(guide),
+      reservePart(guide,category),
+    ].filter((part):part is NarrativePart=>part!==null);
+    return {
+      question:fill(text('pilotQuestion'),{category}),
+      parts,uncertainty:uncertaintyLines(guide),
+    };
+  }
+  return {text,money,option,facts,history,narrative};
 }

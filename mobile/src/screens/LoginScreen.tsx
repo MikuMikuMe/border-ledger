@@ -139,7 +139,7 @@ export function LoginScreen({ session, display, active, onSignIn, onAppearance, 
     <SafeAreaView style={styles.safe} edges={['top','bottom','left','right']}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} bounces={false}>
         <Animated.View style={[styles.brandRow, entrance.brand]}>
-          <PulseMark color={colors.accent}/>
+          <PulseMark dark={scheme === 'dark'}/>
           <Text style={[styles.brand,{color:colors.text}]}>Border Ledger</Text>
           <Pressable accessibilityRole="button" ref={optionsTrigger} accessibilityLabel={t('Login options')} accessibilityHint={t('Appearance and About')} onPress={()=>{rememberOptions(optionsTrigger);setOptionsOpen(true);}} style={({pressed})=>[styles.options,pressed&&styles.pressed]}><Text style={[styles.optionsText,{color:colors.muted}]}>•••</Text></Pressable>
         </Animated.View>

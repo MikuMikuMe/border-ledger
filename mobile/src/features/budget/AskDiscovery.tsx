@@ -7,6 +7,9 @@ import {useMobileLanguage} from '../../i18n/mobile-language';
 import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
 import {Action} from '../finance/FinanceViews';
+import {askCopy} from '../../../../shared/i18n/ask';
+import {shape} from '../../../../shared/ui/pulse';
+import {PulseIcon} from '../../components/ui/PulseIcon';
 
 type Props={dark:boolean;model:AskDiscoveries};
 const useCopy=()=>discoveryCopy(useMobileLanguage().language);
@@ -46,9 +49,24 @@ function Answer({dark,model,result}:Props&{result:DiscoveryResult}){
   </>;
 }
 
-function Choices({dark,model}:Props){
+// The small bars stand for two amounts beside one.
+export function InviteCard({dark,title,note,disabled,onPress}:{dark:boolean;title:string;note:string;disabled?:boolean;onPress():void}){
+  const colors=palette(dark),bar={height:8,borderRadius:4};
+  return <Pressable accessibilityRole="button" accessibilityLabel={title+' '+note} disabled={disabled} onPress={onPress} android_ripple={{color:colors.ripple}}
+    style={{flexDirection:'row',alignItems:'center',gap:12,paddingVertical:18,paddingHorizontal:14,borderRadius:shape.sheet,backgroundColor:colors.surface,overflow:'hidden'}}>
+    <View style={{width:36,gap:4}}>
+      <View style={{flexDirection:'row',gap:4}}><View style={[bar,{flex:1,backgroundColor:colors.accent}]}/><View style={[bar,{flex:2,backgroundColor:colors.accent}]}/></View>
+      <View style={[bar,{backgroundColor:colors.comparison}]}/>
+    </View>
+    <View style={{flex:1,gap:4}}><Text style={[pulseText.amount,{color:colors.ink}]}>{title}</Text><Text style={[pulseText.support,{color:colors.muted}]}>{note}</Text></View>
+    <PulseIcon name="open" size={18} color={colors.accent}/>
+  </Pressable>;
+}
+
+export function DiscoveryChoices({dark,model}:{dark:boolean;model?:AskDiscoveries}){
   const {label,text}=useCopy();
   const [expanded,setExpanded]=useState(false);
+  if(!model)return null;
   return <View style={{gap:8}}>
     <Action dark={dark} variant="disclosure" label={text('discoveries')} value={text(model.mode)}
       expanded={expanded} onPress={()=>setExpanded(!expanded)}/>
@@ -60,27 +78,33 @@ function Choices({dark,model}:Props){
   </View>;
 }
 
+function ResultCard({dark,model,result}:Props&{result:DiscoveryResult}){
+  const {label}=useCopy();
+  const {t}=askCopy(useMobileLanguage().language);
+  const {saved,busy}=model;
+  const invited=!model.updated&&model.mode==='question';
+  return <View style={{gap:8}}>
+    {invited&&!model.revealed&&<InviteCard dark={dark} title={label('invite')} note={t('puzzleNote')} onPress={()=>model.reveal()}/>}
+    {model.revealed&&<Answer dark={dark} model={model} result={result}/>}
+    <View style={{flexDirection:'row',flexWrap:'wrap',columnGap:20}}>
+      <Link dark={dark} label={label('dismiss')} disabled={busy} onPress={()=>model.dismiss()}/>
+      {!saved&&<Link dark={dark} label={label('less')} disabled={busy} onPress={()=>void model.choose('fewer')}/>}
+    </View>
+  </View>;
+}
+
 export function AskDiscovery({dark,model}:{dark:boolean;model?:AskDiscoveries}){
   const {label,text,status,expires}=useCopy();
-  if(!model)return null;
+  if(!model||![model.result,model.saved,model.status].some(Boolean))return null;
   const {result,saved,busy}=model;
   const colors=palette(dark);
-  return <View style={{gap:8,borderTopWidth:1,borderColor:colors.rule,paddingTop:12}}>
-    {result&&<View style={{gap:8}}>
-      {!model.updated&&model.mode==='question'&&<Action dark={dark} variant="disclosure" label={label('invite')}
-        expanded={model.revealed} onPress={()=>model.reveal()}/>}
-      {model.revealed&&<Answer dark={dark} model={model} result={result}/>}
-      <View style={{flexDirection:'row',flexWrap:'wrap',columnGap:20}}>
-        <Link dark={dark} label={label('dismiss')} disabled={busy} onPress={()=>model.dismiss()}/>
-        {!saved&&<Link dark={dark} label={label('less')} disabled={busy} onPress={()=>void model.choose('fewer')}/>}
-      </View>
-    </View>}
+  return <View style={{gap:8}}>
+    {result&&<ResultCard dark={dark} model={model} result={result}/>}
     {saved&&<>
       <Text style={[pulseText.amount,{color:colors.ink}]}>{label('savedQuestion')}</Text>
       <Text style={[pulseText.support,{color:colors.muted}]}>{expires(saved.expiresAt)}</Text>
       <Link dark={dark} label={text('forget')} disabled={busy} onPress={()=>void model.forget()}/>
     </>}
-    <Choices dark={dark} model={model}/>
     {model.status&&<Text accessibilityLiveRegion="polite" style={[pulseText.support,{color:colors.muted}]}>{status(model)}</Text>}
   </View>;
 }

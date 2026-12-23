@@ -26,7 +26,7 @@ export function useWebFormats() {
       formatOriginalAmount: (value: number, currency: string) => formatOriginalAmount(value, currency, locale),
       formatDate: (value: string, options?: Intl.DateTimeFormatOptions) => formatDate(value, options, locale),
       formatReportingDay: (value: string, zone?: ReportingTimezone) => formatReportingDay(value, zone, locale),
-      money: (value: number | null, currency: string) => value === null ? t('Unavailable') : amount(value, currency),
+      money: (value: number | null, currency: string) => value === null ? t('Unavailable') : amount(value, currency, {style: 'decimal'}) + ' ' + currency,
     };
   }, [language, t]);
 }

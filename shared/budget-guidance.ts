@@ -4,7 +4,7 @@ import {getReportWindows} from '../src/domain/reporting';
 import {budgetFacts} from './ask-budget';
 import {canAsk,categoryProgress,commitments,expenseScope,type BudgetContext,type PlanView} from './budget-pulse';
 import {matchesSelection} from './chart-evidence';
-import type {ReportEvidenceRow} from './report-evidence';
+import {shopKey,type ReportEvidenceRow} from './report-evidence';
 import {evidenceAmount} from './spending-series';
 
 type Row=Parameters<typeof categoryProgress>[0];
@@ -64,7 +64,9 @@ function option(key:string,kind:Option['kind'],merchant:string,date:string,amoun
 function options(rows:Rows,bills:ReturnType<typeof commitments>,currency:string){
   const choices=bills.filter(bill=>bill.currency===currency)
     .map(bill=>option(bill.id,'reserve',bill.merchant,bill.date,bill.amount));
-  const last=rows.filter(row=>row.kind==='expense'&&row.convertedMinorUnits!>0).at(-1);
+  // A refund already gave this money back. Leaving the purchase out as well would count it twice.
+  const refunded=new Set(rows.filter(row=>row.convertedMinorUnits!<0).map(row=>shopKey(row.merchant)));
+  const last=rows.filter(row=>row.kind==='expense'&&row.convertedMinorUnits!>0&&!refunded.has(shopKey(row.merchant))).at(-1);
   if(last)choices.push(option(last.id,'omit',last.merchant,last.date,last.convertedMinorUnits!));
   return choices;
 }
@@ -101,11 +103,13 @@ export async function readGuide(context:BudgetContext,row:Row,source:GuideSource
   const all=report.lanes[0].rows,current=all.filter(item=>item.date>=period.from);
   const confirmed=current.filter(item=>item.status==='confirmed');
   const plan=verifiedPlan(context,row.category,next,confirmed);
-  const remaining=budgetSum([plan.planned,-sum(confirmed)]);
+  const planLeft=budgetSum([plan.planned,-sum(confirmed)]);
+  // An envelope also holds, or owes, what earlier months left behind.
+  const remaining=plan.mode==='envelope'?plan.remaining:planLeft;
   const {bills,income,uncertain}=calendarFacts(context,calendar);
   const currency=view.settings.currency;
   const choices=plan.planned>0?options(confirmed,bills,currency):[];
-  return {plan,currency,remaining,income,uncertain,choices,scenario:scenario(choices,choice,remaining),
+  return {plan,currency,remaining,planLeft,income,uncertain,choices,scenario:scenario(choices,choice,remaining),
     from:period.from,to:period.through,zone:context.timeZone,recent:recentActivity(confirmed,period),
     history:completeMonths(months,all),refunds:-sum(confirmed.filter(item=>item.kind==='refund')),
     pending:current.filter(item=>item.status==='provisional').length,

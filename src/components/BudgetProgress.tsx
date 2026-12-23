@@ -2,7 +2,7 @@ import {createContext,useContext,useEffect,useMemo,useRef,useState,useLayoutEffe
 import {MessageCircle} from 'lucide-react';
 import {activityCopy} from '../../shared/activity-copy';
 import {budgetCopy} from '../../shared/budget-pulse-copy';
-import {budgetPeriod,budgetQuestion,budgetReturn,openBudgetQuestion,canAsk,categoryProgress,commitments,monthProgress,type BudgetContext,type PlanView} from '../../shared/budget-pulse';
+import {beforeBudget,budgetPeriod,budgetQuestion,budgetReturn,openBudgetQuestion,canAsk,categoryProgress,commitments,monthProgress,type BudgetContext,type PlanView} from '../../shared/budget-pulse';
 import type {IconCategory} from '../../shared/category-symbols';
 import type {HomeNavigation} from '../../shared/pulse-navigation';
 import type {LedgerApi} from '../domain/api';
@@ -34,6 +34,7 @@ function askContext({api,home,entry,accountIds,reportingTimezone,view}:Props,per
 
 export function BudgetPlan(props:Props){
   const {api,view,through,children}=props;
+  const {language}=useWebLanguage();
   const {snapshot}=useCategorySnapshot(api);
   const icons=useMemo(()=>new Map(snapshot?.categories.map(item=>[item.name,item])),[snapshot]);
   const activity=useMemo(()=>monthlyActivity(view),[view]);
@@ -46,8 +47,9 @@ export function BudgetPlan(props:Props){
   };
   return <BudgetScope.Provider value={{icons,question,view,activity,source}}>
     <div className="budget-lead">
-      <Progress values={monthProgress(view)} currency={view.settings.currency} period={period}/>
-      {period&&period.today<=period.last&&<Expected api={api} period={period} key={view.summary.month+'-'+view.settings.revision}/>}
+      {beforeBudget(view)&&'startMonth' in view?<p>{budgetCopy(language).starts(view.startMonth)}</p>
+        :<Progress values={monthProgress(view)} currency={view.settings.currency} period={period}/>}
+      {period&&period.today<=period.last&&<Expected api={api} period={period} view={view} key={view.summary.month+'-'+view.settings.revision}/>}
     </div>
     {children}
   </BudgetScope.Provider>;
@@ -59,13 +61,14 @@ async function readCalendar(api:LedgerApi,period:BudgetContext['period']){
   return {plans:plans.plans,occurrences:calendar.occurrences};
 }
 
-function useExpected(api:LedgerApi,period:BudgetContext['period']){
+// A refresh brings a new view, and the bills it lists may have been paid.
+function useExpected(api:LedgerApi,period:BudgetContext['period'],view:PlanView){
   const [items,setItems]=useState<ReturnType<typeof commitments>|null>();
   useEffect(()=>{
     let active=true;
     void readCalendar(api,period).then(({plans,occurrences})=>commitments(period,plans,occurrences)).catch(()=>null).then(rows=>{if(active)setItems(rows);});
     return ()=>{active=false;};
-  },[api,period]);
+  },[api,period,view]);
   return items;
 }
 function ExpectedItem({item}:{item:ReturnType<typeof commitments>[number]}){
@@ -73,9 +76,9 @@ function ExpectedItem({item}:{item:ReturnType<typeof commitments>[number]}){
   return <div><span>{item.merchant}<small>{item.date}</small></span><strong>{formatMoney(item.amount,item.currency,{style:'decimal'})} {item.currency}</strong></div>;
 }
 
-function Expected({api,period}:{api:LedgerApi;period:BudgetContext['period']}){
+function Expected({api,period,view}:{api:LedgerApi;period:BudgetContext['period'];view:PlanView}){
   const {text}=budgetCopy(useWebLanguage().language);
-  const items=useExpected(api,period);
+  const items=useExpected(api,period,view);
   if(items===null)return <p>{text('missing')}</p>;
   if(!items?.length)return null;
   return <details className="budget-expected" open={items.length<=2}>
@@ -92,12 +95,12 @@ function RemainingAmount({remaining,currency}:{remaining:number|null;currency:st
 
 function Progress({values,currency,period,category}:{category?:string;values:ReturnType<typeof categoryProgress>;currency:string;period?:BudgetContext['period']}){
   const {text,time,heading}=budgetCopy(useWebLanguage().language);
-  const {money}=useWebFormats();
+  const {formatMoney,unavailable}=useWebFormats();
   const {remaining,planned,spent,percent}=values;
   return <div className="budget-progress">
     <div>{heading(remaining,category)}{period&&' · '+time(period)}</div>
     <RemainingAmount remaining={remaining} currency={currency}/>
-    <div className="budget-progress-labels"><strong>{text('spent')} {money(spent,currency)}</strong><span>{text('planned')} {money(planned,currency)}</span></div>
+    <div className="budget-progress-labels"><strong>{currency} {spent===null?unavailable:formatMoney(spent,currency,{style:'decimal'})} {text('spent').toLowerCase()}</strong><span>{currency} {planned===null?unavailable:formatMoney(planned,currency,{style:'decimal'})} {text('planned').toLowerCase()}</span></div>
     {percent!==null&&<div className="budget-meter" aria-hidden="true"><div style={{width:percent+'%'}}/></div>}
   </div>;
 }

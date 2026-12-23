@@ -18,7 +18,9 @@ describe('Pulse role adapters', () => {
     for (const role of Object.keys(roleScale) as (keyof typeof roleScale)[]) {
       const {size, line, weight} = roleScale[role];
       expect(pulseText[role]).toEqual({
-        fontFamily: 'Manrope-' + weight, fontSize: size, lineHeight: line,
+        fontFamily: 'Manrope-' + weight, fontSize: size,
+        // A fixed line height can hide the last word of a short label, or cut the tail of a letter, on Android.
+        ...(size > 20 && {lineHeight: line}),
         fontVariant: ['tabular-nums'],
       });
     }

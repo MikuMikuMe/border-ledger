@@ -9,6 +9,7 @@ import {BackHandler,TextInput,View} from 'react-native';
 import {palette} from '../components/ui/palette';
 import {DatePicker} from '../components/ui/DatePicker';
 import {Action,Copy,DetailModal,MutationStatus} from '../features/finance/FinanceViews';
+import {monthLabel} from '../features/finance/model';
 import {getCurrencyMeta} from '../../../src/domain/currencies';
 import {BudgetContent} from '../features/budget/BudgetContent';
 import {useMobileBudget} from '../features/budget/useMobileBudget';
@@ -66,9 +67,10 @@ function BudgetPreviews({dark,state}:{dark:boolean;state:State}) {
  const write=(kind:'copy'|'rollover'):State['write']=>(action,build)=>{setSubmitted(kind);state.write(action,build);};
  return <>{state.previewLoading?<Copy dark={dark}>{translateUi("Preparing change preview…")}</Copy>:null}{state.copyPreview?<DetailModal dark={dark} title={translateUi("Review plan copy")} onClose={close}><BudgetStatus dark={dark} state={state} editor/><CopyPlanPreview dark={dark} currency={currency} preview={state.copyPreview} busy={state.mutation.blocked} onWrite={write('copy')} onCancel={close}/></DetailModal>:null}{state.rolloverPreview?<DetailModal dark={dark} title={translateUi("Review rollover change")} onClose={close}><BudgetStatus dark={dark} state={state} editor/><RolloverChangePreview dark={dark} currency={currency} preview={state.rolloverPreview} busy={state.mutation.blocked} onWrite={write('rollover')} onCancel={close}/></DetailModal>:null}{submitted&&!hasPreview?<BudgetResult dark={dark} state={state} kind={submitted} close={close}/>:null}</>;
 }
-function useBudgetRefresh(state:State,pickingMonth:boolean) {
+function useBudgetRefresh(state:State,pickingMonth:boolean,refreshLedger?:()=>Promise<unknown>) {
  const editing=[state.previewLoading,pickingMonth,state.copyPreview,state.rolloverPreview,state.mutation.blocked].some(Boolean);
- useRouteRefresh(editing?undefined:state.load);
+ // Payments are checked against the account list, so it is read before the plan.
+ useRouteRefresh(editing?undefined:async()=>{await refreshLedger?.().catch(()=>undefined);await state.load();});
 }
 
 function BudgetModes({dark,state,busy}:{dark:boolean;state:State;busy:boolean}){
@@ -79,26 +81,26 @@ function BudgetModes({dark,state,busy}:{dark:boolean;state:State;busy:boolean}){
       disabled={busy} onPress={()=>state.selectMode(mode)}/>)}
   </View>;
 }
-function BudgetMonth({dark,state,busy}:{dark:boolean;state:State;busy:boolean}){
-  const {t:translateUi}=useMobileLanguage();
+function BudgetMonth({dark,state,busy,refreshLedger}:{dark:boolean;state:State;busy:boolean;refreshLedger?():Promise<unknown>}){
+  const {t:translateUi,language}=useMobileLanguage();
   const [pickingMonth,setPickingMonth]=useState(false);
-  useBudgetRefresh(state,pickingMonth);
+  useBudgetRefresh(state,pickingMonth,refreshLedger);
   const {remember:rememberMonth}=useAccessibilityReturnFocus(pickingMonth);
   return <>
     <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
       <View style={{minWidth:48}}><Action dark={dark} label={translateUi("Previous budget month")} text="‹" disabled={busy} onPress={()=>state.shiftMonth(-1)}/></View>
-      <View style={{flex:1}}><Action dark={dark} label={translateUi("Choose budget month")} onActivate={rememberMonth} text={state.month} value={state.month} disabled={busy} onPress={()=>setPickingMonth(true)}/></View>
+      <View style={{flex:1}}><Action dark={dark} label={translateUi("Choose budget month")} onActivate={rememberMonth} text={monthLabel(state.month,language)} value={monthLabel(state.month,language)} disabled={busy} onPress={()=>setPickingMonth(true)}/></View>
       <View style={{minWidth:48}}><Action dark={dark} label={translateUi("Next budget month")} text="›" disabled={busy} onPress={()=>state.shiftMonth(1)}/></View>
     </View>
     {pickingMonth?<DatePicker dark={dark} title={translateUi("Choose budget month")} monthOnly value={state.month} onChoose={state.chooseMonth} onClose={()=>setPickingMonth(false)}/>:null}
   </>;
 }
-export function BudgetScreen({dark,service,renderPlan,initialMonth}:{dark:boolean;service?:BudgetService;initialMonth?:string;renderPlan?(view:PlanView,body:React.ReactNode):React.ReactNode}) {
+export function BudgetScreen({dark,service,renderPlan,initialMonth,refreshLedger}:{dark:boolean;service?:BudgetService;refreshLedger?():Promise<unknown>;initialMonth?:string;renderPlan?(view:PlanView,body:React.ReactNode):React.ReactNode}) {
   const {t:translateUi}=useMobileLanguage();
   const state=useMobileBudget(service,initialMonth),busy=budgetBusy(state);
   const body=<BudgetBody dark={dark} state={state}/>;
   return <View style={{gap:12}}>
-    <BudgetMonth dark={dark} state={state} busy={busy}/>
+    <BudgetMonth dark={dark} state={state} busy={busy} refreshLedger={refreshLedger}/>
     {state.configured?<BudgetModes dark={dark} state={state} busy={busy}/>:null}
     <BudgetStatus dark={dark} state={state}/>
     {state.error?<Action dark={dark} label={translateUi("Refresh budget")} disabled={state.loading||state.mutation.blocked} onPress={()=>void state.load()}/>:null}

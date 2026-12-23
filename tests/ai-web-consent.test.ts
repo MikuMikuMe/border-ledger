@@ -80,6 +80,18 @@ it('rejects an unversioned Budget preview before sending',async()=>{
   }finally{panel.close();}
 });
 
+it('folds the monthly analysis under the conversation until it is opened',async()=>{
+  const api=fixture();
+  const panel=await mountPanel(api);
+  try{
+    const fold=panel.button('Run analysis').closest('details')!;
+    expect(fold.querySelector('summary')?.textContent).toBe('Monthly analysis with AI');
+    expect(fold.open).toBe(false);
+    expect(fold.contains([...panel.node.querySelectorAll('label')].find(item=>item.textContent?.trim()==='Share merchant summaries with AI')!)).toBe(true);
+    expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
+  }finally{panel.close();}
+});
+
 it('associates the merchant fields shared with the optional checkbox', async()=>{
   const panel=await mountPanel(fixture());
   try {

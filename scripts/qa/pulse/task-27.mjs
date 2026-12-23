@@ -259,7 +259,7 @@ async function run(ctx,adverse){
         if(!adverse)await matrix(session);
         ctx.check('no browser or API errors',log.errors,[]);
        }catch(error){if(!page.isClosed())await capture(session,'failed');throw error;}
-    });
+    },{singleProcess:false});
   }catch(error){write(ctx,'failed.log',String(error.stack));throw error;}
   finally{
     sql?.close();

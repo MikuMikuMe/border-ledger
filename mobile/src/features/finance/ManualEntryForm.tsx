@@ -1,20 +1,25 @@
+import {dayLabel} from './model';
 import {activeChoice,duplicateReview,type Purchase,type PurchaseOwner} from '../../../../shared/purchase-description';
 import {purchaseCopy} from '../../../../shared/i18n/purchase';
 import {PurchaseDescription} from './PurchaseDescription';
-import {merchantMatches} from '../../../../shared/manual-draft';
+import {merchantMatches,typedAmount} from '../../../../shared/manual-draft';
 import {pulseText} from '../../components/ui/typography';
 import {getCurrencyMeta} from '../../../../src/domain/currencies';
 import {amountPreview} from '../../../../shared/icon-chooser';
 import {systemMessage} from '../../i18n/system-message';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useRef,useState} from 'react';
-import {Alert,TextInput,View} from 'react-native';
+import {Alert,Pressable,Text,TextInput,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
+import {getReportWindows} from '../../../../src/domain/reporting';
 import {parseMoneyMinor} from '../../../../src/domain/currencies';
 import {palette} from '../../components/ui/palette';
-import {DateField} from '../../components/ui/DatePicker';
+import {DateField,DatePicker} from '../../components/ui/DatePicker';
+import {PulseIcon} from '../../components/ui/PulseIcon';
+import {EntryLine,LineValue} from './EntryLine';
 import {Action,Copy,DetailModal,MutationStatus} from './FinanceViews';
 import {CurrencyPicker} from './CurrencyPicker';
+import {useAccessibilityReturnFocus} from './accessibilityFocus';
 import {CategoryPicker,useCategoryList} from './CategoryPicker';
 import type {MutationState,Snapshot,Transaction} from './contracts';
 
@@ -30,16 +35,6 @@ function validateDraft(draft:ManualDraft) {
   return '';
 }
 function fieldError(error:string,prefix:string) { return error.startsWith(prefix)?error:undefined; }
-function FieldCaption({dark,label,action}:{dark:boolean;label:string;action?:React.ReactNode}){
-  const caption=<Copy dark={dark}>{label}</Copy>;
-  if(!action)return caption;
-  return <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',columnGap:8}}>{caption}{action}</View>;
-}
-function Field({inputRef,onLayout,dark,label,value,onChange,disabled,error,keyboard='default',placeholder,action}:{action?:React.ReactNode;onLayout?():void;inputRef?:React.RefObject<React.ComponentRef<typeof TextInput>|null>;dark:boolean;label:string;value:string;onChange(value:string):void;disabled:boolean;error?:string;placeholder?:string;keyboard?:'default'|'decimal-pad'}){
-  const {t:translateUi}=useMobileLanguage();
-  const colors=palette(dark);
-  return <View style={{gap:4}}><FieldCaption {...{dark,label,action}}/><TextInput ref={inputRef} onLayout={onLayout} placeholder={placeholder} placeholderTextColor={colors.muted} accessibilityLabel={label} accessibilityHint={error} value={value} editable={!disabled} onChangeText={onChange} keyboardType={keyboard} style={{minHeight:48,borderBottomWidth:1,paddingHorizontal:4,...(keyboard==='decimal-pad'?pulseText.hero:pulseText.body),color:colors.text,borderColor:error?colors.error:colors.inputBorder}}/>{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{systemMessage(translateUi,error)}</Copy></View>:null}</View>;
-}
 function closeManualDraft(translateUi:ReturnType<typeof useMobileLanguage>['t'],draft:ManualDraft,initial:ManualDraft,mutation:MutationState,onClose:()=>void){
   if(mutation.status==='saving')return;
   const changed=(Object.keys(initial) as (keyof ManualDraft)[]).some(key=>draft[key]!==initial[key]);
@@ -66,33 +61,59 @@ function KindFields({dark,draft,disabled,update}:{dark:boolean;draft:ManualDraft
     {draft.kind==='transfer'?<><Copy dark={dark}>{translateUi("Direction")}</Copy><Action dark={dark} label={translateUi("Out of account")} disabled={disabled} radio selected={draft.direction==='out'} onPress={()=>update('direction','out')}/><Action dark={dark} label={translateUi("Into account")} disabled={disabled} radio selected={draft.direction==='in'} onPress={()=>update('direction','in')}/></>:null}</>;
 }
 function formTitle(mode:'add'|'edit') {return mode==='edit'?'Edit transaction':'Add transaction';}
-type ManualEntryFormProps={owner?:PurchaseOwner|null;timeZone?:string;amountRef?:React.RefObject<React.ComponentRef<typeof TextInput>|null>;dark:boolean;accounts:Account[];history?:Transaction[];draft:ManualDraft;onDraft(value:ManualDraft):void;mutation:MutationState;onSave():void;onClose():void;mode?:'add'|'edit';recovery?:{message:string;onRefresh():void};onScan?():void;receipt?:React.ReactNode;preparing?:boolean;currencyConfirmed?:boolean;scanBusy?:boolean;onConfirmCurrency?():void;onRetry?():void};
+type ManualEntryFormProps={owner?:PurchaseOwner|null;timeZone?:string;amountRef?:React.RefObject<React.ComponentRef<typeof TextInput>|null>;dark:boolean;accounts:Account[];history?:Transaction[];draft:ManualDraft;onDraft(value:ManualDraft):void;mutation:MutationState;onSave():void;onClose():void;mode?:'add'|'edit';recovery?:{message:string;onRefresh():void};onScan?():void;receipt?:React.ReactNode;scanFeedback?:React.ReactNode;preparing?:boolean;currencyConfirmed?:boolean;scanBusy?:boolean;onConfirmCurrency?():void;onRetry?():void};
 type Step='description'|'draft'|'category'|'account'|'currency';
 type Update=(key:keyof ManualDraft,value:string)=>void;
-type FormFields=Pick<ManualEntryFormProps,'amountRef'|'dark'|'draft'|'mutation'> & {onAmountLayout():void;update:Update;error:string;history?:Transaction[]};
-function AmountFields({amountRef,onAmountLayout,dark,draft,mutation,update,error,scanAction,descriptionAction,history}:FormFields&{scanAction?:React.ReactNode;descriptionAction?:React.ReactNode}){
- const {t}=useMobileLanguage();
- return <><View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12}}>
-   <View style={{flexBasis:168,flexGrow:1}}><Field inputRef={amountRef} onLayout={onAmountLayout} dark={dark} disabled={mutation.blocked} label={t('Amount')} error={fieldError(error,'Enter a positive amount')} value={draft.amount} keyboard="decimal-pad" placeholder={Number(0).toFixed(getCurrencyMeta(draft.currency)?.minorUnitDigits)} onChange={value=>update('amount',value)}/></View>
-   {scanAction}
-  </View>
-  <Field action={descriptionAction} dark={dark} disabled={mutation.blocked} label={t('Description')} value={draft.merchant} onChange={value=>update('merchant',value)}/>
-  {merchantMatches(history??[],draft.merchant).map(name=><Action key={name} dark={dark} label={name} disabled={mutation.blocked} onPress={()=>update('merchant',name)}/>)}</>;
+type FormFields=Pick<ManualEntryFormProps,'amountRef'|'dark'|'draft'|'mutation'> & {onAmountLayout():void;update:Update;error:string;history?:Transaction[];scanFeedback?:React.ReactNode};
+function draftDay({t,language}:ReturnType<typeof useMobileLanguage>,date:string,timeZone?:string){
+ const label=dayLabel(date,language),today=getReportWindows(new Date(),timeZone==='Asia/Shanghai'?timeZone:'America/Toronto')[0].end;
+ return date===today?t('Today')+', '+label:label||t('Choose date');
 }
-function IdentityFields({dark,selected,currency,disabled,onStep}:{dark:boolean;selected?:Account;currency:string;disabled:boolean;onStep(step:Step):void}){
+// The amount comes first: large, centred and in the app's own colour.
+function AmountFields({timeZone,amountRef,onAmountLayout,dark,draft,mutation,update,error,scanFeedback,onStep}:FormFields&{timeZone?:string;onStep(step:Step):void}){
+ const language=useMobileLanguage(),{t}=language,colors=palette(dark);
+ const [choosing,setChoosing]=useState(false),[focused,setFocused]=useState(false);
+ const trigger=useRef<React.ComponentRef<typeof View>>(null),{remember}=useAccessibilityReturnFocus(choosing);
+ const issue=fieldError(error,'Enter a positive amount'),day=draftDay(language,draft.date,timeZone);
+ return <View style={{gap:8,paddingBottom:12}}>
+  <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={t('Choose date')} accessibilityValue={{text:draft.date}} accessibilityState={{disabled:mutation.blocked,expanded:choosing}} disabled={mutation.blocked}
+   onPress={()=>{remember(trigger);setChoosing(true);}} android_ripple={{color:colors.ripple}} style={{alignSelf:'center',minHeight:48,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:12}}>
+   <PulseIcon name="calendar" size={18} color={colors.muted}/><Text style={[pulseText.amount,{color:colors.text}]}>{day}</Text><PulseIcon name="down" size={16} color={colors.muted}/>
+  </Pressable>
+  {choosing&&<DatePicker dark={dark} title={t('Choose date')} value={draft.date} onChoose={value=>update('date',value)} onClose={()=>setChoosing(false)}/>}
+  <TextInput ref={amountRef} onLayout={onAmountLayout} accessibilityLabel={t('Amount')} accessibilityHint={issue&&systemMessage(t,issue)} value={draft.amount} editable={!mutation.blocked} onChangeText={value=>update('amount',typedAmount(value,draft.currency))}
+   keyboardType="decimal-pad" placeholder={Number(0).toFixed(getCurrencyMeta(draft.currency)?.minorUnitDigits)} placeholderTextColor={colors.accent+'99'} selectionColor={colors.accent} onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}
+   numberOfLines={1} style={[pulseText.hero,{lineHeight:undefined,minHeight:84,textAlign:'center',color:colors.accent,borderWidth:2,borderRadius:12,borderColor:issue?colors.error:focused?colors.boundary:'transparent',paddingVertical:4}]}/>
+  {issue&&<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{systemMessage(t,issue)}</Copy></View>}
+  <Pressable accessibilityRole="button" accessibilityLabel={t('Currency')} accessibilityValue={{text:draft.currency}} accessibilityState={{disabled:mutation.blocked}} disabled={mutation.blocked} onPress={()=>onStep('currency')} android_ripple={{color:colors.ripple}}
+   style={{alignSelf:'center',minHeight:48,minWidth:80,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,paddingHorizontal:16,borderRadius:20,overflow:'hidden',backgroundColor:colors.selection}}>
+   <Text style={[pulseText.amount,{color:colors.accent}]}>{draft.currency}</Text><PulseIcon name="down" size={16} color={colors.accent}/>
+  </Pressable>
+  {scanFeedback}
+ </View>;
+}
+function LineInput({dark,label,value,placeholder,disabled,onChange}:{dark:boolean;label:string;value:string;placeholder:string;disabled:boolean;onChange(value:string):void}){
+ const colors=palette(dark);
+ return <TextInput accessibilityLabel={label} value={value} editable={!disabled} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={colors.muted} selectionColor={colors.accent}
+  style={[pulseText.amount,{flex:1,minHeight:56,paddingHorizontal:0,textAlign:'right',color:colors.text}]}/>;
+}
+function MerchantLine({dark,draft,mutation,update,history}:FormFields){
+ const {t}=useMobileLanguage();
+ const matches=merchantMatches(history??[],draft.merchant);
+ return <><EntryLine first dark={dark} label={t('Description')}><LineInput dark={dark} label={t('Description')} placeholder={t('Shop or person')} disabled={mutation.blocked} value={draft.merchant} onChange={value=>update('merchant',value)}/></EntryLine>
+  {matches.length>0&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:8,paddingVertical:8}}>{matches.map(name=><Action key={name} dark={dark} label={name} disabled={mutation.blocked} onPress={()=>update('merchant',name)}/>)}</View>}</>;
+}
+function AccountLine({dark,selected,disabled,onStep}:{dark:boolean;selected?:Account;disabled:boolean;onStep(step:Step):void}){
  const {t}=useMobileLanguage();
  const account=selected?[selected.institution,selected.displayName].filter(Boolean).join(' · '):t('Account unavailable');
- return <View style={{flexDirection:'row',flexWrap:'wrap',gap:12}}>
-  <View style={{flexGrow:2,minWidth:160,maxWidth:'100%'}}><Copy dark={dark}>{t('Account')}</Copy><Action dark={dark} variant="selector" label={t('Account')} value={account} text={account} disabled={disabled} onPress={()=>onStep('account')}/></View>
-  <View style={{flexGrow:1,minWidth:84,maxWidth:'100%'}}><Copy dark={dark}>{t('Currency')}</Copy><Action dark={dark} variant="selector" label={t('Currency')} value={currency} text={currency} disabled={disabled} onPress={()=>onStep('currency')}/></View>
- </View>;
+ return <EntryLine dark={dark} label={t('Account')}><LineValue dark={dark} label={t('Account')} value={account} text={account} icon="down" disabled={disabled} onPress={()=>onStep('account')}/></EntryLine>;
 }
 function DetailsFields({dark,draft,mutation,update,error,expanded,toggle}:FormFields&{expanded:boolean;toggle():void}){
  const {t}=useMobileLanguage();
- return <><Action dark={dark} variant="disclosure" label={t('Transaction details')} text={[draft.date,systemMessage(t,draft.kind),draft.note].filter(Boolean).join(' · ')} expanded={expanded} onPress={toggle}/>
-  {expanded?<><DateField dark={dark} disabled={mutation.blocked} label={t('Date (YYYY-MM-DD)')} title={t('Choose date')} error={fieldError(error,'Enter a valid date')} value={draft.date} onChange={value=>update('date',value)}/>
-   <KindFields dark={dark} draft={draft} disabled={mutation.blocked} update={update}/>
-   <Field dark={dark} disabled={mutation.blocked} label={t('Note (optional)')} value={draft.note} onChange={value=>update('note',value)}/></>:null}</>;
+ return <><EntryLine dark={dark} label={t('Note')}><LineInput dark={dark} label={t('Note (optional)')} placeholder={t('Optional')} disabled={mutation.blocked} value={draft.note} onChange={value=>update('note',value)}/></EntryLine>
+  <EntryLine dark={dark} label={t('Type')}><LineValue dark={dark} label={t('Type')} value={systemMessage(t,draft.kind)} text={systemMessage(t,draft.kind)} icon="down" expanded={expanded} onPress={toggle}/></EntryLine>
+  {expanded?<View style={{gap:8,paddingVertical:12}}><KindFields dark={dark} draft={draft} disabled={mutation.blocked} update={update}/>
+   <DateField dark={dark} disabled={mutation.blocked} label={t('Date (YYYY-MM-DD)')} title={t('Choose date')} error={fieldError(error,'Enter a valid date')} value={draft.date} onChange={value=>update('date',value)}/></View>:null}</>;
 }
 function AccountChoices({dark,accounts,draft,mutation,onDraft,onDone}:Pick<ManualEntryFormProps,'dark'|'accounts'|'draft'|'mutation'|'onDraft'>&{onDone():void}){
  const choose=(account:Account)=>{
@@ -109,17 +130,21 @@ function standardTitle(step:Exclude<Step,'description'>,preparing:boolean,mode:'
  if(preparing)return 'Scan receipt';
  return ({draft:formTitle(mode),category:'Choose category',account:'Account',currency:'Currency'} as const)[step];
 }
-function entryClose(step:Step,back:()=>void,discard:()=>void){return step==='draft'?discard:back;}
-function DraftStatus({dark,mutation,recovery}:Pick<ManualEntryFormProps,'dark'|'mutation'|'recovery'>){
- return <><TransactionRecovery dark={dark} recovery={recovery}/>{mutation.status!=='completed'&&<MutationStatus dark={dark} mutation={mutation}/>}</>;
+function ReceiptCurrency({dark,currencyConfirmed=true,onConfirmCurrency}:Pick<ManualEntryFormProps,'dark'|'currencyConfirmed'|'onConfirmCurrency'>){
+ const {t}=useMobileLanguage();
+ return currencyConfirmed?null:<Action dark={dark} label={t('Confirm receipt currency')} onPress={()=>onConfirmCurrency?.()}/>;
 }
-function DraftIdentity(props:FormFields & {selected?:Account;onScan?():void;scanBusy:boolean;currencyConfirmed:boolean;onConfirmCurrency?():void;onStep(step:Step):void}){
- const {t,language}=useMobileLanguage();
- const scanAction=props.onScan?<Action dark={props.dark} label={t('Scan receipt')} disabled={props.scanBusy||props.mutation.blocked} onPress={props.onScan}/>:null;
- const descriptionAction=props.onScan&&<Action dark={props.dark} variant="disclosure" label={purchaseCopy(language)('open')} disabled={props.scanBusy||props.mutation.blocked} onPress={()=>props.onStep('description')}/>;
- return <><AmountFields {...props} {...{scanAction,descriptionAction}}/>
-  <IdentityFields dark={props.dark} selected={props.selected} currency={props.draft.currency} disabled={props.mutation.blocked} onStep={props.onStep}/>
-  {!props.currencyConfirmed?<Action dark={props.dark} label={t('Confirm receipt currency')} onPress={()=>props.onConfirmCurrency?.()}/>:null}</>;
+function entryClose(step:Step,back:()=>void,discard:()=>void){return step==='draft'?discard:back;}
+function DraftStatus({dark,mutation,recovery,onRetry}:Pick<ManualEntryFormProps,'dark'|'mutation'|'recovery'|'onRetry'>){
+ const {t}=useMobileLanguage();
+ return <><TransactionRecovery dark={dark} recovery={recovery}/>{onRetry?<Copy dark={dark} error>{t('Save status is unknown. Retry this same entry to check safely.')}</Copy>:mutation.status!=='completed'&&<MutationStatus dark={dark} mutation={mutation}/>}</>;
+}
+function EntryHelpers({dark,mutation,scanBusy,onScan,onStep}:Pick<ManualEntryFormProps,'dark'|'mutation'|'scanBusy'|'onScan'>&{onStep(step:Step):void}){
+ const {t,language}=useMobileLanguage(),colors=palette(dark),disabled=Boolean(scanBusy)||mutation.blocked;
+ if(!onScan)return null;
+ const link=(label:string,icon:'scan'|'ask',press:()=>void)=><Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled}} disabled={disabled} onPress={press} android_ripple={{color:colors.ripple}}
+  style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:8,opacity:disabled?.6:1}}><PulseIcon name={icon} size={20} color={colors.accent}/><Text style={[pulseText.amount,{color:colors.accent}]}>{label}</Text></Pressable>;
+ return <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'center',columnGap:28,paddingTop:8}}>{link(t('Scan receipt'),'scan',onScan)}{link(purchaseCopy(language)('open'),'ask',()=>onStep('description'))}</View>;
 }
 function useAmountFocus({mode,amountRef}:ManualEntryFormProps){
  const fallback=useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -185,21 +210,23 @@ function DescriptionStep({props,form,selected,categories}:{props:ManualEntryForm
  return <PurchaseDescription currentCategory={props.draft.category} key={JSON.stringify([account?.id,timeZone,props.draft])} {...{dark,owner,timeZone,account,categories,history}} onUse={form.apply}/>;
 }
 export function ManualEntryForm(props:ManualEntryFormProps) {
- const {dark,accounts,history,draft,mutation,recovery,receipt,preparing=false,currencyConfirmed=true,onConfirmCurrency,mode='add'}=props;
+ const {dark,accounts,history,draft,mutation,recovery,receipt,preparing=false,mode='add'}=props;
  const language=useMobileLanguage(),form=useEntryForm(props);
  const {t}=language;
  const {step,close,next,update,error}=form;
  const title=entryTitle(step,preparing,mode,language);
  const showDraft=!preparing&&step==='draft';
  const selected=accounts.find(account=>account.id===draft.accountId);
- const fields={amountRef:form.input,onAmountLayout:form.onAmountLayout,dark,draft,mutation,update,error,history};
+ const fields={scanFeedback:props.scanFeedback,amountRef:form.input,onAmountLayout:form.onAmountLayout,dark,draft,mutation,update,error,history};
  const list=useCategoryList(!preparing);
  const retired=form.described&&!activeChoice({currentCategory:draft.category,categories:list.categories});
- const categoryProps={amountLabel:amountPreview(draft),list,dark,value:draft.category,disabled:mutation.blocked,history,merchant:draft.merchant,onChange:(value:string)=>update('category',value),onOpenChange:(open:boolean)=>next(open?'category':'draft')};
+ const {trigger}=useAccessibilityReturnFocus(step==='category');
+ const categoryProps={triggerRef:trigger,amountLabel:amountPreview(draft),list,dark,value:draft.category,disabled:mutation.blocked,history,merchant:draft.merchant,onChange:(value:string)=>update('category',value),onOpenChange:(open:boolean)=>next(open?'category':'draft')};
  const categoryStep=step==='category'?<CategoryPicker {...categoryProps} open/>:undefined;
  return <DetailModal inWindow={mode==='add'} dark={dark} title={title} fullScreen compactClose closeLabel={step==='draft'?t('Close'):t('Back')} onClose={close} footer={showDraft&&<SavePurchase {...{props,form,retired}}/>} childStep={categoryStep}>
-  {showDraft?<><DuplicateReview {...{props,form,retired}}/><DraftIdentity {...fields} selected={selected} onScan={props.onScan} scanBusy={Boolean(props.scanBusy)} onStep={next} currencyConfirmed={currencyConfirmed} onConfirmCurrency={onConfirmCurrency}/>
-   <CategoryPicker {...categoryProps} open={false}/><DetailsFields {...fields} expanded={form.details} toggle={form.toggleDetails}/><DraftStatus {...{dark,mutation,recovery}}/></>:null}
+  {showDraft?<><DuplicateReview {...{props,form,retired}}/><AmountFields {...fields} timeZone={props.timeZone} onStep={next}/>
+   <ReceiptCurrency dark={dark} currencyConfirmed={props.currencyConfirmed} onConfirmCurrency={props.onConfirmCurrency}/>
+   <MerchantLine {...fields}/><CategoryPicker {...categoryProps} open={false}/><AccountLine dark={dark} selected={selected} disabled={mutation.blocked} onStep={next}/><DetailsFields {...fields} expanded={form.details} toggle={form.toggleDetails}/><EntryHelpers {...{dark,mutation}} scanBusy={props.scanBusy} onScan={props.onScan} onStep={next}/><DraftStatus {...{dark,mutation,recovery}} onRetry={props.onRetry}/></>:null}
   <DescriptionStep {...{props,form,selected}} categories={list.categories}/>
   <IdentityStep {...{props,form}}/>
   <View style={{display:step==='draft'?'flex':'none'}}>{receipt}</View>

@@ -5,8 +5,9 @@ const React = require('react');
 const {act, create} = require('react-test-renderer');
 const core = require('@react-navigation/core');
 const device = vi.hoisted(() => ({handlers: [] as Array<() => boolean>}));
+vi.mock('../mobile/node_modules/@shopify/react-native-skia/lib/module/index.js', () => ({Canvas: 'Canvas', Path: 'Path'}));
 vi.mock('../mobile/node_modules/react-native/index.js', () => ({
-  Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl',
+  Image: 'Image', Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView', RefreshControl: 'RefreshControl',
   StyleSheet: {create: (value: unknown) => value, hairlineWidth: 1},
   useWindowDimensions: () => ({width: 411, fontScale: 1}),
   BackHandler: {addEventListener: (_: string, handler: () => boolean) => {
@@ -14,7 +15,7 @@ vi.mock('../mobile/node_modules/react-native/index.js', () => ({
     return {remove() {device.handlers = device.handlers.filter(value => value !== handler);}};
   }},
 }));
-vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({top: 0, bottom: 0, left: 0, right: 0})}));
 vi.mock('../mobile/node_modules/@react-navigation/native/lib/module/index.js', () => require('@react-navigation/core'));
 vi.mock('../mobile/src/screens/AnalysisScreen', () => ({AnalysisScreen: () => React.createElement('AnalysisDestination')}));
 vi.mock('../mobile/src/features/budget/BudgetRoute', () => ({BudgetRoute: () => null}));

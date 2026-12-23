@@ -22,7 +22,7 @@ describe('detail view fixtures and accessibility',()=>{
   });
   it('renders source history, revision-safe classification and native modal focus/back',()=>{
     let classification='';const tree=render(RecurringDetailView,{...actions,dark:true,state:ready(detail),mutation,onClassify:(v:string)=>{classification=v;}});
-    expect(json(tree)).toContain('2026-10-16');expect(json(tree)).toContain('posted');expect(json(tree)).toContain('CAD');expect(json(tree)).toContain('Revision 4');
+    expect(json(tree)).toContain('Oct 16, 2026');expect(json(tree)).not.toContain('2026-10-16');expect(json(tree)).toContain('posted');expect(json(tree)).toContain('CAD');expect(json(tree)).toContain('Revision 4');
     act(()=>button(tree,'Classify as excluded').props.onPress());expect(classification).toBe('excluded');
     expect(button(tree,'Classify as excluded').props.style.minHeight).toBeGreaterThanOrEqual(48);
     expect(tree.root.findAll((n:any)=>n.type==='Modal')[0].props.onRequestClose).toBeTypeOf('function');
@@ -67,7 +67,7 @@ describe('detail view fixtures and accessibility',()=>{
     expect(before).not.toContain('REF1');
     expect(before).not.toContain(alert.eventId);
     expect(before).not.toContain('POSSIBLE_DUPLICATE');
-    expect(tree.root.findAll((n:any)=>n.type==='TextInput'&&n.props.accessibilityLabel==='Review note')[0].props.value).toBe('Preserve me');
+    expect(json(tree)).toMatch(/^Note$/m);expect(tree.root.findAll((n:any)=>n.type==='TextInput'&&n.props.accessibilityLabel==='Review note')[0].props.value).toBe('Preserve me');
     expect(button(tree,'Keep separate').props.disabled).toBe(true);expect(button(tree,'Save category and note').props.disabled).toBe(true);
     expect(button(tree,'Technical details').props.accessibilityState.expanded).toBe(false);
     act(()=>button(tree,'Technical details').props.onPress());
@@ -97,8 +97,8 @@ describe('detail view fixtures and accessibility',()=>{
         expect(lines).toEqual(expect.arrayContaining([expected,'银行提醒','无可用日期','不可用']));
       }
       const evidenceText=evidence.findAllByType('Text').map((node:any)=>node.children.join(''));
-      expect(evidenceText).toContain('2026-10-16 · 银行对账单');
-      expect(evidenceText).toContain('提醒事件无法进行分类, 请注明已核实的交易 。');
+      expect(evidenceText).toContain('2026年10月16日 · 银行对账单');
+      expect(evidenceText).toContain('提醒事件无法进行分类, 请注明已核实的交易。');
       expect(evidenceText).toContain('Fixture merchant');
       expect(button(tree,'关闭复核证据')).toBeTruthy();
       act(()=>tree.unmount());

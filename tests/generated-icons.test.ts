@@ -76,6 +76,11 @@ describe('Generated icons happy',()=>{
     expect((await icon(read)).status).not.toBe(200);
     expect((await category()).icon).toMatchObject({choice:'suggested',revision:2});
   });
+  it('keeps a finished icon when the provider also lists a call it never finished',async()=>{
+    const request=await approve();
+    outgoing.mockResolvedValueOnce(reply(image(drawing()),{type:'image_generation_call',status:'generating'},message('')));
+    expect((await pulse(request)).status).toBe(200);
+  });
   it('limits preset replies to the catalog and does not overwrite a manual choice',async()=>{
     expect((await icon({...target,key:'heart'})).status).toBe(200);target.revision++;
     const request=await approve('icon_suggestion');

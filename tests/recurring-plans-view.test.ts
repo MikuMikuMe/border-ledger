@@ -26,6 +26,33 @@ describe('recurring plan screen', () => {
       expect(api).toHaveBeenCalledTimes(4);
     }finally{act(()=>root.unmount());}
   });
+  it('clears refresh errors on retry, ignores a late failure and keeps an unrelated update error', async () => {
+    const plan: RecurringPlan = { id:'p', accountId:'a', currency:'CAD', merchant:'Transit', direction:'expense', amountMinor:1250, frequency:'weekly', startDate:'2026-10-10', endDate:null, enabled:true, revision:0 };
+    const api = vi.fn(async (path: string) => path.includes('occurrences') ? { occurrences: [] } : { plans: [plan] });
+    const node = document.createElement('div');
+    const root = createRoot(node);
+    const click = (label: string) => act(async () => [...node.querySelectorAll('button')].find(button => button.textContent === label)!.click());
+    try {
+      await act(async () => root.render(createElement(RecurringPlans, { api: api as never, accounts: [], today: '2026-10-10' })));
+      api.mockRejectedValueOnce(new Error('offline'));
+      await click('Refresh plans');
+      expect(node.querySelector('[role="alert"]')?.textContent).toBe('Could not refresh plans.');
+      let failOlder!: (error: Error) => void;
+      api.mockImplementationOnce(() => new Promise((_, reject) => { failOlder = reject; }));
+      await click('Refresh plans');
+      await click('Refresh plans');
+      expect(node.querySelector('[role="alert"]')).toBeNull();
+      await act(async () => failOlder(new Error('late failure')));
+      expect(node.querySelector('[role="alert"]')).toBeNull();
+
+      api.mockRejectedValueOnce(new Error('offline'));
+      await click('Pause');
+      await click('Refresh plans');
+      expect(node.querySelector('[role="alert"]')?.textContent).toBe('Could not update the plan. Refresh and try again.');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
   it('leads with the next outstanding occurrence when today is matched', () => {
     const plan: RecurringPlan = { id:'p', accountId:'a', currency:'CAD', merchant:'Transit', direction:'expense', amountMinor:1250, frequency:'weekly', startDate:'2026-10-10', endDate:null, enabled:true, revision:0 };
     const match = { planId:plan.id, candidateIds:[], candidateCount:0, candidateDetails:[] };

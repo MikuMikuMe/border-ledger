@@ -1,29 +1,31 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Animated,RefreshControl,ScrollView,Text,View} from 'react-native';
-import {Canvas,Path} from '@shopify/react-native-skia';
 import {useMobileLanguage} from '../i18n/mobile-language';
 import type {FinanceController} from '../features/finance/FinanceController';
 import type {Lens,Report} from '../features/finance/contracts';
 import {focusAccessibility,useAccessibilityReturnFocus,type FocusTarget} from '../features/finance/accessibilityFocus';
-import {ReportPeriodPicker,Status,type AnalysisPeriod} from '../features/finance/FinanceViews';
+import {Action,OverviewView,ReportPeriodPicker,Status,type AnalysisPeriod} from '../features/finance/FinanceViews';
 import {CategorySpending} from '../features/finance/CategorySpending';
 import {ReportDetails} from '../features/finance/ReportDetails';
 import {errorState,reportView} from '../features/finance/model';
-import {readMobileChart} from '../features/finance/spendingGroups';
+import {isEvidenceUnsupported,readMobileChart} from '../features/finance/spendingGroups';
 import {HomeChart} from '../features/pulse/HomeChart';
+import {useBack} from '../features/pulse/useBack';
 import {useChartExchange} from '../features/pulse/useChartExchange';
 import {Link,PaymentEvidence} from '../features/pulse/PaymentEvidence';
+import {DoneForNow,QuickLook,Sparkline,WhatChanged} from '../features/pulse/MainChange';
 import {mobilePulsePreferences} from '../features/pulse/preferences';
 import {DateField} from '../components/ui/DatePicker';
 import {RefreshMenu} from '../components/ui/RouteRefresh';
 import {Money} from '../components/ui/PulseControls';
+import {PulseIcon} from '../components/ui/PulseIcon';
 import {palette} from '../components/ui/palette';
 import {pulseText} from '../components/ui/typography';
 import NativeAnalysis from '../native/specs/NativeAnalysis';
 import NativeLedger from '../native/specs/NativeLedger';
 import type {HomeNavigation} from '../../../shared/pulse-navigation';
 import type {ChartSelection} from '../../../shared/chart-evidence';
-import {chartPresentation,comparisonFor,chartAsk,homeSelection,originalLane,readDefault,type HomeData} from '../../../shared/pulse-home';
+import {amountForPayment,chartPresentation,comparisonFor,chartAsk,highestDay,mainChange,homeIdentityKey,homeSelection,laneTotals,originalLane,readAhead,readDefault,type HomeData,type LaneTotals} from '../../../shared/pulse-home';
 import {homeCopy,type HomeCopy} from '../../../shared/i18n/pulse-home';
 
 type Props={dark:boolean;controller:FinanceController;currencies:string[];home:HomeNavigation;
@@ -40,13 +42,17 @@ async function readOriginalLane(current:Awaited<ReturnType<typeof readMobileChar
   return next;
 }
 
-async function readHome(controller:FinanceController,selection:ChartSelection,preset:HomeNavigation['state']['preset'],cached?:HomeData|null){
+type HomeRead={data:HomeData;totals:LaneTotals|null};
+async function readHome(controller:FinanceController,selection:ChartSelection,preset:HomeNavigation['state']['preset'],cached?:HomeData|null):Promise<HomeRead>{
   const read=(scope:ChartSelection)=>readMobileChart(NativeLedger,scope).catch(error=>{
     if(errorState(error).phase==='locked')controller.lock();
     throw error;
   });
-  const current=await readOriginalLane(await read(selection),selection,read);
-  return comparisonFor(current,preset,read,cached);
+  const first=read(selection);
+  const next=readAhead(selection,preset,read);
+  const totals=laneTotals(selection,first,read);
+  const current=await readOriginalLane(await first,selection,next);
+  return {data:await comparisonFor(current,preset,next,cached),totals:await totals};
 }
 
 function currentSelection(home:HomeNavigation,controller:FinanceController){
@@ -56,14 +62,25 @@ function currentSelection(home:HomeNavigation,controller:FinanceController){
   return homeSelection(home,snapshot.accounts,report.from,report.to,report.timeZone,report.reportingCurrency);
 }
 
-function useSavedMode(home:HomeNavigation){
+function useAwaitingDefault(home:HomeNavigation){
+  const [settledFor,setSettledFor]=useState<string|null>(null);
+  const identityKey=homeIdentityKey(home);
   const fresh=home.visible&&!home.state.defaultApplied;
   useEffect(()=>{
-    if(fresh)return readDefault(home,mobilePulsePreferences(NativeAnalysis));
-  },[fresh,home.identity?.userId,home.identity?.ledgerId]);
+    if(!fresh||!identityKey)return;
+    let active=true;
+    const session=mobilePulsePreferences(NativeAnalysis);
+    const read=session.read.bind(session);
+    // readDefault swallows failures without setting defaultApplied, so settle
+    // here on any outcome (success, owner mismatch, or offline failure).
+    session.read=async()=>{try{return await read();}finally{if(active)setSettledFor(identityKey);}};
+    const cleanup=readDefault(home,session);
+    return ()=>{active=false;cleanup();};
+  },[fresh,identityKey]);
+  return fresh&&settledFor!==identityKey;
 }
 
-type ChartRead={controller:FinanceController;key:string;revision:number;data:HomeData|null;failed?:boolean};
+type ChartRead={controller:FinanceController;key:string;revision:number;data:HomeData|null;totals?:LaneTotals|null;failed?:boolean;summaryOnly?:boolean};
 function chartRead(result:ChartRead|undefined,controller:FinanceController,key:string){
   const current=result?.key===key&&result.controller===controller?result:undefined;
   const cached=current?.revision===controller.report.revision&&!current.failed?current.data:null;
@@ -80,6 +97,29 @@ function useChartRefresh(controller:FinanceController,ready:boolean,current?:Cha
   return {current,reload,refreshing:pending||controller.refreshing};
 }
 
+// A refresh already knows the period, so the chart is read beside the report instead of after it.
+function useEarlyRead({home,controller}:Pick<Props,'home'|'controller'>,shown:ChartRead|undefined,selection:ChartSelection|null,preset:HomeNavigation['state']['preset']){
+  const early=useRef<{controller:FinanceController;at:string;data:Promise<HomeRead>}|null>(null);
+  const {revision}=controller.report;
+  const refreshing=home.visible&&!!shown&&controller.report.current().phase==='loading';
+  useEffect(()=>{
+    if(!refreshing||!selection)return;
+    // Never offer the shown chart for reuse: a refresh must not keep an old total.
+    const data=readHome(controller,selection,preset);
+    data.catch(()=>{ /* Whoever takes the read reports the failure. */ });
+    early.current={controller,at:revision+1+shown.key,data};
+  },[refreshing,controller]);
+  const {phase}=controller.report.current();
+  const usable=home.visible&&!!shown&&(phase==='loading'||phase==='ready');
+  // Returning to Home or to a period, or recovering from a failure, must ask the server again.
+  useEffect(()=>{if(!usable)early.current=null;},[usable]);
+  return ()=>{
+    const started=early.current;
+    early.current=null;
+    if(started?.controller===controller&&started.at===revision+(shown?.key??''))return started.data;
+  };
+}
+
 function useReport({home,controller}:Props){
   const state=controller.report.current();
   const selection=currentSelection(home,controller);
@@ -89,19 +129,23 @@ function useReport({home,controller}:Props){
   const [result,set]=useState<ChartRead>();
   const {current,cached}=chartRead(result,controller,key);
   const ready=state.phase==='ready'&&!!selection;
-  useSavedMode(home);
+  const awaitingDefault=useAwaitingDefault(home);
+  const takeEarly=useEarlyRead({home,controller},current,selection,preset);
   useEffect(()=>{
     if(!home.visible||!selection)return;
     if(!ready)return;
     let cancelled=false;
-    void readHome(controller,selection,preset,cached).then(data=>{
-      if(!cancelled&&data!==cached)set({controller,key,revision,data});
-    },()=>{
-      if(!cancelled)set({controller,key,revision,data:current?.data??null,failed:true});
+    void (takeEarly()??readHome(controller,selection,preset,cached)).then(read=>{
+      const same=read.data===cached&&JSON.stringify(read.totals)===JSON.stringify(current?.totals);
+      if(!cancelled&&!same)set({controller,key,revision,...read});
+    },error=>{
+      if(cancelled)return;
+      const summaryOnly=isEvidenceUnsupported(error);
+      set({controller,key,revision,data:summaryOnly?null:current?.data??null,totals:current?.totals,failed:!summaryOnly,summaryOnly});
     });
     return ()=>{cancelled=true;};
   },[home.visible,key,controller,revision,ready]);
-  return useChartRefresh(controller,ready,current);
+  return {...useChartRefresh(controller,ready,current),awaitingDefault};
 }
 
 export function HomeOutlet(props:Omit<Props,'home'>&{home?:HomeNavigation}){
@@ -119,42 +163,102 @@ function useReturnFocus(visible:boolean){
   return (ref:FocusTarget)=>{target.current=ref;};
 }
 
+function useScrollRestore(scrollRef:React.RefObject<React.ComponentRef<typeof ScrollView>|null>,home:HomeNavigation,data:HomeData|null|undefined){
+  const restored=useRef(false);
+  const identityKey=homeIdentityKey(home);
+  const restoredFor=useRef<string|null>(null);
+  const contentHeight=useRef(0);
+  const dataRef=useRef(data);
+  dataRef.current=data;
+  if(restoredFor.current!==identityKey){restoredFor.current=identityKey;restored.current=false;contentHeight.current=0;}
+  const attempt=React.useCallback((height:number)=>{
+    const y=home.state.scroll;
+    if(!identityKey||restored.current||!dataRef.current||y<=0||height<y)return;
+    restored.current=true;
+    scrollRef.current?.scrollTo({y,animated:false});
+  },[home.state.scroll,identityKey,scrollRef]);
+  // Secondary trigger: content was already measured before data arrived.
+  // The primary trigger is onContentSizeChange, once the height can reach y.
+  React.useLayoutEffect(()=>{attempt(contentHeight.current);},[attempt,data]);
+  return React.useCallback((_width:number,height:number)=>{contentHeight.current=height;attempt(height);},[attempt]);
+}
+
 function Home(props:Props){
-  const {dark,controller,home}=props;
-  const {language,t}=useMobileLanguage();
-  const {current,reload,refreshing}=useReport(props);
+  const {controller,home}=props;
+  const {language}=useMobileLanguage();
+  const {current,reload,refreshing,awaitingDefault}=useReport(props);
   const data=current?.data;
   const scope=data?.current.scope;
   const copy=React.useMemo(()=>homeCopy(language,scope),[language,scope]);
   const state=controller.report.current();
   const remember=useReturnFocus(home.visible);
   const exchange=useChartExchange(home,data);
+  useBack(home.visible&&exchange.temporary,()=>exchange.toggle(null));
+  useBack(home.visible&&home.state.mode==='chart'&&!!home.state.day,()=>home.update({day:undefined,dayOnly:false}));
+  const scrollRef=useRef<React.ComponentRef<typeof ScrollView>|null>(null);
+  const onContentSizeChange=useScrollRestore(scrollRef,home,data);
   const context={...props,copy,reload,exchange,remember};
   const report=state.data;
-  return <ScrollView onScrollEndDrag={event=>home.update({scroll:event.nativeEvent.contentOffset.y})}
+  return <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" onContentSizeChange={onContentSizeChange}
+    onScrollEndDrag={event=>home.update({scroll:event.nativeEvent.contentOffset.y})}
     onMomentumScrollEnd={event=>home.update({scroll:event.nativeEvent.contentOffset.y})}
     contentContainerStyle={{width:'100%',maxWidth:760,alignSelf:'center',paddingHorizontal:20,paddingBottom:32}}
     refreshControl={<RefreshControl refreshing={!!report&&refreshing} onRefresh={reload}/>}>
-    <Controls {...context} report={report} scope={scope}/>
-    {state.phase!=='ready'&&<Status dark={dark} state={state} label={t('report')} onRetry={reload}/>}
-    <ReportContent {...context} current={current} ready={state.phase==='ready'}/>
-    <Filters {...context} report={report}/>
-    {scope&&<CategorySpending dark={dark} onLocked={controller.lock} from={scope.from} to={scope.to}
-      includeProvisional={controller.lens.include} timeZone={scope.timeZone} currency={scope.filters.currency}
-      reportingCurrency={scope.reportingCurrency} refreshVersion={controller.report.revision}
-      onOpen={item=>home.openActivity({selection:scope,paymentId:item.id})}/>}
+    {current?.summaryOnly?<SummaryHome {...context}/>:<PulseHome {...context} report={report} scope={scope} current={current} awaitingDefault={awaitingDefault}/>}
   </ScrollView>;
 }
 
-function ReportContent(props:Context&{current?:ChartRead;ready:boolean}){
-  const {current,dark,copy,reload,ready,controller,home,currencies}=props;
+// A server from before Pulse sends totals without the payments behind them. Show the Home that needs only those.
+function SummaryHome(props:Context){
+  const {dark,controller,currencies,reload,onOpenReview}=props;
+  return <OverviewView dark={dark} state={controller.report.current()} snapshot={controller.snapshot.current().data} lens={controller.lens}
+    currencies={currencies} onLens={lens=>changeLens(props,lens)} onRetry={reload} onOpenReview={onOpenReview}
+    onLocked={controller.lock} categoryRefresh={controller.report.revision}/>;
+}
+
+// Quick look answers one question. The chart keeps every detail and filter.
+function quickLook({state}:HomeNavigation,data?:HomeData|null){
+  return state.mode==='quick_look'&&!!data?.current.lanes[0]?.rows.length;
+}
+
+// A filter changes the total, so Quick look must say that one is on.
+function showsFilters(quick:boolean,{source,include}:Lens){
+  return !quick||Boolean(source||include);
+}
+
+function HomeCategories({dark,controller,home,scope,data}:Context&{scope:ChartSelection;data?:HomeData|null}){
+  // The category list also holds income, transfers and unreviewed payments, which the report scope would refuse.
+  const counted=(id:string)=>data?.current.lanes.some(lane=>lane.rows.some(row=>row.id===id));
+  return <CategorySpending dark={dark} onLocked={controller.lock} from={scope.from} to={scope.to}
+    includeProvisional={controller.lens.include} timeZone={scope.timeZone} currency={scope.filters.currency}
+    reportingCurrency={scope.reportingCurrency} refreshVersion={controller.report.revision}
+    onOpen={item=>home.openActivity({selection:counted(item.id)?scope:undefined,paymentId:item.id})}/>;
+}
+
+function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{report:Report|null;scope?:ChartSelection;current?:ChartRead;awaitingDefault:boolean}){
+  const {dark,controller,home,reload}=context;
+  const {t}=useMobileLanguage();
+  const state=controller.report.current();
+  if(home.state.done)return <DoneForNow dark={dark} copy={context.copy} home={home}/>;
+  const data=current?.data,quick=quickLook(home,data);
+  return <>
+    <Controls {...context} report={report} scope={scope}/>
+    {state.phase!=='ready'&&<Status dark={dark} state={state} label={t('report')} onRetry={reload}/>}
+    <ReportContent {...context} current={current} ready={state.phase==='ready'} awaitingDefault={awaitingDefault}/>
+    {showsFilters(quick,controller.lens)&&<Filters {...context} report={report}/>}
+    {!quick&&scope&&<HomeCategories {...context} scope={scope} data={data}/>}
+  </>;
+}
+
+function ReportContent(props:Context&{current?:ChartRead;ready:boolean;awaitingDefault:boolean}){
+  const {current,dark,copy,reload,ready,controller,home,currencies,awaitingDefault}=props;
   const data=current?.data;
   // Snapshot progress can change several times before the chart receives new evidence.
-  const overview=React.useMemo(()=>data&&<Overview {...props} data={data}/>,
-    [data,dark,copy,controller,home,home.state.day,home.state.dayOnly,home.state.mode,home.state.grouping,currencies.join()]);
+  const overview=React.useMemo(()=>data&&!awaitingDefault&&<Overview {...props} data={data} totals={current.totals}/>,
+    [data,current?.totals,dark,copy,controller,home,home.state.day,home.state.dayOnly,home.state.mode,home.state.grouping,currencies.join(),awaitingDefault]);
   if(current)return <>
     {current.failed&&<Link dark={dark} label={copy.text('error')+' · '+copy.text('retry')} onPress={reload}/>}
-    {overview}
+    {awaitingDefault?<Text style={[pulseText.body,{color:palette(dark).muted}]}>{copy.text('loading')}</Text>:overview}
   </>;
   return ready?<Text style={[pulseText.body,{color:palette(dark).muted}]}>{copy.text('loading')}</Text>:null;
 }
@@ -183,20 +287,20 @@ function AskButton({dark,ask,onPress}:{dark:boolean;ask:string;onPress(ref:Focus
   const p=palette(dark);
   return <Link dark={dark} label={ask} onPress={onPress}>
     <Text style={[pulseText.amount,{color:p.accent,flexShrink:1}]}>{ask}</Text>
-    <Canvas style={{width:18,height:18}}><Path path="M3 12A7 7 0 1 1 6 15L2 16Z" color={p.accent} style="stroke" strokeWidth={1.6}/></Canvas>
+    <PulseIcon name="ask" color={p.accent}/>
   </Link>;
 }
 
 function Controls(props:Context&{report:Report|null;scope?:ChartSelection}){
   const {controller,dark,home,copy,report,scope,remember}=props;
   const {text,compactPeriod}=copy;
-  const {day,label:ask}=chartAsk(home.state,scope,copy);
+  const {day,throughDay,label:ask}=chartAsk(home.state,scope,copy);
   const label=text('spending')+(report?.from&&report.to?' · '+compactPeriod(report.from,report.to):'');
   return <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',columnGap:8,marginBottom:4}}>
     <ReportPeriodPicker dark={dark} report={report} compactLabel={label} lens={controller.lens} onLens={lens=>changeLens(props,lens)}/>
     <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',columnGap:12,maxWidth:'100%'}}>
       <ModeToggle dark={dark} copy={copy} chart={home.state.mode==='chart'} onToggle={props.exchange.toggle}/>
-      {scope&&<AskButton dark={dark} ask={ask} onPress={ref=>{remember(ref);home.ask(scope,{day,periodKey:home.state.preset});}}/>}
+      {scope&&home.state.mode==='chart'&&<AskButton dark={dark} ask={ask} onPress={ref=>{remember(ref);home.ask(scope,{day,throughDay,periodKey:home.state.preset});}}/>}
     </View>
   </View>;
 }
@@ -209,37 +313,75 @@ function EmptyOverview({dark,text,onAdd}:{dark:boolean;text:string;onAdd():void}
   </>;
 }
 
-function CurrencyTabs(props:Context&{currency:string}){
+function CurrencyTabs(props:Context&{data:HomeData;totals?:LaneTotals|null;currency?:string|null}){
+  if(props.data.current.scope.reportingCurrency)return null;
   return <View style={{flexDirection:'row',gap:12,flexWrap:'wrap'}}>
-    {props.currencies.map(source=><Link key={source} dark={props.dark} label={source} selected={props.currency===source}
+    {props.currencies.map(source=><Link key={source} dark={props.dark} label={props.copy.lane(source,props.totals)} selected={props.currency===source}
       onPress={()=>changeLens(props,{...props.controller.lens,source})}/>)}
   </View>;
 }
 
 function SelectedDaySummary({dark,copy,day,currency,onOpen}:{dark:boolean;copy:HomeCopy;day:ReturnType<typeof chartPresentation>['day'];currency:string;onOpen(ref:FocusTarget):void}){
   return <View accessibilityLiveRegion="polite">
-    {copy.summary(day,currency).map(line=><Text key={line} style={[pulseText.body,{color:palette(dark).ink}]}>{line}</Text>)}
+    {copy.summary(day,currency).map((line,index)=><Text key={index} style={[pulseText.body,{color:palette(dark).ink}]}>{line.replace(' '+currency,'\u00a0'+currency)}</Text>)}
     <Link dark={dark} label={copy.text('activity')} onPress={onOpen}/>
   </View>;
 }
 
-function Overview(props:Context&{data:HomeData}){
+type Series=ReturnType<typeof chartPresentation>;
+type ChartProps=Context&{data:HomeData;series:Series};
+function useSeen(shown:boolean){
+  const seen=useRef(shown);
+  if(shown)seen.current=true;
+  return seen.current;
+}
+
+function ChartLayer({hidden,...props}:ChartProps&{hidden:boolean}){
+  const {home}=props;
+  return <View style={hidden?{height:0,overflow:'hidden'}:undefined} pointerEvents={hidden?'none':'auto'} importantForAccessibility={hidden?'no-hide-descendants':'auto'}>
+    <HomeChart {...props} select={day=>home.update({day,dayOnly:false})}/>
+  </View>;
+}
+
+function ChartDetails({explain,...props}:ChartProps&{explain():void}){
+  const {dark,home,copy,series}=props;
+  const {lane,day,activity,earlier,later}=series;
+  const paged=home.state.grouping!=='daily'||Boolean(earlier||later);
+  return <>
+    {paged&&<ChartDates {...props}/>}
+    {activity.day&&<SelectedDaySummary dark={dark} copy={copy} day={day} currency={lane.currency} onOpen={ref=>{props.remember(ref);home.openActivity(activity);}}/>}
+    <PaymentEvidence {...props} explain={explain}/>
+    <DataTable {...props}/>
+  </>;
+}
+
+function Explanation({shown,...props}:Context&{data:HomeData;change:ReturnType<typeof mainChange>;shown:boolean;onClose():void}){
+  if(!shown||!props.home.visible)return null;
+  return props.data.comparison?<WhatChanged {...props}/>:null;
+}
+
+function Overview(props:Context&{data:HomeData;totals?:LaneTotals|null}){
   const {dark,home,data,copy}=props;
   const series=React.useMemo(()=>data.current.lanes[0]?.rows.length?chartPresentation(data,home.state):null,
     [data,home.state.grouping,home.state.day,home.state.dayOnly]);
-  if(!series)return <EmptyOverview dark={dark} text={copy.text('empty')} onAdd={home.add}/>;
-  const {lane,day,activity}=series;
-  const select=(day:string)=>home.update({day,dayOnly:false});
+  const change=React.useMemo(()=>mainChange(data),[data]);
+  const [explained,explain]=useState(false);
+  const quick=home.state.mode==='quick_look';
+  const charted=useSeen(!quick);
+  if(!series)return <><CurrencyTabs {...props} currency={data.current.scope.filters.currency}/><EmptyOverview dark={dark} text={copy.text('empty')} onAdd={home.add}/></>;
+  const {lane}=series,open=()=>explain(true);
   return <>
     <Total {...props} series={series}/>
-    {!data.current.scope.reportingCurrency&&<CurrencyTabs {...props} currency={lane.currency}/>}
+    <CurrencyTabs {...props} currency={lane.currency}/>
     <Animated.View style={{opacity:props.exchange.opacity}}>
-      <HomeChart {...props} series={series} compact={home.state.mode==='quick_look'} select={select}/>
+      {quick?<QuickLook {...props} change={change} onOpen={open}>
+        {!change&&<PaymentEvidence {...props} series={series} explain={open}/>}
+      </QuickLook>:null}
+      {/* A chart seen once stays painted at its full size, so coming back to it shows no empty frame. */}
+      {charted&&<ChartLayer {...props} series={series} hidden={quick}/>}
     </Animated.View>
-    {(home.state.grouping!=='daily'||series.earlier||series.later)&&<ChartDates {...props} series={series}/>}
-    {activity.day&&<SelectedDaySummary dark={dark} copy={copy} day={day} currency={lane.currency} onOpen={ref=>{props.remember(ref);home.openActivity(activity);}}/>}
-    <PaymentEvidence {...props} series={series}/>
-    <DataTable {...props} series={series}/>
+    <Explanation {...props} change={change} shown={explained} onClose={()=>explain(false)}/>
+    {!quick&&<ChartDetails {...props} series={series} explain={open}/>}
   </>;
 }
 
@@ -267,18 +409,24 @@ function ChartDates({dark,copy,home,series}:Context&{series:ReturnType<typeof ch
 
 function GapNotice({dark,data,copy,series,home,reload}:Pick<Context,'dark'|'copy'|'home'|'reload'>&{data:HomeData;series:ReturnType<typeof chartPresentation>}){
   const {lane,pending}=series;
-  const {text,money}=copy,p=palette(dark);
+  const {text,signed}=copy,p=palette(dark);
+  const [open,setOpen]=useState(false),many=pending.length>2;
+  useBack(open&&home.visible,()=>setOpen(false));
   return <View accessibilityRole="alert">
     <Text style={[pulseText.amount,{color:p.attention}]}>{text(lane.coveredMinor===null?'unavailable':'partial')}</Text>
-    {pending.slice(0,5).map(row=><Link key={row.id} dark={dark}
-      label={row.merchant+' · '+money(row.spendingMinorUnits,row.currency)+' · '+text('gap')}
+    {many&&<Action dark={dark} variant="disclosure" expanded={open} label={text('gap')+' · '+pending.length} onPress={()=>setOpen(!open)}/>}
+    {(!many||open)&&pending.slice(0,5).map(row=><Link key={row.id} dark={dark}
+      label={row.merchant+' · '+signed(amountForPayment(row),row.currency)+(many?'':' · '+text('gap'))}
       onPress={()=>home.openActivity({selection:data.current.scope,paymentId:row.id})}/>)}
-    <Link dark={dark} label={text('original')} onPress={()=>home.update({original:true,day:undefined})}/>
-    <Link dark={dark} label={text('retry')} onPress={reload}/>
+    {open&&pending.length>5&&<Link dark={dark} label={text('all')} onPress={()=>home.openActivity({selection:data.current.scope})}/>}
+    <View style={{flexDirection:'row',flexWrap:'wrap',columnGap:20}}>
+      <Link dark={dark} label={text('original')} onPress={()=>home.update({original:true,day:undefined})}/>
+      <Link dark={dark} label={text('retry')} onPress={reload}/>
+    </View>
   </View>;
 }
 
-function ComparisonRow({dark,copy,comparison,currency}:{dark:boolean;copy:HomeCopy;comparison:HomeData['comparison'];currency:string}){
+function ComparisonRow({dark,copy,comparison,missed,currency}:Pick<HomeData,'comparison'|'missed'>&{dark:boolean;copy:HomeCopy;currency:string}){
   const {text,compactPeriod,signed}=copy,p=palette(dark);
   return <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:8,marginTop:4,marginBottom:8}}>
     {comparison?<><Text style={[pulseText.amount,{color:p.accent}]}>{signed(comparison.deltaMinor,currency)}</Text>
@@ -286,16 +434,19 @@ function ComparisonRow({dark,copy,comparison,currency}:{dark:boolean;copy:HomeCo
         <View style={{flexDirection:'row',gap:3}}>{[1,2,3].map(i=><View key={i} style={{width:5,height:2,backgroundColor:p.comparison}}/>)}</View>
         <Text style={[pulseText.support,{color:p.muted,flexShrink:1}]}>{text('previous',compactPeriod(comparison.previousScope.from,comparison.previousScope.to))}</Text>
       </View></>:
-      <Text style={[pulseText.support,{color:p.muted}]}>{text('noComparison')}</Text>}
+      <Text style={[pulseText.support,{color:p.muted}]}>{text(missed?'missedComparison':'noComparison')}</Text>}
   </View>;
 }
 
 function Total({dark,data,copy,series,home,reload}:Context&{data:HomeData;series:ReturnType<typeof chartPresentation>}){
   const {lane}=series;
   return <>
-    {lane.coveredMinor!==null&&<Money dark={dark} hero amount={copy.amount(lane.coveredMinor,lane.currency)} currency={lane.currency}/>}
+    <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',columnGap:12}}>
+      {lane.coveredMinor!==null&&<Money dark={dark} hero amount={copy.amount(lane.coveredMinor,lane.currency)} currency={lane.currency}/>}
+      {home.state.mode==='quick_look'&&<Sparkline dark={dark} series={series}/>}
+    </View>
     {lane.totalMinor===null&&<GapNotice dark={dark} data={data} copy={copy} series={series} home={home} reload={reload}/>}
-    <ComparisonRow dark={dark} copy={copy} comparison={data.comparison} currency={lane.currency}/>
+    <ComparisonRow dark={dark} copy={copy} comparison={data.comparison} missed={data.missed} currency={lane.currency}/>
   </>;
 }
 
@@ -311,8 +462,11 @@ function TableRow({dark,copy,series,index,onSelect}:TableProps&{index:number;onS
 function DataTable(props:TableProps){
   const {dark,home,copy,series}=props;
   const [open,setOpen]=useState(false);
+  useBack(open&&home.visible,()=>setOpen(false));
   const select=(day:string)=>{home.update({day,dayOnly:false});setOpen(false);};
+  const highest=highestDay(series.lane);
   return <>
+    {highest&&<Link dark={dark} label={copy.highest(highest,series.lane.currency)} onPress={()=>home.update({day:highest.date,dayOnly:true})}/>}
     <Link dark={dark} label={copy.text('table')} onPress={()=>setOpen(!open)}/>
     {open&&series.points.map((point,index)=><TableRow {...props} key={point.date} index={index} onSelect={select}/>)}
   </>;
@@ -327,6 +481,7 @@ function Filters(props:Context&{report:Report|null}){
   const {dark,copy,home,controller,report,reload}=props;
   const {t}=useMobileLanguage();
   const [open,toggle]=useState(false),[details,show]=useState(false);
+  useBack(open&&home.visible,()=>toggle(false));
   const {remember}=useAccessibilityReturnFocus(details);
   const lens=controller.lens;
   return <>

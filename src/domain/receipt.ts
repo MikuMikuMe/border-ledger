@@ -116,6 +116,9 @@ export function mergeReceiptScan<T extends ReceiptDraft>(current:T,suggestion:Re
   const safe=removeEditedSuggestions(suggestion,edits);
   const fields=applyReceiptSuggestions(current,current,safe,clearMissingDate&&!edits.has('date'));
   const reconciled=clearMissingAmount && !edits.has('amount') && safe.amount===null?{...fields,amount:''}:fields;
-  const category=!current.category && !edits.has('category') && safe.category?{...reconciled,category:safe.category}:reconciled;
+  // A new scan must not keep the previous receipt's shop.
+  const unread=clearMissingDate && !edits.has('merchant') && safe.merchant===null;
+  const named=unread?{...reconciled,merchant:''}:reconciled;
+  const category=!current.category && !edits.has('category') && safe.category?{...named,category:safe.category}:named;
   return applyReceiptCurrency(current,category,safe.currency,allowed);
 }

@@ -154,6 +154,8 @@ class LedgerRepository(
         val json = payload.decodeToString(throwOnInvalidSequence = true)
         return try {
             val report = org.json.JSONObject(json).getJSONObject("report")
+            // A server from before Pulse sends neither. The app then shows the totals it already holds.
+            if (!report.has("scope") && !report.has("rows")) return json
             val scope = report.getJSONObject("scope")
             if (scope.getString("ownerId") != owner.userId || scope.getString("ledgerId") != owner.ledgerId) return null
             json.takeIf { report.optJSONArray("rows") != null }

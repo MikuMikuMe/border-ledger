@@ -1,8 +1,9 @@
-import {useEffect,useMemo,useState} from 'react';
-import {BarChart3,MessageCircle,RefreshCw,Settings2} from 'lucide-react';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {BarChart3,MessageCircle,Settings2} from 'lucide-react';
 import type {HomeNavigation} from '../shared/pulse-navigation';
-import {comparisonFor,chartAsk,homeSelection,originalLane,readDefault,type HomeData} from '../shared/pulse-home';
+import {comparisonFor,chartAsk,homeIdentityKey,homeSelection,laneTotals,originalLane,readAhead,readDefault,type HomeData,type LaneTotals} from '../shared/pulse-home';
 import {homeCopy} from '../shared/i18n/pulse-home';
+import {systemMessage} from '../shared/i18n';
 import {isRecord,type ChartSelection} from '../shared/chart-evidence';
 import type {View} from './workspace-navigation';
 import {useWebLanguage} from './i18n/web-language';
@@ -29,7 +30,7 @@ type Props={
   workspaceStatus:'loading'|'ready'|'error';workspaceError:string|null;
   refreshWorkspace(throwOnFailure?:boolean):Promise<void>;onNavigate(view:View):void;
 };
-type Report={data:HomeData|null;summary:OverviewReport|null;month:OverviewReport|null;currencies:string[]};
+type Report={totals?:LaneTotals|null;data:HomeData|null;summary:OverviewReport|null;month:OverviewReport|null;currencies:string[]};
 
 function containsEvidence(value:unknown){
   return isRecord(value)&&('scope' in value||'rows' in value);
@@ -51,8 +52,10 @@ async function summaryOnly(raw:unknown,scope:ChartSelection,api:LedgerApi,{windo
 
 async function loadReport(api:LedgerApi,scope:ChartSelection,window:ReportWindow,month:ReportWindow):Promise<Report>{
   let raw:unknown;
-  const read=(selection:ChartSelection)=>readWebChart(async path=>api(path),selection);
-  let current=await readWebChart(async path=>raw=await api(path),scope);
+  const first=readWebChart(async path=>raw=await api(path),scope);
+  const read=readAhead(scope,window.key,selection=>readWebChart(async path=>api(path),selection));
+  const totals=laneTotals(scope,first,read);
+  let current=await first;
   if(!current)return summaryOnly(raw,scope,api,{window,month});
   const summary=mapApiReport(raw);
   const currencies=current.lanes.map(l=>l.currency);
@@ -61,14 +64,25 @@ async function loadReport(api:LedgerApi,scope:ChartSelection,window:ReportWindow
     current=await read({...scope,filters:{...scope.filters,currency}});
     if(!current)throw Error();
   }
-  return {data:await comparisonFor(current,window.key,read),summary,month:null,currencies};
+  return {data:await comparisonFor(current,window.key,read),totals:await totals,summary,month:null,currencies};
 }
 
 function useSavedMode(home:HomeNavigation,api:LedgerApi){
+  const [settledFor,setSettledFor]=useState<string|null>(null);
+  const identityKey=homeIdentityKey(home);
   const fresh=home.visible&&!home.state.defaultApplied;
   useEffect(()=>{
-    if(fresh&&home.identity)return readDefault(home,webPulsePreferences(api));
-  },[fresh,home.identity?.userId,home.identity?.ledgerId,api]);
+    if(!fresh||!identityKey)return;
+    let active=true;
+    const session=webPulsePreferences(api);
+    const read=session.read.bind(session);
+    // readDefault swallows failures without setting defaultApplied, so settle
+    // here on any outcome (success, owner mismatch, or offline failure).
+    session.read=async()=>{try{return await read();}finally{if(active)setSettledFor(identityKey);}};
+    const cleanup=readDefault(home,session);
+    return ()=>{active=false;cleanup();};
+  },[fresh,identityKey,api]);
+  return settledFor===identityKey;
 }
 
 type ReportRead={key:string;report:Report|null;time:string;failed?:boolean};
@@ -85,7 +99,7 @@ function useReports(props:Props,window:ReportWindow){
   const [reload,retry]=useState(0);
   const [busy,setBusy]=useState(false);
   useRouteRevision(busy && home.visible);
-  useSavedMode(home,ledgerApi);
+  const settledMode=useSavedMode(home,ledgerApi);
   useEffect(()=>{
     if(!selection)return;
     if(workspaceStatus!=='ready'||!home.visible)return;
@@ -96,7 +110,7 @@ function useReports(props:Props,window:ReportWindow){
     },()=>{if(!cancelled)set(old=>failedReport(key,old));}).finally(()=>{if(!cancelled)setBusy(false);});
     return ()=>{cancelled=true;};
   },[key,workspaceStatus,home.visible,ledgerApi,reload,accounts]);
-  return {result:result?.key===key?result:undefined,busy,refresh:()=>retry(n=>n+1)};
+  return {result:result?.key===key?result:undefined,busy,settledMode,refresh:()=>retry(n=>n+1)};
 }
 
 function HomeModeButton({mode,text,onToggle}:{mode:HomeNavigation['state']['mode'];text:ReturnType<typeof homeCopy>['text'];onToggle():void}){
@@ -112,7 +126,7 @@ function HomeTools({home,reportingWindows,window,scope}:Props&{window:ReportWind
   const {t,language}=useWebLanguage();
   const copy=homeCopy(language),{text}=copy;
   const title=text('spending')+' · '+copy.compactPeriod(window.start,window.end);
-  const {day,label}=chartAsk(home.state,scope,copy);
+  const {day,throughDay,label}=chartAsk(home.state,scope,copy);
   return (
     <div className="home-tools">
       <div className="home-period">
@@ -123,9 +137,9 @@ function HomeTools({home,reportingWindows,window,scope}:Props&{window:ReportWind
       </div>
       <div className="home-actions">
         <HomeModeButton mode={mode} text={text} onToggle={()=>home.update({mode:mode==='chart'?'quick_look':'chart',defaultApplied:true})}/>
-        <button type="button" data-focus="home-ask" disabled={!scope} onClick={()=>scope&&home.ask(scope,{periodKey:window.key,day})}>
+        {mode==='chart'&&<button type="button" data-focus="home-ask" disabled={!scope} onClick={()=>scope&&home.ask(scope,{periodKey:window.key,day,throughDay})}>
           {label} <MessageCircle size={18}/>
-        </button>
+        </button>}
       </div>
     </div>
   );
@@ -155,7 +169,9 @@ function RefreshStatus({busy,time,text,retry}:{busy:boolean;time?:string;text:Re
   const label=busy?text('loading'):time&&text('updated',time);
   return <div className="home-refresh">
     <small role="status">{label}</small>
-    <button type="button" onClick={retry} disabled={busy}><RefreshCw size={16}/>{text('refresh')}</button>
+    <button type="button" className="home-refresh-button" onClick={retry} disabled={busy} aria-label={text('refresh')}>
+      {text('refresh')}
+    </button>
   </div>;
 }
 
@@ -190,17 +206,56 @@ function ReportOptions(props:Props&{hasChart:boolean;currencies:string[];busy:bo
   </div>;
 }
 
-function HomeBody(props:Props&{currencies:string[];window:ReportWindow;report?:Report|null;retry():void}){
+function HomeSkeleton(){
+  return <div className="home-layout" aria-hidden="true">
+    <div className="home-primary">
+      <div className="home-skeleton home-sk-hero"/>
+      <div className="home-skeleton home-sk-delta"/>
+      <div className="home-skeleton home-sk-chart"/>
+      <div className="home-skeleton home-sk-axis"/>
+      <div className="home-skeleton home-sk-reason"/>
+    </div>
+    <div className="home-evidence">
+      <div className="home-skeleton home-sk-subhead"/>
+      {[0,1,2].map(index=><div className="home-sk-row" key={index}>
+        <div className="home-skeleton home-sk-tile"/>
+        <div className="home-sk-lines">
+          <div className="home-skeleton home-sk-line-strong"/>
+          <div className="home-skeleton home-sk-line-small"/>
+        </div>
+        <div className="home-skeleton home-sk-amount"/>
+      </div>)}
+    </div>
+  </div>;
+}
+
+function HomeError({workspaceStatus,workspaceError,retry}:Pick<Props,'workspaceStatus'|'workspaceError'>&{retry():void}){
+  const {t,language}=useWebLanguage(),{text}=homeCopy(language);
+  return <div role="alert">{text('error')} {workspaceStatus==='error'&&workspaceError&&systemMessage(t,workspaceError)} <button onClick={retry}>{text('retry')}</button></div>;
+}
+
+function HomeBody(props:Props&{explanation:boolean;explain(open:boolean):void;currencies:string[];window:ReportWindow;report?:Report|null;retry():void;awaitingDefault?:boolean}){
   const {home,report,window,retry}=props;
   const {text}=homeCopy(useWebLanguage().language);
-  const [explanation,explain]=useState(()=>home.state.focus?.startsWith('comparison-')??false);
-  if(props.workspaceStatus==='error'||report===null)
-    return <div role="alert">{text('error')} <button onClick={retry}>{text('retry')}</button></div>;
-  if(!report)return <div className="home-wait" role="status">{text('loading')}</div>;
+  if(props.workspaceStatus==='error'||report===null)return <HomeError {...props} retry={retry}/>;
+  if(!report||props.awaitingDefault)return <div className="home-wait" role="status" aria-label={text('loading')}>
+    <span className="shell-sr">{text('loading')}</span>
+    <HomeSkeleton/></div>;
   if(!report.data)return <SummaryOnly {...props} window={window} report={report}/>;
-  return <PulseOverview home={home} data={report.data} api={props.ledgerApi} refresh={retry}
+  if(!props.accounts.length&&!report.data.current.lanes[0]?.rows.length)return <FirstUse onNavigate={props.onNavigate}/>;
+  return <PulseOverview home={home} totals={report.totals} data={report.data} api={props.ledgerApi} refresh={retry}
     currencies={props.currencies}
-    explanation={explanation} explain={explain} target={props.preferredCurrency}/>;
+    explanation={props.explanation} explain={props.explain} target={props.preferredCurrency}/>;
+}
+
+function FirstUse({onNavigate}:{onNavigate:Props['onNavigate']}){
+  const {t}=useWebLanguage();
+  return <section className="home-empty">
+    <h2>{t('No confirmed activity yet')}</h2>
+    <p>{t('Your private workspace is connected, but there are no ledger records to summarize. Connect a source or import a statement to begin.')}</p>
+    <button onClick={()=>onNavigate('accounts')}>{t('Accounts & settings')}</button>
+    <button onClick={()=>onNavigate('imports')}>{t('Import & review')}</button>
+  </section>;
 }
 
 function periodWindow({home,reportingWindows,monthWindow}:Props){
@@ -218,25 +273,64 @@ function HomeFooterLinks({onNavigate}:{onNavigate:Props['onNavigate']}){
   const {t}=useWebLanguage();
   return <div className="home-controls">
     <button onClick={()=>onNavigate('wealth')}>{t('Open Wealth')} <BarChart3 size={16}/></button>
-    <button onClick={()=>onNavigate('accounts')}>{t('Set reporting rules')} <Settings2 size={16}/></button>
+    <button onClick={()=>onNavigate('accounts')}>{t('Currency and dates')} <Settings2 size={16}/></button>
   </div>;
 }
 
+function retryHome({workspaceStatus,refreshWorkspace}:Props,refresh:()=>void,result?:ReportRead){
+  const shown=result?.report&&!result.failed;
+  // A report can fail because an account was added elsewhere, so the account list is read again too.
+  if(workspaceStatus==='error'||!shown)void refreshWorkspace();
+  if(workspaceStatus!=='error')refresh();
+}
+
+/** Returning from one of its payments opens the explanation again. */
+function useExplanation(home:HomeNavigation){
+  const [open,set]=useState(()=>home.state.focus?.startsWith('comparison-')??false);
+  const closed=useRef(false);
+  const explain=(next:boolean)=>{
+    closed.current=!next;
+    if(!next)home.update({focus:undefined});
+    set(next);
+  };
+  // The button that opened the explanation exists again only after the overview returns.
+  useEffect(()=>{if(closed.current)document.querySelector<HTMLElement>('[data-focus="home-comparison"]')?.focus();},[open]);
+  return [open,explain] as const;
+}
+
+// Quick look answers one question. The chart keeps every detail and filter.
+function quickLook({state}:HomeNavigation,data?:HomeData|null){
+  return state.mode==='quick_look'&&!!data?.current.lanes[0]?.rows.length;
+}
+function hasFilter({currency,includeProvisional,original}:HomeNavigation['state']){
+  return !!currency||includeProvisional||!!original;
+}
+// What stands beside the overview. An explanation or a finished visit stands alone.
+// A filter changes the total, so Quick look must say that one is on.
+function homeParts(home:HomeNavigation,data:HomeData|null|undefined,explanation:boolean,settledMode:boolean){
+  const {state}=home;
+  const alone=state.done||explanation&&!!data?.comparison;
+  const quick=quickLook(home,data);
+  return {scope:data?.current.scope,tools:!alone,options:!alone&&(!quick||hasFilter(state)),details:!alone&&!quick,awaitingDefault:!state.defaultApplied&&!settledMode};
+}
+
 export function HomeOutlet(props:Props){
-  const {home,workspaceStatus}=props;
+  const {home}=props;
   const window=periodWindow(props);
-  const {result,busy,refresh}=useReports(props,window);
-  const report=result?.report,scope=report?.data?.current.scope;
+  const {result,busy,settledMode,refresh}=useReports(props,window);
+  const report=result?.report;
   const currencies=useCurrencies(props,report);
+  const [explanation,explain]=useExplanation(home);
   if(!home.visible||!home.identity)return null;
-  const retry=()=>workspaceStatus==='error'?void props.refreshWorkspace():refresh();
+  const retry=()=>retryHome(props,refresh,result);
+  const {scope,tools,options,details,awaitingDefault}=homeParts(home,report?.data,explanation,settledMode);
   return <div className="home-pulse">
-    <HomeTools {...props} window={window} scope={scope}/>
+    {tools&&<HomeTools {...props} window={window} scope={scope}/>}
     <RefreshFailure result={result} busy={busy} retry={retry}/>
-    <HomeBody {...props} currencies={currencies} window={window} report={report} retry={retry}/>
-    <ReportOptions {...props} hasChart={!!scope} currencies={currencies} busy={busy} retry={retry} time={result?.time}/>
-    <Breakdown {...props} report={report} scope={scope}/>
-    <HomeFooterLinks onNavigate={props.onNavigate}/>
+    <HomeBody {...props} currencies={currencies} window={window} report={report} retry={retry} awaitingDefault={awaitingDefault} explanation={explanation} explain={explain}/>
+    {options&&<ReportOptions {...props} hasChart={!!scope} currencies={currencies} busy={busy} retry={retry} time={result?.time}/>}
+    {details&&<><Breakdown {...props} report={report} scope={scope}/>
+    <HomeFooterLinks onNavigate={props.onNavigate}/></>}
   </div>;
 }
 
@@ -244,7 +338,7 @@ function Breakdown({report,home,accounts,scope,ledgerApi,refreshWorkspace}:Props
   return <>
     {report?.summary&&<ReportNotes report={report.summary} home={home} showCoverage={!!scope}/>}
     {scope&&<CategorySpending api={ledgerApi} accounts={accounts} from={scope.from} to={scope.to} currency={scope.filters.currency}
-      timeZone={scope.timeZone} includeProvisional={home.state.includeProvisional} reportingCurrency={scope.reportingCurrency}
+      timeZone={scope.timeZone} includeProvisional={home.state.includeProvisional} reportingCurrency={scope.reportingCurrency} refreshVersion={report}
       onChanged={()=>refreshWorkspace(true)}/>}
   </>;
 }
@@ -252,7 +346,7 @@ function Breakdown({report,home,accounts,scope,ledgerApi,refreshWorkspace}:Props
 function ReviewCallout({count,onClick}:{count:number;onClick():void}){
   const {t}=useWebLanguage();
   if(count<=0)return null;
-  return <button className="review-callout" onClick={onClick}>
+  return <button className="outline-button review-callout" onClick={onClick}>
     {t(count===1?'{count} record needs review':'{count} records need review',{count})}</button>;
 }
 
@@ -260,11 +354,14 @@ function CoverageNote({report,includeProvisional,show}:{report:OverviewReport;in
   const {t}=useWebLanguage();
   if(!show||!report.reportingCurrency)return null;
   return <details><summary>{t('Rate coverage')}</summary>
-    <SourceConversionNote report={report} includeProvisional={includeProvisional}/></details>;
+    <SourceConversionNote report={report} includeProvisional={includeProvisional}/>
+    <p>{t('Frankfurter daily rates locked to purchase dates.')}</p></details>;
 }
 
 function ReportNotes({report,home,showCoverage}:{report:OverviewReport;home:HomeNavigation;showCoverage:boolean}){
+  const {t}=useWebLanguage();
   return <>
+    {showCoverage&&<p className="spending-basis"><strong>{t(home.state.includeProvisional?'Confirmed + provisional':'Confirmed only')}</strong><span>{t('Transfers excluded, refunds netted')}</span></p>}
     <ReviewCallout count={report.reviewCount} onClick={home.review}/>
     {report.fx.chineseBankBand&&<ChineseBankBandView band={report.fx.chineseBankBand}/>}
     <CoverageNote report={report} includeProvisional={home.state.includeProvisional} show={showCoverage}/>

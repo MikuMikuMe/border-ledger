@@ -248,7 +248,7 @@ async function run(ctx,adverse){
   const fixture=createSqliteD1Fixture();
   try{
     const ledger=await store(vite,fixture.db,ctx,state);
-    await withWebApp(ctx,page=>journey({page,ctx,state,store:ledger}));
+    await withWebApp(ctx,page=>journey({page,ctx,state,store:ledger}),{singleProcess:false});
   }catch(error){state.errors.push(String(error.stack));throw error;}
   finally{
     writeFileSync(join(ctx.output,'observations.json'),JSON.stringify(state,null,2));

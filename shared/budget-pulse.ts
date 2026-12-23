@@ -28,6 +28,7 @@ export function categoryProgress(row:PlanRow){
   if('plannedMinor' in row)return progress(row.plannedMinor,row.actualMinor);
   return progress(row.assignedMinor,row.activityMinor===null?null:-row.activityMinor);
 }
+export const beforeBudget=(view:PlanView)=>view.mode!=='tracking'&&view.startMonth>view.summary.month;
 export function monthProgress(view:PlanView){
   if(view.mode==='tracking')return progress(view.summary.plannedExpenseMinor,view.summary.actualExpenseMinor);
   const rows=view.summary.categories.map(categoryProgress);

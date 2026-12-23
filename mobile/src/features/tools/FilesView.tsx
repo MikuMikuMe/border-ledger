@@ -34,6 +34,7 @@ function ChooseStatement({dark,controller,accounts,account,snapshot,canUse,opera
  return <Action dark={dark} variant="primary" label={translateUi("Choose CSV statement")} disabled={disabled} onPress={()=>{void controller.pickImport(operationId(),account);}}/>;
 }
 
+const readable=(value:string)=>(value.charAt(0).toUpperCase()+value.slice(1)).replaceAll('_',' ');
 function ImportRow({dark,controller,row,disabled}:{dark:boolean;controller:ToolsController;row:NonNullable<RowsState['data']>['items'][number];disabled:boolean}){
  const {language,t}=useMobileLanguage();
  const p=palette(dark);
@@ -49,7 +50,7 @@ function ImportRow({dark,controller,row,disabled}:{dark:boolean;controller:Tools
     <Text style={[pulseText.amount,{color:p.ink,flexShrink:1}]}>{row.merchant}</Text>
     <Text style={[pulseText.amount,{color:p.ink,flexShrink:1,textAlign:'right'}]}>{amount}</Text>
    </View>
-   <Text style={[pulseText.support,{color:p.muted}]}>{row.date} · {row.category}</Text>
+   <Text style={[pulseText.support,{color:p.muted}]}>{[row.date,row.category,systemMessage(t,readable(row.kind)),systemMessage(t,readable(row.status))].filter(Boolean).join(' · ')}</Text>
    <Text style={[pulseText.support,{color:p.accent}]}>{row.selected?'✓ '+t("Selected"):t("Not selected")}</Text>
  </Pressable>;
 }

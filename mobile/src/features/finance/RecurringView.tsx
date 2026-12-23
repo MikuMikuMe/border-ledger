@@ -1,4 +1,5 @@
 import React from 'react';
+import {accountTime} from '../../../../shared/i18n/pulse-accounts';
 import {Pressable,StyleSheet,Text,View} from 'react-native';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {systemMessage} from '../../i18n/system-message';
@@ -8,7 +9,7 @@ import {pulseText} from '../../components/ui/typography';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
 import {Action,Choices,Copy,DetailModal,FilterDisclosure,LedgerRow,MutationStatus,Status} from './FinanceViews';
 import type {Stream,RecurringData,MutationState} from './contracts';
-import {formatMoney,recurringMessage,type LoadState} from './model';
+import {dayLabel,formatMoney,frequencyLabel,recurringMessage,type LoadState} from './model';
 
 type Theme={dark:boolean};
 const recurringClassifications=['unclassified','subscription','bill','other','excluded'];
@@ -58,8 +59,8 @@ function RecurringRow({dark,stream,support,onOpen,onActivate}:RecurringRowProps&
   const value=stream.lastAmountMinor??stream.predictedAmountMinor??stream.averageAmountMinor;
   const amount=value==null?t('Expected amount unavailable'):formatMoney(value,stream.currency,'code',language);
   const details=[
-    [stream.predictedNextDate??t('Date unavailable'),systemMessage(t,stream.frequency),systemMessage(t,stream.classification)].join(' · '),
-    support??systemMessage(t,stream.sourceStatus.replace('_',' ')),
+    [stream.predictedNextDate?dayLabel(stream.predictedNextDate,language):t('Date unavailable'),frequencyLabel(stream.frequency,t),frequencyLabel(stream.classification,t)].join(' · '),
+    support??frequencyLabel(stream.sourceStatus,t),
   ];
   return <LedgerRow dark={dark} label={t('Open recurring: {value1}',{value1:merchant})} title={merchant} amount={amount} details={details} onActivate={onActivate} onPress={()=>onOpen(stream.id)}/>;
 }
@@ -70,7 +71,7 @@ function NextPayment({dark,item,onOpen,onActivate}:RecurringRowProps&{item:Summa
   const trigger=React.useRef<React.ComponentRef<typeof View>>(null);
   const {stream,nextExpectedAmountMinor}=item;
   const name=stream.merchantName??t('Merchant unavailable');
-  const date=stream.predictedNextDate??t('Date unavailable');
+  const date=stream.predictedNextDate?dayLabel(stream.predictedNextDate,language):t('Date unavailable');
   const amount=nextExpectedAmountMinor===null?t('Expected amount unavailable'):formatMoney(nextExpectedAmountMinor,stream.currency,'code',language);
   return <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={[t('Open recurring: {value1}',{value1:name}),amount,date].join(' · ')}
     android_ripple={{color:p.ripple}} onPress={()=>{onActivate(trigger);onOpen(stream.id);}} style={{gap:8,paddingVertical:12}}>
@@ -122,7 +123,7 @@ function RecurringSelection({dark,selected,mutation,onClose,onClassify}:Pick<Rec
   const disabled=(mutation?.blocked??true)||mutation?.status==='revision_conflict';
   const close=()=>{if(mutation?.status!=='saving')onClose?.();};
   return <DetailModal dark={dark} title={selected.merchantName??translateUi("Merchant unavailable")} onClose={close} dismissOutside compactClose closeLabel={translateUi("Close recurring selection")}>
-    <Copy dark={dark}>{selected.currency} · {selected.classification} {translateUi("· Revision")} {selected.revision}</Copy>
+    <Copy dark={dark}>{selected.currency} · {frequencyLabel(selected.classification,translateUi)} {translateUi("· Revision")} {selected.revision}</Copy>
     <Copy dark={dark}>{translateUi("Classification")}</Copy>
     <View style={styles.wrap}>
       {recurringClassifications.map(classification=><Action key={classification} dark={dark} label={translateUi("Classify as {value1}", {value1: String(classification)})} selected={selected.classification===classification} disabled={disabled} onPress={()=>onClassify?.(classification)}/>)}
@@ -153,12 +154,13 @@ function RecurringNotices({dark,data}:Theme&{data:RecurringData}) {
 }
 
 function RecurringPage({page,loading,onLoadMore,...rowProps}:RecurringRowProps&{page:RecurringData['page'];loading:boolean;onLoadMore():void}) {
-  const {t:translateUi}=useMobileLanguage();
+  const {t:translateUi,language}=useMobileLanguage();
 
   const {dark}=rowProps;
+  const time=(value:string|null|undefined)=>accountTime(value,language)??translateUi('unavailable');
   return <>
     {page.items.map(stream=><RecurringRow key={stream.id} {...rowProps} stream={stream}/>)}
-    {page.checkedAt||page.sourceUpdatedAt?<Copy dark={dark}>{translateUi("Checked")} {page.checkedAt??translateUi('unavailable')} {translateUi("· Source updated")} {page.sourceUpdatedAt??translateUi('unavailable')}</Copy>:null}
+    {page.checkedAt||page.sourceUpdatedAt?<Copy dark={dark}>{translateUi("Checked")} {time(page.checkedAt)} {translateUi("· Source updated")} {time(page.sourceUpdatedAt)}</Copy>:null}
     {page.nextCursor?<Action dark={dark} label={translateUi("Load more Recurring")} disabled={loading} onPress={onLoadMore}/>:null}
   </>;
 }

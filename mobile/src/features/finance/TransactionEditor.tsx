@@ -6,6 +6,7 @@ import {activityCopy} from '../../../../shared/activity-copy';
 import NativeLedger from '../../native/specs/NativeLedger';
 import NativeSession from '../../native/specs/NativeSession';
 import {ManualEntryForm,type ManualDraft} from './ManualEntryForm';
+import {useRetireSavedPayment} from './ManualConfirmation';
 import {systemMessage} from '../../i18n/system-message';
 import {formatMoney} from './model';
 import {transactionDraft} from './transactionDraft';
@@ -35,7 +36,7 @@ function availableAccounts(controller:FinanceController){
 }
 
 export function TransactionEditor({dark,transaction,controller,operationId,onClose}:Props) {
-
+ const retireSavedPayment=useRetireSavedPayment();
  const [latest,setLatest]=useState<Transaction|null>(null);
  const [draft,setDraft]=useState<ManualDraft>(()=>transactionDraft(transaction));
  const [current,setCurrent]=useState(transaction),[conflict,setConflict]=useState(false),[refreshFailed,setRefreshFailed]=useState(false),[formVersion,setFormVersion]=useState(0);
@@ -44,7 +45,7 @@ export function TransactionEditor({dark,transaction,controller,operationId,onClo
   const id=operationId();
   const body={...draft,transactionId:current.id,requestId:id,expectedRevision:current.editRevision,expectedAnnotationRevision:current.revision,note:draft.note.trim()||null};
   await controller.mutation.submit(id,()=>NativeLedger.startManualWrite(id,'edit',JSON.stringify(body)),key=>NativeSession.queryOperation({operationId:key}));
-  if(controller.mutation.current().status==='completed'){onClose();await controller.reload();}
+  if(controller.mutation.current().status==='completed'){retireSavedPayment(current.id);onClose();await controller.reload();}
   else if(controller.mutation.current().status==='revision_conflict')setConflict(true);
  };
  const refresh=()=>reviewLatest(controller,current.id,setLatest,()=>setRefreshFailed(true));

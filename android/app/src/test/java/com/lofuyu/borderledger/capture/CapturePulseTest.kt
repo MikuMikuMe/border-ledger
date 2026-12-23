@@ -105,6 +105,14 @@ class CapturePulseTest {
         assertEquals(com.lofuyu.borderledger.api.CaptureApiHealth.NotPaired, api.health())
     }
 
+    @Test fun expiredPairingCanBeSetUpAgain() = runTest {
+        owner.credential = owner.credential?.copy(expiresAt = "2026-01-01T00:00:00Z")
+        val api = com.lofuyu.borderledger.api.HttpWorkerCaptureApi(origin, "sandbox",
+            com.lofuyu.borderledger.ownerCredentials("synthetic-owner"), owner.credentials)
+        assertEquals(com.lofuyu.borderledger.api.CaptureApiHealth.NotPaired, api.health())
+        assertEquals(null, boundary.capture())
+    }
+
     @Test fun captureGrantCannotReadFinance() = runTest {
         val interceptor = CaptureAuthInterceptor(owner.credentials, ApiEnvironment(origin, "sandbox"))
         val failure = boundary.run<Throwable?>(null) {

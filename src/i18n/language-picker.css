@@ -4,7 +4,7 @@
 .language-trigger:hover, .language-list button:hover, .language-list button:focus-visible { background: var(--action-soft); color: var(--action); }
 .language-trigger svg, .language-list svg { flex-shrink: 0; }
 .language-setting { border-bottom: 1px solid var(--rule); }
-.language-setting .language-trigger { width: 100%; text-align: start; padding-inline: 0; }
+.language-setting .language-trigger { width: 100%; text-align: start; padding-inline: 0; scroll-margin-block: 8px; }
 .language-setting strong { flex: 1; }
 .language-list { position: absolute; inset-inline-end: 0; top: 100%; z-index: 55; padding: .3rem; width: min(16rem, calc(100vw - 2rem)); max-height: 65dvh; overflow: auto; background: var(--panel); border: 1px solid var(--deep-rule); border-radius: .5rem; box-shadow: var(--shadow); }
 .language-list button { border: 0; background: transparent; display: flex; align-items: center; justify-content: space-between; gap: .5rem; text-align: start; width: 100%; padding: .5rem .7rem; border-radius: .3rem; }

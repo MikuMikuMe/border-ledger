@@ -39,6 +39,19 @@
 .preference-status span:not(:empty) { display: inline-block; padding-block: var(--space-related); }
 .preference-status button { margin-inline-start: var(--space-related); }
 .pulse-preferences .pulse-sheet p { color: var(--ink); font: var(--type-body); }
+/* One row that shows the choice. It opens to change it. */
+.preference-line > h2 { flex: 1 0 100%; margin: 0; }
+.pulse-preferences .preference-row { display: flex; align-items: center; gap: var(--space-related); width: 100%; min-height: 56px; padding: 0; border: 0; background: none; color: var(--ink); font: var(--type-amount); text-align: start; }
+.preference-row > span:first-child { flex: 1; }
+.preference-row > span + span { color: var(--muted); font: var(--type-body); }
+.preference-row svg { flex: none; transform: rotate(-90deg); }
+.preference-row[aria-expanded=true] svg { transform: none; }
+.preference-puzzles { padding-block: var(--space-inset) var(--space-related); }
+.preference-puzzles h2 { margin-block-end: var(--space-inset); }
+.preference-puzzles label { display: flex; align-items: center; gap: var(--space-inset); min-height: 64px; cursor: pointer; }
+.preference-puzzles label > span { flex: 1; min-width: 0; }
+.preference-puzzles strong { display: block; font: var(--type-amount); }
+.preference-puzzles small { display: block; color: var(--muted); font: var(--type-support); }
 @media (prefers-reduced-motion: reduce) {
   .preference-modes .preference-option { transition: none; }
 }

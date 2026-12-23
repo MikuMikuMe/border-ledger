@@ -2,6 +2,8 @@ import {localeTags,type Locale} from './i18n/locales';
 import type {CatalogRow} from './i18n';
 
 const labels={
+  clearFilters:['Clear filters','清除筛选条件','清除篩選條件','絞り込みを解除','Effacer les filtres','Borrar filtros'],
+  removedOn:['Deleted','删除于','刪除於','削除日','Supprimé le','Eliminado el'],
   loading:['Loading…','加载中…','載入中…','読み込み中…','Chargement…','Cargando…'],
   original:['Original transaction','原始交易','原始交易','元の取引','Opération d’origine','Transacción original'],
   current:['Current transaction','当前交易','目前交易','現在の取引','Opération actuelle','Transacción actual'],
@@ -25,9 +27,11 @@ const labels={
   superseded:['Replaced by a newer record','已由新记录替代','已由新記錄取代','新しい記録に置き換え済み','Remplacée par une opération plus récente','Reemplazada por un registro más reciente'],
   estimated:['Estimated amount','预估金额','預估金額','見積額','Montant estimé','Importe estimado'],
   pending:['Pending','待处理','待處理','保留中','En attente','Pendiente'],
+  notLoaded:['Your payments could not be loaded.','无法加载付款记录。','無法載入付款記錄。','支払いを読み込めませんでした。','Impossible de charger vos paiements.','No se pudieron cargar tus pagos.'],
+  noLoadedMatches:['No matches in the records loaded so far.','已加载的记录中没有匹配项。','已載入的記錄中沒有相符項目。','読み込み済みの記録に一致するものはありません。','Aucun résultat dans les écritures déjà chargées.','No hay coincidencias en los registros cargados hasta ahora.'],
+  pageFailed:['Could not load more records. Select Load more to try again.','加载失败。请选择“加载更多”重试。','載入失敗。請選擇「載入更多」重試。','読み込めませんでした。「さらに読み込む」で再試行してください。','Chargement impossible. Sélectionnez « Afficher plus » pour réessayer.','No se pudieron cargar más registros. Selecciona «Cargar más» para volver a intentarlo.'],
   more:['Load more','加载更多','載入更多','さらに読み込む','Afficher plus','Cargar más'],
   fewer:['Show fewer','收起','收起','表示を減らす','Afficher moins','Mostrar menos'],
-  revision:['Revision','版本','版本','版','Version','Revisión'],
   stale:['This selection changed. Return to the chart and select it again.','所选内容已更新，请返回图表重新选择。','所選內容已更新，請返回圖表重新選擇。','選択内容が変わりました。グラフで再度選択してください。','La sélection a changé. Sélectionnez-la à nouveau dans le graphique.','La selección cambió. Vuelve a seleccionarla en el gráfico.'],
 } satisfies Record<string,CatalogRow>;
 export function activityCopy(locale:Locale){

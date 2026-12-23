@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { resultSample, describeRun, selectNode, seedIdentity } from '../scripts/qa/pulse/native-baseline.mjs';
 
@@ -5,6 +7,30 @@ const pkg='com.lofuyu.borderledger.probe';
 const node=(text:string, enabled='true')=>'<node package="'+pkg+'" clickable="true" class="android.widget.Button" enabled="'+enabled+'" content-desc="'+text+'" bounds="[20,10][150,70]"/>';
 const seed = {rows:50,date:'2026-12-15',checksum:'e3a529e8'};
 
+it('serves checked category PNGs from both Metro bundle formats',async()=>{
+  const {categoryImages}=await import(new URL('../scripts/qa/pulse/native-symbol-assets.mjs',import.meta.url).href);
+  const image=readFileSync('mobile/assets/icons/category/basket.png');
+  const hash=createHash('md5').update(image).digest('hex');
+  const path='/assets/assets/icons/category';
+  const json=JSON.stringify({__packager_asset:true,httpServerLocation:path,scales:[1],hash,name:'basket',type:'png'});
+  const minified=`{__packager_asset:!0,httpServerLocation:"${path}",width:88,height:88,scales:[1],hash:"${hash}",name:"basket",type:"png"}`;
+  for(const record of [json,minified]){
+    const bundle='r(d[0]).registerAsset('+record+')';
+    expect(categoryImages(bundle).get(path+'/basket.png')).toEqual(image);
+    expect(()=>categoryImages(bundle.replace(hash,'stale'))).toThrow('Stale Metro image');
+  }
+});
+it('serves the Pulse icons but no other image from the shared icon folder',async()=>{
+  const {categoryImages}=await import(new URL('../scripts/qa/pulse/native-symbol-assets.mjs',import.meta.url).href);
+  const root='/assets/assets/icons';
+  const record=(name:string,folder:string)=>{
+    const file=readFileSync('mobile'+folder.slice('/assets'.length)+'/'+name+'.png');
+    const hash=createHash('md5').update(file).digest('hex');
+    return 'r.registerAsset('+JSON.stringify({__packager_asset:true,httpServerLocation:folder,scales:[1],hash,name,type:'png'})+')';
+  };
+  const bundle=[record('basket',root+'/category'),record('pulse-mark-dark',root),record('thread-arrow',root)].join(';');
+  expect([...categoryImages(bundle).keys()]).toEqual([root+'/category/basket.png',root+'/pulse-mark-dark.png']);
+});
 it('checks the signed synthetic chooser before assigning date, size and fixture identity',()=>{
   const fixture=seedIdentity(seed);
   expect(fixture.rows).toBe(50);

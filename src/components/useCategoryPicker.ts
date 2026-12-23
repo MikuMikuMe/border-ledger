@@ -1,13 +1,8 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {categoryRows} from '../domain/category-tree';
-import type {CategoryRow,CategorySnapshot} from '../domain/category-tree';
+import type {CategoryRow} from '../domain/category-tree';
 import {useCategorySnapshot} from './useCategorySnapshot';
-
-function categoryExists(snapshot:CategorySnapshot|null,name:string) {
- const key=name.toLocaleLowerCase('und');
- return snapshot?.categories.some(category=>category.name.trim().toLocaleLowerCase('und')===key)??false;
-}
 
 function searchRows(rows:CategoryRow[],search:string) {
  const query=search.trim().toLocaleLowerCase();
@@ -18,7 +13,8 @@ function searchRows(rows:CategoryRow[],search:string) {
 function useQuickCreate(api:LedgerApi,name:string,onChange:(name:string)=>void,source:ReturnType<typeof useCategorySnapshot>){
  const [busy,setBusy]=useState(false);
  const {load,setError,snapshot}=source;
- const exists=categoryExists(snapshot,name);
+ const names=useMemo(()=>new Set(snapshot?.categories.map(category=>category.name.trim().toLocaleLowerCase('und'))),[snapshot]);
+ const exists=Boolean(name)&&names.has(name.toLocaleLowerCase('und'));
  const pending=useRef(false),active=useRef(false);
  useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
  const create=async()=>{
@@ -46,7 +42,9 @@ export function useCategoryPicker(api:LedgerApi,value:string,onChange:(value:str
  const selectedRow=rows.find(row=>row.category.name===value);
  const selectedArchived=snapshot?.categories.find(category=>category.name===value)?.archived;
  const createName=search.trim();
- const choose=(name:string)=>{setError('');setSearch('');onChange(name);};
+ const choose=(name:string)=>{setSearch('');accept(name);};
+ // Keeps the search, so the open list does not change under the pointer.
+ function accept(name:string){setError('');onChange(name);}
  const {busy,create,exists}=useQuickCreate(api,createName,choose,source);
  const managerChanged=(from?:string,to?:string)=>{
   if(from&&to){
@@ -55,5 +53,5 @@ export function useCategoryPicker(api:LedgerApi,value:string,onChange:(value:str
   }
   return load(false);
  };
- return {snapshot,error,load,search,setSearch,busy,matches,selectedRow,selectedArchived,createName,exists,create,choose,managerChanged};
+ return {snapshot,error,load,search,setSearch,busy,matches,selectedRow,selectedArchived,createName,exists,create,choose,accept,managerChanged};
 }

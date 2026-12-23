@@ -7,6 +7,7 @@ import type {Transaction,Transactions} from './contracts';
 import {Action,Copy,LedgerRow} from './FinanceViews';
 import type {FocusTarget} from './accessibilityFocus';
 import {errorState,formatMoney,mergeRows,spendingRowLabels} from './model';
+import {reportTimestamp} from './reportDetailCopy';
 
 export function dayActivityCache(){return {versions:new Map<string,string>(),pages:new Map<string,Transactions>(),reads:new Map<string,Promise<Transactions>>()};}
 type Props={includeProvisional:boolean;version:string;onRemember?(ref:FocusTarget):void;cache:ReturnType<typeof dayActivityCache>;onLocked?():void;dark:boolean;date:string;currency:string|null;onOpen(item:Transaction):void};
@@ -50,10 +51,11 @@ function useDayActivity({date,currency,cache,onLocked,version}:Props){
   },[service,date,currency,cursor,attempt,cache,key,onLocked,version]);
   return {page,setCursor,busy,message,retry};
 }
-export function ReportActivityRow({dark,item,onOpen,onRemember,includeProvisional,showDate=false}:{showDate?:boolean;item:Transaction}&Pick<Props,'dark'|'onOpen'|'onRemember'|'includeProvisional'>){
+export function ReportActivityRow({dark,item,onOpen,onRemember,includeProvisional,dateZone}:{dateZone?:string;item:Transaction}&Pick<Props,'dark'|'onOpen'|'onRemember'|'includeProvisional'>){
   const {t,language}=useMobileLanguage();
   const title=item.merchant??t('Merchant unavailable');
-  const details=[showDate?item.occurredAt.replace('T',' ').replace(/Z$/,' UTC'):null,item.accountLabel,showDate?item.kind:item.category,...spendingRowLabels(item,includeProvisional,t)].filter((v):v is string=>Boolean(v));
+  const kind=item.kind.charAt(0).toUpperCase()+item.kind.slice(1);
+  const details=[dateZone?systemMessage(t,reportTimestamp(item.occurredAt,dateZone,language)):null,item.accountLabel,dateZone?systemMessage(t,kind):item.category,...spendingRowLabels(item,includeProvisional,t)].filter((v):v is string=>Boolean(v));
   return <LedgerRow onActivate={onRemember} dark={dark} label={t('Open activity: {value1}',{value1:title})} title={title} amount={formatMoney(item.signedMinorUnits,item.currency,'code',language)} details={details} onPress={()=>onOpen(item)}/>;
 }
 function DayStatus({dark,busy,message,empty,retry}:{dark:boolean;busy:boolean;message:string;empty:boolean;retry():void}){

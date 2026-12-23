@@ -7,6 +7,7 @@ const React = require('react');
 const { act, create } = require('react-test-renderer');
 
 vi.mock('../mobile/node_modules/react-native/index.js', () => ({
+  useWindowDimensions: () => ({fontScale:1.3}),
   Text: 'Text', View: 'View', Pressable: 'Pressable', TextInput: 'TextInput', ActivityIndicator: 'ActivityIndicator', Modal: 'Modal', ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView',
   AppState: { addEventListener: () => ({ remove() {} }) }, BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { nativeAccessibility.backHandlers.push(handler); return { remove: () => { nativeAccessibility.backHandlers = nativeAccessibility.backHandlers.filter(value => value !== handler); } }; } },
   StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 }, TurboModuleRegistry: { getEnforcing: () => ({}) },
@@ -45,7 +46,7 @@ describe('Android Wealth views', () => {
     act(() => { tree = create(React.createElement(WealthOverview, {dark:false,data:snapshot,onAction:vi.fn()})); });
     const text = JSON.stringify(tree.toJSON());
     expect(text).toContain('Mortgage');
-    expect(text).toContain('CAD 1,202.00');
+    expect(text).toContain('1,202.00\u00a0CAD');
     expect(text).toContain('2026-10-25');
     expect(text).toContain('Home');
     expect(text).not.toContain('9,000.00');
@@ -59,6 +60,13 @@ describe('Android Wealth views', () => {
     let tree: any;
     act(() => { tree = create(React.createElement(WealthOverview, { dark: true, data: {...data, history}, onAction: vi.fn() })); });
     const list = () => tree.root.findByProps({accessibilityLabel: 'Net worth history list'});
+    const strip = tree.root.findByType('ScrollView');
+    expect(tree.root.findAllByProps({accessibilityRole:'radio'})).toHaveLength(0);
+    act(() => strip.props.onLayout({nativeEvent:{layout:{width:344}}}));
+    expect(strip.props.snapToInterval).toBe(86);
+    const dates = tree.root.findAllByProps({accessibilityRole:'radio'});
+    expect(dates).toHaveLength(12);
+    expect(dates.every((date:any)=>date.props.style.width===86)).toBe(true);
     expect(list().findAllByProps({accessible: true})).toHaveLength(3);
     const toggle = () => tree.root.findByProps({accessibilityLabel: 'All dated observations'});
     act(() => toggle().props.onPress());
@@ -116,7 +124,7 @@ describe('Android Wealth views', () => {
     let tree: any;
     const snapshot = { ...data, totalByCurrency: { JPY: 12500 } };
     act(() => { tree = create(React.createElement(WealthOverview, { dark: false, data: snapshot, onAction: vi.fn() })); });
-    expect(JSON.stringify(tree.toJSON())).toContain('JPY 12,500');
+    expect(JSON.stringify(tree.toJSON())).toContain('12,500\u00a0JPY');
     act(() => tree.unmount());
   });
 
@@ -141,19 +149,20 @@ describe('Android Wealth views', () => {
     const series=(currency:string)=>tree.root.findAll((node:any)=>node.type==='Text' && node.props.accessibilityLabel?.startsWith(currency+' net worth history chart'))[0].parent;
     const copy=(currency:string)=>series(currency).findAllByType('Text').map((node:any)=>node.children.join('').replaceAll('\u00a0',' ')).join('\n');
     const choose=(currency:string,date:string)=>act(()=>series(currency).findAll((node:any)=>node.type==='Pressable' && node.props.accessibilityLabel.includes(date))[0].props.onPress());
-    expect(copy('CAD')).not.toMatch(/CAD\s*73.00/);
-    expect(copy('USD')).toMatch(/USD\s*91.00/);
-    choose('CAD','2026-11-03');
-    expect(copy('CAD')).toMatch(/CAD\s*73.00/);
-    expect(copy('CAD')).toMatch(/Observed subtotal change · CAD\s*2.00/);
+    act(()=>tree.root.findAllByType('ScrollView').forEach((strip:any)=>strip.props.onLayout({nativeEvent:{layout:{width:344}}})));
+    expect(copy('CAD')).not.toMatch(/73\.00 CAD/);
+    expect(copy('USD')).toMatch(/91\.00 USD/);
+    choose('CAD','Nov 3, 2026');
+    expect(copy('CAD')).toMatch(/73\.00 CAD/);
+    expect(copy('CAD')).toMatch(/Observed subtotal change · 2\.00 CAD/);
     expect(copy('USD')).toContain('Unavailable');
     expect(copy('USD')).not.toContain('Observed subtotal change');
-    choose('CAD','2026-11-02');
-    expect(copy('CAD')).toMatch(/Change since 2026-11-01 · CAD\s*21.00/);
-    expect(copy('CAD')).toContain('2026-11-02 · Complete observation');
-    expect(copy('USD')).toContain('2026-11-03 · Known subtotal');
-    choose('CAD','2026-11-01');
-    expect(copy('CAD')).toMatch(/CAD\s*50.00/);
+    choose('CAD','Nov 2, 2026');
+    expect(copy('CAD')).toMatch(/Change since Nov 1, 2026 · 21\.00 CAD/);
+    expect(copy('CAD')).toContain('Nov 2, 2026 · Complete observation');
+    expect(copy('USD')).toContain('Nov 3, 2026 · Known subtotal');
+    choose('CAD','Nov 1, 2026');
+    expect(copy('CAD')).toMatch(/50\.00 CAD/);
     expect(copy('CAD')).not.toContain('Change since');
   });
 
@@ -197,7 +206,7 @@ describe('Android Wealth views', () => {
     let tree: any;
     act(() => { tree = create(React.createElement(WealthOverview, { dark: false, data: decoded, onAction: vi.fn() })); });
     const output = JSON.stringify(tree.toJSON());
-    expect(output).toContain('CAD 148.00');
+    expect(output).toContain('148.00\u00a0CAD');
     expect(output).toContain('frankfurter · EUR base · effective 2026-11-02 · EUR → CAD 1.48');
   });
 
@@ -226,7 +235,7 @@ describe('Android Wealth views', () => {
     const output = JSON.stringify(tree.toJSON());
     expect(output).toContain('CAD estimate unavailable');
     expect(output).toContain('FX source details unavailable');
-    expect(output).not.toContain('CAD 0.00');
+    expect(output).not.toMatch(/\b0\.00\u00a0CAD/);
   });
 
   it('exposes a text alternative for history and labeled investment actions', () => {
@@ -290,16 +299,16 @@ describe('Android Wealth views', () => {
     };
     let tree: any;
     await act(async () => { tree = create(React.createElement(WealthScreen, { dark: false, service, isFocused: true })); await Promise.resolve(); await Promise.resolve(); });
-    expect(nativeAccessibility.backHandlers).toHaveLength(1);
+    expect(nativeAccessibility.backHandlers).toHaveLength(0);
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Investments' }).props.onPress(); await Promise.resolve(); });
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Open Long view' }).props.onPress(); await Promise.resolve(); await Promise.resolve(); });
     expect(JSON.stringify(tree.toJSON())).toContain('Selected Wealth detail');
+    expect(nativeAccessibility.backHandlers).toHaveLength(1);
     await act(async () => { tree.update(React.createElement(WealthScreen, { dark: false, service, isFocused: false })); await Promise.resolve(); });
     expect(nativeAccessibility.backHandlers).toHaveLength(0);
     expect(JSON.stringify(tree.toJSON())).not.toContain('Selected Wealth detail');
     await act(async () => { tree.update(React.createElement(WealthScreen, { dark: false, service, isFocused: true })); await Promise.resolve(); });
-    expect(nativeAccessibility.backHandlers).toHaveLength(1);
-    expect(nativeAccessibility.backHandlers[0]()).toBe(false);
+    expect(nativeAccessibility.backHandlers).toHaveLength(0);
   });
 
   it('labels ambiguous cash flows and keeps missing performance unavailable', () => {
@@ -335,7 +344,7 @@ describe('Android Wealth views', () => {
     expect(output).toContain('Allocation by original currency');
     expect(output).toContain('25.00%');
     expect(output).toContain('Allocation unavailable');
-    expect(output).not.toContain('CAD 0.00');
+    expect(output).not.toMatch(/\b0\.00\u00a0CAD/);
   });
 
   it('uses Android-safe roles while keeping list rows individually labelled for TalkBack', () => {
@@ -359,7 +368,7 @@ describe('Android Wealth views', () => {
     expect(trees[0].root.findByProps({ accessibilityLabel: 'Net worth history list' })).toBeTruthy();
     expect(trees[1].root.findByProps({ accessibilityLabel: 'Wealth allocation by original currency' })).toBeTruthy();
     expect(trees[2].root.findByProps({ accessibilityLabel: 'Household cash flow list' })).toBeTruthy();
-    expect(trees[0].root.findAllByProps({ accessible: true }).map((node: AccessibilityNode) => String(node.props.accessibilityLabel))).toContain('2026-11-01 · Complete observation · CAD 50.00');
+    expect(trees[0].root.findAllByProps({ accessible: true }).map((node: AccessibilityNode) => String(node.props.accessibilityLabel))).toContain('Nov 1, 2026 · Complete observation · 50.00\u00a0CAD');
   });
 
   it('keeps aggregate allocations and transfer/correction event provenance from the server report', () => {
@@ -432,7 +441,7 @@ describe('Android Wealth views', () => {
     expect(output).toContain('Linked bank record');
     expect(output).toContain('Fee');
     expect(output).toContain('Withholding');
-    expect(output).toContain('CAD 3.00');
+    expect(output).toContain('3.00\u00a0CAD');
   });
 
   it('shows quote-provider failures without mislabeling a successful refresh', () => {
@@ -547,17 +556,17 @@ describe('Android Wealth views', () => {
     expect(JSON.stringify(tree.toJSON())).toContain('Long view → Retirement');
   });
 
-  it('distinguishes an invalid CSV row from a portfolio error and blocks the entire import', () => {
+  it.each(['Cash balance cannot become negative.', 'Valuation invalid references an unknown account.'])('distinguishes a row error from portfolio error %s and blocks the entire import', portfolioError => {
     const error = 'Valuation invalid references an unknown account.';
     const rows = [{ rowId: 'first', rowIndex: 0, error: null }, { rowId: 'second', rowIndex: 1, error }];
-    const errors = [rows[1], { rowId: '__portfolio__', rowIndex: -1, error: 'Cash balance cannot become negative.' }];
+    const errors = [rows[1], { rowId: '__portfolio__', rowIndex: -1, error: portfolioError }];
     const csv = decodeWealthCsvPreview(JSON.stringify({ previewId: 'mixed', revision: 4, rows, errors }));
     let tree: any;
     act(() => { tree = create(React.createElement(WealthInvestments, { dark: false, data, csv, operation: 'csv-commit', onAction: vi.fn() })); });
     const text = tree.root.findAllByType('Text').map((node: any) => node.children.join('')).join('\n');
     expect(text).toMatch(/Row 1 · .* · Ready/);
     expect(text).toMatch(/Row 2 · .* · Error: Valuation invalid references an unknown account\./);
-    expect(text).toContain('Portfolio · Cash balance cannot become negative.');
+    expect(text).toContain('Portfolio · ' + portfolioError);
     expect(text).not.toContain('2 row errors');
     expect(tree.root.findByProps({ accessibilityLabel: 'Commit previewed Wealth CSV' }).props.disabled).toBe(true);
   });

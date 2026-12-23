@@ -20,6 +20,16 @@ function page(data:object,href=url){
     {type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[annotation]}]},
   ]});
 }
+// The shape a real reply had on 2026-12-22: a link written into the text, and a tracking tag on the address.
+function realPage(data:object){
+  const json=JSON.stringify(data),mark=`([pageone.example.org](${url}?utm_source=openai))`,text=json+'\n'+mark;
+  const annotation={type:'url_citation',url:url+'?utm_source=openai',title:'About us',start_index:json.length+1,end_index:text.length};
+  return Response.json({object:'response',status:'completed',model:config.model,output:[
+    {type:'web_search_call',status:'completed',action:{type:'search',sources:[{type:'url',url},{type:'url',url:url+'?langId=-24'}]}},
+    {type:'reasoning',summary:[]},
+    {type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[annotation]}]},
+  ]});
+}
 const outgoing=vi.fn(async(_url:unknown,_init?:RequestInit)=>page({...shop,founded:1976}));
 let fixture:ReturnType<typeof createSqliteD1Fixture>;
 let tenant:Awaited<ReturnType<typeof seedRouteTenants>>;
@@ -74,6 +84,12 @@ describe('Public shop happy',()=>{
     expect((await call(approved)).status).toBe(409);
     expect(outgoing).toHaveBeenCalledOnce();
   });
+  it('reads the reply format the provider really uses',async()=>{
+    outgoing.mockResolvedValueOnce(realPage({...shop,founded:1976}));
+    const response=await call(await review(history));
+    expect(response.status).toBe(200);
+    expect((await response.json()).result.evidence).toMatchObject({...shop,url,topic:'history',founded:1976});
+  });
   it('limits identity evidence to a proposed name with no memory or ledger write',async()=>{
     outgoing.mockResolvedValueOnce(page(shop));
     const response=await call(await review({...history,topic:'identity',purpose:'review'}));
@@ -89,7 +105,9 @@ describe('Public shop happy',()=>{
     expect(await response.json()).toMatchObject({result:{evidence:{...deal,topic:'offers',url}}});
     const body=JSON.parse(String(outgoing.mock.calls[0][1]?.body));
     expect(JSON.parse(body.input.split('\n').at(-1))).toEqual({...shop,topic:'offers',purpose:'check_offer'});
-    expect(JSON.stringify(body)).not.toMatch(/Books|PRIVATE BANK|secret-id|CAD|owner|20000|offerConsent|pageone\.example/);
+    expect(JSON.stringify(body)).not.toMatch(/Books|PRIVATE BANK|secret-id|CAD|owner|20000|offerConsent/);
+    // The shop's own public page is the one address the check may use.
+    expect(body.input.match(/https?:\S+/g)).toEqual([url]);
     expect(outgoing).toHaveBeenCalledOnce();
   });
 });
@@ -143,6 +161,17 @@ describe('Public shop failure',()=>{
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({code:'invalid_result'});
     expect(outgoing).toHaveBeenCalledOnce();
+  });
+  it.each<[string,object]>([
+    ['a legal name instead of the shop asked about',{name:'Page One Books Ltd.',founded:1976}],
+    ['a source field inside the data',{founded:1976,source:''}],
+    ['an unsure answer',{name:undefined,region:undefined}],
+    ['a future founding year',{founded:2999}],
+  ])('suppresses %s in the real reply format',async(_label,patch)=>{
+    outgoing.mockResolvedValueOnce(realPage({...shop,...patch}));
+    const response=await call(await review(history));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({code:'invalid_result'});
   });
   it('does not retry on provider failure or show output after revocation',async()=>{
     const approved=await review(history);

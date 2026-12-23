@@ -1,9 +1,10 @@
 export type PulseTopic = 'groceries'|'restaurants'|'cafes'|'travel';
-export type DiscoveryMode='question'|'fact'|'fewer';
+export type DiscoveryMode='question'|'fact'|'fewer'|'off';
 export type PulseValue =
   | {type:'summary';frequency:'weekly'|'monthly'}
   | {type:'trend'|'skip_deals';topic:PulseTopic}
   | {type:'discoveries';mode:DiscoveryMode}
+  | {type:'note';text:string}
   | {type:'question';question:'leader'|'payment_count'|'coincidence';period:'week'|'month';watch?:string};
 export type PulseSharing = {
   provider:'openai'|'anthropic'|'deepseek'; configurationRevision:string;
@@ -51,6 +52,15 @@ function scopeId(value:unknown){
   return typeof value==='string' && value.length>0?value:invalidPreference();
 }
 
+// Something the person asked Pulse to remember, in their own words. It is data for an AI, so it stays one short plain line.
+export function noteText(value:unknown){
+  if(typeof value!=='string')invalidPreference();
+  const text=value.trim().replace(/\s+/g,' ');
+  if(text.length<3||text.length>160)invalidPreference();
+  if(/[<>{}\u0000-\u001f\u202a-\u202e\u2066-\u2069]|\d{7,}|https?:/iu.test(text))invalidPreference();
+  return text;
+}
+
 function questionValue(input:Record<string,unknown>):PulseValue {
   const {period,watch}=fields(input,['type','period','question','watch']);
   const question=choice(input.question,'leader','payment_count','coincidence');
@@ -72,7 +82,8 @@ export function pulseValue(input:unknown):PulseValue {
     case 'trend': case 'skip_deals':
       return {type,topic:choice(fields(input,['type','topic']).topic,'groceries','restaurants','cafes','travel')};
     case 'question':return questionValue(input);
-    case 'discoveries':return {type,mode:choice(fields(input,['type','mode']).mode,'question','fact','fewer')};
+    case 'note':return {type,text:noteText(fields(input,['type','text']).text)};
+    case 'discoveries':return {type,mode:choice(fields(input,['type','mode']).mode,'question','fact','fewer','off')};
     default:return invalidPreference();
   }
 }

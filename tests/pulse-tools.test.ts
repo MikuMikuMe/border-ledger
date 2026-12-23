@@ -217,6 +217,7 @@ describe('Pulse tools failure',()=>{
     ['invented URL',reply(lookup,{...message,content:[{...message.content[0],annotations:[{...citation,url:'https://www.other.ca/'}]}]}),'invalid_result'],
     ['credential echo',reply(lookup,{...message,content:[{...message.content[0],text:'synthetic%2Dkey'}]}),'invalid_result'],
     ['truncated image',reply({type:'image_generation_call',result:'iVBORw0KGgo=',status:'completed'}),'invalid_result'],
+    ['undeclared link',reply(lookup,{...message,content:[{...message.content[0],text:'Metro [history](https://www.metro.ca/about)'}]}),'invalid_result'],
   ] as const)('rejects %s',async(name,payload,code)=>{
     const {approval}=await approve(name==='truncated image'?icon:search);
     outgoing.mockResolvedValueOnce(Response.json(payload));

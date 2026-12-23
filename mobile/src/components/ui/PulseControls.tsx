@@ -1,6 +1,6 @@
 import {pointIndex} from '../../../../shared/pulse-home';
 import React,{useState} from 'react';
-import {Pressable,Text,View,type ViewProps} from 'react-native';
+import {Pressable,Switch,Text,View,type SwitchProps,type ViewProps} from 'react-native';
 import {focus,shape,space} from '../../../../shared/ui/pulse';
 import {palette} from './palette';
 import {pulseText} from './typography';
@@ -14,6 +14,11 @@ export function Money({dark,amount,currency,hero}:Theme&{amount:string;currency:
   return <Text accessible accessibilityLabel={amount+' '+currency} style={[hero?pulseText.hero:pulseText.amount,{color:p.ink,flexShrink:1}]}>
     {amount.replace(/,/g,',\u200b')} <Text style={[hero?pulseText.section:pulseText.amount,{color:p.muted}]}>{currency}</Text>
   </Text>;
+}
+
+export function PulseSwitch({dark,...props}:Theme&SwitchProps){
+  const p=palette(dark);
+  return <Switch {...props} trackColor={{true:p.accent+'66',false:p.boundary}} thumbColor={props.value?p.accent:p.ink}/>;
 }
 
 type RowProps=Theme&Action&{selected?:boolean;primary?:boolean;buttonRef?:FocusTarget;children?:React.ReactNode};
@@ -43,9 +48,9 @@ export function Status({dark,message,undo}:Theme&{message:string;undo?:Action}){
   </View>;
 }
 
-type Selection=Theme&{inset?:number;allowReselect?:boolean;readOnly?:boolean;label:string;points:string[];index:number;onSelect(index:number):void;children?:React.ReactNode|((index:number)=>React.ReactNode)};
-function chartContent({dark,children,points,index,readOnly}:Selection,preview:number|null){
-  const active=readOnly?index:preview??index;
+type Selection=Theme&{inset?:number;allowReselect?:boolean;label:string;points:string[];index:number;onSelect(index:number):void;children?:React.ReactNode|((index:number)=>React.ReactNode)};
+function chartContent({dark,children,points,index}:Selection,preview:number|null){
+  const active=preview??index;
   if(typeof children==='function')return children(active);
   return <>{children}<Text style={[pulseText.body,{color:palette(dark).ink}]}>{points[active]}</Text></>;
 }
@@ -56,13 +61,12 @@ function choosePoint({points,index,allowReselect,onSelect}:Selection,next:number
 }
 
 export function ChartSelection(props:Selection){
-  const {label,points,index,inset,readOnly}=props;
+  const {label,points,index,inset}=props;
   const [preview,setPreview]=useState<number|null>(null);
-  React.useLayoutEffect(()=>setPreview(null),[readOnly]);
   const width=React.useRef(0);
   const point=(x:number)=>pointIndex(x,width.current,points.length,inset);
   const start=React.useRef({x:0,y:0});
-  if(!readOnly&&!points.length)return null;
+  if(!points.length)return null;
   const gesture:ViewProps={
     accessible:true,accessibilityRole:'adjustable',accessibilityLabel:label,
     accessibilityValue:{min:0,max:points.length-1,now:index,text:points[index]},
@@ -78,8 +82,7 @@ export function ChartSelection(props:Selection){
     onResponderRelease:event=>{setPreview(null);choosePoint(props,point(event.nativeEvent.locationX));},
     onResponderTerminate:()=>setPreview(null),onResponderTerminationRequest:()=>true,
   };
-  // Keep the measured canvas mounted while the compact trace has no adjustable control.
-  return <View {...(readOnly?{}:gesture)} collapsable={false} onLayout={event=>{width.current=event.nativeEvent.layout.width;}}
+  return <View {...gesture} collapsable={false} onLayout={event=>{width.current=event.nativeEvent.layout.width;}}
     style={{minHeight:shape.target,justifyContent:'center'}}>
     <View pointerEvents="none">{chartContent(props,preview)}</View>
   </View>;

@@ -25,7 +25,7 @@ const canLoadMore=(previous:RowPage|null,phase:string)=>Boolean(previous&&previo
 
 export const listenerReady=(value:RuntimeHealth|null)=>value?.listenerConnected&&value.listenerPermission.toUpperCase()==='GRANTED';
 export const canAuthorize=(v:CaptureSnapshot,consent:boolean)=>consent&&v.notificationAccess==='Granted'&&v.sourceTest==='Passed'
- &&hasProfileCurrency(v,v.selectedSourceProfileId??'',v.selectedCurrency??'')&&['Healthy','Ready','NotPaired'].includes(v.apiHealth)
+ &&hasProfileCurrency(v,v.selectedSourceProfileId??'',v.selectedCurrency??'')&&['Healthy','Ready','NotPaired','Revoked'].includes(v.apiHealth)
  &&['ConsentRequired','NeedsRenewal'].includes(v.health);
 export function previewExpired(snapshot:FileSnapshot){
  return Boolean(snapshot.previewId)&&!(Date.parse(snapshot.expiresAt??'')>Date.now());

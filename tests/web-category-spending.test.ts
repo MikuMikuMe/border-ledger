@@ -63,3 +63,19 @@ describe('category spending',()=>{it('loads the period total and opens paginated
   await act(async()=>{el.querySelector('dialog form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
   expect(onChanged).toHaveBeenCalledOnce();act(()=>root.unmount());el.remove();
 });});
+
+it('shares an in-flight category read across consumers and retries failed reads',async()=>{
+ const api=vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({categories:[{name:'Food',archived:false}]});
+ const el=document.createElement('div');
+ const root=createRoot(el);
+ const props={api:api as never,from:'2026-10-01',to:'2026-10-31',timeZone:'America/Toronto',includeProvisional:false,reportingCurrency:null};
+ try {
+  await act(async()=>root.render(createElement('div',null,createElement(CategorySpending,props),createElement(CategorySpending,props))));
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(el.querySelectorAll('[role=alert]')).toHaveLength(2);
+  await act(async()=>el.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(el.querySelector('select')?.textContent).toContain('Food');
+  expect(el.querySelectorAll('[role=alert]')).toHaveLength(1);
+ } finally {act(()=>root.unmount());}
+});

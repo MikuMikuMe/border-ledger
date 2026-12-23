@@ -2,7 +2,7 @@ import type {EvidenceScope,HomeNavigation} from './pulse-navigation';
 import type {ReportEvidenceRow} from './report-evidence';
 import type {ChartSeries} from './spending-series';
 
-export type ActivityRows=Map<string,ReportEvidenceRow>|null|'loading'|undefined;
+export type ActivityRows=Map<string,ReportEvidenceRow>|null|'loading'|'failed'|undefined;
 
 export function authorizedSelection(identity:HomeNavigation['identity'],scope?:EvidenceScope){
   const selection=scope?.selection;

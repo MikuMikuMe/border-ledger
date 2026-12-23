@@ -2,7 +2,7 @@ import { systemMessage } from '../../shared/i18n';
 import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
 import {CategoryPicker} from './CategoryPicker';
-import {useEffect,useRef,useState,type FormEvent,type MouseEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent,type MouseEvent,type ReactNode} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {LedgerApiError} from '../domain/api';
 
@@ -75,7 +75,7 @@ function sourceTimeFact(t:ReturnType<typeof useWebLanguage>["t"],source?:Transac
   return {label:t(source.precision==='date'?'Bank-reported date':'Bank-reported time'),value};
 }
 
-export function TransactionFacts({transaction,account}:Pick<Props,'transaction'|'account'>) {
+export function TransactionFacts({transaction,account,children}:Pick<Props,'transaction'|'account'>&{children?:ReactNode}) {
   const { t } = useWebLanguage();
   const { formatDate } = useWebFormats();
   const {label,value}=sourceTimeFact(t,transaction.sourceTime);
@@ -86,6 +86,7 @@ export function TransactionFacts({transaction,account}:Pick<Props,'transaction'|
     {account && <div><dt>{t("Account")}</dt><dd>{account.name} · {account.currency}</dd></div>}
     <div><dt>{t("State")}</dt><dd><StateBadge status={transaction.status} /></dd></div>
     <div><dt>{t("Type")}</dt><dd className="transaction-detail-kind">{t(transactionKinds[transaction.kind])}</dd></div>
+    {children}
   </dl>;
 }
 

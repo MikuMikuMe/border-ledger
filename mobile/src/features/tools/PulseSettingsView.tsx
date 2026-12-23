@@ -1,14 +1,17 @@
 import React,{useEffect,useRef,useState,useSyncExternalStore} from 'react';
-import {AppState,Text,useWindowDimensions,View} from 'react-native';
+import {AppState,Pressable,Text,useWindowDimensions,View} from 'react-native';
 import {settingsCopy} from '../../../../shared/i18n/pulse-settings';
 import {alternatives,defaultScreens,flags,providerChoice,providerNames,type SettingsEditor,type SettingsIdentity} from '../../../../shared/pulse-settings-editor';
 import type {PulseMemory,PulseSettings} from '../../../../shared/pulse-preferences';
 import {palette} from '../../components/ui/palette';
+import {PulseIcon} from '../../components/ui/PulseIcon';
+import {PulseSwitch} from '../../components/ui/PulseControls';
 import {pulseText} from '../../components/ui/typography';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
 import {Check,choices} from './ToolControls';
+import {modeChange,puzzlesOn} from '../../../../shared/ask-discovery-session';
 import {ReminderSettings} from './ReminderSettings';
 
 type Props={dark:boolean;editor:SettingsEditor};
@@ -76,6 +79,60 @@ function Privacy({dark,editor,profile}:Props&{profile:PulseSettings}){
   </>;
 }
 
+function Puzzles({dark,editor,profile}:Props&{profile:PulseSettings}){
+  const {text}=useCopy(),colors=palette(dark),on=puzzlesOn(profile);
+  return <View style={{gap:4,marginTop:16}}>
+    <Copy dark={dark} heading>{text('ask')}</Copy>
+    <View style={{flexDirection:'row',alignItems:'center',gap:12,minHeight:64}}>
+      <View style={{flex:1}}>
+        <Text style={[pulseText.amount,{color:colors.ink}]}>{text('puzzles')}</Text>
+        <Text style={[pulseText.support,{color:colors.muted}]}>{text('puzzlesHelp')}</Text>
+      </View>
+      <PulseSwitch dark={dark} accessibilityLabel={text('puzzles')} accessibilityHint={text('puzzlesHelp')} value={on} disabled={editor.busy}
+        onValueChange={value=>void editor.change(modeChange(profile,value?'question':'off'))}/>
+    </View>
+  </View>;
+}
+
+function DefaultScreenRow({dark,profile,open,onToggle}:{dark:boolean;profile:PulseSettings;open:boolean;onToggle():void}){
+  const {text}=useCopy(),colors=palette(dark);
+  return <Pressable accessibilityRole="button" accessibilityLabel={text('defaultScreen')} accessibilityValue={{text:text(profile.defaultScreen)}} accessibilityState={{expanded:open}}
+    onPress={onToggle} android_ripple={{color:colors.ripple}}
+    style={{minHeight:56,flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',columnGap:12,borderBottomWidth:open?0:1,borderColor:colors.rule}}>
+    <Text style={[pulseText.amount,{color:colors.ink,flexShrink:1}]}>{text('defaultScreen')}</Text>
+    <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+      <Text style={[pulseText.body,{color:colors.muted}]}>{text(profile.defaultScreen)}</Text>
+      <PulseIcon name={open?'down':'next'} size={18} color={colors.ink}/>
+    </View>
+  </Pressable>;
+}
+
+function DefaultScreenChoices({dark,editor,profile}:Props&{profile:PulseSettings}){
+  const {text}=useCopy();
+  return <SettingsChoices>
+    {defaultScreens.map(defaultScreen=><Action dark={dark} key={defaultScreen} label={text(defaultScreen)} text={text(defaultScreen).replaceAll(' ','\u00a0')} radio
+      selected={profile.defaultScreen===defaultScreen} disabled={editor.busy}
+      onPress={()=>{if(defaultScreen!==profile.defaultScreen)void editor.change({defaultScreen});}}/>)}
+  </SettingsChoices>;
+}
+
+function ReviewSheet({dark,editor,prompt}:Props&{prompt:ReturnType<ReturnType<typeof useCopy>['review']>}){
+  const {text}=useCopy();
+  if(!prompt)return null;
+  return <DetailModal dark={dark} title={prompt.title} sheet onClose={editor.cancel}>
+    {prompt.lines.map(line=><Copy key={line} dark={dark}>{line}</Copy>)}
+    <Action dark={dark} label={prompt.confirm} variant="primary" onPress={editor.confirm}/>
+    <Action dark={dark} label={text('cancel')} onPress={editor.cancel}/>
+  </DetailModal>;
+}
+
+function useReloadOnResume(editor:SettingsEditor,requesting:React.RefObject<boolean>){
+  useEffect(()=>{
+    const resume=AppState.addEventListener('change',status=>{if(status==='active'&&!requesting.current)void editor.reload();});
+    return ()=>resume.remove();
+  },[editor]);
+}
+
 function Feedback({dark,editor}:Props){
   const {text}=useCopy();
   const {phase}=editor.snapshot();
@@ -92,28 +149,18 @@ export function PulseSettingsView({dark,editor,identity}:Props&{identity:Setting
   const {text,review}=useCopy();
   const state=useSyncExternalStore(editor.subscribe,editor.snapshot);
   const {profile}=state;
-  const [expanded,setExpanded]=useState(false);
-  useEffect(()=>{
-    const resume=AppState.addEventListener('change',status=>{if(status==='active'&&!requesting.current)void editor.reload();});
-    return ()=>resume.remove();
-  },[editor]);
+  const [expanded,setExpanded]=useState(false),[choosing,choose]=useState(false);
+  useReloadOnResume(editor,requesting);
   const prompt=review(state);
   return <View style={{gap:8}}>
-    <Copy dark={dark} heading>{text('defaultScreen')}</Copy>
-    <Copy dark={dark} muted>{text('scope')}</Copy>
-    {profile&&<SettingsChoices>
-      {defaultScreens.map(defaultScreen=><Action dark={dark} key={defaultScreen} label={text(defaultScreen)} text={text(defaultScreen).replaceAll(' ','\u00a0')} radio
-        selected={profile.defaultScreen===defaultScreen} disabled={editor.busy}
-        onPress={()=>{if(defaultScreen!==profile.defaultScreen)void editor.change({defaultScreen});}}/>)}
-    </SettingsChoices>}
+    {profile?<DefaultScreenRow dark={dark} profile={profile} open={choosing} onToggle={()=>choose(!choosing)}/>:<Copy dark={dark} heading>{text('defaultScreen')}</Copy>}
+    {choosing&&<Copy dark={dark} muted>{text('scope')}</Copy>}
+    {profile&&choosing&&<DefaultScreenChoices dark={dark} editor={editor} profile={profile}/>}
     <Feedback editor={editor} dark={dark}/>
     {profile&&<Action dark={dark} variant="disclosure" label={text('privacy')} expanded={expanded} onPress={()=>setExpanded(!expanded)}/>}
     {profile&&expanded&&<Privacy dark={dark} editor={editor} profile={profile}/>}
     <ReminderSettings dark={dark} editor={editor} identity={identity} requesting={requesting}/>
-    {prompt&&<DetailModal dark={dark} title={prompt.title} sheet onClose={editor.cancel}>
-      {prompt.lines.map(line=><Copy key={line} dark={dark}>{line}</Copy>)}
-      <Action dark={dark} label={prompt.confirm} variant="primary" onPress={editor.confirm}/>
-      <Action dark={dark} label={text('cancel')} onPress={editor.cancel}/>
-    </DetailModal>}
+    {profile&&<Puzzles dark={dark} editor={editor} profile={profile}/>}
+    <ReviewSheet dark={dark} editor={editor} prompt={prompt}/>
   </View>;
 }

@@ -10,7 +10,9 @@ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
 describe('mobile category spending',()=>{it('uses the selected report period and opens matching activity',async()=>{
  const onOpen=vi.fn();let tree:any;await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:native},React.createElement(CategorySpending,{dark:false,from:'2026-10-01',to:'2026-10-31',timeZone:'America/Toronto',includeProvisional:false,currency:null,reportingCurrency:null,onOpen})));});
  act(()=>tree.root.findByProps({accessibilityLabel:'Choose spending category'}).props.onPress());
- expect(tree.root.findByProps({accessibilityLabel:'Search spending categories'})).toBeTruthy();
+ const search=(text:string)=>act(()=>tree.root.findByProps({accessibilityLabel:'Search spending categories'}).props.onChangeText(text));
+ search('zz');expect(JSON.stringify(tree.toJSON())).toContain('No matching categories.');
+ search('fo');expect(JSON.stringify(tree.toJSON())).not.toContain('No matching categories.');
  await act(async()=>tree.root.findByProps({accessibilityLabel:'Food'}).props.onPress());
  expect(tree.root.findAllByType('Image').length).toBeGreaterThan(0);expect(native.readReport).toHaveBeenCalledWith(expect.objectContaining({category:'Food',startDate:'2026-10-01',endDate:'2026-10-31'}));
  const daily=tree.root.findByProps({accessibilityLabel:'Daily totals by currency'});
@@ -36,6 +38,16 @@ it.each([
   const row=tree.root.findByType('Pressable'),visible=row.findAllByType('Text').map((node:any)=>node.children.join(''));
   expect(visible.slice(2)).toEqual(expected?[expected]:[]);
   expect(row.props.accessibilityLabel.replace(/\s/g,' ')).toBe(['Open activity: Cafe','CAD 12.00',expected].filter(Boolean).join(' · '));
+ }finally{act(()=>tree.unmount());}
+});
+it('dates a category row in the budget time zone and names its kind',()=>{
+ const props={item:{merchant:'Cafe',currency:'CAD',signedMinorUnits:'1200',occurredAt:'2026-10-11T02:30:00Z',kind:'expense',status:'confirmed'},dateZone:'America/Toronto',dark:false,includeProvisional:true,onOpen:vi.fn()};
+ let tree:any;act(()=>{tree=create(React.createElement(ReportActivityRow,props));});
+ try{
+  const visible=tree.root.findAllByType('Text').map((node:any)=>node.children.join('')).join(' ').replace(/\s/g,' ');
+  expect(visible).toContain('Oct 10, 2026, 10:30 PM EDT');
+  expect(visible).toContain('Expense');
+  expect(visible).not.toContain('UTC');
  }finally{act(()=>tree.unmount());}
 });
 it.each([0,1])('shows only covered spending for incomplete FX (covered records: %s)',async(covered)=>{

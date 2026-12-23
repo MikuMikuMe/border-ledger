@@ -69,13 +69,19 @@ function dateFilter(params:URLSearchParams,name:'from'|'to') {
  if(!Number.isFinite(date.valueOf())||date.toISOString().slice(0,10)!==value)invalid(`The ${name} date is not valid.`);
  return value;
 }
+function accountFilter(params: URLSearchParams) {
+  const id=boundedFilter(params,'accountId',256);
+  if(id===null)return null;
+  if(!id.trim()||params.getAll('accountId').length!==1)invalid('The accountId filter is not valid.');
+  return id;
+}
 function readTransactionFilters(params: URLSearchParams) {
   const query = boundedFilter(params, 'query', MAX_QUERY_LENGTH)?.trim() || null;
   const from=dateFilter(params,'from'),to=dateFilter(params,'to');
   const validRange=!from||!to||from<=to;
   if(!validRange)invalid('The transaction date range is not valid.');
   return {
-    query,from,to,
+    query,from,to,accountId:accountFilter(params),
     currency: validatedTransactionFilter(params, 'currency'),
     status: validatedTransactionFilter(params, 'status'),
     source: validatedTransactionFilter(params, 'source'),
@@ -83,9 +89,9 @@ function readTransactionFilters(params: URLSearchParams) {
   };
 }
 
-function addExactFilters(clauses:string[],bindings:unknown[],{currency,status,source,category}:Pick<ReturnType<typeof readTransactionFilters>,'currency'|'status'|'source'|'category'>) {
+function addExactFilters(clauses:string[],bindings:unknown[],{accountId,currency,status,source,category}:ReturnType<typeof readTransactionFilters>) {
   const exactFilters: Array<[string,string|null]> = [
-    ['t.currency',currency], ['t.status',status], ['t.source',source],
+    ['t.account_id',accountId], ['t.currency',currency], ['t.status',status], ['t.source',source],
     ['COALESCE(annotation.category, t.category)',category],
   ];
   for (const [column,value] of exactFilters) {
@@ -95,7 +101,8 @@ function addExactFilters(clauses:string[],bindings:unknown[],{currency,status,so
   }
 }
 
-function buildTransactionWhere(context:LedgerContext,cursor:TransactionCursor|null,{query,currency,status,source,category,from,to}:ReturnType<typeof readTransactionFilters>){
+function buildTransactionWhere(context:LedgerContext,cursor:TransactionCursor|null,filters:ReturnType<typeof readTransactionFilters>){
+  const {query,from,to}=filters;
   const clauses = ['t.ledger_id = ?', notSupersededAlertTransactionPredicate('t')];
   const bindings: unknown[] = [context.ledgerId];
   if (cursor) {
@@ -109,7 +116,7 @@ function buildTransactionWhere(context:LedgerContext,cursor:TransactionCursor|nu
     clauses.push('(t.id LIKE ? OR t.merchant LIKE ? OR a.name LIKE ? OR COALESCE(annotation.category, t.category) LIKE ? OR COALESCE(CASE WHEN annotation.revision IS NULL THEN t.note ELSE annotation.note END, \'\') LIKE ?)');
     bindings.push(needle, needle, needle, needle, needle);
   }
-  addExactFilters(clauses,bindings,{currency,status,source,category});
+  addExactFilters(clauses,bindings,filters);
   return {clauses,bindings};
 }
 

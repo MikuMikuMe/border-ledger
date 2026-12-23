@@ -1,7 +1,7 @@
 import {createRequire} from 'node:module';
 import {describe,expect,it,vi} from 'vitest';
 import {ReducedMotionContext} from '../mobile/src/features/auth/presentationPolicy';
-import {march,february,today,prior,report} from './fixtures/pulse-chart';
+import {march,february,today,prior,purchase,report,mixed,unconverted} from './fixtures/pulse-chart';
 import {freshHome} from '../shared/pulse-navigation';
 import {report as nativeReport} from './fixtures/mobile-finance';
 import {chartPresentation} from '../shared/pulse-home';
@@ -11,8 +11,9 @@ import {chartSeries} from '../shared/spending-series';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');
 const {act,create}=require('react-test-renderer');
-const dimensions=vi.hoisted(()=>({width:390,fontScale:1}));
+const dimensions=vi.hoisted(()=>({width:390,height:844,fontScale:1}));
 const services=vi.hoisted(()=>({readReportEvidence:vi.fn(),executePulse:vi.fn()}));
+const backs=vi.hoisted(()=>[] as (()=>boolean)[]);
 const timing=vi.hoisted(()=>vi.fn((_opacity:unknown,_options:unknown)=>({start:vi.fn(),stop:vi.fn()})));
 vi.mock('../shared/pulse-home',async original=>{
   const home=await original<typeof import('../shared/pulse-home')>();
@@ -27,18 +28,23 @@ vi.mock('../mobile/node_modules/@shopify/react-native-skia/lib/module/index.js',
 }));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   TurboModuleRegistry:{getEnforcing:()=>services},StyleSheet:{create:(v:unknown)=>v},RefreshControl:'RefreshControl',ScrollView:'ScrollView',View:'View',Text:'Text',TextInput:'TextInput',Image:'Image',
-  Pressable:'Pressable',FlatList:'FlatList',Platform:{OS:'android'},ActivityIndicator:'ActivityIndicator',
-  useWindowDimensions:()=>dimensions,BackHandler:{addEventListener:()=>({remove(){}})},
+  Pressable:'Pressable',FlatList:'FlatList',Platform:{OS:'android'},ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,
+  useWindowDimensions:()=>dimensions,BackHandler:{addEventListener:(_:string,handler:()=>boolean)=>{backs.push(handler);return {remove(){backs.splice(backs.indexOf(handler),1);}};}},
   Animated:{Value:class{constructor(public value:number){} setValue(value:number){this.value=value;}},View:'AnimatedView',timing},
 }));
 const path='../mobile/src/screens/HomeOutlet';
 const {HomeOutlet}=await import(path);
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
 
-async function mountRefresh(){
+// The measured box around the drawing.
+function plotBox(node:any):any{return node.props.onLayout?node:plotBox(node.parent);}
+
+async function mountRefresh(options:{state?:object;executePulse?:()=>Promise<string>;applyUpdates?:boolean}={}){
   services.readReportEvidence.mockReset().mockImplementation(async query=>JSON.stringify({report:query.startDate===march.from?report(march,today):report(february,prior)}));
-  services.executePulse.mockResolvedValue('{}');
-  const home={identity:{userId:march.ownerId,ledgerId:march.ledgerId},visible:true,state:freshHome(),update:vi.fn()};
+  services.executePulse.mockReset().mockImplementation(options.executePulse??(async()=>JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}})));
+  const home:any={identity:{userId:march.ownerId,ledgerId:march.ledgerId},visible:true,state:{...freshHome(),...options.state},update:vi.fn()};
+  if(options.applyUpdates)home.update.mockImplementation((change:any)=>Object.assign(home.state,change));
+  const scrollTo=vi.fn();
   const controller={snapshot:{current:()=>({data:{accounts:[{id:march.accountIds[0]}]}})},
     report:{current:()=>({phase:'ready',data:{...nativeReport,...march}}),revision:1},
     refreshing:false,reload:vi.fn(),lock:vi.fn(),lens:{window:'Month',include:false,source:null}};
@@ -46,16 +52,16 @@ async function mountRefresh(){
   const render=(reduced=false)=>act(async()=>{
     const element=React.createElement(ReducedMotionContext.Provider,{value:reduced},
       React.createElement(HomeOutlet,{controller,home,dark:true,currencies:['CAD']}));
-    if(tree)tree.update(element);else tree=create(element);
+    if(tree)tree.update(element);else tree=create(element,{createNodeMock:(node:any)=>node.type==='ScrollView'?{scrollTo}:undefined});
   });
   await render();
-  return {tree,controller,render,home};
+  return {tree,controller,render,home,scrollTo};
 }
 
 async function mountExchange(){
   timing.mockClear();
   const {tree,home,render}=await mountRefresh();
-  home.update.mockImplementation(change=>Object.assign(home.state,change));
+  home.update.mockImplementation((change:any)=>Object.assign(home.state,change));
   const button=()=>tree.root.findByProps({accessibilityLabel:home.state.mode==='chart'?'Quick look':'Chart'});
   let timestamp=1000;
   const swap=async(reduced=false,elapsed=500)=>{
@@ -67,28 +73,61 @@ async function mountExchange(){
 }
 
 describe('Chart exchange happy',()=>{
+  it('fits the explanation on short screens and restores the chart on resize',async()=>{
+    const path='../mobile/src/features/pulse/HomeChart';
+    const {HomeChart}=await import(path);
+    const current=chartSeries(report(march,today),march)!;
+    const series=chartPresentation({current,previous:null,comparison:null},freshHome());
+    const chart=()=>React.createElement(HomeChart,{series,copy:homeCopy('en',march),compact:false,dark:false,select:vi.fn()});
+    let tree:any;
+    const height=()=>plotBox(tree.root.findByType('Canvas')).props.style.height;
+    try{
+      dimensions.height=640;
+      act(()=>{tree=create(chart());});
+      expect(height()).toBe(96);
+      dimensions.height=844;
+      act(()=>tree.update(chart()));
+      expect(height()).toBe(150);
+    }finally{
+      dimensions.height=844;
+      act(()=>tree.unmount());
+    }
+  });
+
+  it('keeps bare axis labels away from TalkBack, because the chart says each day and amount',async()=>{
+    const {tree}=await mountRefresh();
+    try{
+      const slider=tree.root.findByProps({accessibilityRole:'adjustable'});
+      act(()=>plotBox(tree.root.findByType('Canvas')).props.onLayout({nativeEvent:{layout:{width:320}}}));
+      const labels=slider.findAllByType('Text').filter((node:any)=>/^\d+$/.test([node.props.children].flat().join('')));
+      const hidden=(node:any):boolean=>!!node&&(node.props.importantForAccessibility==='no-hide-descendants'||hidden(node.parent));
+      expect(labels.length).toBeGreaterThan(1);
+      expect(labels.every(hidden)).toBe(true);
+      expect(hidden(slider)).toBe(false);
+    }finally{act(()=>tree.unmount());}
+  });
+
   it('animates only the plot and keeps the total toggle and unfinished date',async()=>{
     const {tree,home,render,swap,button}=await mountExchange();
     try{
       Object.assign(home.state,{grouping:'weekly',day:'2026-03-08'});
       await render();
       const total=tree.root.findByProps({accessibilityLabel:'195.00 CAD'});
-      const toggle=button(),field=tree.root.findByType('TextInput');
-      act(()=>field.props.onChangeText('2026-0'));
+      const toggle=button();
       expect(timing).not.toHaveBeenCalled();
       await swap();
       expect(home.state.mode).toBe('quick_look');
       expect(timing).toHaveBeenCalledOnce();
       const plot=tree.root.findByType('AnimatedView');
       expect(plot.findAllByType('Canvas')).toHaveLength(1);
+      expect(tree.root.findAllByType('Canvas')).toHaveLength(2); // with the small line beside the total
       expect(plot.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
       expect(timing).toHaveBeenCalledWith(plot.props.style.opacity,{duration:200,toValue:1,useNativeDriver:true});
       expect(plot.props.style.opacity.value).toBeLessThan(1);
       expect(timing.mock.results[0].value.start).toHaveBeenCalledOnce();
       expect(button()).toBe(toggle);
       expect(tree.root.findByProps({accessibilityLabel:'195.00 CAD'})).toBe(total);
-      expect(tree.root.findByType('TextInput')).toBe(field);
-      expect(field.props.value).toBe('2026-0');
+      expect(tree.root.findAllByType('TextInput')).toHaveLength(0);
       await swap();
       expect(home.state.mode).toBe('chart');
       expect(home.state.day).toBe('2026-03-08');
@@ -109,23 +148,93 @@ describe('Chart exchange happy',()=>{
   });
 });
 
+it('closes the choice opened last on Back and leaves only when nothing is open',async()=>{
+  const {tree,home,render,swap}=await mountExchange();
+  // Android asks the newest handler first and stops at the first true.
+  const back=async()=>{let used=false;act(()=>{used=[...backs].reverse().some(handler=>handler());});await render();return used;};
+  try{
+    expect(await back()).toBe(false);
+    home.state.day='2026-03-08';await render();
+    await swap();
+    const card=tree.root.findAllByType('Pressable').find((node:any)=>/See payments$/.test(node.props.accessibilityLabel??''));
+    act(()=>card.props.onPress());
+    act(()=>tree.root.findByType('Modal').props.onRequestClose());
+    expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+    // Quick look hides the day, so Back must not spend a press on it.
+    expect(await back()).toBe(true);
+    expect(home.state).toMatchObject({mode:'chart',day:'2026-03-08'});
+    expect(await back()).toBe(true);
+    expect(home.state.day).toBeUndefined();
+    expect(await back()).toBe(false);
+    home.state.day='2026-03-08';home.visible=false;await render();
+    expect(await back()).toBe(false);
+  }finally{act(()=>tree.unmount());}
+  expect(backs).toHaveLength(0);
+});
+
+it('does not treat a saved Quick look default as a temporary choice',async()=>{
+  const {tree,home,render}=await mountExchange();
+  try{
+    Object.assign(home.state,{mode:'quick_look',defaultApplied:true});await render();
+    expect(backs).toHaveLength(0);
+  }finally{act(()=>tree.unmount());}
+});
+
+describe('Saved mode and scroll restore',()=>{
+  it('does not paint the chart before a fresh quick_look default settles',async()=>{
+    let release!: (value:string)=>void;
+    const pending=new Promise<string>(resolve=>{release=resolve;});
+    const {tree,render,home}=await mountRefresh({executePulse:()=>pending,applyUpdates:true});
+    try{
+      const total=()=>tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'});
+      expect(total()).toHaveLength(0);
+      expect(tree.root.findAllByType('Canvas')).toHaveLength(0); // the chart canvas is gated and the icons are images
+      await act(async()=>{release(JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'quick_look',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}}));});
+      await render();
+      expect(home.state.mode).toBe('quick_look');
+      expect(home.state.defaultApplied).toBe(true);
+      expect(tree.root.findByProps({accessibilityLabel:'Chart'})).toBeTruthy();
+      expect(total()).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+
+  it('settles the fresh mode gate when the preference read fails',async()=>{
+    const {tree,home}=await mountRefresh({executePulse:async()=>{throw Error('offline');}});
+    try{
+      expect(home.state.defaultApplied).toBeFalsy();
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+
+  it('restores a saved scroll offset once after content reaches it',async()=>{
+    const {tree,render,scrollTo,home}=await mountRefresh({state:{scroll:240,defaultApplied:true,mode:'quick_look'}});
+    try{
+      // Otherwise the first tap after a category search only closes the keyboard.
+      expect(tree.root.findByType('ScrollView').props.keyboardShouldPersistTaps).toBe('handled');
+      const onContentSizeChange=tree.root.findByType('ScrollView').props.onContentSizeChange;
+      expect(scrollTo).not.toHaveBeenCalled();
+      act(()=>onContentSizeChange(390,100));
+      expect(scrollTo).not.toHaveBeenCalled();
+      act(()=>onContentSizeChange(390,1000));
+      expect(scrollTo).toHaveBeenCalledOnce();
+      expect(scrollTo).toHaveBeenCalledWith({y:240,animated:false});
+      home.state.scroll=320;
+      await render();
+      expect(scrollTo).toHaveBeenCalledOnce();
+    }finally{act(()=>tree.unmount());}
+  });
+});
+
 describe('Chart exchange failure',()=>{
   it('keeps the measured trace painted through a rapid pair of swaps',async()=>{
     const {tree,swap,home}=await mountExchange();
     try{
       const plot=tree.root.findByType('AnimatedView');
       const canvas=plot.findByType('Canvas');
-      const slider=()=>plot.findByProps({accessibilityRole:'adjustable'}).props;
+      const slider=():any=>plot.findByProps({accessibilityRole:'adjustable'}).props;
       const layout={nativeEvent:{layout:{width:320}}};
-      act(()=>{canvas.parent.props.onLayout(layout);slider().onLayout(layout);});
+      act(()=>{plotBox(canvas).props.onLayout(layout);slider().onLayout(layout);});
       const surfaceHeight=canvas.props.style.height;
-      // Yoga rounds each edge separately. A layout offset can resize a 360 dpi texture.
-      const pixelHeight=()=>{
-        const {height,top=0}=canvas.props.style;
-        const scale=360/160;
-        return Math.round((top+height)*scale)-Math.round(top*scale);
-      };
-      const fullPixels=pixelHeight();
       const curves=()=>canvas.findAllByType('Path').map((path:any)=>path.props.path);
       const painted=curves();
       const width=()=>plot.findByType('Canvas').findAllByType('Line')[0].props.p2.x;
@@ -134,17 +243,12 @@ describe('Chart exchange failure',()=>{
       expect(width()).toBe(320);
       expect(plot.findByType('Canvas')).toBe(canvas);
       expect(canvas.props.style.height).toBe(surfaceHeight);
-      expect(pixelHeight()).toBe(fullPixels);
       expect(curves()).toEqual(painted);
-      expect(canvas.parent.props.style.height).toBeLessThan(surfaceHeight);
-      expect(canvas.parent.props.style.overflow).toBe('hidden');
-      expect(-canvas.props.style.transform[0].translateY+canvas.parent.props.style.height).toBe(surfaceHeight);
-      expect(plot.findAllByType('View').some((view:any)=>view.props.onTouchEnd||view.props.onResponderMove)).toBe(false);
+      const cover=plot.findAllByType('View').find((view:any)=>view.props.style?.height===0).props;
+      expect(cover).toMatchObject({style:{height:0,overflow:'hidden'},pointerEvents:'none',importantForAccessibility:'no-hide-descendants'});
       await swap(false,40);
       expect(plot.findByType('Canvas')).toBe(canvas);
       expect(width()).toBe(320);
-      expect(pixelHeight()).toBe(fullPixels);
-      expect(canvas.props.style.transform[0].translateY).toBe(0);
       for(const [x,day] of [[16,march.from],[304,march.to]]){
         const event={nativeEvent:{pageX:x,pageY:42,locationX:x}};
         act(()=>{slider().onTouchStart(event);slider().onTouchEnd(event);});
@@ -165,7 +269,7 @@ describe('Chart exchange failure',()=>{
       await swap(false,190);
       expect(home.state.mode).toBe('quick_look');
       expect(timing).toHaveBeenCalledOnce();
-      expect(tree.root.findAllByProps({accessibilityRole:'adjustable'})).toHaveLength(0);
+      expect(tree.root.findAllByType('View').some((view:any)=>view.props.style?.height===0&&view.findAllByProps({accessibilityRole:'adjustable'}).length)).toBe(true);
       await swap(false,200);
       expect(home.state.mode).toBe('chart');
       expect(timing).toHaveBeenCalledTimes(2);
@@ -216,7 +320,10 @@ it('keeps the selected chart on swaps and unchanged Activity returns, then reads
     expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
     services.readReportEvidence.mockClear();
     expect(chartPresentation).not.toHaveBeenCalled();
+    home.state.mode='chart';
+    await render();
     expect(tree.root.findByProps({accessibilityLabel:'View payments'})).toBeTruthy();
+    expect(chartPresentation).not.toHaveBeenCalled();
     home.visible=false;
     controller.report.revision++;
     await render();
@@ -266,8 +373,198 @@ it('retries disconnected evidence on return and excludes the old owner at an equ
     expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
     Object.assign(home.identity,{userId:'other'});
     await render();
-    expect(services.readReportEvidence).toHaveBeenCalledTimes(3);
+    expect(services.readReportEvidence).toHaveBeenCalledTimes(4);
     expect(total()).toHaveLength(0);
+  }finally{act(()=>tree.unmount());}
+});
+
+it('reads the chart beside a refreshing report and shows its new total at an equal revision',async()=>{
+  const {tree,controller,render}=await mountRefresh();
+  const settled=controller.report.current();
+  try{
+    services.readReportEvidence.mockClear();
+    services.readReportEvidence.mockImplementation(async query=>JSON.stringify({report:query.startDate===march.from?report(march,today.filter(row=>row.id!=='bar')):report(february,prior)}));
+    controller.report.current=()=>({...settled,phase:'loading'});
+    await render();
+    expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
+    expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
+    controller.report.current=()=>settled;
+    controller.report.revision++;
+    await render();
+    expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
+    expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+    expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+  }finally{act(()=>tree.unmount());}
+});
+
+it('reads the chart again when a second report replaced the one it was read beside',async()=>{
+  const {tree,controller,render}=await mountRefresh();
+  const settled=controller.report.current();
+  try{
+    controller.report.current=()=>({...settled,phase:'loading'});
+    await render();
+    services.readReportEvidence.mockClear();
+    controller.report.current=()=>settled;
+    controller.report.revision+=2;
+    await render();
+    expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
+  }finally{act(()=>tree.unmount());}
+});
+
+describe('an early chart read that Home never showed',()=>{
+  const changed=()=>services.readReportEvidence.mockImplementation(async query=>JSON.stringify({report:query.startDate===march.from?report({...march,revision:'changed'},today.filter(row=>row.id!=='bar')):report(february,prior)}));
+  async function leaveDuringRefresh(){
+    const mounted=await mountRefresh();
+    const {controller,home,render}=mounted,settled=controller.report.current();
+    controller.report.current=()=>({...settled,phase:'loading'});
+    await render();
+    home.visible=false;
+    await render();
+    controller.report.current=()=>settled;
+    controller.report.revision++;
+    await render();
+    services.readReportEvidence.mockClear();
+    return mounted;
+  }
+  it('is dropped, so returning to Home shows a remote edit',async()=>{
+    const {tree,home,render}=await leaveDuringRefresh();
+    try{
+      changed();
+      home.visible=true;
+      await render();
+      expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+    }finally{act(()=>tree.unmount());}
+  });
+  it('is dropped, so returning to Home locks after access was revoked',async()=>{
+    const {tree,controller,home,render}=await leaveDuringRefresh();
+    try{
+      services.readReportEvidence.mockRejectedValue({code:'unauthorized'});
+      home.visible=true;
+      await render();
+      expect(controller.lock).toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
+  it('is dropped when the period changes away and back during the refresh',async()=>{
+    const {tree,controller,render}=await mountRefresh();
+    const settled=controller.report.current(),period=(data:object,phase='loading')=>{controller.report.current=()=>({...settled,phase,data:{...settled.data,...data}});};
+    try{
+      period({});await render();
+      period({from:'2026-03-09'});await render();
+      changed();
+      services.readReportEvidence.mockClear();
+      period({},'ready');controller.report.revision++;await render();
+      expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+  it('is dropped when the report it was read beside failed',async()=>{
+    const {tree,controller,render}=await mountRefresh();
+    const settled=controller.report.current();
+    try{
+      for(const phase of ['loading','offline']){controller.report.current=()=>({...settled,phase});await render();}
+      services.readReportEvidence.mockClear();
+      changed();
+      controller.report.current=()=>settled;
+      controller.report.revision++;
+      await render();
+      expect(services.readReportEvidence).toHaveBeenCalledTimes(2);
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+});
+
+it('shows the report totals when the server is older than payment evidence, but not when evidence is invalid',async()=>{
+  const {tree,controller,render}=await mountRefresh();
+  const texts=()=>tree.root.findAllByType('Text').map((node:any)=>[node.props.children].flat(9).filter((part:unknown)=>typeof part==='string').join('')).join(' | ');
+  try{
+    services.readReportEvidence.mockResolvedValue(JSON.stringify({report:{currencyTotals:[]}}));
+    const settled=controller.report.current(),cad={confirmedMinorUnits:'19500',provisionalMinorUnits:'0',confirmedCount:4,provisionalCount:0};
+    controller.report.current=()=>({...settled,data:{...settled.data,currencyTotals:[{...cad,currency:'CAD'}],convertedTotals:cad,
+      fx:{...settled.data.fx,complete:true,unavailableSourceCurrencies:[]}}});
+    controller.report.revision++;
+    await render();
+    expect(texts()).not.toContain('Could not load spending');
+    expect(texts()).toContain('Period spending');
+    expect(texts()).toContain('195.00');
+    services.readReportEvidence.mockResolvedValue(JSON.stringify({report:{currencyTotals:[],rows:[]}}));
+    controller.report.revision++;
+    await render();
+    expect(texts()).toContain('Could not load spending');
+    expect(texts()).not.toContain('Period spending');
+  }finally{act(()=>tree.unmount());}
+});
+
+it('opens the highest day and everything that happened on a chosen day',async()=>{
+  const {tree,home,render}=await mountRefresh();
+  home.openActivity=vi.fn();
+  try{
+    await render();
+    const press=(accessibilityLabel:string)=>act(()=>tree.root.findByProps({accessibilityLabel,accessibilityRole:'button'}).props.onPress());
+    press('Highest day · Mar 8 · 205.00\u00a0CAD');
+    expect(home.update).toHaveBeenLastCalledWith({day:'2026-03-08',dayOnly:true});
+    home.state.day='2026-03-08';home.state.dayOnly=true;
+    await render();
+    press('All activity on this date');
+    expect(home.openActivity).toHaveBeenLastCalledWith({day:'2026-03-08',throughDay:'2026-03-08'});
+  }finally{act(()=>tree.unmount());}
+});
+
+it('folds a long list of payments without a rate, reaches all of them, and closes it on Back',async()=>{
+  const {tree,home,render}=await mountRefresh();
+  home.openActivity=vi.fn();
+  const missing=['One','Two','Three','Four','Five','Six'].map(name=>purchase('Shop '+name,8800,{currency:'CNY',convertedMinorUnits:null,reason:'rate_unavailable'}));
+  services.readReportEvidence.mockImplementation(async query=>JSON.stringify({report:query.startDate===march.from?report({...march,coverage:'unavailable'},missing):report(february,prior)}));
+  const all=(label:string)=>tree.root.findAll((node:any)=>node.type==='Pressable'&&String(node.props.accessibilityLabel).startsWith(label));
+  try{
+    home.visible=false;await render();home.visible=true;await render();
+    const fold=()=>all('Rate unavailable · 6')[0];
+    const back=()=>act(()=>{backs[backs.length-1]?.();});
+    // Latest payments below keep their own rows, so only count the rows the notice adds.
+    const before=all('Shop').length;
+    act(()=>fold().props.onPress());
+    expect(all('Shop').length).toBe(before+5);
+    const see=all('See all');
+    act(()=>see[0].props.onPress());
+    expect(home.openActivity).toHaveBeenLastCalledWith({selection:expect.objectContaining({from:march.from})});
+    back();
+    expect(all('Shop').length).toBe(before);
+  }finally{act(()=>tree.unmount());}
+});
+
+it('shows every currency total beside the chosen one, and keeps the tabs when it has no spending',async()=>{
+  const {tree,controller,home,render}=await mountRefresh({state:{original:true}});
+  const settled=controller.report.current();
+  services.readReportEvidence.mockImplementation(async query=>{
+    const rows=query.startDate===march.from?mixed.filter(row=>!query.currency||row.currency===query.currency):[];
+    return JSON.stringify({report:report({...unconverted,from:query.startDate,to:query.endDate,filters:{category:null,currency:query.currency}} as never,rows)});
+  });
+  controller.report.current=()=>({...settled,data:{...settled.data,reportingCurrency:null}} as never);
+  controller.report.revision++;
+  try{
+    for(const [currency,chosen] of [[undefined,'CAD\u00a0·\u00a0195.00'],['CNY','CNY\u00a0·\u00a088.00'],['USD','USD\u00a0·\u00a00.00']]){
+      home.state.currency=currency;
+      await act(async()=>tree.update(React.createElement(HomeOutlet,{controller,home,dark:true,currencies:['CAD','CNY','USD']})));
+      await act(async()=>{});
+      for(const label of ['CAD\u00a0·\u00a0195.00','CNY\u00a0·\u00a088.00','USD\u00a0·\u00a00.00']){
+        expect(tree.root.findByProps({accessibilityLabel:label,accessibilityRole:'button'}).props.accessibilityState.selected).toBe(label===chosen);
+      }
+    }
+  }finally{act(()=>tree.unmount());}
+});
+
+it('opens any payment of a category, with the report scope only when the report counted it',async()=>{
+  const {tree,home,render}=await mountRefresh();
+  home.openActivity=vi.fn();
+  try{
+    await render();
+    const {CategorySpending}=await import('../mobile/src/features/finance/CategorySpending');
+    const open=tree.root.findByType(CategorySpending).props.onOpen;
+    open({id:'rail'});
+    expect(home.openActivity).toHaveBeenLastCalledWith({selection:march,paymentId:'rail'});
+    open({id:'salary'});
+    expect(home.openActivity).toHaveBeenLastCalledWith({selection:undefined,paymentId:'salary'});
   }finally{act(()=>tree.unmount());}
 });
 
@@ -324,6 +621,7 @@ it('mounts the production Android Pulse, scrubs one day and carries its payment 
   act(()=>tree.root.findAllByType('Pressable').find((node:any)=>node.props.accessibilityLabel?.includes('rail')).props.onPress());
   expect(openActivity).toHaveBeenCalledWith(expect.objectContaining({selection:march,paymentId:'rail'}));
   act(()=>tree.root.findAllByType('Pressable').find((node:any)=>node.props.accessibilityLabel?.includes('increase')).props.onPress());
+  act(()=>tree.root.findAllByType('Pressable').find((node:any)=>node.props.accessibilityLabel?.startsWith('Taxi difference')).props.onPress());
   const visible=tree.root.findAllByType('Text').map((node:any)=>node.children.join(''));
   expect(visible).toContain('Travel · Mar 8');
   expect(visible).toContain('Travel · Feb 1');
@@ -345,7 +643,7 @@ it('keeps a weekly table selection and its payment scope on Android',async()=>{
     act(()=>weekly.props.onPress());
     await render();
     const lines=tree.root.findAllByType('Text').map((node:any)=>node.children.join(''));
-    expect(lines).toContain('Mar 8 – Mar 9 · 195.00 CAD');
+    expect(lines).toContain('Mar 8 – Mar 9 · 195.00\u00a0CAD');
     for(const label of ['View payments','See all']){
       tap(label);
       expect(openActivity).toHaveBeenLastCalledWith({selection:march,day:'2026-03-08',throughDay:march.to});
@@ -367,10 +665,17 @@ it.each([1,2])('keeps neighboring month ticks outside the selected highlight at 
   let tree:any;
   dimensions.fontScale=fontScale;
   try{
-    act(()=>{tree=create(React.createElement(HomeChart,{series,copy,compact:false,dark:false,select:vi.fn()}));});
-    act(()=>tree.root.findByType('Canvas').parent.props.onLayout({nativeEvent:{layout:{width:360}}}));
-    const labels=tree.root.findAllByType('Text');
-    expect(labels.map((node:any)=>node.children.join(''))).toEqual(fontScale===1?['Nov 2025','Jun 2026']:['Nov 2025']);
+    act(()=>{tree=create(React.createElement(HomeChart,{series,copy,dark:false,select:vi.fn()}));});
+    act(()=>plotBox(tree.root.findByType('Canvas')).props.onLayout({nativeEvent:{layout:{width:360}}}));
+    const all=()=>tree.root.findAllByType('Text');
+    const labels=all().filter((node:any)=>node.parent.props.style.opacity===1);
+    expect(labels.map((node:any)=>node.children.join(''))).toEqual(fontScale===1?['Jun 2026','Nov 2025']:['Nov 2025']);
+    // Scrubbing must only move and rename labels. New views for each day were late on a 2021 phone.
+    const before=all().length,drawing=tree.root.findByType('Canvas').props.children;
+    act(()=>tree.root.findByProps({accessibilityRole:'adjustable'}).props.onResponderGrant({nativeEvent:{locationX:180}}));
+    expect(all()).toHaveLength(before);
+    // The curves are not drawn again either. Only the marker over them moves.
+    expect(tree.root.findByType('Canvas').props.children).toBe(drawing);
   }finally{
     dimensions.fontScale=1;
     act(()=>tree.unmount());

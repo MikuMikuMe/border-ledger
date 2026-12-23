@@ -32,8 +32,10 @@ function plain(value:unknown,{limit,credential}:TextSpec) {
   return value;
 }
 
+// OpenAI adds its own tracking tag to the addresses it cites.
+function withoutTag(url:string){return url.replace(/\?utm_source=openai$/,'');}
 function citationUrl(value:unknown,{sources,credential}:CitationScope) {
-  const url=plain(value,{limit:2048,credential});
+  const url=withoutTag(plain(value,{limit:2048,credential}));
   if(!sources.has(url) || !/^https:\/\/[a-z0-9.-]+\/[^?#\\\s]*$/i.test(url)) invalid();
   const parsed=new URL(url);
   validateHost(parsed.hostname);
@@ -61,7 +63,14 @@ function citation(entry:Fields,scope:CitationScope):PulseCitation {
 
 function searchSources(action:Fields) {
   if(action.type!=='search') invalid();
-  return new Set(list(action.sources,{max:100}).filter(item=>item.type==='url').map(item=>item.url));
+  return new Set(list(action.sources,{max:100}).filter(item=>item.type==='url').map(item=>withoutTag(String(item.url))));
+}
+
+// It also writes each citation into the text as a link. Cut only the spans it declares, last one first.
+function withoutMarks(text:string,citations:PulseCitation[]){
+  const marks=citations.filter(({start,end})=>/^\s*\(?\[[^\]]*\]\([^\s]*\)$/.test(text.slice(start,end))).sort((a,b)=>b.start-a.start);
+  const clean=marks.reduce((rest,{start,end})=>rest.slice(0,start)+rest.slice(end),text);
+  return {text:clean,citations:marks.length?citations.map(item=>({...item,start:0,end:clean.length})):citations};
 }
 
 function searchResult(call:Fields,content:Fields|undefined,{credential}:ReadContext) {
@@ -70,8 +79,9 @@ function searchResult(call:Fields,content:Fields|undefined,{credential}:ReadCont
   const text=plain(content.text,{limit:8192,credential});
   const scope={text,sources,credential};
   const citations=list(content.annotations,{max:24}).map(item=>citation(item,scope));
-  if(/(?:https?|javascript|data|file):|\]\s*\(/i.test(text)) invalid();
-  return {tool:'web_search',text,citations} as const;
+  const result=withoutMarks(text,citations);
+  if(!result.text.trim() || /(?:https?|javascript|data|file):|\]\s*\(/i.test(result.text)) invalid();
+  return {tool:'web_search',...result} as const;
 }
 
 function assistantContent(message:Fields) {
@@ -95,7 +105,8 @@ function splitOutput(value:unknown) {
   const messages=output.filter(item=>item.type==='message');
   if(messages.length>1) invalid();
   const content=messages.length?assistantContent(messages[0]):undefined;
-  const calls=output.filter(item=>item.type!=='message');
+  // The provider can list a further call it never finished after the one we asked for.
+  const calls=output.filter(item=>item.type!=='message'&&item.status!=='generating'&&item.status!=='in_progress');
   return {content,calls};
 }
 function assertCompletedCall(calls:Fields[],plan:PulseToolDisclosure) {

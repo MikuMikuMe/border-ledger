@@ -53,6 +53,7 @@ class AnalysisRepositoryTest {
         assertEquals("POST", calls.single().method)
         assertEquals("https://pf.example/api/mobile/v1/analysis/pulse", calls.single().url)
         assertEquals("Bearer owner-token", calls.single().headers["Authorization"])
+        assertEquals("2", calls.single().headers["X-Pulse-Memory"])
         assertEquals(body, calls.single().body?.decodeToString())
         for (invalid in listOf("""{"version":"1","operation":"read"}""", """{"version":2,"operation":"edit"}""",
             """{"version":1,"operation":"tool"}""", """{"version":1,"operation":"undo"}""", """{"version":1,"operation":"../run"}""")) {
@@ -80,6 +81,59 @@ class AnalysisRepositoryTest {
             body.put("proof", proof).put("consent", true)
         }
         return body.toString()
+    }
+
+    private fun textAskRequest(operation: String = "confirm", purchase: String? = null): String {
+        val change = JSONObject().put("kind", "text").put("provider", "openai")
+        if (purchase == null) {
+            change.put("from", "2026-12-01").put("to", "2026-12-31")
+                .put("ask", JSONObject().put("question", "How did spending change?"))
+        } else change.put("purchase", purchase)
+        val body = JSONObject().put("version", 1).put("operation", operation).put("change", change)
+        if (operation == "confirm") {
+            body.put("proof", JSONObject().put("previewHash", "a".repeat(64))
+                .put("nonce", "00000000-0000-4000-8000-000000000000")
+                .put("expiresAt", System.currentTimeMillis() / 1000 + 300)).put("consent", true)
+        }
+        return body.toString()
+    }
+
+    @Test fun askNotSentIsOnlyPropagatedForConfirmedTextAsk() = runTest {
+        val ask = textAskRequest()
+        val notSent = """{"code":"ask_not_sent"}"""
+        val failure = runCatching { reply(409, notSent).execute("pulse", ask) }.exceptionOrNull()
+        assertEquals("ask_not_sent", (failure as? AnalysisFailure)?.code)
+
+        for (invalidAsk in listOf(
+            JSONObject(),
+            JSONObject().put("question", ""),
+            JSONObject().put("question", "   "),
+            JSONObject().put("question", 42),
+        )) {
+            val malformed = JSONObject(ask)
+            malformed.getJSONObject("change").put("ask", invalidAsk)
+            val ignored = runCatching { reply(409, notSent).execute("pulse", malformed.toString()) }.exceptionOrNull()
+            assertSame("malformed ask $invalidAsk", TransportFailure.Unavailable, ignored)
+        }
+
+        val legacyStale = runCatching {
+            reply(409, """{"code":"preview_changed"}""").execute("pulse", ask)
+        }.exceptionOrNull()
+        assertSame(TransportFailure.Unavailable, legacyStale)
+
+        for ((action, request) in listOf(
+            "pulse" to textAskRequest(operation = "preview"),
+            "pulse" to textAskRequest(purchase = "Lunch at Metro"),
+            "chat" to "{}",
+        )) {
+            val ignored = runCatching { reply(409, notSent).execute(action, request) }.exceptionOrNull()
+            assertSame("$action $request", TransportFailure.Unavailable, ignored)
+        }
+
+        val toolFailure = JSONObject(reply(409, notSent).execute("pulse", toolRequest()))
+            .getJSONObject("error")
+        assertEquals("unknown_completion", toolFailure.getString("code"))
+        assertTrue(toolFailure.getBoolean("mayHaveBeenCharged"))
     }
 
     private fun reply(status: Int, json: String) = HttpWorkerAnalysisApi(
@@ -240,6 +294,17 @@ class AnalysisRepositoryTest {
             assertEquals(40_000, transport.readTimeoutMillis)
             assertEquals(1024 * 1024, transport.maxResponseBytes)
         }
+    }
+
+    @Test fun onlyAnApprovedQuestionWaitsLongerForItsAnswer() {
+        fun question(operation: String, change: JSONObject) = JSONObject().put("version", 1).put("operation", operation).put("change", change)
+        val ask = JSONObject().put("kind", "text").put("ask", JSONObject().put("question", "Am I doing all right?"))
+        val approved = analysisTransport(question("confirm", ask))
+        assertEquals(100_000, approved.readTimeoutMillis)
+        assertEquals(1024 * 1024, approved.maxResponseBytes)
+        assertEquals(40_000, analysisTransport(question("preview", ask)).readTimeoutMillis)
+        assertEquals(40_000, analysisTransport(question("confirm", JSONObject().put("kind", "text"))).readTimeoutMillis)
+        assertEquals(40_000, analysisTransport(null).readTimeoutMillis)
     }
 
     @Test fun imageTransportReadsFourMiBPlusMetadataButCapsErrorsAndOversizeReplies() = runBlocking {

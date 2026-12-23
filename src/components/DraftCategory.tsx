@@ -29,10 +29,10 @@ function createOption(createName:string,exists:boolean,language:ReturnType<typeo
 function useOptions({snapshot,matches,createName,exists}:Picker){
   const {language}=useWebLanguage();
   const byName=useMemo(()=>new Map(snapshot?.categories.map(c=>[c.name,c])),[snapshot]);
-  if(!snapshot)return [];
-  const options:Option[]=matches.map(({category,path})=>({
+  const options=useMemo<Option[]>(()=>matches.map(({category,path})=>({
     name:category.name,label:path.join(' / '),category:localIcon(category),parent:byName.get(category.parent??''),
-  }));
+  })),[matches,byName]);
+  if(!snapshot)return [];
   const extra=createOption(createName,exists,language);
   return extra?[...options,extra]:options;
 }
@@ -40,6 +40,7 @@ type Picker=ReturnType<typeof useCategoryPicker>;
 
 function navigate(event:KeyboardEvent<HTMLInputElement>,menu:ReturnType<typeof useCategoryInput>){
   if(event.nativeEvent.isComposing)return;
+  if(event.key==='Escape'&&!menu.open)return;
   const actions:Record<string,()=>void>={
     ArrowDown:()=>menu.move(1),ArrowUp:()=>menu.move(-1),Escape:menu.close,Enter:menu.commit,
   };
@@ -48,31 +49,66 @@ function navigate(event:KeyboardEvent<HTMLInputElement>,menu:ReturnType<typeof u
   actions[event.key]();
 }
 
-function activeIndex(options:Option[],value:string,highlight?:string){
-  const name=(highlight??value).trim().toLowerCase();
-  return Math.max(0,options.findIndex(option=>(!option.create||highlight!==undefined)&&option.name.toLowerCase()===name));
+function activeIndex(options:Option[],value:string,highlight?:Option){
+  if(highlight)return options.findIndex(option=>option.name===highlight.name&&option.create===highlight.create);
+  const query=value.trim().toLowerCase();
+  const exact=options.findIndex(option=>!option.create&&option.name.toLowerCase()===query);
+  return exact>=0?exact:options.findIndex(option=>!option.create);
+}
+
+function scrollNearest(element:Element|null){
+  element?.scrollIntoView?.({block:'nearest'});
+}
+
+function useActiveOptionScroll(active:string|undefined,name:string|undefined){
+  useEffect(()=>{
+    if(!active)return;
+    const option=document.getElementById(active);
+    if(!option)return;
+    scrollNearest(option);
+    scrollNearest(option.closest('[role="listbox"]'));
+  },[active,name]);
 }
 
 function useResultList(options:Option[],id:string,value:string){
-  const [open,setOpen]=useState(false),[highlight,setHighlight]=useState<string>();
+  const [open,setOpen]=useState(false),[highlight,setHighlight]=useState<Option>();
   const index=activeIndex(options,value,highlight);
   const expanded=open&&options.length>0;
-  const active=expanded?id+index:undefined;
-  useEffect(()=>{
-    if(active)document.getElementById(active)?.scrollIntoView?.({block:'nearest'});
-  },[active,options[index]?.name]);
+  const active=expanded&&index>=0?id+index:undefined;
+  useActiveOptionScroll(active,options[index]?.name);
   function move(step:number){
     const next=open?index+step:index;
-    setHighlight(options[Math.max(0,Math.min(next,options.length-1))]?.name);setOpen(true);
+    setHighlight(options[Math.max(0,Math.min(next,options.length-1))]);setOpen(true);
   }
   return {open,setOpen,expanded,active,index,move,reset:(show:boolean)=>{setHighlight(undefined);setOpen(show);}};
 }
 
-function useCategoryValidity(input:React.RefObject<HTMLInputElement|null>,picker:Picker,editing:boolean){
+function useCategoryValidity(input:React.RefObject<HTMLInputElement|null>,picker:Picker,editing:boolean,typed:string){
   const {t}=useWebLanguage();
+  const name=picker.selectedRow?.category.name;
+  const valid=Boolean(name)&&(!editing||sameName(name!,typed));
   useEffect(()=>{
-    input.current?.setCustomValidity(picker.selectedRow&&!editing?'':t('Select a category'));
-  },[input,editing,picker.selectedRow,t]);
+    input.current?.setCustomValidity(valid?'':t('Select a category'));
+  },[input,valid,t]);
+}
+
+const sameName=(name:string,typed:string)=>name.toLowerCase()===typed.trim().toLowerCase();
+
+// Hiding the list moves the buttons below it. Wait until a press that began on one has landed.
+function useAfterPress(){
+  const pressed=useRef(false);
+  useEffect(()=>{
+    const down=()=>{pressed.current=true;},up=()=>{pressed.current=false;};
+    const events=[['pointerdown',down],['pointerup',up],['pointercancel',up]] as const;
+    for(const [name,handler] of events)window.addEventListener(name,handler,true);
+    return ()=>{for(const [name,handler] of events)window.removeEventListener(name,handler,true);};
+  },[]);
+  return (work:()=>void)=>{
+    // The click follows in the same task as the release.
+    const soon=()=>{setTimeout(work);};
+    if(pressed.current)window.addEventListener('pointerup',soon,{once:true});
+    else soon();
+  };
 }
 
 function useCategoryInput(picker:Picker,value:string){
@@ -81,7 +117,8 @@ function useCategoryInput(picker:Picker,value:string){
   const options=useOptions(picker);
   const typed=editing?picker.search:value;
   const list=useResultList(options,id,typed);
-  useCategoryValidity(input,picker,editing);
+  useCategoryValidity(input,picker,editing,typed);
+  const afterPress=useAfterPress();
   function close(){
     picker.setSearch('');setEditing(false);list.reset(false);input.current?.focus();
   }
@@ -97,11 +134,20 @@ function useCategoryInput(picker:Picker,value:string){
     }else picker.choose(option.name);
     close();
   }
+  function leave(){
+    const exact=editing?options.find(option=>!option.create&&sameName(option.name,typed)):undefined;
+    if(exact)picker.accept(exact.name);
+    afterPress(()=>{
+      if(document.activeElement===input.current)return;
+      if(exact){picker.setSearch('');setEditing(false);}
+      list.reset(false);
+    });
+  }
   function commit(){
-    if(list.expanded)void select(options[list.index]);
+    if(list.active)void select(options[list.index]);
     else list.setOpen(true);
   }
-  return {...list,id,input,typed,editing,options,close,change,select,commit};
+  return {...list,id,input,typed,editing,options,close,change,select,commit,leave};
 }
 
 type Menu=ReturnType<typeof useCategoryInput>;
@@ -114,16 +160,25 @@ function SearchField({menu,busy,disabled}:{menu:Menu;busy:boolean;disabled:boole
       placeholder={t('Search or create a category')} autoComplete="off" aria-autocomplete="list"
       aria-expanded={expanded} aria-controls={id+'-list'} aria-activedescendant={active}
       value={typed} aria-readonly={busy} disabled={disabled} aria-busy={busy} onKeyDown={event=>navigate(event,menu)}
-      onFocus={event=>event.currentTarget.select()} onClick={()=>setOpen(true)} onBlur={()=>setOpen(false)}
+      onFocus={event=>event.currentTarget.select()} onClick={()=>setOpen(true)} onBlur={menu.leave}
       onChange={event=>change(event.target.value)}/>
   </>;
 }
 
 function ResultOption({menu,option,i,busy}:{menu:Menu;option:Option;i:number;busy:boolean}){
   return <button role="option" type="button" tabIndex={-1} id={menu.id+i} aria-selected={menu.index===i}
-    disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>void menu.select(option)}>
+    className={option.create?'category-create':undefined} disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>void menu.select(option)}>
     <CategoryTile category={option.category} parent={option.parent}/>{option.label}
   </button>;
+}
+
+function ResultOptions({menu,busy}:{menu:Menu;busy:boolean}){
+  const rows=menu.options.map((option,i)=><ResultOption key={option.name} {...{menu,option,i,busy}}/>);
+  const create=menu.options.at(-1)?.create?rows.pop():null;
+  return <>
+    <div className="category-matches">{rows}</div>
+    {create}
+  </>;
 }
 
 function CategoryResults({menu,busy,suggested}:{menu:Menu;busy:boolean;suggested?:string|null}){
@@ -132,7 +187,7 @@ function CategoryResults({menu,busy,suggested}:{menu:Menu;busy:boolean;suggested
   const hint=menu.open||menu.typed?null:options.find(option=>option.name===suggested);
   return <>
     <div id={id+'-list'} role="listbox" aria-label={t('Category')} className="category-results" hidden={!expanded}>
-      {expanded&&options.map((option,i)=><ResultOption key={option.name} {...{menu,option,i,busy}}/>)}
+      {expanded&&<ResultOptions menu={menu} busy={busy}/>}
     </div>
     {hint&&<button type="button" className="text-button" onClick={()=>void select(hint)}>{hint.label}</button>}
   </>;

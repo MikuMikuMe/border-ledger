@@ -142,12 +142,14 @@ async function choose(page,ctx,writes){
   ctx.check('completed reset stays automatic',await page.getByRole('button',{name:'Use suggested icon'}).count(),0);
   await page.keyboard.press('Escape');
   ctx.check('create manual and reset only',writes.length,3);
+  ctx.check('draft survives reset',await page.locator('.manual-form input[inputmode=decimal]').inputValue(),'30.00');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('.draft-heading').getByRole('button',{name:'Close',exact:true}).click();
   await page.locator('.nav-item').filter({hasText:'Accounts'}).first().click();
   const organizer=page.locator('#category-settings');
   await organizer.locator('[data-category-name="Rent"] [data-icon=house] svg').waitFor();
   await organizer.screenshot({path:join(ctx.output,'rent-organizer.png')});
   await page.locator('.nav-item').filter({hasText:/Transactions|Activity/}).first().click();
-  ctx.check('draft survives reset',await page.locator('.manual-form input[inputmode=decimal]').inputValue(),'30.00');
 }
 
 async function offline(page,ctx,writes){
@@ -163,7 +165,7 @@ async function offline(page,ctx,writes){
   await checkContrast(page,ctx);
   const options=page.locator('.category-icon-options').first();
   ctx.check('ambiguous alternatives',await options.locator('button').evaluateAll(nodes=>nodes.map(n=>n.ariaLabel)),['Basket','Laptop','Phone']);
-  ctx.check('narrow chooser fits width',await page.locator('.pulse-sheet').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+  ctx.check('narrow chooser fits width',await page.getByRole('dialog',{name:'Category icon',exact:true}).evaluate(node=>node.scrollWidth<=node.clientWidth),true);
   await page.screenshot({path:join(ctx.output,'apple.png')});
   await options.getByRole('button',{name:'Laptop'}).click();
   await page.keyboard.press('Escape');

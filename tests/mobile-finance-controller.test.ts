@@ -1,4 +1,4 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {FinanceController,type FinancePorts} from '../mobile/src/features/finance/FinanceController';
 import {report,transaction,stream} from './fixtures/mobile-finance';
 const snapshot={schemaVersion:1,snapshotAt:'2026-10-17T12:00:00Z',timeZone:'America/Toronto',accounts:[],transactions:[transaction],recurring:[],reviews:[],report};
@@ -169,6 +169,36 @@ describe('native screen controller',()=>{
     expect(f.reads.at(-1)).toEqual({cursor:null,limit:50,query:'Cafe',currency:'CAD',category:'Food',status:'confirmed',source:'plaid'});
     f.ports.ledger.readTransactions=async()=>{throw {code:'offline'};};await c.loadActivity();
     expect(c.activity.current()).toMatchObject({phase:'offline',data:{items:[transaction]}});c.dispose();
+  });
+  it('retains inclusive Activity dates through pagination and clears dates from the first page',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);
+    const read=vi.fn(async()=>({items:[transaction],nextCursor:'next',limit:50}));
+    f.ports.ledger.readTransactions=read;
+    const filters={query:'Cafe',category:'Food',from:'2026-03-08',to:'2026-11-01'};
+    await c.filterActivity(filters);await c.loadActivity(true);
+    expect(read).toHaveBeenNthCalledWith(1,expect.objectContaining({...filters,cursor:null}));
+    expect(read).toHaveBeenNthCalledWith(2,expect.objectContaining({...filters,cursor:'next'}));
+    await c.filterActivity({...filters,from:null,to:null});
+    expect(read).toHaveBeenLastCalledWith({query:'Cafe',category:'Food',cursor:null,limit:50,currency:null,status:null,source:null});
+    c.dispose();
+  });
+  it('retains the account across pages and removes it on lock, even with an older unfiltered service',async()=>{
+    const f=fixture(),c=new FinanceController(f.ports);
+    const filter={accountId:'fixture_account',category:'Food',from:'2026-10-01',to:'2026-10-31'};
+    f.ports.ledger.readTransactions=async q=>{
+      f.reads.push(q);
+      return {items:q.cursor?[transaction]:[{...transaction,id:'other',accountId:'other'},{...transaction,id:'legacy',accountId:null}],nextCursor:q.cursor?null:'next',limit:50};
+    };
+    await c.filterActivity(filter);
+    expect(f.reads.at(-1)).toMatchObject({...filter,cursor:null});
+    expect(c.activity.current().data).toMatchObject({items:[],nextCursor:'next'});
+    await c.loadActivity(true);
+    expect(f.reads.at(-1)).toMatchObject({...filter,cursor:'next'});
+    expect(c.activity.current().data?.items).toEqual([transaction]);
+    await c.filterActivity({...filter,accountId:'other'});
+    expect(f.reads.at(-1)).toMatchObject({accountId:'other',cursor:null});
+    expect(c.activity.current().data?.items.map(row=>row.id)).toEqual(['other']);
+    c.lock();expect(c.activityFilters.accountId).toBeUndefined();c.dispose();
   });
   it('refreshes the loaded Activity depth and includes a restored record once',async()=>{
     const f=fixture(),c=new FinanceController(f.ports);

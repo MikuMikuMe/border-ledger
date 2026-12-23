@@ -46,8 +46,8 @@ async function database(vite,ctx,adverse,log){
   const {readLedgerReport}=await vite.ssrLoadModule('/worker/ledger-reports.ts');
   const {db,close}=createSqliteD1Fixture();
   const deps={now:()=>new Date(ctx.fixture.clock),fetcher:async()=>new Response(null,{status:503})};
-  const request=async(path,body)=>handleBudgetApi(new Request(ctx.origin+'/api/budget'+path,body?{
-    method:'PUT',body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{}),db,owner,'/api/budget');
+  const request=async(path,body,method='PUT')=>handleBudgetApi(new Request(ctx.origin+'/api/budget'+path,{
+    method,body:JSON.stringify(body),headers:{'content-type':'application/json'}}),db,owner,'/api/budget');
   const write=async(path,body)=>{
     const result=await request('/'+path,body);
     if(!result.ok)throw Error(path+' '+await result.text());
@@ -72,8 +72,10 @@ async function database(vite,ctx,adverse,log){
 
 async function budgetRequest(request,url,store,log){
   const path=url.pathname;
-  const result=await store.request(path.slice(11)+url.search,request.postDataJSON()??undefined);
-  if(request.method()==='PUT')log.writes.push({path,body:request.postDataJSON(),status:result.status});
+  const body=request.postData()===null?undefined:request.postDataJSON();
+  const method=request.method();
+  const result=await store.request(path.slice(11)+url.search,body,method);
+  if(method==='PUT'||method==='DELETE')log.writes.push({path,method,body,status:result.status});
   return result;
 }
 async function routeBudget({page,ctx,store,log}){
@@ -115,6 +117,23 @@ async function save(page,name){
   const target=button(page,name);
   await Promise.all([page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().includes('/api/budget/')),target.click()]);
   await page.locator('.budget-pulse [role=status]').filter({hasText:/Saving|Loading/}).waitFor({state:'hidden'});
+}
+async function restoreLinkedBalance({page,ctx,store}){
+  const before=await store.read();
+  const funding=page.locator('section').filter({has:page.getByRole('heading',{name:'Funding balances'})});
+  await funding.getByText('Add a custom balance').click();
+  const form=page.locator('form').filter({has:button(page,'Save balance')});
+  await form.getByRole('combobox',{name:'Account',exact:true}).selectOption('acct');
+  await form.getByRole('textbox',{name:'Balance',exact:true}).fill('800');
+  await save(page,'Save balance');
+  ctx.check('custom balance replaces linked cash',(await store.read()).summary.cashMinor,80000);
+  const [response]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url().includes('/api/budget/cash/')),
+    button(funding,'Remove').click(),
+  ]);
+  ctx.check('custom balance removed',response.status(),200);
+  await funding.getByText(/^Lunch Flow balance/).waitFor();
+  ctx.check('linked cash and allocations restored',(await store.read()).summary,before.summary);
 }
 async function moveMoney({page,ctx,store}){
   const before=await store.read();
@@ -293,7 +312,10 @@ export async function withBudgetApp(ctx,adverse,exercise){
 function run(ctx,adverse){
   return withBudgetApp(ctx,adverse,async session=>{
     await capture(session,'envelope');
-    if(!adverse)await moveMoney(session);
+    if(!adverse){
+      await restoreLinkedBalance(session);
+      await moveMoney(session);
+    }
     await policies(session,adverse);
     if(adverse)await revise(session);
     else await save(session.page,'Save rollover policy');

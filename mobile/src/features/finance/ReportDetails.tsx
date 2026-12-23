@@ -188,12 +188,12 @@ function SourceNote({dark,report,view,lens}:ReportPresentation) {
 
 const styles=StyleSheet.create({
   reportHelp:{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center',borderRadius:24},
-  helpLabel:{fontFamily:'DMSans',fontSize:14,lineHeight:20,fontWeight:'600'},
+  helpLabel:{fontFamily:'Manrope-650',fontSize:14},
   groups:{gap:24},
   subsections:{gap:16},
   section:{gap:6},
-  sectionTitle:{fontFamily:'DMSans',fontSize:15,lineHeight:22,fontWeight:'700'},
+  sectionTitle:{fontFamily:'Manrope-700',fontSize:15,lineHeight:22},
   detailRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'baseline',justifyContent:'space-between',columnGap:12,rowGap:2},
   amountGroup:{gap:2},
-  amount:{fontFamily:'DMSans',fontSize:22,lineHeight:30,fontWeight:'600',fontVariant:['tabular-nums']},
+  amount:{fontFamily:'Manrope-650',fontSize:22,lineHeight:30,fontVariant:['tabular-nums']},
 });

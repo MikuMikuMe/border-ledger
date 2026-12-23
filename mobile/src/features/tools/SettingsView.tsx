@@ -31,7 +31,7 @@ function CurrencyChooser({dark,draft,setDraft,search,setSearch,onClose}:{dark:bo
   const {t:translateUi}=useMobileLanguage();
 
  const query=search.trim().toUpperCase(),currencies=[null,...reportingCurrencies.filter(currency=>currency.includes(query))];
- return <DetailModal dark={dark} title={translateUi("Total spending currency")} onClose={onClose} dismissOutside compactClose><Field dark={dark} label={translateUi("Search ISO currency")} value={search} onChange={setSearch}/>{currencies.map(currency=><Action dark={dark} key={currency??'source'} label={translateUi("Reporting currency: {value1}", {value1: currency??translateUi('Source currencies')})} text={currency??translateUi("Source currencies")} radio selected={draft.preferredCurrency===currency} onPress={()=>{setDraft({...draft,preferredCurrency:currency});onClose();}}/>)}</DetailModal>;
+ return <DetailModal dark={dark} title={translateUi("Currency for totals")} onClose={onClose} dismissOutside compactClose><Field dark={dark} label={translateUi("Search by currency code")} value={search} onChange={setSearch}/>{currencies.map(currency=><Action dark={dark} key={currency??'source'} label={translateUi("Currency: {value1}", {value1: currency??translateUi('No conversion')})} text={currency??translateUi("No conversion")} radio selected={draft.preferredCurrency===currency} onPress={()=>{setDraft({...draft,preferredCurrency:currency});onClose();}}/>)}</DetailModal>;
 }
 
 type DevicePreferenceProps={dark:boolean;controller:ToolsController;display:ReturnType<ToolsController['display']['current']>};
@@ -49,6 +49,7 @@ function DevicePreferenceChoices({dark,controller,display}:DevicePreferenceProps
  const value=display.data;if(!value)return null;
  return <ToolSection dark={dark} title={translateUi("Other device preferences")}>
   <ToolLabel dark={dark}>{translateUi("Default filter")}</ToolLabel>
+  <Copy dark={dark}>{translateUi("Activity opens showing only these payments. You can clear the filter there.")}</Copy>
   <SettingsChoices>{(['All','NeedsReview','Provisional'] as const).map(filter=><Action dark={dark} key={filter} label={translateUi("Device filter: {value1}", {value1: translateUi(filter==='NeedsReview'?'Needs review':filter)})} text={filter==='NeedsReview'?translateUi("Needs review"):translateUi(filter)} radio selected={value.filter===filter} disabled={!ready(display.phase)} onPress={()=>{void controller.updateDisplay({...value,filter});}}/>)}</SettingsChoices>
   <Check dark={dark} label={translateUi("Reduce motion")} checked={value.reducedMotion} disabled={!ready(display.phase)} onPress={()=>{void controller.updateDisplay({...value,reducedMotion:!value.reducedMotion});}}/>
  </ToolSection>;
@@ -66,8 +67,8 @@ function AppearanceSetting({dark,controller,display,expanded,toggle,showReadyRef
 
 function ReportingSetting({dark,reporting,toggle}:{dark:boolean;reporting:ReportingUpdate|null;toggle():void}) {
   const {t:translateUi}=useMobileLanguage();
-  return <LedgerRow dark={dark} label={translateUi("Ledger reporting")} title={translateUi("Ledger reporting")}
-   amount={reporting?.preferredCurrency??translateUi("Source currencies")} details={reporting?[reporting.reportingTimezone]:[]}
+  return <LedgerRow dark={dark} label={translateUi("Currency and dates")} title={translateUi("Currency and dates")}
+   amount={reporting?.preferredCurrency??translateUi("No conversion")} details={reporting?[reporting.reportingTimezone]:[]}
    onPress={toggle}/>;
 }
 
@@ -97,13 +98,13 @@ function ReportingForm({dark,controller,operationId,expanded}:Props&{expanded:bo
  const openCurrency=()=>{setSearch('');setChooseCurrency(true);};
   if(!reporting||!expanded)return null;
   return <>
-    <ToolLabel dark={dark}>{translateUi("Applies across devices. Report grouping changes while transaction times stay the same.")}</ToolLabel>
-    <Field dark={dark} label={translateUi("Reporting timezone")} value={draft.reportingTimezone} onChange={reportingTimezone=>setDraft({...draft,reportingTimezone})}/>
+    <ToolLabel dark={dark}>{translateUi("These settings apply on all your devices. Transaction times stay the same.")}</ToolLabel>
+    <Field dark={dark} label={translateUi("Time zone")} value={draft.reportingTimezone} onChange={reportingTimezone=>setDraft({...draft,reportingTimezone})}/>
     <ToolLabel dark={dark}>{translateUi("Week starts on")}</ToolLabel>
     <WeekStartChoices dark={dark} weekStart={draft.weekStart} onChange={weekStart=>setDraft({...draft,weekStart})}/>
-    <ToolLabel dark={dark}>{translateUi("Preferred currency for Overview and AI analysis")}</ToolLabel>
-    <Action dark={dark} variant="selector" label={translateUi("Choose reporting currency")} text={draft.preferredCurrency??translateUi("Source currencies (no conversion)")} onActivate={rememberCurrency} onPress={openCurrency}/>
-    <Action dark={dark} variant="primary" label={translateUi("Save reporting preferences")} disabled={blocked(controller)||!ready(state.phase)||!draft.reportingTimezone.trim()} onPress={()=>{void controller.saveReporting(operationId(),draft);}}/>
+    <ToolLabel dark={dark}>{translateUi("Currency for totals")}</ToolLabel>
+    <Action dark={dark} variant="selector" label={translateUi("Choose currency")} text={draft.preferredCurrency??translateUi("No conversion")} onActivate={rememberCurrency} onPress={openCurrency}/>
+    <Action dark={dark} variant="primary" label={translateUi("Save changes")} disabled={blocked(controller)||!ready(state.phase)||!draft.reportingTimezone.trim()} onPress={()=>{void controller.saveReporting(operationId(),draft);}}/>
   {chooseCurrency?<CurrencyChooser dark={dark} draft={draft} setDraft={setDraft} search={search} setSearch={setSearch} onClose={()=>setChooseCurrency(false)}/>:null}
   </>;
 }
@@ -122,7 +123,7 @@ export function SettingsView(props:SettingsProps){
   <LanguagePicker dark={dark}/>
   <ReportingSetting dark={dark} reporting={state.data} toggle={()=>toggle('reporting')}/>
   <ReportingForm {...props} expanded={editing==='reporting'}/>
-  <Status dark={dark} state={state} label={translateUi("reporting preferences")} showReadyRefresh={showReadyRefresh} onRetry={()=>{void controller.loadReporting(true);}}/>
+  <Status dark={dark} state={state} label={translateUi("currency and dates")} showReadyRefresh={showReadyRefresh} onRetry={()=>{void controller.loadReporting(true);}}/>
   <DevicePreferenceChoices dark={dark} controller={controller} display={display}/>
  </View>;
 }

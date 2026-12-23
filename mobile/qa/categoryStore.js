@@ -11,7 +11,9 @@ export function categoryStore(seed) {
   const check=version=>{if(version!==undefined && version!==String(revision))throw revisionConflict();};
   function create({name,parent=null}) {
     if(item(name)) throw Error('Duplicate category');
-    entries.push({name,parent,archived:false,position:entries.length});
+    const row={name,parent,archived:false,position:entries.length};
+    if(seed.id?.startsWith('comparison-') && name==='Skin Care')row.categoryId='qa-skin-care';
+    entries.push(row);
   }
   function invalidParent(name,parent) {
     const destination=categoryRows(entries).find(child=>child.category.name===parent);

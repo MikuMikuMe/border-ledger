@@ -7,6 +7,12 @@ import com.lofuyu.borderledger.auth.OwnerWork
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 
+internal fun analysisFailureMessage(error: com.lofuyu.borderledger.analysis.AnalysisFailure): String = when (error.code) {
+    "provider_authentication" -> "provider_authentication|The provider rejected the API key. Replace it and try again."
+    "ask_not_sent" -> "ask_not_sent|ask_not_sent"
+    else -> "provider_rate_limit|The provider rate limit was reached. Wait and try again."
+}
+
 internal class BridgeSupport(private val runtime: NativeServiceRuntime) {
     private val observers = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     fun close() = observers.cancel()
@@ -45,10 +51,7 @@ internal class BridgeSupport(private val runtime: NativeServiceRuntime) {
     private fun rejectFailure(promise: Promise, error: Exception) {
         val failure = when (error) {
             is com.lofuyu.borderledger.accounts.LunchFlowRequestFailure -> "${error.code}|Lunch Flow changed or is unavailable. Check connection status before choosing the action again."
-            is com.lofuyu.borderledger.analysis.AnalysisFailure -> when(error.code) {
-                "provider_authentication" -> "provider_authentication|The provider rejected the API key. Replace it and try again."
-                else -> "provider_rate_limit|The provider rate limit was reached. Wait and try again."
-            }
+            is com.lofuyu.borderledger.analysis.AnalysisFailure -> analysisFailureMessage(error)
             is BridgeFailure -> "${error.code}|Refresh native service state before continuing."
             is IllegalArgumentException -> "invalid_request|The request is not valid."
             is TransportFailure.UpdateRequired -> "update_required|Update Border Ledger and sign in again."

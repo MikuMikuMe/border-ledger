@@ -27,9 +27,10 @@ function isCategory(value:unknown):value is Category {
 
 export function parseCategorySnapshot(value:unknown):CategorySnapshot {
  if(!value||typeof value!=='object')throw new Error('The category response was incomplete.');
- const source=value as {categories?:unknown;treeVersion?:unknown};
+ const source=value as {categories?:unknown;treeVersion?:unknown;undoMergeId?:unknown};
  if(!Array.isArray(source.categories))throw new Error('The category response was incomplete.');
- return {categories:source.categories.filter(isCategory),treeVersion:typeof source.treeVersion==='string'?source.treeVersion:undefined};
+ return {categories:source.categories.filter(isCategory),treeVersion:typeof source.treeVersion==='string'?source.treeVersion:undefined,
+  ...(typeof source.undoMergeId==='string'&&{undoMergeId:source.undoMergeId})};
 }
 
 function applyLatest(sequence:{current:number},request:number,apply:()=>void) {
@@ -41,10 +42,10 @@ function latestSnapshot(api:LedgerApi,result?:CategoryRead){
  return result?.api===api?result.snapshot:cached.get(api)??null;
 }
 
-export function useCategorySnapshot(api:LedgerApi,categories?:Category[],providedTreeVersion?:string) {
+export function useCategorySnapshot(api:LedgerApi,categories?:Category[],treeVersion?:string,undoMergeId?:string) {
  const provided=categories!==undefined;
  const [result,setResult]=useState<CategoryRead>();
- const snapshot=provided?{categories,treeVersion:providedTreeVersion}:latestSnapshot(api,result);
+ const snapshot=provided?{categories,treeVersion,undoMergeId}:latestSnapshot(api,result);
  const [loading,setLoading]=useState(!provided),[error,setError]=useState('');
  const revision=useRouteRevision(loading);
  const sequence=useRef(0);

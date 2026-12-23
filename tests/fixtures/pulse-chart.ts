@@ -27,6 +27,9 @@ export const prior = [
   purchase('room', 1500, { category: 'Hotels', date: february.to }),
 ];
 
+export const unconverted = { ...march, reportingCurrency: null, coverage: 'original' } as const;
+export const mixed = [...today, purchase('tea', 8800, { currency: 'CNY' })].map(row => ({ ...row, convertedMinorUnits: null, reason: 'original' as const }));
+
 export function report(scope: ReportScope, rows: readonly ReportEvidenceRow[]) {
   const totals = (items: readonly ReportEvidenceRow[], converted: boolean) => {
     const amounts = items.filter(row => !converted || row.convertedMinorUnits !== null);

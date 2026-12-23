@@ -8,6 +8,7 @@
 .app-shell .breadcrumb { gap: 12px; font: var(--type-body); overflow-wrap: anywhere; }
 .app-shell .breadcrumb .brand-mark { display: none; }
 .app-shell .topbar-actions { gap: var(--space-related); }
+.shell-utilities { display: flex; align-items: center; gap: inherit; }
 .app-shell .topbar-actions .section-heading { margin: 0; }
 .app-shell .topbar-actions .sync-label { font:var(--type-support); margin-inline-end: var(--space-related); }
 .app-shell :is(.avatar,.topbar .icon-button,.nav-close,.shell-add) { min-width: var(--shape-target); min-height: var(--shape-target); }
@@ -32,7 +33,6 @@
 .app-shell .utility-panel .shell-sign-out { color: var(--danger); text-decoration: none; }
 .app-shell .page-content { padding-block-start: var(--space-group); }
 .app-shell .page-content:focus { outline: none; }
-.app-shell .page-content > .transaction-entry:has(.manual-form) { background: var(--surface); padding: var(--space-gutter); border-radius: var(--shape-sheet); margin-block-end: var(--space-section); }
 .app-shell .manual-form :is(input,select) { min-height: var(--shape-target); border-radius: var(--shape-control); }
 .app-shell .manual-form :is(fieldset,label) { min-width: 0; }
 .app-shell .filter-search { width: min(100%, 32rem); }
@@ -44,6 +44,15 @@
   .app-shell .breadcrumb strong { display: none; }
   .app-shell .topbar-actions { gap: 4px; }
   .app-shell .topbar .mobile-menu { margin-right: 0; }
+  .app-shell .pulse-topbar { padding-inline: var(--space-inset); border-bottom: 0; }
+  .pulse-topbar :is(.breadcrumb,.shell-utilities) { display: none; }
+  .app-shell .pulse-topbar .mobile-menu {
+    display: flex; align-items: center; gap: 12px; width: auto; padding: 0;
+    text-align: start; color: var(--ink); overflow-wrap: anywhere;
+  }
+  .pulse-topbar .mobile-menu > svg:last-of-type { flex: none; color: var(--muted); }
+  .app-nav .shell-utilities { gap: var(--space-related); margin-block: var(--space-group); }
+  .app-nav .shell-utilities button { min-width: var(--shape-target); min-height: var(--shape-target); }
   .app-shell .page-content { padding-block-start: var(--space-gutter); }
   .app-shell .utility-panel { inset-inline-end: var(--space-inset); }
   body:has(.app-nav.is-open) { overflow: hidden; }

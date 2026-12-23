@@ -72,10 +72,14 @@ private fun imageConfirmation(pulse: JSONObject): Boolean {
     return completeProof(pulse.optJSONObject("proof") ?: return false)
 }
 
+// An approved question may look things up a few times before it is answered.
+private fun confirmedQuestion(pulse: JSONObject?): Boolean =
+    pulse?.opt("operation") == "confirm" && pulse.optJSONObject("change")?.has("ask") == true
+
 internal fun analysisTransport(pulse: JSONObject?): BudgetHttpTransport {
     // The Worker verifies the signature and enforces a 90 s image deadline and 4 MiB encoded draft.
     return if (pulse != null && imageConfirmation(pulse)) BudgetHttpTransport(100_000, 5 * 1024 * 1024)
-    else BudgetHttpTransport(40_000)
+    else BudgetHttpTransport(if (confirmedQuestion(pulse)) 100_000 else 40_000)
 }
 
 private val toolCodes = mapOf(
@@ -220,6 +224,25 @@ private val statusFailures = mapOf<Int, () -> Exception>(
     409 to { TransportFailure.Unavailable },
 )
 
+private fun consentedPulseConfirmation(pulse: JSONObject?): Boolean =
+    pulse != null && pulse.length() == 5 && pulse.opt("version") == 1 &&
+        pulse.opt("operation") == "confirm" && pulse.opt("consent") == true && pulse.optJSONObject("proof") != null
+
+private fun validTextAskChange(change: JSONObject?): Boolean {
+    if (change == null) return false
+    val question = change.optJSONObject("ask")?.opt("question") as? String ?: return false
+    return question.isNotBlank() && change.opt("kind") == "text" &&
+        change.opt("provider") in setOf("openai", "anthropic", "deepseek") &&
+        change.opt("from") is String && change.opt("to") is String && !change.has("purchase")
+}
+
+private fun textAskConfirmation(pulse: JSONObject?): Boolean =
+    consentedPulseConfirmation(pulse) && validTextAskChange(pulse?.optJSONObject("change"))
+
+private fun asksNotSent(response: RecurringHttpResponse, pulse: JSONObject?): Boolean =
+    response.status == 409 && textAskConfirmation(pulse) &&
+        parseJsonObject(response.body).opt("code") == "ask_not_sent"
+
 class HttpWorkerAnalysisApi(
     private val origin: String, environment: String, credentials: OwnerCredentialProvider,
     private val transport: RecurringHttpTransport? = null
@@ -231,7 +254,7 @@ class HttpWorkerAnalysisApi(
         val payload = if (method in setOf("PUT", "POST")) JSONObject(body) else null
         val pulse = payload.takeIf { action == "pulse" }
         val request = MobileRequest(method, "$origin$path",
-            headers = mapOf("Accept" to "application/json", "Content-Type" to "application/json; charset=utf-8"),
+            headers = mapOf("Accept" to "application/json", "Content-Type" to "application/json; charset=utf-8", "X-Pulse-Memory" to "2"),
             body = payload?.let { body.toByteArray(Charsets.UTF_8) })
         return executeAuthorized(auth.intercept(request), pulse)
     }
@@ -269,6 +292,7 @@ class HttpWorkerAnalysisApi(
     }
 
     private fun failureFor(response: RecurringHttpResponse, pulse: JSONObject?): Exception {
+        if (asksNotSent(response, pulse)) return AnalysisFailure("ask_not_sent")
         if (response.status == 409 && pulse?.opt("operation") == "housekeeping") {
             return com.lofuyu.borderledger.review.ReviewRevisionConflict(null)
         }

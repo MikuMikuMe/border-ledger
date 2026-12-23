@@ -66,6 +66,12 @@ export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode
   return `${formatMoney(amountMinor, currency, originalAmountOptions, locale)} ${currency}`;
 }
 
+/** “−CAD 30.00”: the sign, the currency, the amount. */
+export function formatSigned(amountMinor: number, currency: CurrencyCode, locale?: string) {
+  const sign = amountMinor > 0 ? '+' : amountMinor < 0 ? '−' : '';
+  return `${sign}${currency}\u00a0${formatMoney(Math.abs(amountMinor), currency, { style: 'decimal' }, locale)}`;
+}
+
 function dateCacheKey(locale: string, options?: Intl.DateTimeFormatOptions) {
   if (!options) return locale;
   if (options.year !== 'numeric') return null;

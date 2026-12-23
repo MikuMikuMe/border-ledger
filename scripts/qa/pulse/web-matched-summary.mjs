@@ -1,5 +1,14 @@
 import {quantiles} from '../../../mobile/qa/performance.mjs';
 
+export function summary(arms){
+  const names=new Set(arms.flatMap(arm=>arm.observations.map(row=>row.name)));
+  return Object.fromEntries([...names].map(name=>{
+    const samples=arms.map(arm=>arm.observations.filter(row=>row.name===name&&row.trial>0));
+    const n=['drag','scrub','scroll'].includes(name)||name.endsWith('-refresh')?10:20;
+    return [name,compare(...samples,n)];
+  }));
+}
+
 export function labels(categories,query,parent=null,prefix=''){
   return categories.filter(row=>!row.archived&&row.parent===parent).flatMap(row=>{
     const label=prefix+row.name;

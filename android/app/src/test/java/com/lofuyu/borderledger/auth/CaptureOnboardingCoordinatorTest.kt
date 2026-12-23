@@ -171,6 +171,48 @@ class CaptureOnboardingCoordinatorTest {
     }
 
     @Test
+    fun rejectedPermissionIsRenewedOnlyAfterANewTestAndConsent() = runTest {
+        val client = FakeCaptureApi().apply { health = CaptureApiHealth.Revoked }
+        val coordinator = renewing(client)
+        coordinator.authorizeCapture(consent = true)
+        assertEquals(0, client.issueCalls)
+        coordinator.requestSourceTest()
+        assertEquals(SourceTestResult.Awaiting, coordinator.state.value.sourceTest)
+        coordinator.observeSourceTest(evidence())
+        assertEquals(CaptureHealth.NeedsRenewal, coordinator.state.value.health)
+        client.health = CaptureApiHealth.Ready
+        coordinator.authorizeCapture(consent = true)
+        assertEquals(1, client.issueCalls)
+        assertEquals(CaptureHealth.Ready, coordinator.state.value.health)
+    }
+
+    @Test
+    fun removedPhoneMustSignInAgainAndReceivesNoPermission() = runTest {
+        val client = FakeCaptureApi().apply {
+            health = CaptureApiHealth.Revoked
+            duringIssue = { throw com.lofuyu.borderledger.api.TransportFailure.Unauthorized }
+        }
+        val owner = com.lofuyu.borderledger.IdentityFixture().apply { credential = null }
+        val coordinator = renewing(client, owner.credentials)
+        coordinator.observeSourceTest(evidence())
+        coordinator.authorizeCapture(consent = true)
+        assertEquals(CaptureHealth.SignInAgain, coordinator.state.value.health)
+        assertEquals(false, coordinator.state.value.consentRecorded)
+        assertEquals(null, owner.credential)
+    }
+
+    private suspend fun renewing(client: FakeCaptureApi, credentials: CaptureCredentialProvider = com.lofuyu.borderledger.IdentityFixture().apply { credential = null }.credentials): CaptureOnboardingCoordinator {
+        val binding = SessionBinding(LedgerIdentity("owner", "personal"), "test-session")
+        val owner = TestOwnerStateProvider(OwnerSessionState.SignedIn("2099-01-01T00:00:00Z", emptyList(), null, binding = binding))
+        return CaptureOnboardingCoordinator(owner, client, credentials).apply {
+            setProfiles(listOf(profile))
+            select(profile, "CAD")
+            setNotificationAccess(NotificationAccessState.Granted)
+            refreshApiHealth()
+        }
+    }
+
+    @Test
     fun refreshRetainsAnUnchangedBoundSourceWithoutReauthorizingIt() = runTest {
         val client = FakeCaptureApi()
         val coordinator = authorizeProfile(client, hintedProfile, 7)
@@ -273,7 +315,8 @@ private class FakeCaptureApi : CaptureApi {
     var issueCalls = 0
     var lastRequest: CapturePairingRequest? = null
 
-    override suspend fun health() = CaptureApiHealth.Ready
+    var health = CaptureApiHealth.Ready
+    override suspend fun health() = health
 
     override suspend fun issueCaptureCredential(input: CapturePairingRequest): CaptureCredentialGrant {
         issueCalls++

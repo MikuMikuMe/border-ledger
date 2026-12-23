@@ -25,5 +25,5 @@ export function CategoriesScreen({dark,service=NativeLedger}:{dark:boolean;servi
  useRouteRefresh(load);
  useLayoutEffect(()=>{setSnapshot(null);},[service]);
  useEffect(()=>{void load();return ()=>{sequence.current++;};},[load]);
- return <CategoryServicesContext.Provider value={service}><View style={{flex:1,gap:10}}>{loading&&!snapshot?<Copy dark={dark}>{translateUi("Loading categories…")}</Copy>:null}{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy><Action dark={dark} label={translateUi("Refresh categories")} onPress={()=>{void load();}}/></View>:null}{snapshot?<CategoryManager dark={dark} categories={snapshot.categories} treeVersion={snapshot.treeVersion} onChanged={()=>{void load();}}/>:null}</View></CategoryServicesContext.Provider>;
+ return <CategoryServicesContext.Provider value={service}><View style={{flex:1,gap:10}}>{loading&&!snapshot?<Copy dark={dark}>{translateUi("Loading categories…")}</Copy>:null}{error?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{error}</Copy><Action dark={dark} label={translateUi("Refresh categories")} onPress={()=>{void load();}}/></View>:null}{snapshot?<CategoryManager dark={dark} categories={snapshot.categories} treeVersion={snapshot.treeVersion} undoMergeId={snapshot.undoMergeId} onChanged={()=>{void load();}}/>:null}</View></CategoryServicesContext.Provider>;
 }

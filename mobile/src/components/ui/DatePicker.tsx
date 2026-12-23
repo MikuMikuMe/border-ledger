@@ -119,11 +119,11 @@ function YearChoice({dark,year,firstYear,onChoose}:Theme&{year:number;firstYear:
   const colors=palette(dark),target=Number(value);
   const valid=/^\d{1,4}$/.test(value)&&target>=firstYear;
   const choose=()=>{if(valid)onChoose(target);};
-  return <View style={styles.yearChoice} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
+  return <View style={[styles.yearChoice,width>=540&&styles.wideYear]} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
     <Text style={[styles.fieldLabel,{color:colors.text}]}>{translateUi("Year")}</Text>
     <TextInput ref={editor} accessibilityLabel={translateUi("Calendar year")} value={value} onChangeText={setValue} onSubmitEditing={choose}
-      keyboardType="number-pad" returnKeyType="done" maxLength={4} selectTextOnFocus autoFocus selectionColor={colors.accent}
-      style={[styles.input,{color:colors.text,borderColor:colors.inputBorder,backgroundColor:colors.surface}]}/>
+      keyboardType="number-pad" disableFullscreenUI returnKeyType="done" maxLength={4} selectTextOnFocus autoFocus selectionColor={colors.accent}
+      style={[styles.input,styles.yearInput,{color:colors.text,borderColor:colors.inputBorder,backgroundColor:colors.surface}]}/>
     <CalendarButton dark={dark} label={translateUi("Go to year")} disabled={!valid} onPress={choose} primary/>
   </View>;
 }
@@ -242,4 +242,6 @@ const styles=StyleSheet.create({
   monthChoices:{flexDirection:'row',flexWrap:'wrap',paddingHorizontal:8,gap:6},
   monthChoice:{flexGrow:1,flexBasis:90},
   yearChoice:{paddingHorizontal:12,gap:8},
+  yearInput:{flexGrow:1,minWidth:120},
+  wideYear:{flexDirection:'row',alignItems:'center',flexWrap:'wrap'},
 });

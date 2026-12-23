@@ -34,7 +34,7 @@ async function fixtureRoutes(page,ctx){
   }));
   const lookup=responses(fixture,data);
   const headers={'X-Ledger-Session':'synthetic','X-Ledger-User':owner.userId,'X-Ledger-Id':owner.ledgerId};
-  const state={seed,requests:[],language:'en',errors:[],screen:'chart'};
+  const state={seed,revision:fixture.revision,requests:[],language:'en',errors:[],screen:'chart'};
   await page.route(origin+'/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname;
     const send=json=>route.fulfill({headers,json});
@@ -55,9 +55,9 @@ async function fixtureRoutes(page,ctx){
   return state;
 }
 
-async function capture(page,output,name){
+async function capture(page,output,name,fullPage=true){
   await page.evaluate(()=>document.fonts.ready);
-  await page.screenshot({path:join(output,name+'.png'),animations:'disabled',fullPage:true});
+  await page.screenshot({path:join(output,name+'.png'),animations:'disabled',fullPage});
   writeFileSync(join(output,name+'.txt'),await page.locator('body').ariaSnapshot());
 }
 async function load(page,origin){
@@ -91,7 +91,7 @@ async function inspect(page,{check,output}){
   check('return to payment trigger',await row.evaluate(node=>node===document.activeElement),true);
   await button(page,'Quick look').click();
   check('compact replaces chart',await slider.count(),0);
-  check('compact trend exists',await page.locator('.is-compact [data-trace=current]').count(),1);
+  check('compact trend exists',await page.locator('.home-spark path').count(),1);
   await capture(page,output,'quick');
   await button(page,'Chart').click();
   check('same point after two swaps',await slider.getAttribute('aria-valuenow'),'1');
@@ -101,21 +101,20 @@ async function inspect(page,{check,output}){
 
 async function compare(page,{check,output}){
   await page.locator('.home-reason > button').click();
-  const groups=page.locator('.home-contributors summary');
-  const changes=await groups.allTextContents();
-  check('contributors and offset amounts',changes,['Transport · +CAD 160.00','Taxi · −CAD 50.00','Skin Care · +CAD 30.00','Other changes · −CAD 20.00']);
+  const groups=page.locator('.home-changed summary');
+  check('sum from the earlier total to this one',await page.locator('.change-sum').evaluateAll(rows=>rows.map(row=>[...row.children].map(part=>part.textContent).join(' '))),
+    ['Feb 1–9 CAD 726.20','Union Rail difference +CAD 160.00','Taxi difference −CAD 50.00','Skin Care difference +CAD 30.00','Other changes −CAD 20.00','Mar 1–9 CAD 846.20']);
+  check('contributing payments',await page.locator('.change-proof .home-payment strong').allTextContents(),['Union Rail','Union Rail']);
   await groups.first().click();
-  check('contributing payments',await page.locator('.home-contributors details[open] .home-payment strong').allTextContents(),['Union Rail','Union Rail']);
-  await groups.nth(1).click();
-  check('empty comparison shows the correct period',await page.locator('.home-contributors details').nth(1).locator('p').innerText(),'Mar 1 – Mar 9 · No payments');
+  check('empty comparison shows the correct period',await page.locator('.home-changed details').first().locator('p').innerText(),'Mar 1 – Mar 9 · No payments');
   await capture(page,output,'explanation');
-  await groups.nth(1).click();
-  const payment=page.locator('.home-contributors details[open] .home-payment').last();
+  await groups.first().click();
+  const payment=page.locator('.change-proof .home-payment').last();
   await payment.press('Enter');
   await page.getByRole('dialog',{name:'Union Rail'}).waitFor();
   await capture(page,output,'previous-payment');
   await page.goBack();
-  await page.getByRole('slider').waitFor();
+  await page.locator('.home-changed').waitFor();
   check('restore prior contributor focus',await payment.evaluate(node=>document.activeElement===node),true);
 }
 

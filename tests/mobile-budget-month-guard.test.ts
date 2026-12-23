@@ -10,6 +10,7 @@ const {BudgetScreen}=await import('../mobile/src/screens/BudgetScreen');
 it('does not render or enable editing for a view from a different month',()=>{
  let tree:any;act(()=>{tree=create(React.createElement(BudgetScreen,{dark:false}));});
  expect(JSON.stringify(tree.toJSON())).not.toContain('Available to assign');
+ expect(JSON.stringify(tree.toJSON())).toContain('November 2026');
  expect(tree.root.findAllByProps({accessibilityLabel:'Save assignment for Food'})).toHaveLength(0);
  act(()=>tree.unmount());
 });

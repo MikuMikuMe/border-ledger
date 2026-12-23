@@ -1,7 +1,7 @@
-import {matchLocale, translatorFor} from '../../../../shared/i18n';
+import {matchLocale, systemMessage, translatorFor} from '../../../../shared/i18n';
 import type {ActivityQuery,Report,ReportQuery,Transaction,Reporting,Operation} from './contracts';
 import currencies from '../../../../contracts/currencies.json';
-import {reportConversionState} from '../../../../src/domain/reporting';
+import {reportConversionState, validDateRange} from '../../../../src/domain/reporting';
 type Translate=ReturnType<typeof translatorFor>;
 export function transactionStatusLabel(status:string,t:Translate) {
   if(status==='confirmed')return '';
@@ -126,6 +126,90 @@ export function formatReportAmount(amount:string,currency:string, locale?: strin
   return formatMoney(amount,currency,'code', locale).replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
 }
 
+/** One amount style for a screen: 20.00 CAD, as on Home. */
+export function amountWithCode(value:string,currency:string,locale?:string){
+  return formatReportAmount(value,currency,locale)+'\u00a0'+currency;
+}
+export function monthLabel(month:string,locale?:string){
+  const date=new Date(month+'-01T12:00:00Z');
+  return Number.isNaN(date.getTime())?month:new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:'UTC'}).format(date);
+}
+export function dayLabel(value:string,locale?:string){
+  return shortDate(value.slice(0,10),locale)??value;
+}
+
+/** The server names a rhythm in capitals: MONTHLY reads as Monthly. */
+export function frequencyLabel(value:string,t:Translate){
+  const text=systemMessage(t,value.replaceAll('_',' '));
+  return text===text.toUpperCase()?text.charAt(0)+text.slice(1).toLowerCase():text;
+}
+
+export type DetailAmount={
+  originalAmount:string;
+  originalCurrency:string;
+  reportingAmount:string|null;
+  reportingCurrency:string|null;
+  rateUnavailable:boolean;
+  /** True when the authoritative evidence is a manual row, so callers keep manual/refund wording distinct. */
+  manual:boolean;
+};
+
+/** The one signed-minor formatter shared by the Activity row and the detail receipt. */
+export function displayTransactionAmount(transaction:Transaction,locale?:string):string {
+  return displayMinor({raw:rawMinorOf(transaction),currency:transaction.currency},locale);
+}
+
+function displayMinor({raw,currency}:{raw:string;currency:string},locale?:string):string {
+  return (BigInt(raw)>0n?'+':'')+formatReportAmount(raw,currency,locale)+' '+currency;
+}
+
+function rawMinorOf(transaction:Transaction):string {
+  return transaction.sourceAmountMinor??(['expense','fee'].includes(transaction.kind)?'-':'')+transaction.signedMinorUnits.replace(/^-/,'');
+}
+
+// Unscoped Activity has no evidence row. Only show its original amount.
+type DetailEvidence=Pick<import('../../../../shared/report-evidence').ReportEvidenceRow,'convertedMinorUnits'|'reason'|'effectiveDate'|'requestedDate'|'snapshotDigest'|'currency'|'source'>;
+
+function reportingAmountFor(evidence:DetailEvidence,target:string,raw:string):{amount:{raw:string;currency:string}|null;rateUnavailable:boolean}{
+  switch(evidence.reason){
+    case 'identity':return {amount:target===evidence.currency?{raw,currency:target}:null,rateUnavailable:false};
+    case 'snapshot_unavailable':case 'rate_unavailable':return {amount:null,rateUnavailable:true};
+    case 'converted':break;
+    default:return {amount:null,rateUnavailable:false};
+  }
+  if(evidence.convertedMinorUnits===null||!hasSnapshot(evidence))return {amount:null,rateUnavailable:true};
+  // Evidence amounts carry the spending sign (expense positive, refund negative);
+  // detail shows the transaction sign, so negate to match the original amount.
+  return {amount:{raw:String(-evidence.convertedMinorUnits),currency:target},rateUnavailable:false};
+}
+
+function reportingLabels(amount:{raw:string;currency:string}|null,locale?:string) {
+  if(!amount)return {reportingAmount:null,reportingCurrency:null,reportingText:null};
+  return {reportingAmount:amount.raw,reportingCurrency:amount.currency,reportingText:displayMinor(amount,locale)};
+}
+
+export function detailAmounts(
+  transaction:Transaction,
+  evidence:DetailEvidence|undefined,
+  reportingCurrency:string|null|undefined,
+  locale?:string,
+):DetailAmount&{originalText:string;reportingText:string|null} {
+  const raw=rawMinorOf(transaction);
+  const target=reportingCurrency;
+  const {amount:converted,rateUnavailable}=target&&evidence?.currency===transaction.currency
+    ?reportingAmountFor(evidence,target,raw):{amount:null,rateUnavailable:false};
+  return {
+    originalAmount:raw,originalCurrency:transaction.currency,
+    ...reportingLabels(converted,locale),rateUnavailable,
+    manual:transaction.sourceLabel==='manual'||evidence?.source==='manual',
+    originalText:displayMinor({raw,currency:transaction.currency},locale),
+  };
+}
+
+function hasSnapshot(evidence:{effectiveDate:string|null;requestedDate:string;snapshotDigest:string|null}):boolean{
+  return Boolean(evidence.effectiveDate&&validDateRange(evidence.effectiveDate,evidence.requestedDate)&&evidence.snapshotDigest&&/^[a-f0-9]{64}$/.test(evidence.snapshotDigest));
+}
+
 const shortDateFormatters=new Map<string|undefined,Intl.DateTimeFormat>();
 function shortDateFormatter(locale?:string) {
   let formatter=shortDateFormatters.get(locale);
@@ -223,12 +307,13 @@ export function reportChartLanes(report:Report,lanes:ReturnType<typeof reportLan
   const missingRates=datesWithPossiblyMissingRates(report);
   return {lanes:lanes.map(lane=>fillReportDays(lane,days,missingRates)),recordedOnly:days.length===0,missingRates};
 }
+export function matchesAccount(transaction:Transaction,accountId?:string|null){return accountId==null||transaction.accountId===accountId;}
 function matchesFacets(transaction:Transaction,q:Partial<ActivityQuery>){return (!q.currency||transaction.currency===q.currency)&&(!q.category||transaction.category===q.category)&&(!q.status||transaction.status===q.status)&&(!q.source||transaction.sourceLabel===q.source);}
 function searchableValues(transaction:Transaction){return [transaction.merchant,transaction.accountLabel,transaction.status,transaction.sourceLabel,transaction.category,transaction.note];}
 function matchesSearch({transaction,search}:{transaction:Transaction;search:string|undefined}){return !search||searchableValues(transaction).some(value=>value?.toLocaleLowerCase().includes(search));}
 export function filterActivity(rows:Transaction[],q:Partial<ActivityQuery>):Transaction[] {
   const search=q.query?.trim().toLocaleLowerCase();
-  return rows.filter(transaction=>matchesFacets(transaction,q)&&matchesSearch({transaction,search}));
+  return rows.filter(transaction=>matchesAccount(transaction,q.accountId)&&matchesFacets(transaction,q)&&matchesSearch({transaction,search}));
 }
 export function mergeRows<T extends {id:string;revision:number}>(previous:T[],next:T[]):T[] {
   const map=new Map(previous.map(t=>[t.id,t]));next.forEach(t=>{if(!map.has(t.id)||map.get(t.id)!.revision<=t.revision)map.set(t.id,t);});return [...map.values()];

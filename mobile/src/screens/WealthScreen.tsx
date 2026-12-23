@@ -244,7 +244,6 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const [detailBody, setDetailBody] = useState<string | null>(null);
   const detailService = service ?? nativeWealthService;
   const detailRequest = useRef(0);
-  const detailOpen = useRef(false);
   const quoteRequest = useRef(0);
   const quoteReceiptError = useRef<string | null>(null);
   const bankTransactionsRequest = useRef(0);
@@ -260,7 +259,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
     setDetailError('');
     setDetailLoading(false);
   };
-  detailOpen.current = Boolean(detailBody || investmentDetail || detailLoading || detailError);
+  const detailOpen = Boolean(detailBody || investmentDetail || detailLoading || detailError);
 
   const refreshQuoteSettings = () => {
     const readQuoteSettings = detailService.readQuoteSettings;
@@ -332,17 +331,18 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   }, [controller]);
 
   useEffect(() => {
+    if (!detailOpen) return;
     if (!isFocused) {
-      if (detailOpen.current) closeInvestmentDetail();
+      closeInvestmentDetail();
       return undefined;
     }
+    // Subscribe after the shell so Back closes the active detail first.
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!detailOpen.current) return false;
       closeInvestmentDetail();
       return true;
     });
     return () => subscription.remove();
-  }, [isFocused]);
+  }, [isFocused, detailOpen]);
 
   useEffect(() => {
     const onChanged = detailService.onChanged;
@@ -445,7 +445,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const state = controller.state.current();
   const data = state.data;
   const mutation = controller.mutation.current();
-  useRouteRefresh(isFocused && !detailOpen.current && !investmentOperation && !mutation.blocked ? ()=>controller.load() : undefined);
+  useRouteRefresh(isFocused && !detailOpen && !investmentOperation && !mutation.blocked ? ()=>controller.load() : undefined);
   const message = controller.message();
   const overviewCoverage = selected === 'overview' && state.phase === 'ready' && (data?.stale || data?.missingData?.length);
   const retry = () => { void controller.load(); };
@@ -467,6 +467,6 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
 
 const styles = StyleSheet.create({
   root: { gap: 12, paddingTop: 4 },
-  message: { fontFamily: 'DMSans', fontSize: 15, lineHeight: 22 },
-  mutation: { fontFamily: 'DMSans', fontSize: 15, lineHeight: 22, paddingVertical: 8 },
+  message: { fontFamily: 'Manrope-500', fontSize: 15, lineHeight: 22 },
+  mutation: { fontFamily: 'Manrope-500', fontSize: 15, lineHeight: 22, paddingVertical: 8 },
 });

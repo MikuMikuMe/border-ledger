@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -63,17 +64,23 @@ function localTarget(origin, target) {
   if (target.origin !== origin) throw Error('Wrong run origin');
 }
 
+function nodeEnv() {
+  const value = process.env.NODE_ENV;
+  return [undefined, 'development', 'test', 'production'].includes(value) ? value ?? 'unset' : 'other';
+}
+
 async function run(paths, checkout) {
   const server = createServer(socket => socket.destroy());
   const assertions = [];
   let stage = 'fixture preflight';
   const receipt = {
     task: Number(task), case: scenario, command: `node scripts/qa/pulse.mjs --task ${task} --case ${scenario}`,
-    ...checkout, output: paths.output, environment: { node: process.version, platform: process.platform },
+    ...checkout, output: paths.output, environment: { node: process.version, platform: process.platform, inheritedNodeEnv: nodeEnv() },
     expected: 'all named checks pass', actual: {}, assertions, errors: [], result: 'fail',
   };
   process.once('exit', code => {
     try {
+      receipt.environment.finalNodeEnv = nodeEnv();
       finish(paths, receipt, code);
     } catch {
       artifactError();
@@ -89,15 +96,20 @@ async function run(paths, checkout) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     Object.assign(receipt.environment, { origin, storageId: fixture.storageId, clock: fixture.clock, fixtureRevision: fixture.revision });
     stage = 'load task module';
+    // Let Vite builds and Vitest subprocesses select their own defaults.
+    delete process.env.NODE_ENV;
     const execute = (await import(`./pulse/task-${task}.mjs`))[scenario];
     stage = 'find scenario';
     if (typeof execute !== 'function') throw Error();
     stage = 'execute scenario';
-    const context = { ...paths, fixture, check, origin, server, validateTarget: localTarget.bind(null, origin) };
+    const context = { ...paths, checkout, fixture, check, origin, server, validateTarget: localTarget.bind(null, origin) };
     const observations = await execute(context);
+    stage = 'verify unchanged checkout';
+    verifyCheckout(checkout);
     stage = 'verify assertions';
     if (!assertions.length || receipt.errors.length) throw Error();
     receipt.actual = task === '2' ? observations : { passed: assertions.length };
+    if (task === '41' && scenario === 'happy') receipt.dossier = observations;
     receipt.result = 'pass';
   } catch {
     receipt.errors.push(stage);
@@ -106,12 +118,32 @@ async function run(paths, checkout) {
   }
 }
 
+function verifyCheckout({ revision, sourceSha256 }) {
+  const current = identifyCheckout();
+  if (revision !== current.revision || sourceSha256 !== current.sourceSha256) throw Error();
+}
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function sourceDigest(root) {
+  const tracked = git('-C', root, 'diff', '--no-renames', '--name-only', '-z', 'HEAD');
+  const added = git('-C', root, 'ls-files', '--others', '--exclude-standard', '-z',
+    '--', 'scripts', 'src', 'shared', 'tests', 'worker', 'mobile', 'android');
+  const names = new Set((tracked + added).split('\0').filter(Boolean));
+  const files = [...names].sort().map(name => {
+    const path = join(root, name);
+    return [name, existsSync(path) ? digest(readFileSync(path)) : null];
+  });
+  return digest(JSON.stringify(Object.fromEntries(files)));
+}
+
 function identifyCheckout() {
   try {
     const root = resolve(git('rev-parse', '--show-toplevel'));
     if (resolve(git('-C', import.meta.dirname, 'rev-parse', '--show-toplevel')) !== root) throw Error();
     return {
       revision: git('rev-parse', 'HEAD'),
+      sourceSha256: sourceDigest(root),
       dirty: Boolean(git('status', '--porcelain', '--untracked-files=normal')),
     };
   } catch {

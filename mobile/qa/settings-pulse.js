@@ -1,6 +1,22 @@
 // In-memory service for the isolated QA application. Never registered in the shipping bundle.
 import {preferenceChange} from '../../shared/pulse-preferences.ts';
 
+export function createReportingProbe(){
+  const initial={reportingTimezone:'America/Toronto',weekStart:1,preferredCurrency:'CAD',revision:7,updatedAt:null};
+  let current=initial,editable=false;
+  return {
+    reset(comparison){current=initial;editable=comparison;},
+    readReporting:async()=>({...current}),
+    async startUpdateReporting({operationId,expectedRevision,value}){
+      if(!editable)throw Error('Unsupported probe operation');
+      if(expectedRevision!==current.revision)throw Error('Conflict');
+      const updatedAt=new Date().toISOString();
+      current={...value,revision:current.revision+1,updatedAt};
+      return {operationId,kind:'reporting_preferences',status:'completed',updatedAt,resultId:null};
+    },
+  };
+}
+
 function remember(settings,input,now){
   const item=settings.memory.find(row=>row.itemId===input.itemId);
   if(item)Object.assign(item,input,{revision:item.revision+1,lastUsedAt:null});
@@ -60,9 +76,9 @@ export function createSettingsProbe(userId,ledgerId,revision='synthetic-revision
 
 let probe;
 export let discoverySaved=false;
-export function resetSettingsPulse(){
+export function resetSettingsPulse(owner={userId:'ux-user',ledgerId:'ux-ledger'}){
   discoverySaved=false;
-  probe=createSettingsProbe('ux-user','ux-ledger');
+  probe=createSettingsProbe(owner.userId,owner.ledgerId);
 }
 export async function settingsPulse(body){
   const reply=await probe(body);

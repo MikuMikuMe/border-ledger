@@ -10,7 +10,7 @@ import {createFixture} from './fixture.mjs';
 import {projection} from './web-baseline-data.mjs';
 import {bundle,interception} from './web-matched-host.mjs';
 import {journey,traceActivity,tracePicker,traceDrag,traceRecurring} from './web-matched-journeys.mjs';
-import {compare} from './web-matched-summary.mjs';
+import {summary} from './web-matched-summary.mjs';
 
 const [id,requested='matrix',size,width,network]=process.argv.slice(2);
 const control=new Map([
@@ -72,15 +72,6 @@ async function ready(cell,build){
     await session.send('Performance.enable');
   }
   return {...cell,session,page,state,cold,variant:build.variant,observations:[],capture:mode==='smoke'};
-}
-
-function summary(arms){
-  const names=new Set(arms.flatMap(arm=>arm.observations.map(row=>row.name)));
-  return Object.fromEntries([...names].map(name=>{
-    const samples=arms.map(arm=>arm.observations.filter(row=>row.name===name&&row.trial>0));
-    const n=['drag','scrub','scroll'].includes(name)||name.endsWith('-refresh')?10:20;
-    return [name,compare(...samples,n)];
-  }));
 }
 
 async function saveArm(dir,{page,state,cold,variant,observations}){
@@ -155,7 +146,7 @@ async function main(){
       args:['--disable-gpu','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
     save(root,'manifest',{candidateStyleControl:control,command:['node','scripts/qa/pulse/web-matched.mjs',...process.argv.slice(2)].join(' '),
       revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),browser:browser.version(),origin,
-      builds:builds.map(({variant,hashes})=>({variant,hashes}))});
+      builds:builds.map(({variant,hashes,nodeEnv})=>({variant,hashes,nodeEnv}))});
     for(const rows of filter([50,500,3001],size)){
       for(const viewport of filter([1440,320],width)){
         for(const condition of filter(['normal','slow','offline'],network)){

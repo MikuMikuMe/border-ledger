@@ -47,7 +47,7 @@ internal fun ownerReportRequestUrl(origin: String, query: OwnerReportQuery): Str
     query.reportingCurrency?.let { params["reportingCurrency"] = it }
     query.category?.let { params["category"] = it }
     if (query.evidence) params["evidence"] = "true"
-    return "$origin/api/mobile/v1/reports/summary${params.entries.joinToString(prefix = "?", separator = "&") { "${URLEncoder.encode(it.key, Charsets.UTF_8.name())}=${URLEncoder.encode(it.value, Charsets.UTF_8.name())}" }}"
+    return "$origin/api/mobile/v1/reports/summary${queryString(params)}"
 }
 
 private fun OwnerTransactionQuery.validateCategoryAndDates() {
@@ -55,6 +55,10 @@ private fun OwnerTransactionQuery.validateCategoryAndDates() {
     require(from == null || from.matches(OWNER_DATE_PATTERN)) { "Invalid start date." }
     require(to == null || to.matches(OWNER_DATE_PATTERN)) { "Invalid end date." }
     require(from == null || to == null || from <= to) { "Invalid date range." }
+}
+
+private fun validateAccountId(id: String) {
+    require(id.isNotBlank() && id.length <= 256 && id.none { it.code < 32 }) { "Invalid account ID." }
 }
 
 data class OwnerTransactionQuery(
@@ -67,6 +71,7 @@ data class OwnerTransactionQuery(
     val category: String? = null,
     val from: String? = null,
     val to: String? = null,
+    val accountId: String? = null,
 ) {
     init {
         require(limit in 1..100) { "Transaction page size must be between 1 and 100." }
@@ -75,8 +80,29 @@ data class OwnerTransactionQuery(
         require(currency == null || CurrencyRegistry().metadata(currency) != null) { "Transaction currency is not registered." }
         require(status == null || status in OWNER_TRANSACTION_STATUSES) { "Transaction status is not supported." }
         require(source == null || source in OWNER_TRANSACTION_SOURCES) { "Transaction source is not supported." }
+        accountId?.let(::validateAccountId)
         validateCategoryAndDates()
     }
+}
+
+private fun queryString(values: Map<String, String>): String = values.entries.joinToString(prefix = "?", separator = "&") {
+    "${encode(it.key)}=${encode(it.value)}"
+}
+
+private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
+
+internal fun ownerTransactionRequestUrl(origin: String, query: OwnerTransactionQuery): String {
+    val params = linkedMapOf("limit" to query.limit.toString())
+    query.cursor?.let { params["cursor"] = it }
+    query.query?.takeIf { it.isNotBlank() }?.let { params["query"] = it }
+    query.currency?.let { params["currency"] = it }
+    query.status?.let { params["status"] = it }
+    query.source?.let { params["source"] = it }
+    query.category?.let { params["category"] = it }
+    query.from?.let { params["from"] = it }
+    query.to?.let { params["to"] = it }
+    query.accountId?.let { params["accountId"] = it }
+    return "$origin/api/mobile/v1/transactions${queryString(params)}"
 }
 
 interface OwnerLedgerApi {
@@ -94,6 +120,7 @@ class HttpWorkerOwnerLedgerApi(
     private val origin: String,
     environment: String,
     ownerCredentials: OwnerCredentialProvider,
+    private val connect: (MobileRequest) -> HttpURLConnection = { it.openJsonConnection(NETWORK_TIMEOUT_MILLIS) },
 ) : OwnerLedgerApi {
     private val ownerInterceptor = OwnerAuthInterceptor(ownerCredentials, ApiEnvironment(origin, environment))
 
@@ -102,29 +129,25 @@ class HttpWorkerOwnerLedgerApi(
     }
 
     override suspend fun readReport(query: OwnerReportQuery): ByteArray {
-        val limit = if (query.evidence) MAX_SNAPSHOT_BYTES else MAX_REPORT_BYTES
-        return read(ownerReportRequestUrl(origin, query), limit)
+        val url = ownerReportRequestUrl(origin, query)
+        if (!query.evidence) return read(url, MAX_REPORT_BYTES)
+        // Too many payments for one reply. Home then shows the totals, as with a server that has no evidence.
+        return read(url, MAX_SNAPSHOT_BYTES) { NO_EVIDENCE.encodeToByteArray() }
     }
 
-    override suspend fun readTransactions(query: OwnerTransactionQuery): ByteArray {
-        val params = linkedMapOf("limit" to query.limit.toString())
-        query.cursor?.let { params["cursor"] = it }
-        query.query?.takeIf { it.isNotBlank() }?.let { params["query"] = it }
-        query.currency?.let { params["currency"] = it }
-        query.status?.let { params["status"] = it }
-        query.source?.let { params["source"] = it }
-        query.category?.let { params["category"] = it }
-        query.from?.let { params["from"] = it }
-        query.to?.let { params["to"] = it }
-        return read("$origin/api/mobile/v1/transactions${queryString(params)}", MAX_TRANSACTION_PAGE_BYTES)
-    }
+    override suspend fun readTransactions(query: OwnerTransactionQuery): ByteArray =
+        read(ownerTransactionRequestUrl(origin, query), MAX_TRANSACTION_PAGE_BYTES)
 
-    private suspend fun read(url: String, maxBytes: Int): ByteArray {
+    private suspend fun read(
+        url: String,
+        maxBytes: Int,
+        onExcess: () -> ByteArray = { throw TransportFailure.Unavailable },
+    ): ByteArray {
         val request = ownerInterceptor.intercept(MobileRequest("GET", url))
         return withContext(Dispatchers.IO) {
-            val connection = request.openJsonConnection(NETWORK_TIMEOUT_MILLIS)
+            val connection = connect(request)
             try {
-                readBounded(responseStream(connection), maxBytes)
+                readBounded(responseStream(connection), maxBytes) ?: onExcess()
             } catch (error: TransportFailure) {
                 throw error
             } catch (_: IOException) {
@@ -146,12 +169,12 @@ class HttpWorkerOwnerLedgerApi(
         return stream ?: throw TransportFailure.Unavailable
     }
 
-    private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray = stream.use { input ->
+    private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray? = stream.use { input ->
         val output = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8 * 1024)
         var count = input.read(buffer)
         while (count >= 0) {
-            if (count > maxBytes - output.size()) throw TransportFailure.Unavailable
+            if (count > maxBytes - output.size()) return null
             output.write(buffer, 0, count)
             count = input.read(buffer)
         }
@@ -159,15 +182,10 @@ class HttpWorkerOwnerLedgerApi(
         output.toByteArray()
     }
 
-    private fun queryString(values: Map<String, String>): String = values.entries.joinToString(prefix = "?", separator = "&") {
-        "${encode(it.key)}=${encode(it.value)}"
-    }
-
-    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
-
     private companion object {
         const val NETWORK_TIMEOUT_MILLIS = 15_000
         const val MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
+        const val NO_EVIDENCE = """{"report":{}}"""
         const val MAX_REPORT_BYTES = 512 * 1024
         const val MAX_TRANSACTION_PAGE_BYTES = 512 * 1024
     }

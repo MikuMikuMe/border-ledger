@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react'),{create,act}=require('react-test-renderer');
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert:alerts.show},NativeModules:{},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert:alerts.show},NativeModules:{},Text:'Text',Image:'Image',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
 const alerts=vi.hoisted(()=>({show:vi.fn()}));
 const api=vi.hoisted(()=>({write:vi.fn(async()=>({status:'completed'}))}));
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:{startManualWrite:api.write}}));
@@ -41,7 +41,7 @@ describe('transaction editor',()=>{
   await act(async()=>{tree=create(React.createElement(TransactionEditor,{dark:false,transaction,controller,operationId:()=> 'operation_12345678',onClose:close}));});
   const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
   act(()=>field('Description').props.onChangeText('Unsaved description'));
-  act(()=>field('Transaction details').props.onPress());act(()=>field('Note (optional)').props.onChangeText('Keep this note'));
+  act(()=>field('Type').props.onPress());act(()=>field('Note (optional)').props.onChangeText('Keep this note'));
   await act(async()=>field('Save transaction').props.onPress());
   expect(controller.mutation.submit).toHaveBeenCalledOnce();expect(close).not.toHaveBeenCalled();
   expect(field('Description').props.value).toBe('Unsaved description');expect(field('Note (optional)').props.value).toBe('Keep this note');

@@ -31,7 +31,7 @@ it.each([
   await act(async()=>button.click());
   expect(confirm).toHaveBeenLastCalledWith(['Send receipt image?','',`To ${name} at ${endpoint}`,...details,'Provider charges may apply.'].join('\n'));
   expect(uploads).toEqual([]);
-  confirm.mockReturnValue(true);await act(async()=>{button.click();await new Promise(resolve=>setTimeout(resolve,20));});
+  confirm.mockReturnValue(true);await act(async()=>{button.click();await vi.waitFor(()=>expect(uploads).toHaveLength(1));});
   expect(uploads).toEqual([{configurationRevision:revision,image:'/9j/2Q==',contentType:'image/jpeg',text:'STORE\nTOTAL 12.50',confirmed:true}]);
  }finally{act(()=>root.unmount());host.remove();confirm.mockRestore();}
 });
@@ -43,7 +43,7 @@ it('does not submit the same receipt twice while provider analysis is running',a
   const input=host.querySelector('input[type=file]')!;Object.defineProperty(input,'files',{value:[new File([new Uint8Array([255,216,255,217])],'receipt.jpg',{type:'image/jpeg'})],configurable:true});
   await act(async()=>{input.dispatchEvent(new Event('change',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,0));});
   const button=[...host.querySelectorAll('button')].find(x=>x.textContent==='Analyze receipt image')!;
-  await act(async()=>{button.click();button.click();await new Promise(resolve=>setTimeout(resolve,20));});
+  await act(async()=>{button.click();button.click();await vi.waitFor(()=>expect(requests.some(path=>path.endsWith('/ocr/scan'))).toBe(true));});
   expect(requests.filter(path=>path.endsWith('/ocr/scan'))).toHaveLength(1);
  }finally{act(()=>root.unmount());host.remove();confirm.mockRestore();}
 });
@@ -62,7 +62,7 @@ it('keeps recognized text for the image total check after text improvement',asyn
   const input=host.querySelector('input[type=file]')!;Object.defineProperty(input,'files',{value:[new File([new Uint8Array([255,216,255,217])],'receipt.jpg',{type:'image/jpeg'})],configurable:true});
   await act(async()=>{input.dispatchEvent(new Event('change',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,0));});
   await act(async()=>{[...host.querySelectorAll('button')].find(x=>x.textContent==='Improve with AI')!.click();await new Promise(resolve=>setTimeout(resolve,0));});
-  await act(async()=>{[...host.querySelectorAll('button')].find(x=>x.textContent==='Analyze receipt image')!.click();await new Promise(resolve=>setTimeout(resolve,20));});
+  await act(async()=>{[...host.querySelectorAll('button')].find(x=>x.textContent==='Analyze receipt image')!.click();await vi.waitFor(()=>expect(imageBody).toBeDefined());});
   expect(imageBody?.text).toBe('STORE\nTOTAL 12.50');
  }finally{act(()=>root.unmount());host.remove();confirm.mockRestore();}
 });

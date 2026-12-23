@@ -29,8 +29,9 @@ export function providerChoice(profile:PulseSettings,{provider,revision}:Configu
     {provider,configurationRevision:revision,merchantSummary:false,transactionDetails:false};
 }
 export function alternatives(value:PulseValue):PulseValue[]{
-  if(value.type==='discoveries')return (['question','fact','fewer'] as const).map(mode=>({type:value.type,mode}));
+  if(value.type==='discoveries')return (['question','fact','fewer','off'] as const).map(mode=>({type:value.type,mode}));
   if(value.type==='summary')return [{type:'summary',frequency:'weekly'},{type:'summary',frequency:'monthly'}];
+  if(value.type==='note')return [value];
   if(value.type==='question'){
     const questions=['leader','payment_count','coincidence'] as const;
     return questions.flatMap(question=>(['week','month'] as const).map(period=>({type:'question',question,period})));

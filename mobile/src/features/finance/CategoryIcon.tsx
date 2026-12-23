@@ -8,8 +8,8 @@ import {getSymbol} from '../../../../shared/category-symbols';
 import {type PulseRequest} from '../../../../shared/pulse-operations';
 import React,{useRef,useState,useLayoutEffect,useReducer} from 'react';
 import {pulseText} from '../../components/ui/typography';
-import {Image,Keyboard,Modal,Pressable,ScrollView,Text,TextInput,View,useWindowDimensions} from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
+import {DetailModal} from '../../components/ui/DetailModal';
+import {Image,Keyboard,Pressable,Text,TextInput,View,useWindowDimensions} from 'react-native';
 import {categoryIconAssets} from './categoryIconAssets';
 import {resolveIcon,type IconCategory} from '../../../../shared/category-symbols';
 import {iconSections,iconSelection,saveChoice,type IconEditorProps} from '../../../../shared/icon-chooser';
@@ -86,10 +86,10 @@ function ChooserBody({props,editor,selection,busy,error,setChoice,query,setQuery
   setChoice(key:string|null):void;query:string;setQuery(value:string):void;
 }){
   const {dark,category}=props;
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:space.inset,paddingVertical:space.inset}}>
+  return <View style={{gap:space.inset,paddingVertical:space.inset}}>
     <Preview {...props} category={editor.active?category:selection.preview} current={editor.stage==='result'}/>
     {editor.active?<IconPanel dark={dark} editor={editor} busy={busy}/>:<Catalog dark={dark} category={category} editor={editor} busy={busy} error={error} selection={selection} setChoice={setChoice} query={query} setQuery={setQuery}/>}
-  </ScrollView>;
+  </View>;
 }
 
 function useChooserSave({props,choice,close}:{props:Props;choice:string|null|undefined;close():void}){
@@ -107,21 +107,18 @@ function useChooserSave({props,choice,close}:{props:Props;choice:string|null|und
 function Chooser(props:Props&{close():void}){
   const text=iconCopy(useMobileLanguage().language);
   const {dark,parent,close,category}=props;
-  const colors=dark?night:light;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
   const [,notify]=useReducer(n=>n+1,0);
   const [editor]=useState(()=>new IconGeneration({...props,notify,setChoice,send:nativeTool}));
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
   const {busy,error,confirm}=useChooserSave({props,choice,close});
-  const back=()=>editor.active?editor.keep():close();
-  return <Modal visible onRequestClose={()=>backFromChooser(busy||editor.saving,back)}>
-    <SafeAreaView style={{flex:1,backgroundColor:colors.canvas,paddingHorizontal:space.gutter}}>
-      <Header dark={dark} back={<IconAction label={text('Back')} onPress={back} dark={dark} disabled={editor.saving||busy}/>}
-        done={!editor.active&&<IconAction label={text(busy?'Saving…':'Done')} onPress={confirm} dark={dark} disabled={!selection.changed||error||busy}/>}/>
-      <ChooserBody props={props} editor={editor} selection={selection} busy={busy} error={error} setChoice={setChoice} query={query} setQuery={setQuery}/>
-    </SafeAreaView>
-  </Modal>;
+  const back=()=>editor.active?editor.keep():backFromChooser(busy||editor.saving,close);
+  const title=text('Category icon');
+  const footer=!editor.active&&<IconAction label={text(busy?'Saving…':'Done')} onPress={confirm} dark={dark} disabled={!selection.changed||error||busy}/>;
+  return <DetailModal dark={dark} title={title} compactClose closeLabel={text('Back')} onClose={back} fullScreen contentPadding={space.gutter} footer={footer}>
+    <ChooserBody props={props} editor={editor} selection={selection} busy={busy} error={error} setChoice={setChoice} query={query} setQuery={setQuery}/>
+  </DetailModal>;
 }
 
 function Catalog({dark,category,editor,busy,error,selection,setChoice,query,setQuery}:Theme&{
@@ -133,7 +130,7 @@ function Catalog({dark,category,editor,busy,error,selection,setChoice,query,setQ
   const colors=dark?night:light;
   const action=(label:string,onPress:()=>void)=><IconAction {...{label,onPress,dark}} disabled={busy}/>;
   const {preview,current,canReset}=selection;
-  const {groups,suggested}=iconSections(category.name,query);
+  const {groups,suggested,everyday}=iconSections(category.name,query);
   const options={dark,busy,setChoice,selected:preview.icon?.choice==='custom'?'custom':current.key};
   return <>
         <Suggested {...options} suggested={suggested} current={current} custom={options.selected==='custom'}/>
@@ -141,8 +138,9 @@ function Catalog({dark,category,editor,busy,error,selection,setChoice,query,setQ
         <TextInput {...ring} accessibilityLabel={text('Search icons')} placeholder={text('Search icons')} placeholderTextColor={colors.muted}
           value={query} onChangeText={setQuery} maxLength={80} style={{...pulseText.body,...ring.style,minHeight:shape.target,color:colors.ink,borderColor:colors.boundary,borderWidth:1,borderRadius:shape.control,padding:space.grid*3}}/>
         {canReset&&action(text('Use suggested icon'),()=>setChoice(null))}
+        {everyday&&<Families groups={[everyday]} {...options}/>}
         <IconPanel {...{editor,dark,busy}} custom={category.icon?.choice==='custom'}/>
-        <Families groups={groups} {...options}/></>;
+        <Families groups={groups} showEmpty={!everyday} {...options}/></>;
 }
 
 async function nativeTool(body:PulseRequest,signal:AbortSignal){
@@ -186,7 +184,7 @@ function IconPanel({dark,editor,busy,custom=false}:Theme&{editor:IconGeneration;
     {editor.stage==='review'&&<TechnicalDetails {...{dark,editor}}/>}
     {editor.stage==='result'&&<GeneratedResult {...{dark,editor}}/>}
     {panelActions(editor,text,custom).map(item=><IconAction key={item.label} dark={dark} label={item.label} primary={item.primary}
-      onPress={item.run} disabled={busy||!!item.disabled}/>)}
+      subtitle={item.subtitle} onPress={item.run} disabled={busy||!!item.disabled}/>)}
   </View>;
 }
 
@@ -221,18 +219,6 @@ function GeneratedResult({dark,editor}:Theme&{editor:IconGeneration}){
   </>;
 }
 
-function Header({dark,back,done}:Theme&{back:React.ReactNode;done:React.ReactNode}){
-  const stacked=useStackedPreview();
-  const text=iconCopy(useMobileLanguage().language);
-  const title=<Text accessibilityRole="header" style={{...heading,color:(dark?night:light).ink}}>{text('Category icon')}</Text>;
-  return <>
-    {stacked&&title}
-    <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:done?'space-between':'flex-start',alignItems:'center',gap:space.related}}>
-      {back}{!stacked&&title}{done}
-    </View>
-  </>;
-}
-
 type Options=Theme&{busy:boolean;setChoice(key:string):void;selected:string};
 type Sections=ReturnType<typeof iconSections>;
 function Suggested({suggested,current,custom,...options}:Options&Pick<Sections,'suggested'>&{custom:boolean;current:ReturnType<typeof resolveIcon>}){
@@ -247,10 +233,10 @@ function Suggested({suggested,current,custom,...options}:Options&Pick<Sections,'
         </View>;
 }
 
-function Families({groups,...options}:Options&Pick<Sections,'groups'>){
+function Families({groups,showEmpty=false,...options}:Options&Pick<Sections,'groups'>&{showEmpty?:boolean}){
   const text=iconCopy(useMobileLanguage().language);
   const colors=options.dark?night:light;
-  if(!groups.length)return <Text style={{...pulseText.body,color:colors.muted}}>{text('No matches. Try another name.')}</Text>;
+  if(showEmpty&&!groups.length)return <Text style={{...pulseText.body,color:colors.muted}}>{text('No matches. Try another name.')}</Text>;
   return <>{groups.map(([label,items])=><View key={label} style={{gap:space.related}}>
     <Text accessibilityRole="header" style={{...heading,color:colors.ink}}>{text(label)}</Text>
     <IconOptions {...options} items={items}/>
@@ -259,7 +245,8 @@ function Families({groups,...options}:Options&Pick<Sections,'groups'>){
 
 function IconOptions({items,...options}:Options&{items:Sections['suggested']}){
   if(!items.length)return null;
-  return <View style={{flexDirection:'row',flexWrap:'wrap',gap:space.related}}>
+  const fiveAcross=5*(shape.target+space.grid)+4*space.related;
+  return <View style={{flexDirection:'row',flexWrap:'wrap',gap:space.related,maxWidth:fiveAcross}}>
     {items.map(item=><Option key={item.key} {...options} item={item}/>)}
   </View>;
 }
@@ -299,12 +286,22 @@ function Preview({dark,category:preview,parent,merchant,amountLabel,current}:Pro
   </>;
 }
 
-function IconAction({label,onPress,dark,disabled,primary}:Theme&{label:string;onPress():void;disabled:boolean;primary?:boolean}){
+function GenerateLabel({label,subtitle,dark,disabled}:Theme&{label:string;subtitle:string;disabled:boolean}){
+  const colors=dark?night:light;
+  return <><Text aria-hidden style={{...pulseText.amount,color:disabled?colors.muted:colors.accent}}>{'✦'}</Text>
+    <View style={{flex:1}}><Text style={{...pulseText.amount,color:disabled?colors.muted:colors.ink}}>{label}</Text>
+    <Text style={{...pulseText.support,color:colors.muted}}>{subtitle}</Text></View>
+    <Text aria-hidden style={{...pulseText.amount,color:disabled?colors.muted:colors.accent}}>{'›'}</Text></>;
+}
+
+function IconAction({label,onPress,dark,disabled,primary,subtitle}:Theme&{label:string;onPress():void;disabled:boolean;primary?:boolean;subtitle?:string}){
   const colors=dark?night:light;
   const ring=useRing(dark);
+  const showSubtitle=primary&&subtitle;
   return <Pressable {...ring} accessibilityRole="button" accessibilityLabel={label}
     disabled={disabled} accessibilityState={{disabled}} onPress={onPress} style={{...ring.style,minHeight:shape.target,minWidth:shape.target,justifyContent:'center',
-      ...(primary?{backgroundColor:colors.selection,padding:space.inset,borderRadius:shape.tile}:{})}}>
-    <Text style={{...pulseText.amount,color:disabled?colors.muted:colors.accent}}>{label}</Text>
+      ...(primary?{backgroundColor:colors.selection,padding:space.inset,borderRadius:shape.tile,...(showSubtitle?{flexDirection:'row' as const,alignItems:'center' as const,gap:space.related}:{})}:{})}}>
+    {showSubtitle?<GenerateLabel {...{label,subtitle,dark,disabled}}/>:
+      <Text style={{...pulseText.amount,color:disabled?colors.muted:colors.accent}}>{label}</Text>}
   </Pressable>;
 }

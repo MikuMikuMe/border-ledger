@@ -27,7 +27,7 @@ private const val CHANNEL = "private_reminder"
 private const val GENERATION = "generation"
 private const val NOTICE = 3701
 
-private class AndroidReminderDevice(private val context: Context, private val container: AppContainer) : ReminderDevice {
+internal class AndroidReminderDevice(private val context: Context, private val container: AppContainer) : ReminderDevice {
     private val notifications get() = context.getSystemService(NotificationManager::class.java)
     private val jobs get() = WorkManager.getInstance(context)
 

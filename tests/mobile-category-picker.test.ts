@@ -3,10 +3,12 @@ import {describe,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');const {create,act}=require('react-test-renderer');
 const Keyboard=vi.hoisted(()=>({isVisible:vi.fn(()=>false),dismiss:vi.fn()}));
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({Keyboard,Image:'Image',Platform:{OS:'android'},useWindowDimensions:()=>({fontScale:2,width:360}),FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),NativeModules:{},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ScrollView:'ScrollView',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+const focusAndroidView=vi.hoisted(()=>vi.fn());
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({Keyboard,Image:'Image',Platform:{OS:'android'},useWindowDimensions:()=>({fontScale:2,width:360}),FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),NativeModules:{NativeAccessibilityFocus:{focus:focusAndroidView}},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ScrollView:'ScrollView',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:any)=>node?.handle??null,StyleSheet:{create:(v:unknown)=>v}}));
 const api=vi.hoisted(()=>({readCategories:vi.fn(async()=>JSON.stringify({categories:[{name:'Food',archived:false}]})),createCategory:vi.fn(async()=> '{}'),categoryAction:vi.fn(async(action:string)=>action==='preview'?JSON.stringify({from:'Food',to:'Dining',transactions:1,budget:{},conflicts:[],version:'v1'}):'{}')}));
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:api}));
 const {CategoryPicker}=await import('../mobile/src/features/finance/CategoryPicker');
+const {ManualEntryForm}=await import('../mobile/src/features/finance/ManualEntryForm');
 const {ActivityDetail}=await import('../mobile/src/features/finance/FinanceViews');
 const {CategoryServicesContext}=await import('../mobile/src/features/finance/categoryServices');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
@@ -18,9 +20,11 @@ describe('mobile category picker',()=>{
   await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},
    React.createElement(CategoryPicker,{dark:false,value:category.name,disabled:false,onChange:vi.fn()})));});
   act(()=>tree.root.findByProps({accessibilityLabel:'Change category icon'}).props.onPress());
-  const images=tree.root.findAllByType('Image');
+  // Form arrows and the back arrow are interface icons, not category icons.
+  const images=tree.root.findAllByType('Image').filter((node:any)=>![18,24].includes(node.props.style.width));
   expect(tree.root.findAllByType('Canvas')).toHaveLength(0);
-  expect(images).toHaveLength(48);
+  const {symbols}=await import('../shared/category-symbols');
+  expect(images).toHaveLength(symbols.length+2);
   expect(images.every((node:any)=>node.props.accessible===false&&node.props.style.width===22)).toBe(true);
   expect(images[0].props.style.tintColor).toBe('#00654E');
   expect(images[1].props.source).toBe(images[0].props.source);
@@ -36,7 +40,13 @@ describe('mobile category picker',()=>{
   expect(label('−30.00 CAD').props.style.width).toBe('100%');
   expect(label('Category icon').props.style.lineHeight).toBeUndefined();
   expect(label('Suggested').props.style.lineHeight).toBeUndefined();
-  expect(label('Back').parent.parent.parent===label('Done').parent.parent.parent).toBe(true);
+  expect(tree.root.findByProps({accessibilityLabel:'Back'})).toBeTruthy();
+  const modal=tree.root.findByType('Modal');
+  expect(modal.findByProps({accessibilityLabel:'Done'})).toBeTruthy();
+  expect(modal.findAllByType('ScrollView')).toHaveLength(1);
+  const catalog=modal.findByType('ScrollView');
+  expect(catalog.findByProps({accessibilityLabel:'Search icons'})).toBeTruthy();
+  expect(catalog.findAllByProps({accessibilityLabel:'Done'})).toHaveLength(0);
   act(()=>tree.unmount());
  });
  it('restores the icon trigger after touch Done and cancels return on immediate reopen',async()=>{
@@ -73,6 +83,7 @@ describe('mobile category picker',()=>{
   await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},
    React.createElement(CategoryPicker,{dark:false,value:'Skin Care',disabled:false,onChange:vi.fn()})));});
   act(()=>tree.root.findByProps({accessibilityLabel:'Change category icon'}).props.onPress());
+  expect(tree.root.findAllByType('Modal')).toHaveLength(1);
   act(()=>tree.root.findByProps({accessibilityLabel:'Search icons'}).props.onChangeText('Heart'));
   Keyboard.isVisible.mockReturnValueOnce(true);
   act(()=>tree.root.findByType('Modal').props.onRequestClose());
@@ -83,12 +94,31 @@ describe('mobile category picker',()=>{
   expect(service.categoryAction).not.toHaveBeenCalled();
   act(()=>tree.unmount());
  });
+ it('opens the icon chooser as a step inside the host modal and Back returns to the editor step',async()=>{
+  const readCategories=async()=>JSON.stringify({categories:[{name:'Food',categoryId:'food',archived:false},{name:'Skin Care',categoryId:'skin',archived:false}]});
+  const service={...api,readCategories,categoryAction:vi.fn(async()=>'{}')};
+  let tree:any;
+  await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},
+   React.createElement(ActivityDetail,{dark:false,selected:{id:'tx',occurredAt:'2026-10-10',currency:'CAD',signedMinorUnits:'-1200',merchant:'Coffee',accountLabel:null,status:'confirmed',sourceLabel:null,category:'Food',note:null,kind:'expense',revision:3,accountId:null},draft:{category:'Food',note:'Keep this note'},mutation:{blocked:false,status:'ready'},onDraft:vi.fn(),onSave:vi.fn(),onClose:vi.fn()})));});
+  const button=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+  const all=(label:string)=>tree.root.findAllByProps({accessibilityLabel:label});
+  act(()=>button('Choose category').props.onPress());
+  expect(tree.root.findAllByType('Modal')).toHaveLength(1);
+  act(()=>button('Change category icon').props.onPress());
+  expect(tree.root.findAllByType('Modal')).toHaveLength(1);
+  expect(tree.root.findByProps({accessibilityLabel:'Search icons'})).toBeTruthy();
+  act(()=>all('Back').find((n:any)=>n.type==='Pressable').props.onPress());
+  expect(tree.root.findAllByType('Modal')).toHaveLength(1);
+  expect(tree.root.findAllByProps({accessibilityLabel:'Search icons'})).toHaveLength(0);
+  expect(tree.root.findByProps({accessibilityLabel:'Note'})).toBeTruthy();
+  act(()=>tree.unmount());
+ });
  it('selects an existing category and explicitly creates a new one',async()=>{
   const onChange=vi.fn();let tree:any;
   await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:api},React.createElement(CategoryPicker,{dark:false,value:'',disabled:false,onChange})));});
   expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Choose category')[0].props.accessibilityValue).toEqual({text:'No category selected'});
   const selector=tree.root.findByProps({accessibilityLabel:'Choose category'});
-  expect(selector.findByProps({testID:'disclosure-indicator'})).toBeTruthy();expect(tree.root.findAllByProps({accessibilityLabel:'Manage categories'})).toHaveLength(0);
+  expect(selector.findAllByType('Image').length).toBeGreaterThan(0);expect(tree.root.findAllByProps({accessibilityLabel:'Manage categories'})).toHaveLength(0);
   act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Food'}).props.onPress());
   expect(onChange).toHaveBeenCalledWith('Food');
@@ -100,6 +130,83 @@ describe('mobile category picker',()=>{
 });
 
 describe('transaction category selection',()=>{
+ it('keeps a partial match before explicit creation and only submits the displayed match',async()=>{
+  const service={...api,createCategory:vi.fn()},onChange=vi.fn();
+  let tree:any;
+  await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},
+   React.createElement(CategoryPicker,{dark:false,value:'',disabled:false,onChange})));});
+  try{
+   const field=()=>tree.root.findByProps({accessibilityLabel:'Search or add a category'}).props;
+   const submit=(text:string)=>act(()=>field().onSubmitEditing({nativeEvent:{text}}));
+   act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
+   submit('');
+   act(()=>field().onChangeText('Coffee'));
+   submit('Coffee');
+   act(()=>field().onChangeText('Foo'));
+   submit('Coffee');
+   expect(onChange).not.toHaveBeenCalled();
+   const labels=tree.root.findAllByType('Pressable').map((n:any)=>n.props.accessibilityLabel);
+   expect(labels.slice(0,2)).toEqual(['Food','Create “Foo”']);
+   submit('Foo');
+   expect(onChange.mock.calls).toEqual([['Food']]);
+   expect(service.createCategory).not.toHaveBeenCalled();
+   expect(tree.root.findAllByProps({accessibilityLabel:'Search or add a category'})).toHaveLength(0);
+  }finally{act(()=>tree.unmount());}
+ });
+ it('shows no-match copy, keeps search focus on Enter, and returns focus to the category trigger',async()=>{
+  focusAndroidView.mockClear();
+  const service={...api,createCategory:vi.fn()},onChange=vi.fn();
+  let tree:any;
+  const setNativeProps=vi.fn();
+  const createNodeMock=({props}:any)=>props.accessibilityLabel==='Choose category'?{handle:77,setNativeProps}:null;
+  await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},
+   React.createElement(CategoryPicker,{dark:false,value:'',disabled:false,onChange})),{createNodeMock});});
+  vi.useFakeTimers();
+  try{
+   const field=()=>tree.root.findByProps({accessibilityLabel:'Search or add a category'}).props;
+   const submit=(text:string)=>act(()=>field().onSubmitEditing({nativeEvent:{text}}));
+   act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
+   expect(field().submitBehavior).toBe('submit');
+   act(()=>field().onChangeText('Skin Care'));
+   const texts=tree.root.findAllByType('Text').map((n:any)=>n.children.join(''));
+   expect(texts).toContain('No matching categories.');
+   expect(texts.indexOf('Create “Skin Care”')).toBeGreaterThan(texts.indexOf('No matching categories.'));
+   submit('Skin Care');
+   expect(onChange).not.toHaveBeenCalled();expect(service.createCategory).not.toHaveBeenCalled();
+   expect(field().value).toBe('Skin Care');
+   act(()=>field().onChangeText('Foo'));
+   submit('Foo');
+   expect(onChange.mock.calls).toEqual([['Food']]);
+   act(()=>vi.advanceTimersByTime(400));
+   expect(focusAndroidView).toHaveBeenCalledWith(77);
+  }finally{act(()=>tree.unmount());vi.useRealTimers();}
+ });
+ it('returns focus to the visible category trigger after controlled ManualEntryForm picker selection',async()=>{
+  focusAndroidView.mockClear();
+  const service={...api,createCategory:vi.fn(async()=>'{}')};
+  let current={accountId:'a1',date:'2026-11-07',merchant:'Sephora',amount:'30',currency:'CAD',kind:'expense',direction:'out',category:'',note:''};
+  const account={id:'a1',displayName:'Everyday',institution:'Example Bank',instrument:null,currencies:['CAD'],lastSuccessfulSyncAt:null};
+  const setNativeProps=vi.fn();
+  const createNodeMock=({props}:any)=>props.accessibilityLabel==='Choose category'?{handle:88,setNativeProps}:null;
+  let tree:any;
+  const element=()=>React.createElement(ManualEntryForm,{dark:false,accounts:[account],draft:current,onDraft:(v:any)=>{current=v;},mutation:{blocked:false,status:'ready'},onSave:vi.fn(),onClose:vi.fn()});
+  vi.useFakeTimers();
+  try{
+   await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},element()),{createNodeMock});});
+   await act(async()=>{});
+   const choose=()=>tree.root.findAllByProps({accessibilityLabel:'Choose category'}).find((n:any)=>n.type==='Pressable');
+   act(()=>choose().props.onPress());
+   const field=()=>tree.root.findByProps({accessibilityLabel:'Search or add a category'});
+   act(()=>field().props.onChangeText('Foo'));
+   act(()=>field().props.onSubmitEditing({nativeEvent:{text:'Foo'}}));
+   expect(current.category).toBe('Food');
+   act(()=>tree.update(React.createElement(CategoryServicesContext.Provider,{value:service},element())));
+   act(()=>vi.advanceTimersByTime(400));
+   expect(setNativeProps.mock.calls).toEqual([[{hasTVPreferredFocus:true}],[{hasTVPreferredFocus:false}]]);
+   expect(focusAndroidView).toHaveBeenCalledWith(88);
+   expect(choose().props.accessibilityValue.text).toBe('Food');
+  }finally{act(()=>tree?.unmount());vi.useRealTimers();}
+ });
  it('keeps a first keystroke delivered as soon as the search field mounts',async()=>{
   let tree:any;
   const field=()=>tree.root.findByProps({accessibilityLabel:'Search or add a category'});
@@ -157,7 +264,7 @@ describe('transaction category selection',()=>{
   const onChange=vi.fn();let tree:any;
   const element=(value:string)=>React.createElement(CategoryServicesContext.Provider,{value:service},React.createElement(CategoryPicker,{dark:false,value,merchant:'METRO',history,disabled:false,onChange}));
   await act(async()=>{tree=create(element(''));});
-  expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityRole==='radio').map((n:any)=>n.props.accessibilityLabel)).toEqual(['Food','Rent']);
+  expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&['Food','Rent'].includes(n.props.accessibilityLabel)).map((n:any)=>n.props.accessibilityLabel)).toEqual(['Food','Rent']);
   act(()=>tree.update(element('Old')));
   expect(tree.root.findByProps({accessibilityLabel:'Choose category'}).props.accessibilityValue.text).toBe('Old (removed)');
   act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
@@ -218,7 +325,7 @@ describe('transaction category selection',()=>{
  });
 });
 
-it('gives each suggested category its own full row at 200 percent with long translated labels',async()=>{
+it('wraps suggested categories at 200 percent with long translated labels',async()=>{
  const names=['Health and personal care purchases','食品与日常生活用品','Abonnements et divertissements'];
  const history=names.map(category=>({category,merchant:'Shop',occurredAt:'2026-11-20'}));
  const readCategories=async()=>JSON.stringify({categories:names.map(name=>({name,archived:false}))});
@@ -227,14 +334,13 @@ it('gives each suggested category its own full row at 200 percent with long tran
  await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:{...api,readCategories}},
    React.createElement(CategoryPicker,{dark:true,value:'',merchant:'Shop',history,disabled:false,onChange})));});
  try{
-   const radios=tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityRole==='radio');
-   expect(radios.map((node:any)=>node.props.accessibilityLabel)).toEqual(names);
-   const groups=tree.root.findAll((node:any)=>node.type==='View'&&node.children.length===3&&node.children.every((child:any)=>child.findAllByProps({accessibilityRole:'radio'}).length===1));
-   expect(groups).toHaveLength(1);
-   expect(groups[0].props.style.flexDirection??'column').toBe('column');
-   expect(groups[0].props.style.alignItems??'stretch').toBe('stretch');
-   expect(radios.every((node:any)=>node.props.style.minHeight>=48)).toBe(true);
-   act(()=>radios[2].props.onPress());
+   const pills=tree.root.findAll((node:any)=>node.type==='Pressable'&&names.includes(node.props.accessibilityLabel));
+   expect(pills.map((node:any)=>node.props.accessibilityLabel)).toEqual(names);
+   const style=(node:any)=>Object.assign({},...[node.props.style].flat(5));
+   const group=tree.root.findAll((node:any)=>node.type==='View'&&style(node).flexWrap==='wrap'&&node.children.length===3);
+   expect(group).toHaveLength(1);
+   expect(pills.every((node:any)=>style(node).minHeight>=48&&!node.findByType('Text').props.numberOfLines)).toBe(true);
+   act(()=>pills[2].props.onPress());
    expect(onChange).toHaveBeenCalledWith(names[2]);
  }finally{act(()=>tree.unmount());}
 });

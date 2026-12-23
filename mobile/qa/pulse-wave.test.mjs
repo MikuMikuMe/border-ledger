@@ -111,11 +111,11 @@ test('restricts disconnect to the synthetic adapter, with retained account histo
 
 test('keeps a dated valuation separate from the latest total and rejects non-fixture file access',()=>{
   assert.equal(waveSpec('25','failure','36','2').task,25);
-  const rows=['2026-12-12 · Complete observation','CAD 787.50'];
+  const rows=['Dec 12, 2026 · Complete observation','CAD 787.50'];
   const verify=values=>checkValuation({seen:pattern=>values.some(value=>pattern.test(value))});
   verify(rows);
   assert.throws(()=>verify([rows[0],'CAD 800.00']));
-  assert.throws(()=>verify(['2026-12-12 · Known subtotal',rows[1]]));
+  assert.throws(()=>verify(['Dec 12, 2026 · Known subtotal',rows[1]]));
   assert.throws(()=>checkPreviewHost('real file picker'));
 });
 

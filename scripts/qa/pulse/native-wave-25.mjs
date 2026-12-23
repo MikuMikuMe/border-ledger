@@ -9,7 +9,7 @@ export function checkPreviewHost(bundle) {
 }
 
 export function checkValuation(ui) {
-  assert(ui.seen(/^2026-12-12 · Complete observation$/),'Wrong observation');
+  assert(ui.seen(/^Dec 12, 2026 · Complete observation$/),'Wrong observation');
   assert(ui.seen(/^(?:CAD\s*787\.50|787\.50\s*CAD)$/),'Wrong selected net worth');
 }
 
@@ -36,11 +36,11 @@ export async function run(ctx,ui) {
   await ui.seek('wealth',/^Wealth/);
   if(!ui.seen(/Net worth · As of/))await ui.snap('loaded');
   const missing=ctx.mode==='failure';
-  assert(ui.seen(missing?/As of 2026-12-15/:/As of 2026-12-14/),'Wrong statement date');
+  assert(ui.seen(missing?/As of Dec 15, 2026/:/As of Dec 14, 2026/),'Wrong statement date');
   assert(ui.seen(/800\.00/),'Wrong latest net worth');
   if(missing)assert(ui.seen(/subtotal|missing|incomplete|stale/i),'Undisclosed missing data');
   if(ctx.mode==='light'){
-    await ui.seek('observation',/^CAD · 2026-12-12 ·/);
+    await ui.seek('observation',/^CAD · Dec 12, 2026 ·/);
     checkValuation(ui);
     await ui.seek('observations',/^All dated observations/);
     await ui.perform('top','swipe',445,600,445,1540,310);

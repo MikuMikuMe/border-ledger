@@ -1,5 +1,6 @@
 import {describe, expect, it,vi} from 'vitest';
-import {formatMoney, previousReportQuery, comparableTotals, reportChartLanes, reportQuery, reportView, filterActivity, mergeRows, recurringMessage, Resource, MutationGate} from '../mobile/src/features/finance/model';
+import {translatorFor} from '../shared/i18n';
+import {frequencyLabel, formatMoney, previousReportQuery, comparableTotals, detailAmounts, reportChartLanes, reportQuery, reportView, filterActivity, mergeRows, recurringMessage, Resource, MutationGate} from '../mobile/src/features/finance/model';
 import {report, transaction, stream, states} from './fixtures/mobile-finance';
 import {spendingGrouping} from '../mobile/src/features/finance/spendingGroups';
 
@@ -91,6 +92,61 @@ describe('F02/F03 report lens', () => {
     try{expect(formatMoney('9007199254740993','CAD')).toContain('90,071,992,547,409.93');expect(formatMoney('-1','CAD')).toContain('-');expect(formatMoney('-1','CAD')).toContain('0.01');}finally{spy.mockRestore();}
   });
 });
+describe('payment detail amounts', () => {
+  const digest='a'.repeat(64);
+  const cny={...transaction,currency:'CNY',signedMinorUnits:'6649',sourceAmountMinor:'-6649',kind:'expense' as const};
+  const converted={source:'bank',convertedMinorUnits:1263,reason:'converted' as const,effectiveDate:'2026-10-17',requestedDate:'2026-10-17',snapshotDigest:digest,currency:'CNY'};
+  it('shows the converted reporting amount alongside the original', () => {
+    const amounts=detailAmounts(cny,converted,'CAD');
+    expect(amounts.originalText).toBe('-66.49 CNY');
+    expect(amounts.reportingText).toBe('-12.63 CAD');
+    expect(amounts.reportingCurrency).toBe('CAD');
+    expect(amounts.rateUnavailable).toBe(false);
+  });
+  it('never fabricates a reporting amount when the rate or snapshot is missing', () => {
+    for(const evidence of [
+      {...converted,convertedMinorUnits:null},
+      {...converted,snapshotDigest:null},
+      {...converted,reason:'rate_unavailable' as const,convertedMinorUnits:null},
+      {...converted,reason:'snapshot_unavailable' as const,convertedMinorUnits:null},
+    ]){
+      const amounts=detailAmounts(cny,evidence,'CAD');
+      expect(amounts.reportingText).toBeNull();
+      expect(amounts.reportingAmount).toBeNull();
+      expect(amounts.originalText).toBe('-66.49 CNY');
+    }
+    expect(detailAmounts(cny,{...converted,reason:'rate_unavailable' as const,convertedMinorUnits:null},'CAD').rateUnavailable).toBe(true);
+  });
+  it('keeps an identity manual amount as one amount, not a doubled pair', () => {
+    const manual={...transaction,currency:'CAD',signedMinorUnits:'1000',sourceAmountMinor:'-1000',kind:'expense' as const,sourceLabel:'manual'};
+    const identity={source:'manual',convertedMinorUnits:-1000,reason:'identity' as const,effectiveDate:null,requestedDate:'2026-10-17',snapshotDigest:null,currency:'CAD'};
+    const amounts=detailAmounts(manual,identity,'CAD');
+    expect(amounts.originalText).toBe('-10.00 CAD');
+    expect(amounts.reportingText).toBe(amounts.originalText);
+    expect(amounts.reportingAmount).toBe(amounts.originalAmount);
+    expect(detailAmounts(manual,identity,'CNY').reportingText).toBeNull();
+  });
+  it('keeps a refund sign on both amounts', () => {
+    const refund={...cny,kind:'refund' as const,sourceAmountMinor:'6649',signedMinorUnits:'6649'};
+    const amounts=detailAmounts(refund,{...converted,convertedMinorUnits:-1263},'CAD');
+    expect(amounts.originalText).toBe('+66.49 CNY');
+    expect(amounts.reportingText).toBe('+12.63 CAD');
+  });
+  it('keeps a manual refund distinct from a converted expense', () => {
+    const manualRefund={...transaction,currency:'CNY',signedMinorUnits:'6649',sourceAmountMinor:'6649',kind:'refund' as const,sourceLabel:'manual'};
+    const amounts=detailAmounts(manualRefund,{...converted,convertedMinorUnits:-1263,source:'manual'},'CAD');
+    expect(amounts.manual).toBe(true);
+    expect(amounts.originalText).toBe('+66.49 CNY');
+    expect(amounts.reportingText).toBe('+12.63 CAD');
+    expect(detailAmounts(cny,converted,'CAD').manual).toBe(false);
+  });
+  it('shows only the original amount without evidence', () => {
+    const amounts=detailAmounts(cny,undefined,'CAD');
+    expect(amounts.originalText).toBe('-66.49 CNY');
+    expect(amounts.reportingText).toBeNull();
+    expect(amounts.rateUnavailable).toBe(false);
+  });
+});
 describe('F04/F11 ordering, filters and view states', () => {
   it('searches provenance and applies every filter without changing order', () => {
     const other={...transaction,id:'other',currency:'CNY'};
@@ -172,4 +228,8 @@ describe('F04/F13 native durable writes',()=>{
     if(outcome==='pending')finish([op('running')]);else reject({code:'offline'});
     await oldRecovery;expect(gate.current()).toEqual({blocked:false,status:'ready'});
   });
+});
+
+it.each([['en','MONTHLY','Monthly'],['en','SEMI_MONTHLY','Semi monthly'],['en','monthly','monthly'],['zh-Hans','MONTHLY','每月']])('reads a %s rhythm of %s as %s',(locale,value,label)=>{
+  expect(frequencyLabel(value,translatorFor('mobile',locale as 'en'))).toBe(label);
 });

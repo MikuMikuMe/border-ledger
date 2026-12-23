@@ -40,3 +40,12 @@
 @media (width <= 480px) {
   .pulse-sheet { margin: auto 0 0; border-radius: var(--shape-sheet) var(--shape-sheet) 0 0; }
 }
+
+input.pulse-switch[role=switch] { appearance: none; flex: none; width: 48px; height: 28px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 14px; background: var(--boundary); cursor: pointer; transition: background-color var(--motion-select); }
+input.pulse-switch[role=switch]::before { content: ''; display: block; width: 20px; height: 20px; margin: 4px; border-radius: 50%; background: var(--canvas); transition: transform var(--motion-select); }
+input.pulse-switch[role=switch]:checked { background: var(--accent); }
+input.pulse-switch[role=switch]:checked::before { transform: translateX(20px); }
+input.pulse-switch[role=switch]:disabled { opacity: .5; cursor: default; }
+input.pulse-switch[role=switch]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (forced-colors: active) { input.pulse-switch[role=switch] { appearance: auto; } }
+@media (prefers-reduced-motion: reduce) { input.pulse-switch[role=switch], input.pulse-switch[role=switch]::before { transition: none; } }

@@ -6,7 +6,7 @@ import { createFixture } from '../scripts/qa/pulse/fixture.mjs';
 const web = await import(pathToFileURL(resolve('scripts/qa/pulse/web.mjs')).href);
 const sample = {
   route: 'Transactions', query: 're', focused: true, selectable: true,
-  rows: [['Rent', 'Rent']], revision: 9,
+  rows: ['Rent'], revision: 9,
 };
 const expected = {query: 're', rows: sample.rows, revision: 9, previous: 'Food / Groceries'};
 
@@ -15,7 +15,7 @@ it('accepts a matching changed and usable first option', () => {
 });
 
 it.each([
-  {rows: []}, {rows: [['Rent', 'Missing']]}, {rows: [['Rent', 'Rent'], ['Other', 'Other']]},
+  {rows: []}, {rows: ['Missing']}, {rows: ['Rent', 'Other']}, {rows: ['Create “ren”']},
   {focused: 'true'}, {selectable: 1}, {route: 'Overview'}, {query: 'r'}, {focused: false}, {selectable: false}, {revision: 8},
 ])('rejects stale, missing, incorrect or inaccessible results %o', patch => {
   expect(web.usableRow({...sample, ...patch}, expected)).toBeNull();

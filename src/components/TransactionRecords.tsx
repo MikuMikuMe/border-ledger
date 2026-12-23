@@ -28,8 +28,22 @@ function groupByDate(transactions: Transaction[], limit: number) {
   return [...groups.entries()];
 }
 
+function categoryIcon(transaction: Transaction, icons: Props['icons']) {
+  const category: IconCategory = icons?.get(transaction.category) ?? {name: transaction.category};
+  const parent = category.parent ? icons?.get(category.parent) : undefined;
+  return {category, parent};
+}
+
+function ActivityMeta({transaction, t}: {transaction: Transaction; t: ReturnType<typeof useWebLanguage>['t']}) {
+  const showKind = transaction.kind === 'refund' || transaction.kind === 'transfer';
+  return <span className="activity-record-meta">{transaction.category}
+    {showKind ? <span> · {t(transactionKinds[transaction.kind])}</span> : null}
+    {transaction.status !== 'confirmed' ? <StateBadge status={transaction.status} /> : null}
+  </span>;
+}
+
 const ActivityRow = memo(function ActivityRow({ transaction, onOpen, icons }: Pick<Props,'onOpen'|'icons'>&{transaction:Transaction}) {
-  const category=icons?.get(transaction.category)??{name:transaction.category};
+  const {category, parent} = categoryIcon(transaction, icons);
   const { formatOriginalAmount } = useWebFormats();
   const { t } = useWebLanguage();
   return <tr className="activity-record" onClick={(event) => {
@@ -38,12 +52,9 @@ const ActivityRow = memo(function ActivityRow({ transaction, onOpen, icons }: Pi
   }}>
     <td>
       <button type="button" className="transaction-open" data-focus={'payment:'+transaction.id}>
-        <CategoryTile category={category} parent={category.parent?icons?.get(category.parent):undefined}/>
+        <CategoryTile category={category} parent={parent}/>
         <span className="activity-identity"><bdi>{transaction.merchant}</bdi>
-          <span className="activity-record-meta">{transaction.category}
-            {transaction.kind==='refund'||transaction.kind==='transfer'?<span> · {t(transactionKinds[transaction.kind])}</span>:null}
-            {transaction.status !== 'confirmed' ? <StateBadge status={transaction.status} /> : null}
-          </span>
+          <ActivityMeta transaction={transaction} t={t} />
         </span>
       </button>
     </td>
@@ -62,7 +73,17 @@ function observeMore(button: HTMLButtonElement | null, rows: RowWindow) {
   return () => observer.disconnect();
 }
 
-export function ActivityRecords({ transactions, onOpen, icons, rows }: Props & {rows?: RowWindow}) {
+function RecordCount({count, hasMore}: {count: number; hasMore?: boolean}) {
+  const {t, language} = useWebLanguage();
+  const label = !count && hasMore ? activityCopy(language)('noLoadedMatches')
+    : translatePlural(language, {one: '{count} record', other: '{count} records'}, count);
+  return <>
+    <p className="activity-record-count" role="status" tabIndex={-1}>{label}</p>
+    {!count && !hasMore && <div className="activity-record-empty"><strong>{t("No records match that filter.")}</strong><p>{t("Try a wider search or clear a filter.")}</p></div>}
+  </>;
+}
+
+export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore }: Props & {rows?: RowWindow; hasMore?: boolean}) {
   const table = useRef<HTMLTableElement>(null);
   const focus = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -73,8 +94,8 @@ export function ActivityRecords({ transactions, onOpen, icons, rows }: Props & {
   const { formatDate } = useWebFormats();
   const { t, language } = useWebLanguage();
   return <section className="activity-records" aria-label={t("Ledger transactions")}>
-    <p className="activity-record-count" role="status">{translatePlural(language, { one: '{count} record', other: '{count} records' }, transactions.length)}</p>
-    {transactions.length === 0 ? <div className="activity-record-empty"><strong>{t("No records match that filter.")}</strong><p>{t("Try a wider search or clear a filter.")}</p></div> : (
+    <RecordCount count={transactions.length} hasMore={hasMore} />
+    {transactions.length > 0 && (
       <table ref={table} className="activity-record-table">
         <thead><tr><th scope="col">{t("Merchant")}</th><th scope="col">{t("Amount")}</th></tr></thead>
         {groupByDate(transactions, rows?.limit ?? transactions.length).map(([date, records]) => <tbody key={date}>

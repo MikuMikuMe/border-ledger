@@ -7,7 +7,7 @@ import {CandidateEvidence,DecisionActions} from './ReviewDecision';
 import {StyleSheet,Text,TextInput,View} from 'react-native';
 import {Action,confirmDiscardChanges,Copy,DetailModal,LedgerRow,MutationStatus,Status} from '../finance/FinanceViews';
 import {palette} from '../../components/ui/palette';
-import type {LoadState} from '../finance/model';
+import {dayLabel,type LoadState} from '../finance/model';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import type {MutationState} from '../finance/contracts';
 import type {Alert,ReviewPage} from './contracts';
@@ -37,7 +37,7 @@ function formatReviewReason(alert:Alert,t:ReturnType<typeof useMobileLanguage>['
 function reviewContext(alert:Alert,t:ReturnType<typeof useMobileLanguage>['t'],locale:string) {
   const source=alert.sourceEvidence?.merchant?.trim()||t('Bank alert');
   const amount=alert.affectedMoney??alert.countedMoney??alert.sourceEvidence?.eventMoney??null;
-  return {source,amount:amount?money(amount,locale):t('unavailable'),date:alert.reportingDate??t('Date unavailable'),reason:formatReviewReason(alert,t)};
+  return {source,amount:amount?money(amount,locale):t('unavailable'),date:alert.reportingDate?dayLabel(alert.reportingDate,locale):t('Date unavailable'),reason:formatReviewReason(alert,t)};
 }
 
 export {RecurringDetailView} from './RecurringDetailView';
@@ -83,7 +83,7 @@ function AnnotationEditor({dark,selected,draft,input,mutation,disabled,onSave,on
   const {t:translateUi}=useMobileLanguage();
 
   if(!selected.annotation||selected.annotationDisabledReason)return <Copy dark={dark}>{selected.annotationDisabledReason??translateUi("Category/note annotation is unavailable for this alert.")}</Copy>;
-  return <><Copy dark={dark} heading>{translateUi("Category and note")}</Copy><TextInput accessibilityLabel={translateUi("Review category")} value={draft.category} maxLength={120} editable={!mutation.blocked} style={input} onChangeText={category=>onDraft({...draft,category})}/><TextInput accessibilityLabel={translateUi("Review note")} value={draft.note} maxLength={1000} multiline editable={!mutation.blocked} style={input} onChangeText={note=>onDraft({...draft,note})}/><Action dark={dark} label={translateUi("Save category and note")} disabled={disabled||!draft.category.trim()} onPress={()=>onSave(selected)}/></>;
+  return <><Copy dark={dark} heading>{translateUi("Category and note")}</Copy><Copy dark={dark} muted>{translateUi('Category')}</Copy><TextInput accessibilityLabel={translateUi("Review category")} value={draft.category} maxLength={120} editable={!mutation.blocked} style={input} onChangeText={category=>onDraft({...draft,category})}/><Copy dark={dark} muted>{translateUi('Note')}</Copy><TextInput accessibilityLabel={translateUi("Review note")} value={draft.note} maxLength={1000} multiline editable={!mutation.blocked} style={input} onChangeText={note=>onDraft({...draft,note})}/><Action dark={dark} label={translateUi("Save category and note")} disabled={disabled||!draft.category.trim()} onPress={()=>onSave(selected)}/></>;
 }
 
 function closeReviewEvidence(translateUi:ReturnType<typeof useMobileLanguage>['t'],selected:Alert,draft:Draft,mutation:MutationState,onClose:()=>void){

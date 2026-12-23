@@ -1,5 +1,5 @@
 import {localeTags,type Locale} from './locales';
-import {formatDate,formatMoney} from '../../src/domain/format';
+import {formatDate,formatMoney,formatSigned} from '../../src/domain/format';
 import type {Point} from '../pulse-home';
 
 const words={
@@ -12,13 +12,15 @@ const words={
   previous:['vs @','相比@','相比@','@との比較','contre @','frente a @'],
   increase:['Why the @ increase?','为何增加了@？','為何增加了@？','なぜ@増えた？','Pourquoi cette hausse de @ ?','¿Por qué aumentó @?'],
   decrease:['Why the @ decrease?','为何减少了@？','為何減少了@？','なぜ@減った？','Pourquoi cette baisse de @ ?','¿Por qué disminuyó @?'],
+  compareWeek:['Compare this week’s payments','对比本周付款','比較本週付款','今週の支払いを比較','Comparer les paiements de cette semaine','Comparar los pagos de esta semana'],
   compare:['Compare payments','对比付款','比較付款','支払いを比較','Comparer les paiements','Comparar pagos'],
   other:['Other changes','其他变化','其他變化','その他の変化','Autres variations','Otros cambios'],
   more:['Show more payments','显示更多付款','顯示更多付款','支払いをもっと見る','Afficher plus de paiements','Mostrar más pagos'],
   latest:['Latest payments','最近付款','最近付款','最近の支払い','Derniers paiements','Últimos pagos'],
   all:['See all','查看全部','查看全部','すべて見る','Tout voir','Ver todo'],
   table:['View spending data table','查看支出明细表','查看支出明細表','支出の表を見る','Afficher le tableau','Ver tabla de gastos'],
-  total:['Cumulative','累计','累計','累計','Cumul','Acumulado'],
+  total:['Running total','累计','累計','累計','Cumul','Acumulado'],
+  priorTotal:['Prior total','上期累计','上期累計','前期累計','Cumul passé','Total anterior'],
   earlier:['Earlier','上一页','上一頁','前へ','Précédent','Anterior'],
   later:['Later','下一页','下一頁','次へ','Suivant','Siguiente'],
   daily:['Daily','每天','每天','日別','Jour','Día'],
@@ -43,10 +45,29 @@ const words={
   retry:['Retry','重试','重試','再試行','Réessayer','Reintentar'],
   back:['Back','返回','返回','戻る','Retour','Volver'],
   noComparison:['No comparable period','无可对比时段','沒有可比較的期間','比較できる期間なし','Pas de période comparable','Sin período comparable'],
+  missedComparison:['The comparison could not be loaded. Refresh to try again.','无法加载对比，请刷新重试。','無法載入比較，請重新整理再試。','比較を読み込めませんでした。更新してもう一度お試しください。','Comparaison non chargée. Actualisez pour réessayer.','No se pudo cargar la comparación. Actualiza para reintentar.'],
   activity:['View payments','查看付款','查看付款','支払いを見る','Voir les paiements','Ver pagos'],
   refund:['Refund','退款','退款','返金','Remboursement','Reembolso'],
   noPayment:['No payments','无付款','沒有付款','支払いなし','Aucun paiement','Sin pagos'],
-  updated:['Updated @','更新于@','更新於@','@に更新','Mis à jour à @','Actualizado a las @'],
+  highest:['Highest day','支出最高的一天','支出最高的一天','支出が最も多い日','Jour le plus élevé','Día de mayor gasto'],
+  everything:['All activity on this date','当天全部交易','當天全部交易','この日のすべての取引','Toute l’activité de cette date','Toda la actividad de esta fecha'],
+  whatChanged:['What changed?','有什么变化？','有什麼變化？','何が変わった？','Qu’est-ce qui a changé ?','¿Qué cambió?'],
+  included:['Included spending','计入的支出','計入的支出','対象の支出','Dépenses incluses','Gastos incluidos'],
+  rose:['@ spending rose by #.','@支出增加了#。','@支出增加了#。','@の支出が#増えました。','@ : dépenses en hausse de #.','@: el gasto subió #.'],
+  fell:['@ spending fell by #.','@支出减少了#。','@支出減少了#。','@の支出が#減りました。','@ : dépenses en baisse de #.','@: el gasto bajó #.'],
+  otherFlat:['Other spending was flat overall.','其他支出总体持平。','其他支出整體持平。','その他の支出は全体で横ばいです。','Les autres dépenses sont restées stables.','El resto del gasto se mantuvo estable.'],
+  otherRose:['Other spending rose by @.','其他支出增加了@。','其他支出增加了@。','その他の支出は@増えました。','Les autres dépenses ont augmenté de @.','El resto del gasto subió @.'],
+  otherFell:['Other spending fell by @.','其他支出减少了@。','其他支出減少了@。','その他の支出は@減りました。','Les autres dépenses ont baissé de @.','El resto del gasto bajó @.'],
+  see:['See payments','查看付款','查看付款','支払いを見る','Voir les paiements','Ver pagos'],
+  compareBelow:['Compare the payments below.','对比以下付款。','比較以下付款。','下の支払いを比べてください。','Comparez les paiements ci-dessous.','Compara los pagos de abajo.'],
+  difference:['@ difference','@差额','@差額','@の差額','Écart : @','Diferencia: @'],
+  askAbout:['Ask about it','问问详情','問問詳情','これについて質問','Poser une question','Preguntar sobre esto'],
+  followUp:['Ask a follow-up','继续提问','繼續提問','続けて質問','Poser une autre question','Hacer otra pregunta'],
+  done:['Done for now','先到这里','先到這裡','今はここまで','Terminé','Listo por ahora'],
+  hidden:['Amounts hidden','金额已隐藏','金額已隱藏','金額を隠しています','Montants masqués','Importes ocultos'],
+  unchanged:['Your records are unchanged.','你的记录没有变化。','你的紀錄沒有變化。','記録は変わっていません。','Vos données sont inchangées.','Tus registros no han cambiado.'],
+  show:['Show amounts','显示金额','顯示金額','金額を表示','Afficher les montants','Mostrar importes'],
+  updated:['Report updated @','报表更新于@','報表更新於@','レポート更新 @','Rapport mis à jour à @','Informe actualizado a las @'],
 } as const satisfies Record<string,readonly [string,string,string,string,string,string]>;
 
 type Period={from:string;to:string};
@@ -81,17 +102,28 @@ function chartDates(locale:Locale,scope?:Period){
   return {date,shortDate,dated,period,compactPeriod,monthYear,dayNumber};
 }
 
+function changeCopy(text:(key:keyof typeof words,value?:string)=>string,round:(value:number,unit:string)=>string){
+  const headline=({name,deltaMinor}:{name:string;deltaMinor:number},unit:string)=>
+    text(deltaMinor<0?'fell':'rose',name).replace('#',()=>round(deltaMinor,unit));
+  const others=(value:number,unit:string)=>value?text(value<0?'otherFell':'otherRose',round(value,unit)):text('otherFlat');
+  return {headline,others};
+}
+
 export function homeCopy(locale:Locale,scope?:Period){
   const index=localeTags.indexOf(locale);
   const text=(key:keyof typeof words,value='')=>words[key][index].replace('@',()=>value);
   const dates=chartDates(locale,scope),{date,period}=dates;
   const amount=(value:number,unit:string)=>formatMoney(value,unit,{style:'decimal'},locale);
+  const headlineAmount=(value:number,unit:string)=>amount(value,unit).replace(/[.,]00$/,'');
   const money=(value:number|null,unit:string)=>value===null?'—':amount(value,unit)+' '+unit;
-  const signed=(value:number,unit:string)=>(value>0?'+':value<0?'−':'')+unit+' '+amount(Math.abs(value),unit);
+  const signed=(value:number,unit:string)=>formatSigned(value,unit,locale);
   const summary=(point:Point,unit:string)=>[
     text('through',date(point.end))+' · '+money(point.throughMinor,unit),
     (point.date===point.end?text('only',date(point.date)):period(point.date,point.end))+' · '+money(point.amountMinor,unit),
   ];
-  return {text,...dates,amount,money,signed,summary};
+  const highest=(day:{date:string;amountMinor:number},unit:string)=>[text('highest'),date(day.date),amount(day.amountMinor,unit)+'\u00a0'+unit].join(' · ');
+  const lane=(unit:string,totals?:Readonly<Record<string,number|null>>|null)=>totals&&totals[unit]!==null?unit+'\u00a0·\u00a0'+amount(totals[unit]??0,unit):unit;
+  const round=(value:number,unit:string)=>unit+'\u00a0'+headlineAmount(Math.abs(value),unit);
+  return {text,...changeCopy(text,round),...dates,amount,headlineAmount,money,signed,summary,highest,lane};
 }
 export type HomeCopy=ReturnType<typeof homeCopy>;

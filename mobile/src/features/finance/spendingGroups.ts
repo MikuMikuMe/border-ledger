@@ -8,6 +8,10 @@ export {compareCharts} from '../../../../shared/chart-comparison';
 
 type EvidenceLedger = Pick<Ledger, 'readReportEvidence'>;
 
+const evidenceUnsupported='evidence_unsupported';
+const isSummary=(report:unknown)=>isRecord(report)&&!['scope','rows'].some(key=>key in report);
+export const isEvidenceUnsupported=(error:unknown)=>isRecord(error)&&error.code===evidenceUnsupported;
+
 export function readMobileChart(ledger:EvidenceLedger, selection:ChartSelection) {
   return readSelectedChart(selection, pinned => mobileEvidence(ledger, pinned));
 }
@@ -20,7 +24,11 @@ async function mobileEvidence(ledger:EvidenceLedger, selection:ChartSelection) {
   });
   try {
     const payload:unknown = JSON.parse(json);
-    return isRecord(payload) ? payload.report : null;
+    const report = isRecord(payload) ? payload.report : null;
+    if (isSummary(report)) {
+      throw Object.assign(new Error('This server sends no payment evidence.'), {code: evidenceUnsupported});
+    }
+    return report;
   } catch (error) {
     if (error instanceof SyntaxError) return null;
     throw error;

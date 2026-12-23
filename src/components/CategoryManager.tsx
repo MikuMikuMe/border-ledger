@@ -1,6 +1,6 @@
 import { systemMessage, type MessageKey } from '../../shared/i18n';
 import { useWebLanguage } from '../i18n/web-language';
-import {useCallback,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useDeferredValue,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {FormEvent,KeyboardEvent,MouseEvent,PointerEvent as ReactPointerEvent,TouchEvent} from 'react';
 import {ChevronDown,ChevronRight,GripVertical,Move,Trash2} from 'lucide-react';
 import type {LedgerApi} from '../domain/api';
@@ -17,7 +17,7 @@ import type {IconEditorProps} from '../../shared/icon-chooser';
 import './category-organizer.css';
 type ActionPanel={kind:'add'|'move';name:string|null};
 type CategoryAction='add'|'move'|'rename'|'remove';
-type CategoryManagerProps={api:LedgerApi;categories?:Category[];treeVersion?:string;onChanged?(from?:string,to?:string):void|Promise<void>};
+type CategoryManagerProps={api:LedgerApi;categories?:Category[];treeVersion?:string;undoMergeId?:string;onChanged?(from?:string,to?:string):void|Promise<void>};
 
 const categoryStatus = {
  created:'Category created.', moved:'Category moved.', removed:'Category removed.',
@@ -51,7 +51,7 @@ function NewCategoryForm({parent,onSubmit,onCancel,busy}:{parent:string|null;onS
  const [name,setName]=useState('');
  const id=useId();
  const submit=async(event:Pick<FormEvent,'preventDefault'>)=>{event.preventDefault();const value=name.trim();if(!busy&&value)await onSubmit(value,parent);};
- return <div className="category-inline-form" onKeyDown={event=>{if(event.key==='Enter'&&event.target instanceof HTMLInputElement)void submit(event);}}>
+ return <div className="category-inline-form" onKeyDown={event=>{if(event.nativeEvent.isComposing)return;if(event.key==='Enter'&&event.target instanceof HTMLInputElement)void submit(event);}}>
   {name.trim()&&<CategoryTile category={{name:name.trim()}}/>}
   <label htmlFor={id}>{t("New category name")}<input id={id} aria-label={t("New category name")} maxLength={80} value={name} disabled={busy} onChange={event=>setName(event.target.value)} autoFocus /></label>
   <p className="category-form-hint">{parent?t('Nested under {parent}.',{parent}):t('Added at the top level.')}</p>
@@ -89,12 +89,19 @@ function CategoryTreeRow({row,parent,saveIcon,busy,expanded,menuOpen,dragging,dr
  </div>;
 }
 
-export function CategoryManager({api,categories,treeVersion:providedTreeVersion,onChanged}:CategoryManagerProps) {
-  const {t,language}=useWebLanguage();
+function useManagerSnapshot({api,categories,treeVersion,undoMergeId}:CategoryManagerProps) {
+ const source=useCategorySnapshot(api,categories,treeVersion,undoMergeId);
+ // Let Accounts paint before mounting cached rows. Picker data is already in view.
+ const showTree=useDeferredValue(true,source.provided);
+ return showTree||!source.loading?source:{...source,snapshot:null};
+}
+
+export function CategoryManager(props:CategoryManagerProps) {
+ const {api,onChanged}=props;
+ const {t,language}=useWebLanguage();
  const copy=organizerCopy(language);
- const {provided,snapshot,loading,error,setError,load}=useCategorySnapshot(api,categories,providedTreeVersion);
+ const {provided,snapshot,loading,error,setError,load}=useManagerSnapshot(props);
  const [message,setMessage]=useState('');
- const [operation,setOperation]=useState<string>();
  const returnFocus=useRef<{source:Category;after?:CategoryRow[]}|null>(null);
  const newCategory=useRef<HTMLButtonElement>(null);
  const [search,setSearch]=useState('');
@@ -102,13 +109,13 @@ export function CategoryManager({api,categories,treeVersion:providedTreeVersion,
  const [busy,setBusy]=useState(false),[legacySource,setLegacySource]=useState(''),[legacyTarget,setLegacyTarget]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[mergeOpen,setMergeOpen]=useState(false);
  const sourceId=useId(),targetId=useId();
  const mergeTargetRef=useRef<HTMLInputElement>(null);
- const treeVersion=snapshot?.treeVersion;
+ const treeVersion=snapshot?.treeVersion,operation=snapshot?.undoMergeId;
 
  const rows=useMemo(()=>categoryRows(snapshot?.categories??[]),[snapshot]);
  const byName=useMemo(()=>new Map(rows.map(row=>[row.category.name,row.category])),[rows]);
  const query=search.trim().toLocaleLowerCase();
  const visible=useMemo(()=>query?rows.filter(row=>pathLabel(row).toLocaleLowerCase().includes(query)):visibleCategoryRows(rows,expanded),[expanded,rows,query]);
- const archivedCategories=(categories??snapshot?.categories??[]).filter(category=>category.archived&&category.restorable!==false);
+ const archivedCategories=(snapshot?.categories??[]).filter(category=>category.archived&&category.restorable!==false);
  const reveal=useCallback((name:string|null)=>{
   const row=rows.find(item=>item.category.name===name);
   if(row)setExpanded(current=>new Set([...current,...row.path]));
@@ -150,7 +157,7 @@ export function CategoryManager({api,categories,treeVersion:providedTreeVersion,
   finally{setBusy(false);}
  };
 
- const {tree,drag,pointerDown,touchStart,clickCapture,handling}=useCategoryDrag({
+ const {tree,drag,pointerDown,touchStart,clickCapture,resetRelease,handling}=useCategoryDrag({
   rows,expanded,treeVersion,busy:busy||Boolean(query),onStart:()=>{setMenu(null);setPanel(null);setMessage('');},
   onExpand:reveal,onMove:(name,destination)=>{void move(name,destination);},onNotice:setMessage,
  });
@@ -187,13 +194,17 @@ export function CategoryManager({api,categories,treeVersion:providedTreeVersion,
   setBusy(true);setMessage('');
   try {
    const {action,body}=reviewedChange(preview);
-   const result=await post<{operationId?:string}>(action,body);
-   setOperation(result.operationId);setPreview(null);setLegacySource('');setLegacyTarget('');setMergeOpen(false);
+   await post(action,body);
+   setPreview(null);setLegacySource('');setLegacyTarget('');setMergeOpen(false);
    setMessage(categoryStatus.updated);
    if(!provided)await load(false);
    if(preview.operationId)finish();else finish(preview.from,preview.to);
   }
-  catch(error){await mutationError(error,'Categories changed or budgets conflict. Preview again.');setPreview(null);}
+  catch(error){
+   // The change may be saved even though its reply was lost.
+   if(!isConflict(error))await refreshAfterConflict();
+   await mutationError(error,'Categories changed or budgets conflict. Preview again.');setPreview(null);
+  }
   finally{setBusy(false);}
  };
 
@@ -211,7 +222,7 @@ export function CategoryManager({api,categories,treeVersion:providedTreeVersion,
   if(kind==='remove'){void remove(name);return;}
 
  };
- const handleContext=(event:MouseEvent<HTMLDivElement>,name:string)=>{event.preventDefault();if(handling())return;setMenu(current=>current===name?null:name);setPanel(null);};
+ const handleContext=(event:MouseEvent<HTMLDivElement>,name:string)=>{event.preventDefault();if(handling())return;setMenu(name);setPanel(null);};
  const handleKey=(event:KeyboardEvent<HTMLDivElement>,name:string)=>{const shiftF10=event.key==='F10'&&event.shiftKey;if(event.key==='ContextMenu'||shiftF10){event.preventDefault();setMenu(name);}};
  const previousVersion=useRef(treeVersion);
  useLayoutEffect(()=>{
@@ -234,7 +245,7 @@ export function CategoryManager({api,categories,treeVersion:providedTreeVersion,
   <div className="category-manager-heading"><div><h2>{t("Categories")}</h2><p>{copy('grip')}</p></div><button ref={newCategory} type="button" className="outline-button" disabled={busy} onClick={()=>{setPanel({kind:'add',name:null});setMenu(null);}}>{t("New category")}</button></div>
   {rows.length>0&&<label className="organizer-search"><span>{t('Search categories')}</span><input type="search" value={search} disabled={busy} aria-label={t("Search categories")} placeholder={t("Search categories")} onChange={event=>{setSearch(event.target.value);setPanel(null);setMenu(null);}}/></label>}
   {panel?.kind==='add'&&panel.name===null?<NewCategoryForm parent={null} onSubmit={create} onCancel={cancelPanel} busy={busy}/>:null}
-  {rows.length===0?<div className="category-empty-state"><strong>{t("No categories yet.")}</strong><span>{t("Create a top-level category to start organizing your ledger.")}</span></div>:<div ref={tree} className="category-tree" role="tree" onClickCapture={clickCapture} aria-label={t("Active categories")}>
+  {rows.length===0?<div className="category-empty-state"><strong>{t("No categories yet.")}</strong><span>{t("Create a top-level category to start organizing your ledger.")}</span></div>:<div ref={tree} className="category-tree" role="tree" onPointerDownCapture={resetRelease} onClickCapture={clickCapture} aria-label={t("Active categories")}>
    {visible.map(row=><div key={row.category.name} className="category-tree-item">
     <CategoryTreeRow row={row} busy={busy} parent={byName.get(row.category.parent??'')} saveIcon={saveIcon} expanded={expanded.has(row.category.name)} menuOpen={menu===row.category.name} dragging={drag?.name===row.category.name} dropPlacement={drag?.target===row.category.name?drag.placement:null} dropInvalid={Boolean(drag?.target===row.category.name&&drag.invalid)} onToggle={()=>{setExpanded(current=>{const next=new Set(current);if(next.has(row.category.name))next.delete(row.category.name);else next.add(row.category.name);return next;});}} onMenu={()=>{setMenu(current=>current===row.category.name?null:row.category.name);setPanel(null);}} onAction={kind=>handleAction(row.category.name,kind)} onContextMenu={event=>handleContext(event,row.category.name)} onKeyDown={event=>handleKey(event,row.category.name)} onPointerDown={event=>pointerDown(event,row.category.name)} onTouchStart={event=>touchStart(event,row.category.name)} />
     {panel?.kind==='add'&&panel.name===row.category.name?<NewCategoryForm parent={row.category.name} onSubmit={create} onCancel={cancelPanel} busy={busy}/>:null}
@@ -267,7 +278,7 @@ export function CategoryManager({api,categories,treeVersion:providedTreeVersion,
     <p>{preview.transactions} {t("transactions ·")} {budget} {t("budget records will move from")} {preview.from} {t("to")} {preview.to}.</p>{preview.conflicts.length?<p role="alert">{t("Budget conflicts:")} {preview.conflicts.join(', ')}{t(". Resolve these before merging.")}</p>:<button type="button" className="outline-button" disabled={busy} onClick={()=>{void apply();}}>{t("Confirm changes")}</button>}</div>:null}
   </details>
 
-  <RemovedCategories categories={archivedCategories} treeVersion={provided?providedTreeVersion:treeVersion} fallback={newCategory}
+  <RemovedCategories categories={archivedCategories} treeVersion={treeVersion} fallback={newCategory}
     busy={busy} setBusy={setBusy} setMessage={setMessage} post={post} reload={reload}/>
   {message?<p role="status" className="category-status">{systemMessage(t,message)}</p>:null}
   {error?<p role="alert" className="category-status">{systemMessage(t,error)}</p>:null}

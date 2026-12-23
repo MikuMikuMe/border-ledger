@@ -48,6 +48,7 @@ describe('Pulse calendar',()=>{
       focus.mockClear();
       layout(800,360);
       layout(800,200);
+      expect(tree.root.findByProps({accessibilityLabel:'Calendar year'}).props.disableFullscreenUI).toBe(true);
       expect(focus).toHaveBeenCalledOnce();
     }finally{
       act(()=>tree.unmount());
@@ -99,13 +100,15 @@ describe('Pulse calendar',()=>{
     const back=()=>act(()=>tree.root.findByType('Modal').props.onRequestClose());
     press('Choose Date');
     expect(tree.root.findAllByType('Modal')).toHaveLength(1);
+    const calendarBack=tree.root.findByType('Modal').props.onRequestClose;
     press('Choose year');
     keyboard.isVisible.mockReturnValueOnce(true);
     back();
     expect(keyboard.dismiss).toHaveBeenCalledOnce();
     expect(tree.root.findByProps({accessibilityLabel:'Calendar year'}).props.value).toBe('2026');
-    back();
+    act(()=>calendarBack());
     expect(tree.root.findAllByProps({accessibilityLabel:'Calendar year'})).toHaveLength(0);
+    expect(tree.root.findByProps({accessibilityLabel:'Choose year',accessibilityRole:'button'})).toBeTruthy();
     back();
     expect(change).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();

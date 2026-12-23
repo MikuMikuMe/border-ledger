@@ -91,3 +91,10 @@ export async function readSelectedChart(selection: ChartSelection, read: (pinned
   const chart = chartSeries(await read(pinned), pinned);
   return chart && matchesSelection(chart.scope, selection) ? chart : null;
 }
+
+/** The currency shown first when totals are not converted. */
+export function originalLane(chart:ChartSeries){
+  if(chart.scope.reportingCurrency||chart.scope.filters.currency)return;
+  if(chart.lanes.some(lane=>lane.currency==='CAD'))return 'CAD';
+  return chart.lanes[0]?.currency;
+}

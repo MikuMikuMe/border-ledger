@@ -1,3 +1,5 @@
+import {askCopy} from '../../shared/i18n/ask';
+import {askPeriods,withPeriod,type AskPeriod,type ChosenPeriod} from '../../shared/ask-periods';
 import {defaultAsk} from '../../shared/pulse-ask';
 import {askContext} from '../../shared/ask-thread';
 import {AskLedger} from './AskLedger';
@@ -181,12 +183,11 @@ function periodBounds(month:string,period?:PanelProps['period'],through=monthEnd
   return {start:period?.from??month+'-01',end:period?.to??through};
 }
 
-function AnalysisSetupBody({context,hasSelection,onEvidence,api}:{
-  context:ReturnType<typeof askContext>;hasSelection:boolean;onEvidence?:PanelProps['onEvidence'];api:LedgerApi;
+function AnalysisSetupBody({context,onEvidence,api,periods}:{periods?:AskPeriod[];
+  context:ReturnType<typeof askContext>;onEvidence?:PanelProps['onEvidence'];api:LedgerApi;
 }){
   return <>
-    {context&&<AskLedger key={JSON.stringify([context.identity,context.evidence])} api={api} context={context} onEvidence={onEvidence}/>}
-    {!hasSelection&&<AnalysisIntro/>}
+    {context&&<AskLedger key={JSON.stringify([context.identity,context.evidence])} api={api} context={context} onEvidence={onEvidence} periods={periods}/>}
   </>;
 }
 
@@ -202,6 +203,7 @@ export function AnalysisPanel(props:PanelProps) {
   const [from,setFrom]=useState(start),[to,setTo]=useState(end);
   const [shareMerchants,setShareMerchants]=useState(false);
   const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger');
+  const [chosen,setChosen]=useState<ChosenPeriod|null>(null);
   const busy=operation!==null;
   const {configurations,configuration,canRun,detailsAllowed,sharingDisabled}=providerControls(settings,provider,busy);
   useEffect(()=>{setFrom(start);setTo(end);invalidate();},[start,end,invalidate]);
@@ -210,10 +212,11 @@ export function AnalysisPanel(props:PanelProps) {
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const newAnalysis=()=>{setShareMerchants(false);invalidate();};
   if(answer)return <AnalysisResults preview={preview} answer={answer} onNew={newAnalysis}/>;
-  const context=askContext(identity,askScope(props,from,to,pending),configuration,detailsAllowed);
+  const scope=withPeriod(askScope(props,start,end,pending),chosen);
+  const context=askContext(identity,scope,configuration,detailsAllowed);
   const hasSelection=Boolean(evidence?.selection);
   return <section className="budget-section analysis-setup">
-    <AnalysisSetupBody context={context} hasSelection={hasSelection} onEvidence={onEvidence} api={api}/>
+    <AnalysisSetupBody context={context} onEvidence={onEvidence} api={api} periods={askPeriods(scope,setChosen)}/>
     <AnalysisError message={settingsError(error,unavailable)}/>
     <AnalysisSettings provider={provider} setProvider={next=>{setProvider(next);invalidate();}} configurations={configurations}
       busy={busy} detailsAllowed={detailsAllowed} sharingDisabled={sharingDisabled} sharing={sharing}
@@ -222,14 +225,14 @@ export function AnalysisPanel(props:PanelProps) {
         clear();invalidate();await refresh();
       })}
       onRemove={name=>void action(async()=>{await send(api,'/configuration/'+name,'DELETE');invalidate();await refresh();})}/>
-    {!hasSelection&&<div className="budget-form">
+    {!hasSelection&&<details className="analysis-monthly"><summary>{askCopy(language).t('monthly')}</summary><AnalysisIntro/><div className="budget-form">
       <label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label>
       <DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/>
       <DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/>
       <label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label>
       <MerchantSharing checked={shareMerchants} busy={busy} onChange={value=>{setShareMerchants(value);invalidate();}}/>
       <button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button>
-    </div>}
+    </div></details>}
     {operation==='analysis'&&<p role="status">{t("Running analysis…")}</p>}
   </section>;
 }

@@ -1,0 +1,149 @@
+import {activityCopy} from '../shared/activity-copy';
+import {afterEach,expect,it,vi} from 'vitest';
+import {createRequire} from 'node:module';
+import {march,purchase,report} from './fixtures/pulse-chart';
+import type {ReportScope} from '../shared/report-evidence';
+import type {EvidenceScope} from '../shared/pulse-navigation';
+
+const require=createRequire(new URL('../mobile/package.json',import.meta.url));
+const React=require('react'),{create,act}=require('react-test-renderer');
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({
+  NativeModules:{},Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:(v:unknown)=>v},
+}));
+const api=vi.hoisted(()=>({readReportEvidence:vi.fn(),readDeletedTransactions:vi.fn(),startManualWrite:vi.fn()}));
+vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:api}));
+vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:{queryOperation:vi.fn()}}));
+vi.mock('../mobile/src/features/finance/ManualTransactions',()=>({ManualTransactions:()=>null}));
+vi.mock('../mobile/src/features/finance/TransactionEditor',()=>({TransactionEditor:()=>null}));
+vi.mock('../mobile/src/features/finance/CategoryPicker',()=>({useCategoryList:()=>({categories:[]})}));
+vi.mock('../mobile/src/features/finance/FinanceViews',()=>({
+  Action:'Action',Copy:'Copy',DetailModal:'DetailModal',MutationStatus:'MutationStatus',
+  ActivityView:({actions}:any)=>actions,
+}));
+const {ActivityOutlet}=await import('../mobile/src/screens/ActivityOutlet');
+const {ActivityView}=await import('../mobile/src/features/finance/FinanceViews');
+const {MutationGate}=await import('../mobile/src/features/finance/model');
+const {askCopy}=await import('../shared/i18n/ask');
+const original=purchase('tx',7362,{merchant:'Juniper Bakery',revision:0});
+const restored={...original,revision:2};
+const outside={...restored,id:'outside',date:march.to,requestedDate:march.to};
+const transaction={...restored,revision:restored.annotationRevision,editRevision:2,
+  occurredAt:original.date+'T12:00:00Z',sourceAmountMinor:'-7362',signedMinorUnits:'7362'};
+const selection={...march,filters:{category:'Travel',currency:null}};
+const evidence={selection,day:original.date,returnKey:'overview'};
+const fresh={...selection,revision:'after-restore'};
+const wire=(scope:ReportScope,row=restored)=>JSON.stringify({report:report(scope,[row,outside])});
+let tree:any;
+const copies=()=>tree.root.findAllByType('Copy').flatMap((node:any)=>node.children);
+afterEach(()=>{act(()=>tree?.unmount());vi.resetAllMocks();});
+async function setup(scope:EvidenceScope=evidence){
+  api.readReportEvidence.mockResolvedValueOnce(wire(selection,original)).mockResolvedValue(wire(fresh));
+  api.readDeletedTransactions.mockResolvedValueOnce(JSON.stringify({items:[{id:'tx',merchant:original.merchant,
+    accountName:'Bank',amountMinor:-7362,currency:'CAD',date:original.date,deletedAt:march.to,revision:1}]}))
+    .mockResolvedValue(JSON.stringify({items:[]}));
+  api.startManualWrite.mockImplementation(async operationId=>({operationId,kind:'manual_restore',status:'completed'}));
+  const mutation=new MutationGate();
+  await mutation.recover(async()=>[]);
+  const items:typeof transaction[]=[];
+  const reload=vi.fn(async()=>{items.push(transaction,{...transaction,id:'outside',occurredAt:march.to+'T12:00:00Z'});});
+  const controller={mutation,reload,activityFilters:{query:'Juniper'},activityFacetRows:items,
+    activity:{current:():any=>({phase:'ready',data:{items}})},report:{current:()=>({})},snapshot:{current:()=>({})}};
+  const onAsk=vi.fn(),setSelected=vi.fn(),setDraft=vi.fn();
+  const render=(userId:string,evidence=scope)=>React.createElement(ActivityOutlet,{controller,evidence,onAsk,setSelected,setDraft,
+    dark:false,selected:null,draft:{},identity:{userId,ledgerId:march.ledgerId}});
+  await act(async()=>{tree=create(render(march.ownerId));});
+  const view=()=>tree.root.findByType(ActivityView).props;
+  const press=(label:string)=>act(async()=>tree.root.find((node:any)=>node.props.label?.startsWith(label)||node.props.accessibilityLabel===label).props.onPress());
+  await press('More options');
+  await press('Recently deleted');
+  return {view,restore:()=>press('Restore Juniper'),reload,controller,onAsk,render};
+}
+it.each(['march','after-restore'])('refreshes Activity without re-entry and asks with report pin %s',async revision=>{
+  const {view,restore,reload,onAsk}=await setup();
+  const renewed={...fresh,revision};
+  api.readReportEvidence.mockResolvedValueOnce(wire(renewed));
+  expect(view().evidenceById.get('tx')).toEqual(original);
+  expect(view().state.data.items).toEqual([]);
+  await restore();
+  expect(api.startManualWrite).toHaveBeenCalledOnce();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(api.readReportEvidence).toHaveBeenCalledTimes(2);
+  expect(api.readReportEvidence.mock.calls[1]).toEqual(api.readReportEvidence.mock.calls[0]);
+  expect(view().filters.query).toBe('Juniper');
+  expect(view().state.data.items).toEqual([transaction]);
+  expect(view().facetRows).toEqual([transaction]);
+  expect(view().evidenceById.get('tx')).toEqual(restored);
+  tree.root.findByProps({label:'Ask your ledger'}).props.onPress();
+  expect(onAsk).toHaveBeenCalledWith(renewed,undefined);
+});
+it.each(['wrong-id','wrong-kind','revision_conflict'])('does not renew a scope for %s',async(reason)=>{
+  const {restore,reload}=await setup();
+  api.startManualWrite.mockImplementationOnce(async id=>({operationId:reason==='wrong-id'?'foreign':id,
+    kind:reason==='wrong-kind'?'manual_delete':'manual_restore',status:reason==='revision_conflict'?reason:'completed'}));
+  await restore();
+  expect(reload).not.toHaveBeenCalled();
+  expect(api.readReportEvidence).toHaveBeenCalledOnce();
+});
+it.each(['account','owner','ledger','filters','analysis','budget','failure'])('keeps invalid or pinned evidence closed on %s',async(reason)=>{
+  const {view,restore,reload}=await setup({...evidence,returnKey:reason==='analysis'?'analysis':'overview',
+    budgetRevision:reason==='budget'?1:undefined});
+  const changed={...fresh,ledgerId:reason==='ledger'?'other':fresh.ledgerId,accountIds:reason==='account'?['other']:fresh.accountIds,
+    ownerId:reason==='owner'?'other':fresh.ownerId,filters:reason==='filters'?{currency:'CNY',category:null}:fresh.filters};
+  if(reason==='failure')api.readReportEvidence.mockRejectedValueOnce(Error('offline'));
+  else api.readReportEvidence.mockResolvedValueOnce(wire(changed));
+  await restore();
+  expect(api.readReportEvidence).toHaveBeenCalledTimes(2);
+  expect(view().state.data).toBeNull();
+  expect(tree.root.findAllByProps({label:'Ask your ledger'})).toHaveLength(0);
+  // Only a selection that really changed may say so.
+  const {stale,notLoaded}={stale:activityCopy('en')('stale'),notLoaded:activityCopy('en')('notLoaded')};
+  expect([copies().includes(stale),copies().includes(notLoaded)]).toEqual(reason==='failure'?[false,true]:[true,false]);
+  if(reason!=='failure')return;
+  const before=reload.mock.calls.length;
+  api.readReportEvidence.mockResolvedValueOnce(wire(fresh));
+  await act(async()=>tree.root.findByProps({label:'Retry'}).props.onPress());
+  expect(copies()).not.toContain(notLoaded);
+  expect(view().state.data.items).toEqual([transaction]);
+  expect(reload).toHaveBeenCalledTimes(before);
+});
+it('recovers the day and the list with one Retry when both were lost',async()=>{
+  const {view,reload,controller,render}=await setup();
+  controller.activity.current=()=>({phase:'offline',data:null,message:'Unavailable offline.'});
+  api.readReportEvidence.mockRejectedValueOnce(Error('offline'));
+  await act(async()=>tree.update(render(march.ownerId,{...evidence})));
+  expect(view().state).toEqual({phase:'ready',data:null,message:null});
+  await act(async()=>tree.root.findByProps({label:'Retry'}).props.onPress());
+  expect(reload).toHaveBeenCalledOnce();
+  expect(view().state.phase).toBe('offline');
+});
+it('rejects an old payment revision even when the new report itself is valid',async()=>{
+  const {view,restore}=await setup();
+  api.readReportEvidence.mockResolvedValueOnce(wire(fresh,original));
+  await restore();
+  expect(view().evidenceById.get('tx')).toEqual(original);
+  expect(view().state.data.items).toEqual([]);
+  expect(view().facetRows).toEqual([]);
+});
+it('discards a late refresh after owner change',async()=>{
+  const {view,restore,render}=await setup();
+  const dates=askCopy('en').scope(evidence);
+  expect(dates).toContain('Travel · ');
+  expect(copies()).toContain(dates);
+  let finish!:(value:string)=>void;
+  api.readReportEvidence.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  await restore();
+  expect(tree.root.findAllByProps({label:'Ask your ledger'})).toHaveLength(0);
+  await act(async()=>tree.update(render('other')));
+  expect(copies()).not.toContain(dates);
+  await act(async()=>finish(wire(fresh)));
+  expect(view().state.data).toBeNull();
+  expect(tree.root.findAllByProps({label:'Ask your ledger'})).toHaveLength(0);
+});
+it('leaves plain Activity unscoped',async()=>{
+  const {restore,reload}=await setup({});
+  await restore();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(api.readReportEvidence).not.toHaveBeenCalled();
+  expect(copies().join(' ')).not.toMatch(/202\d$/);
+});

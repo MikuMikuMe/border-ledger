@@ -19,6 +19,12 @@ describe('BYOK protections',()=>{
     for(const endpoint of ['https://x.169.254.169.254.nip.io/v1','https://x.10.0.0.1.nip.io/v1','https://unapproved.example.com/v1']) expect(()=>validateAiEndpoint(endpoint,'https://ledger.example')).toThrow();
     expect(()=>validateAiEndpoint('https://x.10.0.0.1.nip.io/v1','https://ledger.example','x.10.0.0.1.nip.io')).toThrow();
   });
+  it('keeps upstream messages and codes private even when the credential crosses a display limit',async()=>{
+    const request={provider:'openai' as const,endpoint:'https://api.openai.com/v1/chat/completions',model:'test',credential:secret,prompt:'summary',appOrigin:'https://ledger.example'};
+    const error={message:'x'.repeat(235)+secret+' https://example.com/private',code:'private_account'};
+    await expect(requestAiAnalysis(request,async()=>Response.json({error},{status:429})))
+      .rejects.toMatchObject({message:'Provider rate limit reached',status:429});
+  });
   it('uses provider-specific formats without returning provider errors',async()=>{
     const fetcher=vi.fn(async (_input:RequestInfo|URL, init?:RequestInit)=>{
       expect(init?.redirect).toBe('manual');

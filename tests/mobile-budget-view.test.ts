@@ -13,8 +13,8 @@ describe('Android budget content',()=>{
   act(()=>tree.root.findByProps({accessibilityLabel:'Edit envelope Food'}).props.onPress());
   const editor=tree.root.findByType('Modal');
   const labels=editor.findAll((node:any)=>node.type==='View' && node.props.accessible).map((node:any)=>node.props.accessibilityLabel);
-  expect(labels.some((label:string)=>label?.startsWith('Food, 2026-10-09'))).toBe(true);
-  expect(labels.some((label:string)=>label?.startsWith('Travel, 2026-10-12'))).toBe(false);
+  expect(labels.some((label:string)=>label?.startsWith('Food, Oct 9, 2026'))).toBe(true);
+  expect(labels.some((label:string)=>label?.startsWith('Travel, Oct 12, 2026'))).toBe(false);
   expect(tree.root.findByProps({accessibilityLabel:'Assignment for Food'}).props.value).toBe('30.00');
   expect(tree.root.findAllByProps({accessibilityLabel:'Target for Food'})).toHaveLength(0);
   act(()=>tree.root.findByProps({accessibilityLabel:'Target and rollover'}).props.onPress());
@@ -67,7 +67,7 @@ describe('Android budget content',()=>{
  it('shows counted activity as a readable row with the original currency',()=>{
   const view={settings:{currency:'CAD'},summary:{month:'2026-10',cashMinor:0,unassignedMinor:0,categories:[]},balances:[],activity:[{id:'t1',date:'2026-10-03',category:'Food',sourceCurrency:'CNY',sourceMinor:1000,activityMinor:200,rateDate:'2026-10-03',rate:'0.2'}],currentMonth:'2026-10',asOf:'now',startMonth:'2026-10'};
   let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view,busy:false,onWrite:()=>{}}));});
-  expect(tree.root.findAll((node:any)=>node.props.accessibilityLabel?.includes('Food, 2026-10-03, CAD 2.00'))).toHaveLength(1);
+  expect(tree.root.findAll((node:any)=>node.props.accessibilityLabel?.includes('Food, Oct 3, 2026, CAD 2.00'))).toHaveLength(1);
   expect(JSON.stringify(tree.toJSON())).toContain('Original');expect(JSON.stringify(tree.toJSON())).toContain('0.2');
   const sameCurrency={...view,activity:[{...view.activity[0],sourceCurrency:'CAD',sourceMinor:1000,activityMinor:-1000}]};
   act(()=>tree.update(React.createElement(BudgetContent,{dark:false,currency:'CAD',view:sameCurrency,busy:false,onWrite:()=>{}})));

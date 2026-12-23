@@ -1,5 +1,5 @@
 import {createRequire} from 'node:module';
-import {beforeEach,expect,it,vi} from 'vitest';
+import {beforeEach,describe,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react'),{create,act}=require('react-test-renderer');
 const bridge=vi.hoisted(()=>({readSettings:vi.fn(),readView:vi.fn(),readModeView:vi.fn(),startWrite:vi.fn(),readCopyPreview:vi.fn(),readRolloverPreview:vi.fn()}));
@@ -63,6 +63,53 @@ it.each([{unavailable:false,expected:null},{unavailable:true,expected:'Could not
  expect(state.error).toBe('Enter a valid month, for example 2026-10.');
  act(()=>state.setDraftMonth(state.month));act(()=>state.selectMonth());
  expect(state.error).toBe(expected);act(()=>tree.unmount());
+});
+const rentSeed={transactions:[{id:'rent-1',occurredAt:'2026-12-01T16:00:00.000Z',category:'Rent',currency:'CAD',status:'confirmed',signedMinorUnits:'240000',kind:'expense'}]};
+const rentComplete=(operationId:string,kind:string)=>({operationId,kind,status:'completed',updatedAt:'now',resultId:null});
+async function loadRentBudget(){const {rentBudget}=await import('../mobile/qa/budget-pulse.js' as string);return rentBudget(rentSeed as any,rentComplete as any);}
+describe('QA Rent fixture',()=>{
+ it('decodes the 500-payment Android fixture after saving Tracking',async()=>{
+  const {seedLedger}=await import('../mobile/qa/seed.mjs' as string);
+  const {rentBudget}=await import('../mobile/qa/budget-pulse.js' as string);
+  const {decodeBudgetView}=await import('../mobile/src/features/budget/decodeBudget');
+  const budget=rentBudget(seedLedger(500,'2026-12-20'),rentComplete);
+  await budget.startWrite('switch','mode',JSON.stringify({mode:'tracking',expectedRevision:1}));
+  const view=decodeBudgetView(await budget.readModeView({month:'2026-12'}));
+  expect(view).toMatchObject({mode:'tracking',settings:{revision:2,startMonth:'2026-12'},summary:{actualExpenseMinor:401550}});
+ });
+ it('returns the preserved envelope amounts and honours the requested mode',async()=>{
+  const budget=await loadRentBudget();
+  const envelope=JSON.parse(await budget.readModeView({month:'2026-12',mode:'envelope'}));
+  expect(envelope.mode).toBe('envelope');expect(envelope.settings).toMatchObject({currency:'CAD',revision:1,preferredMode:'envelope'});
+  expect(envelope.summary).toMatchObject({month:'2026-12',cashMinor:350000,unassignedMinor:110000,categories:[{category:'Rent',assignedMinor:240000,activityMinor:-240000,availableMinor:0}]});
+  expect(envelope.activity).toMatchObject([{id:'rent-1',sourceMinor:-240000,activityMinor:-240000}]);
+  const tracking=JSON.parse(await budget.readModeView({month:'2026-12',mode:'tracking'}));
+  expect(tracking.mode).toBe('tracking');expect(tracking.plans).toEqual([]);
+  expect(tracking.summary).toMatchObject({plannedExpenseMinor:0,actualExpenseMinor:240000,categories:[{category:'Rent',plannedMinor:0,actualMinor:240000,varianceMinor:-240000}]});
+  expect(tracking.activity[0]).toMatchObject({kind:'expense',activityMinor:-240000});
+ });
+ it('opens an empty Rent fixture in the requested month',async()=>{
+  const {rentBudget}=await import('../mobile/qa/budget-pulse.js' as string);
+  const budget=rentBudget({transactions:[]},rentComplete);
+  expect(JSON.parse(await budget.readModeView({month:'2026-11'}))).toMatchObject({startMonth:'2026-11',activity:[],summary:{cashMinor:350000,unassignedMinor:110000}});
+ });
+ it('rejects a stale mode write without changing settings',async()=>{
+  const budget=await loadRentBudget();
+  const write=await budget.startWrite('op-1','mode',JSON.stringify({mode:'tracking',expectedRevision:99}));
+  expect(write.status).toBe('revision_conflict');
+  expect(JSON.parse(await budget.readSettings()).settings).toMatchObject({revision:1,preferredMode:'envelope'});
+ });
+ it('accepts the current revision, refreshes tracking totals and then switches back',async()=>{
+  const budget=await loadRentBudget();
+  expect((await budget.startWrite('op-1','mode',JSON.stringify({mode:'tracking',expectedRevision:1}))).status).toBe('completed');
+  const settings=JSON.parse(await budget.readSettings()).settings;
+  expect(settings).toMatchObject({revision:2,preferredMode:'tracking'});
+  const tracking=JSON.parse(await budget.readModeView({month:'2026-12',mode:settings.preferredMode}));
+  expect(tracking.summary.actualExpenseMinor).toBe(240000);expect(tracking.settings.revision).toBe(2);
+  expect((await budget.startWrite('op-2','mode',JSON.stringify({mode:'envelope',expectedRevision:settings.revision}))).status).toBe('completed');
+  const envelope=JSON.parse(await budget.readModeView({month:'2026-12',mode:'envelope'}));
+  expect(envelope.summary.categories[0]).toMatchObject({assignedMinor:240000,activityMinor:-240000,availableMinor:0});
+ });
 });
 it('ignores an older tracking response after the saved mode changes',async()=>{
  let finish!:(value:string)=>void;const stale=new Promise<string>(resolve=>{finish=resolve;});

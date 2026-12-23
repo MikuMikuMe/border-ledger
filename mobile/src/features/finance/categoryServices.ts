@@ -47,5 +47,6 @@ function optionalCategory(value:unknown):Category {
 export function parseCategorySnapshot(value:string):CategorySnapshot {
  const data=JSON.parse(value) as Record<string,unknown>;
  if(!Array.isArray(data.categories))throw new Error('Invalid category response');
- return {categories:data.categories.map(optionalCategory),...(typeof data.treeVersion==='string'?{treeVersion:data.treeVersion}:{})};
+ return {categories:data.categories.map(optionalCategory),...(typeof data.treeVersion==='string'?{treeVersion:data.treeVersion}:{}),
+  ...(typeof data.undoMergeId==='string'?{undoMergeId:data.undoMergeId}:{})};
 }

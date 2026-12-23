@@ -4,20 +4,19 @@ import {useMobileLanguage} from '../../i18n/mobile-language';
 import {BudgetName,BudgetProgress,CategoryProgress,BudgetInputs} from './BudgetProgress';
 import {pulseText} from '../../components/ui/typography';
 import React,{useState} from 'react';
-import {BudgetActivityRow,BudgetDisclosure,BudgetField,budgetSpokenMoney,useBudgetDisclosure,useBudgetDraft} from './BudgetControls';
+import {BudgetActivityRow,BudgetDisclosure,BudgetField,budgetMoney as money,budgetSpokenMoney,useBudgetDisclosure,useBudgetDraft} from './BudgetControls';
 import {RolloverEditor,currentRolloverPolicy,type RolloverRule} from './RolloverEditor';
 import type {BudgetMode,RolloverPolicy} from './budgetTracking';
 import {Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
-import {formatMoney} from '../finance/model';
+import {amountWithCode} from '../finance/model';
 import {getCurrencyMeta,parseMoneyMinor} from '../../../../src/domain/currencies';
 
 export type Category={category:string;openingMinor:number|null;assignedMinor:number;activityMinor:number|null;availableMinor:number|null;targetMinor:number|null;suggestedMinor:number|null;suggestionBasis:'target'|'history'|null;missingTransactionIds:string[]};
 export type Balance={id:string;accountId?:string;name:string;source:'manual'|'lunchflow'|'unavailable'|'excluded';sourceCurrency:string;sourceMinor:number|null;amountMinor:number|null;rateDate:string|null;rate?:string|null;observedAt:string|null};
 export type BudgetData={mode?:'envelope';rolloverPolicies?:RolloverRule[];settings:{currency:string;revision?:number;preferredMode?:BudgetMode};summary:{month:string;cashMinor:number|null;unassignedMinor:number|null;categories:Category[]};balances:Balance[];activity:{id:string;date:string;category:string;sourceCurrency:string;sourceMinor:number;activityMinor:number|null;rateDate:string|null;rate:string|null}[];currentMonth:string;asOf:string;startMonth:string};
 type Write=(action:string,build:(id:string)=>unknown)=>void;
-const money=(value:number|null,currency:string, locale?: string)=>value===null?'Unavailable':formatMoney(String(value),currency,'code', locale);
 function decimal(value:number,currency:string) {const digits=getCurrencyMeta(currency)?.minorUnitDigits??2,negative=value<0,n=BigInt(Math.abs(value)),scale=10n**BigInt(digits);return (negative?'-':'')+(digits?`${n/scale}.${(n%scale).toString().padStart(digits,'0')}`:n.toString());}
 function targetDecimal(value:number|null,currency:string) {return value===null?'':decimal(value,currency);}
 function AmountError({dark,show,label}:{dark:boolean;show:boolean;label:string}) {
@@ -108,7 +107,7 @@ export function BudgetContent({dark,currency,view,busy,onWrite,onRollover,onPrev
       <BudgetProgress dark={dark} view={view}/>
       <View accessibilityRole="summary" style={{gap:8,paddingVertical:12,borderBottomWidth:1,borderColor:colors.rule}}>
         <Text style={{...pulseText.support,color:colors.muted}}>{translateUi("Available to assign")}</Text>
-        <Text style={{...pulseText.section,color:colors.text}}>{available===null?translateUi("Unavailable"):formatMoney(String(available),currency,'code', locale)}</Text>
+        <Text style={{...pulseText.section,color:colors.text}}>{available===null?translateUi("Unavailable"):amountWithCode(String(available),currency,locale)}</Text>
         <Copy dark={dark}>{translateUi("Current cash:")} {money(view.summary.cashMinor,currency, locale)} {translateUi("· credit accounts excluded")}</Copy>
         <Text style={{...pulseText.support,color:colors.muted}}>{view.summary.month===view.currentMonth?translateUi("After category balances and future assignments."):translateUi("Current cash is not a historical balance.")}</Text>
       </View>

@@ -142,11 +142,11 @@ describe('public landing page', () => {
     expect(buttonContaining('Load more')).toBeUndefined();
   });
 
-  it('uses the Pocket mark decoratively on the public landing brand', () => {
+  it('uses the mark decoratively on the public landing brand', () => {
     renderLandingPage();
     const brand = container?.querySelector('a.landing-brand');
     expect(brand?.getAttribute('href')).toBe('/');
-    expect(brand?.querySelector('.landing-pocket-mask[aria-hidden="true"]')).not.toBeNull();
+    expect(brand?.querySelector('svg.brand-mark[aria-hidden="true"]')).not.toBeNull();
     expect(brand?.textContent).toContain('Border Ledger');
   });
 });

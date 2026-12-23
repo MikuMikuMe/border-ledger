@@ -6,6 +6,7 @@ import { manualMatchPredicate } from './manual-match-predicate';
 import { convertReportRows, originalEvidence, safeInteger, type ConversionRow, type SummaryRow as ConversionAmount } from './ledger-report-conversion';
 import { assertFinancialAuthority, immutableFinancialContext } from './financial-authority';
 import { hashBytes } from './mobile-auth';
+import { merchantKey, readMerchantAliases } from './merchant-aliases';
 import { reportConversionState } from '../src/domain/reporting';
 import type { ReportScope, ReportEvidenceRow } from '../shared/report-evidence';
 
@@ -281,7 +282,9 @@ export async function readLedgerReport(
   await assertFinancialAuthority(db, context, 'ledger:read');
   const selection = selectionFor(context, query);
   const inputs = await readInputs(db, context, selection);
-  const rows = inputs.rows.filter(row => row.counted === 1).map(({ counted, ...row }) => row);
+  const groups = await readMerchantAliases(db, context);
+  const rows = inputs.rows.filter(row => row.counted === 1)
+    .map(({ counted, ...row }) => ({ ...row, merchant: groups.get(merchantKey(row.merchant)) ?? row.merchant }));
   const source = await readSourceReport(db, context, query, selection);
   const converted = query.reportingCurrency
     ? await convertReportRows(db, rows, query.reportingCurrency, dependencies)

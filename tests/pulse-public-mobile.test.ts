@@ -9,7 +9,7 @@ const keyboard=vi.hoisted(()=>({metrics:vi.fn(),addListener:vi.fn((_event:string
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Linking:{openURL},Keyboard:keyboard,Dimensions:{get:()=>({height:768})},
   NativeModules:{},Platform:{OS:'android'},Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',
-  ScrollView:'ScrollView',RefreshControl:'RefreshControl',StyleSheet:{create:(v:unknown)=>v},
+  ScrollView:'ScrollView',KeyboardAvoidingView:'KeyboardAvoidingView',RefreshControl:'RefreshControl',StyleSheet:{create:(v:unknown)=>v},
 }));
 const {PublicShop}=await import('../mobile/src/features/budget/PublicShop');
 const {RouteRefreshFrame}=await import('../mobile/src/components/ui/RouteRefresh');

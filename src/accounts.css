@@ -51,6 +51,7 @@
 
 .account-providers .connection-notice {background:var(--selection);color:var(--accent);border:0}
 .account-providers .connection-notice.is-error {background:var(--surface);color:var(--danger)}
+.settings-row .reporting-error { margin: 4px 0 0; color: var(--danger); font-size: .9375rem; line-height: 1.4; scroll-margin-block: 88px; }
 .account-providers .plaid-account-option {min-height:48px}
 .account-providers .lunchflow-connection-controls .lunchflow-actions button {min-height:48px}
 .account-grid .account-options button {min-height:48px;max-width:100%;white-space:normal}

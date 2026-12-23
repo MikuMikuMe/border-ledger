@@ -1,6 +1,6 @@
 import type {Snapshot,ActivityQuery,Report,ReportQuery,Reporting,Transactions,Transaction,Stream,Lens,RecurringData,FinancePorts,Page,Summary} from './contracts';
 export type {FinancePorts} from './contracts';
-import {mergeRows,MutationGate,previousReportQuery,reportQuery,Resource,type LoadState} from './model';
+import {matchesAccount,mergeRows,MutationGate,previousReportQuery,reportQuery,Resource,type LoadState} from './model';
 import {reportingDateForInstant} from '../../../../src/domain/alert-lifecycle';
 const PAGE_SIZE=50;
 function readOnce<T>(pending:Map<string,Promise<T>>,key:string,read:()=>Promise<T>):Promise<T>{
@@ -26,7 +26,7 @@ function recurringPaginationBlocked(state:LoadState<RecurringData>,more:boolean)
   return !state.data?.page.nextCursor;
 }
 function activityQuery(filters:Partial<ActivityQuery>,cursor:string|null):ActivityQuery {
-  return {cursor,limit:PAGE_SIZE,query:filters.query||null,currency:filters.currency??null,status:filters.status??null,source:filters.source??null,category:filters.category??null,...(filters.from&&filters.to?{from:filters.from,to:filters.to}:{})};
+  return {cursor,limit:PAGE_SIZE,...(filters.accountId!=null?{accountId:filters.accountId}:{}),query:filters.query||null,currency:filters.currency??null,status:filters.status??null,source:filters.source??null,category:filters.category??null,...(filters.from&&filters.to?{from:filters.from,to:filters.to}:{})};
 }
 function recurringQuery(filters:{currency?:string|null;classification?:string|null},cursor:string|null){
   return {cursor,limit:PAGE_SIZE,currency:filters.currency??null,classification:filters.classification??null};
@@ -133,6 +133,7 @@ export class FinanceController {
   }
   lock=()=>{
     this.reportSequence++;
+    this.activityFilters={...this.activityFilters,accountId:undefined};
     this.transactions=new Map();this.streams=new Map();
     this.reportReads=new Map();this.transactionReads=new Map();this.preferenceReads=new Map();
     for(const resource of [this.snapshot,this.activity,this.report,this.previousReport,this.recurring])resource.lock();
@@ -206,7 +207,9 @@ export class FinanceController {
   }
   private async readActivityPage(query:ActivityQuery,previous:Transactions|null,cache:Map<string,Transaction>):Promise<Transactions>{
     const page=await readOnce(this.transactionReads,JSON.stringify(query),()=>this.ports.ledger.readTransactions(query)),items=rememberRows(cache,page.items);
-    return {...page,items:previous?mergeRows(rememberRows(cache,previous.items),items):items};
+    const merged=previous?mergeRows(rememberRows(cache,previous.items),items):items;
+    // Older services can ignore the account parameter. Keep their cursor for subsequent pages.
+    return {...page,items:merged.filter(item=>matchesAccount(item,query.accountId))};
   }
   private async readActivityWindow(query:ActivityQuery,previous:Transactions|null,loadedCount:number):Promise<Transactions>{
     const cache=this.transactions;

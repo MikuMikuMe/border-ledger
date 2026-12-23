@@ -59,6 +59,12 @@
 .budget-pulse .budget-guide { display:grid; gap:20px; max-width:40rem; grid-template-columns:minmax(0,1fr); }
 .budget-pulse .budget-guide p { color:var(--ink); margin:0 0 4px; font:var(--type-body); }
 .budget-pulse .budget-guide>div:first-child p:first-child,.budget-pulse .budget-history p { color:var(--muted); font:var(--type-support); }
+.budget-pulse .budget-guide-question { font:var(--type-page); margin:0; overflow-wrap:anywhere; }
+.budget-pulse .budget-guide-lede { font:var(--type-body); max-width:36rem; }
+.budget-pulse .budget-guide-accent { color:var(--accent); font-weight:700; }
+.budget-pulse .budget-guide-facts summary { color:var(--accent); font:var(--type-amount); padding-block:12px; cursor:pointer; }
+.budget-pulse .budget-guide-facts p { color:var(--muted); font:var(--type-support); }
+.budget-pulse .budget-guide-uncertainty { color:var(--attention); font:var(--type-support); max-width:36rem; }
 .budget-page.budget-pulse .budget-ask { font:var(--type-amount); text-align:start; overflow-wrap:anywhere; }
 .budget-pulse .budget-scenario { background:var(--selection); border-radius:20px; padding:16px; font:var(--type-amount); }
 .budget-pulse .budget-ask[aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }

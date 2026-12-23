@@ -37,6 +37,14 @@ it('preserves deliberate amount and merchant edits across replacement scans',asy
  const edits=new Set<import('../src/domain/receipt').ReceiptEditField>(['amount','merchant']);
  expect(mergeReceiptScan(draft,{merchant:'Second',date:null,amount:null,currency:null},edits,{allowed:['CAD'],clearMissingAmount:true})).toMatchObject({merchant:'First',amount:'17.00'});
 });
+it('does not keep the first receipt shop when a second scan cannot read one, unless the user typed it',async()=>{
+  const {mergeReceiptScan}=await import('../src/domain/receipt');
+  const draft={merchant:'Costco Wholesale',date:'2026-10-01',amount:'10.00',accountId:'account',currency:'CAD'};
+  const scan={merchant:null,date:'2026-10-05',amount:'20.00',currency:null} as never;
+  expect(mergeReceiptScan(draft,scan,new Set(),{allowed:['CAD']})).toMatchObject({merchant:'',amount:'20.00'});
+  expect(mergeReceiptScan(draft,scan,new Set(['merchant']),{allowed:['CAD']}).merchant).toBe('Costco Wholesale');
+  expect(mergeReceiptScan(draft,scan,new Set(),{allowed:['CAD'],clearMissingDate:false}).merchant).toBe('Costco Wholesale');
+});
 it('fills a suggested category but preserves a user choice',async()=>{
  const {mergeReceiptScan,markReceiptEdits}=await import('../src/domain/receipt');
  const draft={merchant:'Metro',date:'2026-11-20',amount:'12.50',accountId:'a',currency:'CAD',category:''};

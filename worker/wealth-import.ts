@@ -132,6 +132,7 @@ interface PreviewPersistenceInput {
 
 async function persistImportPreview(db: D1Database, context: FinancialContext, input: PreviewPersistenceInput) {
   const guard = financialAuthorityPredicate(context, 'wealth:write');
+  const diagnostics = previewDiagnostics(input.rows, input.validationErrors);
   const statements = previewStatements({
     db,
     context,
@@ -139,6 +140,8 @@ async function persistImportPreview(db: D1Database, context: FinancialContext, i
     operationId: input.operationId,
     csvHash: input.csvHash,
     mappingJson: JSON.stringify({ ...input.mapping, validationErrors: input.validationErrors }),
+    // Migration 0033 bounds this summary, even when a row has multiple diagnostics.
+    errorCount: Math.min(MAX_IMPORT_ROWS, diagnostics.errors.length),
     rows: input.rows,
     revision: input.revision,
     guard,
@@ -159,7 +162,7 @@ async function persistImportPreview(db: D1Database, context: FinancialContext, i
     sourceHeaders: input.mapping.sourceHeaders,
     canonicalHeaders: input.mapping.canonicalHeaders,
     mapping: input.mapping.mapping,
-    ...previewDiagnostics(input.rows, input.validationErrors),
+    ...diagnostics,
     validationErrors: input.validationErrors,
   };
 }
@@ -187,43 +190,18 @@ async function existingRecordMap(db: D1Database, context: FinancialContext) {
   ], recordTools);
 }
 
-interface MatchedValidationIssues {
-  readonly issues: Map<string, string>;
-  readonly assigned: Set<number>;
-  readonly unmatched: string[];
-}
-
-function collectMatchedValidationIssues(labels: readonly string[], subjects: ReadonlySet<string>, validationErrors: readonly string[]): MatchedValidationIssues {
-  const issues = new Map<string, string>();
-  const assigned = new Set<number>();
-  const unmatched: string[] = [];
-  for (const message of validationErrors) {
-    const subject = validationSubject(message, subjects);
-    if (!subject) { unmatched.push(message); continue; }
-    if (issues.has(subject)) continue;
-    issues.set(subject, message);
-    const index = labels.indexOf(subject);
-    if (index >= 0) assigned.add(index);
-  }
-  return { issues, assigned, unmatched };
-}
-
-function attachUnmatchedErrors(rows: readonly CsvPreviewRow[], labels: readonly string[], matched: MatchedValidationIssues): void {
-  for (const message of matched.unmatched) {
-    const index = rows.findIndex((row, i) => row.record && !row.error && !row.duplicateOf && !matched.assigned.has(i));
-    if (index < 0) break;
-    matched.assigned.add(index);
-    matched.issues.set(labels[index], message);
-  }
-}
-
 function applyValidationErrors(rows: readonly CsvPreviewRow[], validationErrors: readonly string[]): CsvPreviewRow[] {
   if (!validationErrors.length) return [...rows];
   const labels = rows.map(rowValidationSubject);
-  const matched = collectMatchedValidationIssues(labels, new Set(labels), validationErrors);
-  attachUnmatchedErrors(rows, labels, matched);
+  const subjects = new Set(labels);
+  const issues = new Map<string, string>();
+  // previewDiagnostics retains errors without an identified row at portfolio level.
+  for (const message of validationErrors) {
+    const subject = validationSubject(message, subjects);
+    if (subject && !issues.has(subject)) issues.set(subject, message);
+  }
   return rows.map((row, index) => {
-    const error = matched.issues.get(labels[index]);
+    const error = issues.get(labels[index]);
     return error ? { ...row, error } : row;
   });
 }

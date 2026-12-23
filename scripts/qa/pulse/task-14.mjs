@@ -3,6 +3,15 @@ import {writeFileSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {withWebApp} from './web-host.mjs';
 import {projection, responses} from './web-baseline-data.mjs';
+import {comparisonSeed, homeReport} from '../../../mobile/qa/home-evidence.mjs';
+
+const owner = {userId: 'owner-a', ledgerId: 'ledger-0'};
+
+function query(url) {
+  const get = name => url.searchParams.get(name);
+  return {startDate: get('from'), endDate: get('to'), reportingCurrency: get('reportingCurrency'), currency: get('currency'),
+    timeZone: get('timeZone'), includeProvisional: get('includeProvisional') === 'true', category: get('category')};
+}
 
 function contracts({check, output}, adverse) {
   const report = join(output, 'session-tests.json');
@@ -25,11 +34,25 @@ function contracts({check, output}, adverse) {
 async function builtAssets(page) {
   const paths=await page.evaluate(()=>['/app',...Array.from(document.querySelectorAll('script[src],link[rel=stylesheet]'),
     node=>node.getAttribute('src')??node.getAttribute('href'))]);
-  const files=await page.evaluate(async paths=>Promise.all(paths.map(async path=>{
+  const read=paths=>page.evaluate(async paths=>Promise.all(paths.map(async path=>{
     const result=await fetch(path);
     return [path,{contentType:result.headers.get('content-type'),body:await result.text()}];
   })),paths);
-  return new Map(files);
+  const files=new Map();
+  // Follow the chunks that a page loads on demand, not only those named in the HTML.
+  for(let next=paths;next.length;){
+    const loaded=await read(next);
+    for(const [path,file] of loaded)files.set(path,file);
+    const named=loaded.flatMap(([,{body}])=>Array.from(body.matchAll(/(?:assets|\.)\/([\w-]+\.(?:js|css))\b/g),match=>'/assets/'+match[1]));
+    next=[...new Set(named)].filter(path=>!files.has(path));
+  }
+  return files;
+}
+
+async function capture(page, output, name) {
+  await page.evaluate(()=>document.fonts.ready);
+  await page.screenshot({path:join(output,name+'.png'),animations:'disabled'});
+  writeFileSync(join(output,name+'.txt'),await page.locator('body').ariaSnapshot());
 }
 
 // Replay this exact build on a secure loopback origin. All requests are fulfilled in memory.
@@ -66,30 +89,52 @@ async function approval(page,{origin,check,output},adverse) {
   check('callback code withheld on cancellation',params.get('code'),expected.code);
 }
 
+function sessionResponse({path,url,operation,fixture,seed,state,lookup}){
+  let json;
+  if (path==='/api/preferences') json={reportingTimezone:fixture.reportingTimezone,weekStart:1,preferredCurrency:'CAD',revision:7};
+  else if (path==='/api/analysis/pulse') json=operation==='read'
+    ? {version:1,operation:'read',settings:{...owner,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,sharing:[],memory:[]}} : {};
+  else if (path==='/api/reports/summary') json=homeReport(seed,query(url),owner);
+  else if (path==='/api/review/alerts') json={items:[],reviewCount:0,page:{limit:50,nextCursor:null}};
+  else json=lookup(url,state)??{};
+  return json;
+}
+
+function serveAsset(route,assets,path){
+  const file=assets.get(path)??(['/','/app','/mobile/authorize'].includes(path)?assets.get('/app'):undefined);
+  return file?route.fulfill(file):route.fallback();
+}
+
 async function intercept(page, {origin, fixture}) {
-  const data = projection(fixture);
-  const lookup = responses(fixture,data);
-  const headers = {'X-Ledger-Session':'synthetic','X-Ledger-Id':'ledger-0','X-Ledger-User':'owner-a'};
-  const state = {revision:fixture.revision, requests:[], denied:false, foreign:false, paused:false};
+  const seed=comparisonSeed(fixture.clock.slice(0,10));
+  const data=projection(fixture);
+  data.accounts=[{id:'everyday',name:'Everyday',currency:'CAD',kind:'chequing',institution:'Example',currencies_json:'["CAD","CNY"]'}];
+  data.transactions=seed.transactions.map(row=>({
+    id:row.id,account_id:row.accountId,merchant:row.merchant,category:row.category,amount_minor:Number(row.sourceAmountMinor),
+    currency:row.currency,kind:row.kind,status:row.status,source:'manual',override_revision:row.editRevision,
+    annotation_revision:row.revision,date:row.occurredAt.slice(0,10),fingerprint:row.id,
+  }));
+  const lookup=responses(fixture,data);
+  const headers={'X-Ledger-Session':'synthetic','X-Ledger-User':owner.userId,'X-Ledger-Id':owner.ledgerId};
+  const assets=await builtAssets(page);
+  const state={seed,revision:fixture.revision,requests:[],denied:false,foreign:false,paused:false,release:undefined};
   await page.route(origin+'/**', async route=>{
-    const request=route.request(), url = new URL(request.url());
+    const request=route.request(), url=new URL(request.url());
     const path=url.pathname;
-    if (path==='/') return route.fallback({url:origin+'/app'});
-    if (!path.startsWith('/api/')) return route.fallback();
-    state.requests.push({path,method:request.method()});
+    if (!path.startsWith('/api/')) return serveAsset(route,assets,path);
+    const operation=path==='/api/analysis/pulse'?request.postDataJSON()?.operation:undefined;
+    state.requests.push({path,method:request.method(),operation});
     if (state.denied && path==='/api/session') return route.fulfill({status:403,json:{error:'Access denied'}});
-    if (state.paused && path==='/api/transactions') await new Promise(resolve=>{state.release=resolve;});
-    const identity=state.foreign && path==='/api/transactions' ? {...headers,'X-Ledger-Id':'other'} : headers;
-    return route.fulfill({headers:identity,json:lookup(url,state)??{}});
+    let identity=headers;
+    if (path==='/api/transactions') {
+      if (state.paused) await new Promise(resolve=>{state.release=resolve;});
+      if (state.foreign) identity={...headers,'X-Ledger-Id':'other'};
+    }
+    const json=sessionResponse({path,url,operation,fixture,seed,state,lookup});
+    return route.fulfill({headers:identity,json});
   });
   await page.clock.setFixedTime(new Date(fixture.clock));
   return state;
-}
-
-async function capture(page, output, name) {
-  await page.evaluate(()=>document.fonts.ready);
-  await page.screenshot({path:join(output,name+'.png'),animations:'disabled'});
-  writeFileSync(join(output,name+'.txt'),await page.locator('body').ariaSnapshot());
 }
 
 async function entry(page, ctx, state) {
@@ -97,50 +142,58 @@ async function entry(page, ctx, state) {
   await page.goto(origin+'/');
   await page.getByText('Sample spending',{exact:true}).waitFor();
   check('public mark',await page.locator('.landing-brand .brand-mark').count(),1);
+  state.requests.length=0;
   await page.getByRole('button',{name:'This week'}).click();
+  check('public sample window',await page.locator('.landing-window-picker button[aria-pressed="true"]').innerText(),'This week');
   check('isolated sample sends no requests',state.requests,[]);
   await capture(page,output,'intro');
   await page.locator('.landing-primary-action').press('Enter');
-  await page.waitForSelector('.overview-ledger .merchant-name');
+  await page.getByRole('slider').waitFor();
+  check('converted hero',await page.locator('.home-primary .pulse-hero').innerText(),'846.20 CAD');
+  check('equal elapsed change',await page.locator('.home-delta strong').innerText(),'+CAD 120.00');
   check('private mark',await page.locator('.app-nav .brand-mark').isVisible(),true);
   check('sample absent in private workspace',await page.locator('.landing-snapshot').count(),0);
-  check('no sample write',state.requests.every(r=>r.method==='GET'),true);
+  check('no sample write',state.requests.filter(r=>r.method!=='GET').every(r=>r.path==='/api/analysis/pulse'&&r.operation==='read'),true);
   check('private header Add only',await page.locator('header [aria-label="Add transaction"]').count(),1);
 }
 
 async function returnToDay(page,{check,output}) {
   const slider=page.getByRole('slider');
-  await slider.press('End');
-  const selected=await slider.getAttribute('aria-valuetext');
-  check('selected point uses full day',/^\d{4}-\d\d-\d\d$/.test(selected),true);
-  const jump=page.locator('[data-focus="chart"] button');
+  await slider.press('Home');
+  await slider.press('ArrowRight');
+  check('selected second day',await slider.getAttribute('aria-valuenow'),'1');
+  check('cumulative includes CNY',await page.locator('.home-point span').first().innerText(),'Through Mar 2 · 116.72 CAD');
+  check('day only converted CAD',await page.locator('.home-point span').last().innerText(),'Mar 2 only · 16.72 CAD');
+  const jump=page.locator('[data-focus="day-activity"]');
   await jump.focus();
   await jump.evaluate(el=>el.scrollIntoView({block:'center'}));
   const scroll=await page.evaluate(()=>scrollY);
   check('scroll is nonzero',scroll>0,true);
   await jump.press('Enter');
   await page.waitForSelector('.activity-date time');
-  check('day evidence',await page.locator('.activity-date time').evaluateAll(nodes=>nodes.map(node=>node.dateTime)),[selected]);
-  check('day evidence respects CAD lane',await page.locator('.record-amount bdi').evaluateAll(rows=>rows.map(row=>row.textContent.slice(-3))),['CAD']);
+  check('day evidence',await page.locator('.activity-date time').evaluateAll(nodes=>nodes.map(node=>node.dateTime)),['2026-03-02']);
+  check('day evidence original CNY',await page.locator('.record-amount bdi').evaluateAll(rows=>rows.map(row=>row.textContent.includes('CNY'))),[true]);
   const search=page.getByRole('textbox',{name:'Search transactions'});
   const row=page.locator('.activity-record .transaction-open').first();
-  const merchant=await row.textContent();
+  const merchant=(await row.locator('.activity-identity bdi').innerText()).trim();
+  check('day merchant',merchant,'Page One');
   await search.fill(merchant);
   await page.locator('.transaction-tools summary').click();
+  await row.focus();
   await row.press('Enter');
-  await page.waitForSelector('dialog.transaction-detail[open]');
-  check('matching payment by id',await page.locator('#transaction-detail-title').textContent(),merchant);
-  check('opaque history state',await page.evaluate(()=>Object.keys(history.state).sort()),['key','view']);
+  await page.waitForSelector('dialog.pulse-sheet[open]');
+  check('matching payment dialog',await page.locator('dialog.pulse-sheet h2').innerText(),merchant);
+  check('opaque history state',await page.evaluate(()=>Object.keys(history.state??{}).sort()),['key','view']);
   check('private filters absent from URL',new URL(page.url()).search,'?view=transactions');
   await capture(page,output,'detail');
   await page.goBack();
-  await page.locator('.transaction-detail').waitFor({state:'detached'});
+  await page.locator('dialog.pulse-sheet').waitFor({state:'detached'});
   check('query restored',await search.inputValue(),merchant);
   check('filter disclosure retained',await page.locator('.transaction-tools').evaluate(el=>el.open),true);
   check('row focus restored',await row.evaluate(el=>el===document.activeElement),true);
   await page.goBack();
   await slider.waitFor();
-  check('day restored',await slider.getAttribute('aria-valuetext'),selected);
+  check('day restored',await slider.getAttribute('aria-valuenow'),'1');
   check('scroll restored',await page.evaluate(()=>scrollY),scroll);
   check('day action focused',await jump.evaluate(el=>el===document.activeElement),true);
   await capture(page,output,'day-returned');
@@ -154,22 +207,27 @@ async function draftAndMenus(page,{check,output,origin}) {
   await button('Add transaction').click();
   const amount=page.locator('.manual-form input[inputmode=decimal]');
   await amount.fill('30.42');
+  await page.goBack();
+  await amount.waitFor();
+  check('draft preserved on return',await amount.inputValue(),'30.42');
+  await page.goForward();
+  check('draft preserved on forward',await amount.inputValue(),'30.42');
+  const asked=[];
+  page.once('dialog',dialog=>{asked.push(dialog.type());return dialog.accept();});
+  await page.locator('.draft-heading').getByRole('button',{name:'Close',exact:true}).click();
+  check('typed draft asks before it is dropped',asked,['confirm']);
+  check('Add trigger focus',await button('Add transaction').evaluate(el=>el===document.activeElement),true);
   await button('Notifications').click();
   await page.locator('#notifications-panel .text-button').click();
   await page.waitForSelector('.ledger-review');
   check('no Add in review',await button('Add transaction').count(),0);
-  await page.goBack();
-  await amount.waitFor();
-  check('draft restored',await amount.inputValue(),'30.42');
-  await page.locator('.manual-form .quiet-button').last().click();
-  check('Add trigger focus',await button('Add transaction').evaluate(el=>el===document.activeElement),true);
   await button('Open profile menu').press('Enter');
-  await page.locator('#profile-panel button.text-button').press('Enter');
+  await page.locator('#profile-panel').getByRole('button',{name:'Accounts & settings'}).press('Enter');
   await page.waitForSelector('#reporting-settings');
   check('settings has no Add',await button('Add transaction').count(),0);
   await page.goto(origin+'/app?view=transactions');
   await page.waitForSelector('.activity-record');
-  check('direct link',await page.locator('nav [aria-current]').textContent(),'Transactions');
+  check('direct link',(await page.locator('.app-nav nav [aria-current]').textContent()).trim(),'Transactions');
   await page.setViewportSize({width:320,height:640});
   await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
   const cdp=await page.context().newCDPSession(page);
@@ -188,7 +246,7 @@ async function draftAndMenus(page,{check,output,origin}) {
   await page.waitForSelector('.app-nav.is-open');
   await capture(page,output,'drawer');
   await tap(button('Overview'));
-  await page.waitForSelector('.overview-ledger');
+  await page.waitForSelector('.home-primary .pulse-hero');
   check('drawer is closed after touch',await page.locator('.app-nav.is-open').count(),0);
   check('narrow header fits',await page.locator('.topbar').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
   await capture(page,output,'narrow');
@@ -207,7 +265,7 @@ async function adverseJourney(page,ctx,state) {
   await capture(page,output,'locked');
   state.denied=false;
   await page.goto(origin+'/app?view=transactions&ledgerId=other&filter=private#hidden');
-  await page.waitForSelector('.overview-ledger');
+  await page.getByRole('slider').waitFor();
   check('foreign link discarded',page.url(),origin+'/app');
   state.foreign=true;
   await page.reload();
@@ -227,7 +285,7 @@ async function adverseJourney(page,ctx,state) {
   check('sign out clears before paint',gone,true);
   state.release();
   await page.waitForLoadState('networkidle');
-  check('late financial response discarded',await page.locator('.app-shell,.activity-record,.overview-ledger').count(),0);
+  check('late financial response discarded',await page.locator('.app-shell,.activity-record,.home-primary').count(),0);
   await capture(page,output,'signed-out');
 }
 
@@ -235,7 +293,6 @@ async function run(ctx,adverse) {
   await withWebApp(ctx,async page=>{
     const errors=[];
     page.on('pageerror',err=>errors.push(err.message));
-    await page.getByText('No confirmed activity yet',{exact:true}).waitFor();
     const state=await intercept(page,ctx);
     try {
       await entry(page,ctx,state);

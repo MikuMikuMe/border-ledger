@@ -1,5 +1,6 @@
-import {useEffect,useRef,useState,type ComponentProps,type FormEvent} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ComponentProps,type FormEvent} from 'react';
 import {activityCopy} from '../../shared/activity-copy';
+import {guardLeave,type PaymentChange} from '../workspace-navigation';
 import {LedgerApiError,type LedgerApi} from '../domain/api';
 import {getCurrencyMeta,parseMoneyMinor} from '../domain/currencies';
 import type {Transaction} from '../domain/types';
@@ -12,7 +13,7 @@ import {TransactionFacts} from './TransactionDetail';
 import {transactionKinds} from './TransactionTable';
 
 type Refresh={api:LedgerApi;onChanged():Promise<void>;onClose():void};
-type Props=Refresh&{transaction:Transaction;accounts:AppAccount[];onAsk?():void};
+type Props=Omit<Refresh,'onClose'>&{onClose(change?:PaymentChange):void;transaction:Transaction;accounts:AppAccount[];onAsk?():void};
 type Entry=ComponentProps<typeof EntryForm>['entry'];
 type Source=Pick<Transaction,'date'|'currency'|'merchant'|'kind'|'accountId'>&{amountMinor:string|number};
 
@@ -83,12 +84,20 @@ function ConflictReview({latest,accounts,text,reviewRef,onChoose}:{
   </div>;
 }
 
-type EditProps=Props&{cancel():void;busy:boolean;setBusy(value:boolean):void};
-function EditPayment({transaction,accounts,api,onChanged,onClose,cancel,busy,setBusy}:EditProps){
+type Dirty=React.RefObject<boolean>;
+type EditProps=Props&{dirty:Dirty;cancel():void;busy:boolean;setBusy(value:boolean):void};
+function sameEntry(entry:Entry,row:Transaction){
+  return JSON.stringify({...entryFrom(row),requestId:entry.requestId})===JSON.stringify(entry);
+}
+function EditPayment({transaction,accounts,api,onChanged,onClose,cancel,busy,setBusy,dirty}:EditProps){
   const {language,t}=useWebLanguage(),text=activityCopy(language);
   const [entry,setEntry]=useState(()=>entryFrom(transaction));
   const [base,setBase]=useState(transaction),[latest,setLatest]=useState<Transaction|null>(null);
-  const [message,setMessage]=useState(''),[locked,setLocked]=useState(false);
+  const [message,setMessage]=useState(''),[locked,setLocked]=useState(false),[stored,setStored]=useState(false);
+  useLayoutEffect(()=>{
+    dirty.current=!stored&&!sameEntry(entry,base);
+    return ()=>{dirty.current=false;};
+  },[dirty,stored,entry,base]);
   function choose(keep:boolean){
     if(!latest)return;
     setBase(latest);setLatest(null);setMessage('');
@@ -124,7 +133,7 @@ function EditPayment({transaction,accounts,api,onChanged,onClose,cancel,busy,set
     try{
       await api('/api/transactions/by-id/edit',{method:'POST',body:JSON.stringify({...entry,note:entry.note.trim()||null,
         transactionId:base.id,expectedRevision:base.editRevision,expectedAnnotationRevision:base.annotationRevision})});
-      saved=true;await onChanged();onClose();
+      saved=true;dirty.current=false;setStored(true);await onChanged();onClose('edit');
     }catch(error){await failure(error,saved);}
     finally{setBusy(false);}
   }
@@ -141,17 +150,21 @@ function EditPayment({transaction,accounts,api,onChanged,onClose,cancel,busy,set
   </>;
 }
 
-function PaymentFacts(props:Props&{edit():void;remove():void}){
+type PaymentAction='edit'|'delete';
+type PaymentView={mode:'detail';returnTo?:PaymentAction}|{mode:'edit'}|{mode:'delete'};
+
+function PaymentFacts(props:Props&{edit():void;remove():void;returnTo?:PaymentAction}){
   const {transaction,accounts,onAsk,edit,remove}=props;
-  const {language}=useWebLanguage(),text=activityCopy(language);
+  const {language,t}=useWebLanguage(),text=activityCopy(language);
   return <>
-    <TransactionFacts transaction={transaction} account={accounts.find(a=>a.id===transaction.accountId)}/>
-    <p>{transaction.category}{transaction.note?' · '+transaction.note:''}</p>
-    <p>{text('revision')} {transaction.editRevision} · {transaction.annotationRevision}</p>
+    <TransactionFacts transaction={transaction} account={accounts.find(a=>a.id===transaction.accountId)}>
+      <div><dt>{t('Category')}</dt><dd>{transaction.category}</dd></div>
+      {transaction.note&&<div><dt>{t('Note')}</dt><dd>{transaction.note}</dd></div>}
+    </TransactionFacts>
     <Original {...props}/>
-    <button className="primary-button" onClick={edit}>{text('edit')}</button>
+    <button className="primary-button" autoFocus={props.returnTo==='edit'} onClick={edit}>{text('edit')}</button>
     {onAsk&&<button className="text-button" onClick={onAsk}>{text('ask')}</button>}
-    <button className="text-button activity-delete" onClick={remove}>{text('remove')}</button>
+    <button className="text-button activity-delete" autoFocus={props.returnTo==='delete'} onClick={remove}>{text('remove')}</button>
   </>;
 }
 
@@ -165,46 +178,50 @@ function DeleteConfirmation({text,busy,error,onConfirm}:{
   </>;
 }
 
-function PaymentSheetBody({mode,props,busy,setBusy,error,close,remove,setMode}:{
-  mode:'detail'|'edit'|'delete';props:Props;busy:boolean;setBusy(value:boolean):void;
-  error:string;close():void;remove():void;setMode(value:'detail'|'edit'|'delete'):void;
+function PaymentSheetBody({view,props,busy,setBusy,error,close,remove,setView,dirty}:{
+  dirty:Dirty;view:PaymentView;props:Props;busy:boolean;setBusy(value:boolean):void;
+  error:string;close():void;remove():void;setView(value:PaymentView):void;
 }){
   const {language,t}=useWebLanguage(),text=activityCopy(language);
   const {formatOriginalAmount}=useWebFormats();
-  if(mode==='edit')return <EditPayment {...props} busy={busy} setBusy={setBusy} cancel={close}/>;
+  if(view.mode==='edit')return <EditPayment {...props} dirty={dirty} busy={busy} setBusy={setBusy} cancel={close}/>;
   const {transaction}=props;
   return <>
     <bdi className="record-amount">{formatOriginalAmount(transaction.amountMinor,transaction.currency)}</bdi>
-    {mode==='delete'
+    {view.mode==='delete'
       ?<DeleteConfirmation text={text} busy={busy} error={error} onConfirm={remove}/>
-      :<PaymentFacts {...props} edit={()=>setMode('edit')} remove={()=>setMode('delete')}/>}
-    <button className="text-button" disabled={busy} onClick={close}>{mode==='detail'?t('Close'):t('Cancel')}</button>
+      :<PaymentFacts {...props} returnTo={view.returnTo} edit={()=>setView({mode:'edit'})} remove={()=>setView({mode:'delete'})}/>}
+    <button className="text-button" disabled={busy} onClick={close}>{view.mode==='detail'?t('Close'):t('Cancel')}</button>
   </>;
 }
 
 export function ActivityPayment(props:Props){
   const {transaction,onClose,api,onChanged}=props;
-  const text=activityCopy(useWebLanguage().language);
-  const [mode,setMode]=useState<'detail'|'edit'|'delete'>('detail');
+  const {language,t}=useWebLanguage(),text=activityCopy(language);
+  const dirty=useRef(false);
+  const mayDiscard=()=>!dirty.current||window.confirm(t('Discard changes?')+'\n\n'+t('Your unsaved changes will be discarded.'));
+  useEffect(()=>guardLeave(mayDiscard));
+  const [view,setView]=useState<PaymentView>({mode:'detail'});
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const requestId=useRef(crypto.randomUUID());
   function close(){
     if(busy)return;
-    if(mode==='detail')onClose();
-    else setMode('detail');
+    if(!mayDiscard())return;
+    if(view.mode==='detail')onClose();
+    else setView({mode:'detail',returnTo:view.mode});
   }
   async function remove(){
     if(busy)return;
     setBusy(true);
     try{
       await api('/api/transactions/by-id/delete',{method:'POST',body:JSON.stringify({transactionId:transaction.id,expectedRevision:transaction.editRevision,requestId:requestId.current})});
-      await onChanged();onClose();
+      await onChanged();onClose('delete');
     }catch{setError(text('unavailable'));}
     finally{setBusy(false);}
   }
-  return <PulseSheet label={mode==='edit'?text('edit'):transaction.merchant} onClose={close}>
+  return <PulseSheet label={view.mode==='edit'?text('edit'):transaction.merchant} onClose={close}>
     <div className="activity-payment">
-      <PaymentSheetBody mode={mode} props={props} busy={busy} setBusy={setBusy} error={error} close={close} remove={()=>void remove()} setMode={setMode}/>
+      <PaymentSheetBody dirty={dirty} view={view} props={props} busy={busy} setBusy={setBusy} error={error} close={close} remove={()=>void remove()} setView={setView}/>
     </div>
   </PulseSheet>;
 }
@@ -221,14 +238,14 @@ function deletedRows({items}:{items:Deleted[]}){
 function DeletedPaymentList({items,busy,error,text,onRefresh,onRestore}:{
   items:Deleted[];busy:boolean;error:boolean;text:ReturnType<typeof activityCopy>;onRefresh():void;onRestore(row:Deleted):void;
 }){
-  const {formatOriginalAmount}=useWebFormats();
+  const {formatOriginalAmount,formatDate}=useWebFormats();
   if(error)return <>
     <p role="alert">{text('unavailable')}</p>
     <button className="text-button" onClick={onRefresh}>{text('refresh')}</button>
   </>;
   return <>
     {items.map(row=><div key={row.id} className="activity-actions">
-      <span>{row.merchant} · {row.date} · {row.accountName} · {formatOriginalAmount(row.amountMinor,row.currency)} · {row.deletedAt.slice(0,10)}</span>
+      <span>{row.merchant} · {formatDate(row.date,{year:'numeric'})} · {row.accountName} · {formatOriginalAmount(row.amountMinor,row.currency)} · {text('removedOn')} {formatDate(row.deletedAt.slice(0,10),{year:'numeric'})}</span>
       <button className="text-button" disabled={busy} onClick={()=>onRestore(row)}>{text('restore')}</button>
     </div>)}
   </>;

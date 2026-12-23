@@ -6,11 +6,14 @@ const React=require('react');
 const {create,act}=require('react-test-renderer');
 const alert=vi.hoisted(()=>vi.fn<(title:string,message:string,choices:{text:string;onPress?():void}[])=>void>());
 
-vi.mock('../mobile/node_modules/react-native-gesture-handler/lib/module/index.js',()=>({
+// CategoryOrganizer loads the optional native module with require, outside Vitest's ESM mocks.
+const gesturePath=require.resolve('react-native-gesture-handler');
+const previousGesture=require.cache[gesturePath];
+require.cache[gesturePath]={exports:{
   GestureDetector:'GestureDetector',
   GestureHandlerRootView:'GestureHandlerRootView',
-  usePanGesture:()=>({}),
-}));
+  usePanGesture:(config:unknown)=>config,
+}} as NodeModule;
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Platform:{OS:'android'},Alert:{alert},Image:'Image',
   FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),NativeModules:{},
@@ -31,11 +34,69 @@ const api=vi.hoisted(()=>({
 }));
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:api}));
 
+const {dragZone,gripRowAt}=await import('../mobile/src/features/finance/CategoryOrganizer');
+if(previousGesture)require.cache[gesturePath]=previousGesture;
+else delete require.cache[gesturePath];
 const {CategoryServicesContext}=await import('../mobile/src/features/finance/categoryServices');
 const {CategoryManager}=await import('../mobile/src/features/finance/CategoryManager');
 const {CategoryPicker}=await import('../mobile/src/features/finance/CategoryPicker');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
 
+describe('grip-only drag gate (pure logic; gestures are not simulated here)',()=>{
+  const layout:any={frames:new Map([['Food',{top:0,bottom:68}],['Travel',{top:68,bottom:136}]]),grips:new Map([['Food',{left:300,right:348,top:10,bottom:58}],['Travel',{left:300,right:348,top:10,bottom:58}]]),names:new Set(['Food','Travel']),offset:0,height:600,width:360,contentHeight:600};
+  it('activates only inside a measured grip rect and returns that grip row',()=>{
+    expect(gripRowAt(layout,320,30)).toBe('Food');
+    expect(gripRowAt(layout,320,100)).toBe('Travel');
+    expect(gripRowAt(layout,348,58)).toBe('Food');
+  });
+  it('rejects row-body, icon, header and unmeasured touches (fail-closed)',()=>{
+    expect(gripRowAt(layout,100,30)).toBeNull();
+    expect(gripRowAt(layout,320,70)).toBeNull();
+    expect(gripRowAt(layout,320,-1)).toBeNull();
+    expect(gripRowAt({...layout,grips:new Map()},320,30)).toBeNull();
+    expect(gripRowAt({...layout,names:new Set(['Travel'])},320,30)).toBeNull();
+  });
+  it('keeps dragZone edges unchanged',()=>{
+    expect(dragZone(0,100)).toBe('before');
+    expect(dragZone(50,100)).toBe('inside');
+    expect(dragZone(100,100)).toBe('after');
+  });
+});
+
+it('tracks the current grip across row movement, collapse and child-first layout',async()=>{
+  const categories=[{name:'Food',archived:false},{name:'Restaurants',parent:'Food',archived:false}];
+  let tree:any;
+  await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:api},React.createElement(CategoryManager,{dark:false,categories,onChanged:vi.fn()})));});
+  const press=(label:string)=>act(()=>tree.root.findByProps({accessibilityLabel:label}).props.onPress());
+  const scroll=()=>tree.root.findByProps({accessibilityLabel:'Category organizer'}).findByType('ScrollView');
+  const row=(y:number)=>scroll().children.at(-1).props.onLayout({nativeEvent:{layout:{y,height:68}}});
+  const grip=()=>tree.root.findByProps({accessibilityLabel:'Move Restaurants'}).props.onLayout({nativeEvent:{layout:{x:300,y:10,width:48,height:48}}});
+  const draggingAt=(y:number)=>{
+    const pan=tree.root.findByType('GestureDetector').props.gesture;
+    act(()=>{pan.onBegin({x:320,y});pan.onActivate();});
+    const dragging=!scroll().props.scrollEnabled;
+    act(()=>pan.onFinalize());
+    return dragging;
+  };
+  try{
+    press('Expand Food');
+    scroll().props.onScroll({nativeEvent:{contentOffset:{y:20}}});
+    grip();
+    expect.soft(draggingAt(70)).toBe(false);
+    row(80);
+    expect.soft(draggingAt(70)).toBe(true);
+    row(160);
+    expect.soft(draggingAt(70)).toBe(false);
+    expect.soft(draggingAt(150)).toBe(true);
+    press('Collapse Food');
+    press('Expand Food');
+    expect.soft(draggingAt(150)).toBe(false);
+    row(160);
+    expect.soft(draggingAt(150)).toBe(false);
+    grip();
+    expect.soft(draggingAt(150)).toBe(true);
+  }finally{act(()=>tree.unmount());}
+});
 describe('mobile category tree manager',()=>{
   it('renders indented expandable rows and creates a subcategory with the tree version',async()=>{
     let tree:any;
@@ -99,9 +160,9 @@ describe('mobile category tree manager',()=>{
     expect(tree.root.findAllByProps({accessibilityLabel:'Reorder categories'})).toHaveLength(0);
     expect(tree.root.findByProps({accessibilityLabel:'Category organizer'}).props.style).toMatchObject({flex:1});
     expect(JSON.stringify(tree.toJSON())).toContain('Hold a handle to drag. Tap to move.');
-    expect(tree.root.findByProps({accessibilityLabel:'New category'}).findByType('Text').children.join('')).toBe('+ New');
+    expect(tree.root.findByProps({accessibilityLabel:'New category'}).findByType('Text').children.join('')).toBe('New');
     expect(tree.root.findAllByProps({accessibilityLabel:'Top level drop target'})).toHaveLength(0);
-    expect(tree.root.findByProps({accessibilityLabel:'Manage Travel'}).props.accessibilityHint).toBe('Hold and drag to reorder');
+    expect(tree.root.findByProps({accessibilityLabel:'Manage Travel'}).props.accessibilityHint).toBe('Hold the grip and drag to reorder');
     expect(tree.root.findAllByProps({accessibilityLabel:'Move Travel up'})).toHaveLength(0);
     await act(async()=>tree.root.findByProps({accessibilityLabel:'Manage Travel'}).props.onAccessibilityAction({nativeEvent:{actionName:'moveUp'}}));
     expect(api.categoryAction).toHaveBeenCalledWith('move',JSON.stringify({name:'Travel',parent:null,before:'Food',treeVersion:'tree-2'}));
@@ -189,23 +250,33 @@ it('moves a root beside a nested category using its stored name',async()=>{
   act(()=>tree.unmount());
 });
 
-it('reviews the original icon and impact before reversing a completed merge',async()=>{
+it.each(['arrives','is lost'])('reviews the original icon and impact before reversing a merge whose reply %s',async reply=>{
+ const {CategoriesScreen}=await import('../mobile/src/screens/CategoriesScreen');
  const categories=[{name:'Food',archived:false},{name:'Travel',archived:false}];
  const impact={transactions:2,budget:{targets:1},conflicts:[],from:'Food',to:'Travel',version:'a'};
- const categoryAction=vi.fn(async(action:string)=>JSON.stringify({
-  preview:{...impact,survivor:categories[1]},cleanup:{operationId:'op'},
-  'reversal-preview':{...impact,version:'b',operationId:'op',source:categories[0]},reverse:{ok:true},
- }[action]));
+ let merged=false;
+ const readCategories=vi.fn(async()=>JSON.stringify({categories,treeVersion:merged?'after':'before',...(merged&&{undoMergeId:'op'})}));
+ const categoryAction=vi.fn(async(action:string)=>{
+  if(action==='cleanup'||action==='reverse')merged=action==='cleanup';
+  if(action==='cleanup'&&reply==='is lost')throw Error('offline');
+  return JSON.stringify({
+   preview:{...impact,survivor:categories[1]},cleanup:{operationId:'op'},
+   'reversal-preview':{...impact,version:'b',operationId:'op',source:categories[0]},reverse:{ok:true},
+  }[action]);
+ });
  let tree:any;
- await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:{...api,categoryAction}},React.createElement(CategoryManager,{dark:false,categories,treeVersion:'tree',onChanged:vi.fn()})));});
+ await act(async()=>{tree=create(React.createElement(CategoriesScreen,{dark:false,service:{...api,readCategories,categoryAction}}));});
  const press=(label:string)=>act(async()=>tree.root.findByProps({accessibilityLabel:label}).props.onPress());
  try{
   await press('Manage Food');
   act(()=>tree.root.findByProps({accessibilityLabel:'Rename or merge into'}).props.onChangeText('Travel'));
-  await press('Preview changes');await press('Confirm changes');await press('Undo merge');
+  await press('Preview changes');await press('Confirm changes');
+  if(reply==='is lost')await press('Back');
+  await press('Undo merge');
   expect(categoryAction).toHaveBeenLastCalledWith('reversal-preview',JSON.stringify({operationId:'op'}));
   await press('Confirm changes');
   expect(categoryAction).toHaveBeenLastCalledWith('reverse',JSON.stringify({operationId:'op',version:'b'}));
+  expect(tree.root.findAllByProps({accessibilityLabel:'Undo merge'})).toHaveLength(0);
  }finally{act(()=>tree.unmount());}
 });
 it('opens a named move from a single grip and shows the saved symbol on Android',async()=>{

@@ -109,7 +109,7 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
       <h1>{t("Wealth")}</h1>
       <div className="wealth-page-actions">
         <details className="wealth-period">
-          <summary><CalendarDays size={20} aria-hidden="true"/> {range.from || t('From')} – {range.to || t('To')}</summary>
+          <summary><CalendarDays size={20} aria-hidden="true"/> <span><span>{range.from || t('From')}</span> – <span>{range.to || t('To')}</span></span></summary>
           <div className="wealth-period-fields">
         <DateField className="wealth-date-field" label={t("From")} value={range.from} max={range.to} onValueChange={(from) => setRange((current) => ({ ...current, from }))} aria-label={t("Report start date")} />
         <DateField className="wealth-date-field" label={t("To")} value={range.to} min={range.from} onValueChange={(to) => setRange((current) => ({ ...current, to }))} aria-label={t("Report end date")} />

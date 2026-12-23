@@ -85,9 +85,24 @@ describe('capture failure',()=>{
     expect(button('Authorize capture').props.disabled).toBe(true);
     expect(writes).toEqual([]);
   });
-  it('rejects revoked unknown and ambiguous account mappings',()=>{
+  it('renews a rejected permission only after a passed test and consent',()=>{
+    const rejected={...capture,apiHealth:'Revoked',health:'NeedsRenewal'};
+    expect(canAuthorize(rejected,true)).toBe(true);
+    expect(canAuthorize(rejected,false)).toBe(false);
+    expect(canAuthorize({...rejected,sourceTest:'NotRun'},true)).toBe(false);
+  });
+  it('asks for a new sign-in when the server refuses this phone',async()=>{
+    const {text,button,ports,resume}=await launch();
+    const readHealth=ports.capture.getRuntimeHealth;
+    ports.capture.getSnapshot=ports.capture.refresh=async()=>({...capture,health:'SignInAgain',apiHealth:'OwnerSessionRequired'});
+    ports.capture.getRuntimeHealth=async()=>({...await readHealth(),pairingRenewalRequired:true});
+    await resume();
+    expect(text()).toContain('Capture was not authorized. Sign out, then sign in again.');
+    expect(button('Authorize capture').props.disabled).toBe(true);
+  });
+  it('rejects unknown and ambiguous account mappings',()=>{
     const other={...capture.profiles[0],accountId:'other'};
-    for(const state of [{apiHealth:'Revoked'},{apiHealth:'unknown'},{profiles:[...capture.profiles,other]}]){
+    for(const state of [{apiHealth:'unknown'},{profiles:[...capture.profiles,other]}]){
       expect(canAuthorize({...capture,...state},true)).toBe(false);
     }
   });

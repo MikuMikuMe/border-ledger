@@ -1,6 +1,6 @@
 import {fields as publicFields,integer} from '../shared/pulse-preferences';
 import type {PulseSettings} from '../shared/pulse-preferences';
-import {publicPrompt} from '../shared/public-shop';
+import {publicPrompt,type PublicQuery} from '../shared/public-shop';
 import {offerScope,stillEligible} from './public-offers';
 import {parseSearch,sourcedResult} from './public-shop';
 import {symbols} from '../shared/category-symbols';
@@ -59,7 +59,7 @@ function toolEndpoint(configured:string,origin:string) {
 
 function toolPlan(change:PulseTool):Pick<PulseToolDisclosure,'prompt'|'deadlineMs'|'options'> {
   if(change.tool==='image_generation') return {
-    prompt:'Draw one centered monochrome outline icon with round joins and wide gaps on transparent background. No words, brands, gradients or shadows. Concept: '+change.concept,
+    prompt:'Draw one centered monochrome outline icon with thick even lines about 80 pixels wide, round joins and wide gaps on transparent background. No words, brands, gradients or shadows. Concept: '+change.concept,
     deadlineMs:90000,options:{type:change.tool,model:'gpt-image-2.5-flare',action:'generate',output_format:'png',
       size:'1024x1024',quality:'low',background:'transparent'},
   };
@@ -89,7 +89,10 @@ export async function preparePulseTool(route:Route,change:PulseTool,current:Puls
   const target=await iconSnapshot(route,change);
   if(target===null)return null;
   const offer=await offerScope(route,change,current);
-  if(offer)disclosure.officialUrl=offer.url;
+  if(offer){
+    disclosure.officialUrl=offer.url;
+    disclosure.prompt=publicPrompt(change as PublicQuery,offer.url);
+  }
   return {disclosure,fingerprint:{ciphertext,iv,configured,target,offer}};
 }
 

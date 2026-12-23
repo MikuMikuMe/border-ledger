@@ -1,3 +1,4 @@
+import {accountOptions} from '../../../../shared/activity-accounts';
 import {CategoryTile} from './CategoryIcon';
 import {activityCopy,exceptionLabel} from '../../../../shared/activity-copy';
 import type {IconCategory} from '../../../../shared/category-symbols';
@@ -14,7 +15,7 @@ import {validDateRange} from '../../../../src/domain/reporting';
 import {ActivityIndicator,Alert,FlatList,Pressable,StyleSheet,Text,TextInput,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {DateField} from '../../components/ui/DatePicker';
-import {DetailModal} from '../../components/ui/DetailModal';
+import {DetailModal,hideKeyboard} from '../../components/ui/DetailModal';
 import {Copy,copyStyle} from '../../components/ui/FinanceCopy';
 import {RefreshMenu} from '../../components/ui/RouteRefresh';
 import {ReportDetails} from './ReportDetails';
@@ -23,19 +24,21 @@ import {GroupedSpendingTrend} from './GroupedSpendingTrend';
 import {DailyRows,ScrubMarks,TrendSummary,type TrendLane,type TrendPoint} from './SpendingTrend';
 import {spendingGrouping} from './spendingGroups';
 import type {ActivityQuery,Report,Snapshot,Transaction,Transactions,Lens,MutationState} from './contracts';
-import {transactionStatusLabel,comparableTotals,filterActivity,formatMoney,formatReportAmount,periodDate,reportChartLanes,reportView,shortDate,type LoadState} from './model';
+import {transactionStatusLabel,comparableTotals,detailAmounts,displayTransactionAmount,filterActivity,formatMoney,formatReportAmount,periodDate,reportChartLanes,reportView,shortDate,type LoadState} from './model';
+import type {ReportEvidenceRow} from '../../../../shared/report-evidence';
 
 export {Copy,DetailModal};
 
 type Theme={dark:boolean};
-type ActionVariant='primary'|'danger'|'disclosure'|'selector';
+type ActionVariant='primary'|'danger'|'disclosure'|'selector'|'row';
 export function Card({dark,children}:Theme&{children:React.ReactNode}) {const p=palette(dark);return <View style={[styles.card,{backgroundColor:p.surface,borderColor:p.border}]}>{children}</View>;}
 function actionVariants(p:ReturnType<typeof palette>) {
   return {
     standard:{style:{},textColor:p.accent,discloses:false},
-    primary:{style:{backgroundColor:p.accent},textColor:p.onAccent,discloses:false},
+    primary:{style:{backgroundColor:p.accent,borderColor:p.accent,minHeight:56,justifyContent:'center' as const},textColor:p.onAccent,discloses:false},
     danger:{style:{backgroundColor:p.dangerSurface,borderColor:p.error},textColor:p.error,discloses:false},
     disclosure:{style:{backgroundColor:'transparent',borderWidth:0,paddingHorizontal:0},textColor:p.accent,discloses:true},
+    row:{style:{borderWidth:0},textColor:p.text,discloses:false},
     selector:{style:{backgroundColor:p.surface,borderColor:p.inputBorder,justifyContent:'space-between' as const},textColor:p.accent,discloses:true},
   };
 }
@@ -62,9 +65,10 @@ function DisclosureIndicator({color,expanded}:{color:string;expanded?:boolean}) 
   return <View testID="disclosure-indicator" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.disclosureIndicator,expanded?styles.expandedIndicator:styles.collapsedIndicator,{borderColor:color}]}/>;
 }
 
-export function Action({dark,label,text,value,onPress,onActivate,disabled=false,selected,radio=false,expanded,variant}:Theme&{variant?:ActionVariant;label:string;text?:string;value?:string;onPress():void;onActivate?(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;disabled?:boolean;selected?:boolean;radio?:boolean;expanded?:boolean}) {
+export function Action({dark,label,text,value,onPress,onActivate,actionRef,disabled=false,selected,radio=false,expanded,variant}:Theme&{variant?:ActionVariant;label:string;text?:string;value?:string;onPress():void;actionRef?:FocusTarget;onActivate?(ref:FocusTarget):void;disabled?:boolean;selected?:boolean;radio?:boolean;expanded?:boolean}) {
   const p=palette(dark);
-  const ref=useRef<React.ComponentRef<typeof View>>(null);
+  const localRef=useRef<React.ComponentRef<typeof View>>(null);
+  const ref=actionRef??localRef;
   const appearance=(dark?darkActionVariants:lightActionVariants)[variant??'standard'];
   return <Pressable
     ref={ref}
@@ -90,10 +94,10 @@ export function LedgerRow({dark,label,title,amount,details,accessibilityDetails=
     {details.map((detail,index)=><Text key={index} style={[styles.ledgerMeta,{color:p.muted}]}>{detail}</Text>)}
   </Pressable>;
 }
-export function Choices({dark,label,values,value,onChange}:Theme&{label:string;values:string[];value:string|null;onChange(value:string|null):void}) {
+export function Choices({dark,label,values,value,name=v=>v,onChange}:Theme&{name?(value:string):string;label:string;values:string[];value:string|null;onChange(value:string|null):void}) {
   const {t:translateUi}=useMobileLanguage();
 
-  return <View style={styles.section}><Copy dark={dark} heading>{label}</Copy><View style={styles.wrap}>{[null,...new Set([...(value?[value]:[]),...values])].map(v=><Action key={v??'all'} dark={dark} label={`${label}: ${v??translateUi("All")}`} text={v??translateUi("All")} selected={v===value} radio onPress={()=>onChange(v)}/>)}</View></View>;
+  return <View style={styles.section}><Copy dark={dark} heading>{label}</Copy><View style={styles.wrap}>{[null,...new Set([...(value?[value]:[]),...values])].map(v=><Action key={v??'all'} dark={dark} label={`${label}: ${v?name(v):translateUi("All")}`} text={v?name(v):translateUi("All")} selected={v===value} radio onPress={()=>onChange(v)}/>)}</View></View>;
 }
 export function FilterDisclosure({dark,label,summary,children,modal=false,chips}:Theme&{chips?:{label:string;text:string}[];label:string;summary?:string;children:React.ReactNode;modal?:boolean}) {
   const {t:translateUi}=useMobileLanguage();
@@ -158,23 +162,29 @@ function DayNavigator({dark,days,week,group,onSelect,open,onToggle}:Theme&{days:
     <DayArrow dark={dark} next disabled={group+7>=days.length} onPress={()=>onSelect(days[group+7].date)}/>
   </View>;
 }
+function absoluteAmount(point:TrendPoint):bigint {
+  const value=BigInt(point.amount??0);
+  return value<0n?-value:value;
+}
 function trendSelection(lane:TrendLane,selected:string|null) {
   const highest=lane.points.reduce<TrendPoint|null>((best,point)=>BigInt(point.amount??0)>BigInt(best?.amount??0)?point:best,null);
   const current=lane.points.find(point=>point.date===selected);
-  const max=lane.points.reduce((m,point)=>{const value=BigInt(point.amount??0),absolute=value<0n?-value:value;return absolute>m?absolute:m;},1n);
+  const max=lane.points.reduce((m,point)=>{const amount=absoluteAmount(point);return amount>m?amount:m;},1n);
   return {highest,current,max};
+}
+type MonthTotal={first:string;total:bigint};
+function monthTotals(points:TrendPoint[]):MonthTotal[] {
+  const groups=new Map<string,MonthTotal>();
+  for(const point of points){
+    const key=point.date.slice(0,7),group=groups.get(key)??{first:point.date,total:0n};
+    group.total+=BigInt(point.amount??0);groups.set(key,group);
+  }
+  return [...groups.values()];
 }
 function ChartMonths({dark,lane,selected,onSelect}:Theme&{lane:TrendLane;selected:string;onSelect(date:string):void}){
   const {language,t}=useMobileLanguage();
   const [open,setOpen]=useState(false),{remember}=useAccessibilityReturnFocus(open);
-  const months=React.useMemo(()=>{
-    const groups=new Map<string,{first:string;total:bigint}>();
-    for(const point of lane.points){
-      const key=point.date.slice(0,7),group=groups.get(key)??{first:point.date,total:0n};
-      group.total+=BigInt(point.amount??0);groups.set(key,group);
-    }
-    return [...groups.values()];
-  },[lane]);
+  const months=React.useMemo(()=>monthTotals(lane.points),[lane]);
   if(months.length<2)return null;
   const label=t('Choose chart month');
   return <><Action dark={dark} variant="disclosure" label={label} text={selected.slice(0,7)} expanded={open} onActivate={remember} onPress={()=>setOpen(true)}/>
@@ -201,12 +211,18 @@ function TrendChart({dark,lane,include,selected,onSelect,showCurrency,partial,re
     {open?<DailyRows dark={dark} lane={{...lane,points:week}} include={include} onSelect={date=>{onSelect(date);setOpen(false);}}/>:null}
   </View>;
 }
+function comparisonText(t:ReturnType<typeof useMobileLanguage>['t'],value:{currency:string;previous:string;difference:string},locale?:string) {
+  const delta=BigInt(value.difference);
+  if(delta===0n)return `${value.currency} · ${formatReportAmount(value.previous,value.currency,locale)} · ${t("No change")}`;
+  const wording=delta>0n?t('{amount} more',{amount:formatReportAmount(delta.toString(),value.currency,locale)}):t('{amount} less',{amount:formatReportAmount((-delta).toString(),value.currency,locale)});
+  return `${value.currency} · ${formatReportAmount(value.previous,value.currency,locale)} · ${wording}`;
+}
 function PeriodComparison({dark,current,previous,lens}:Theme&{current:Report;previous:Report;lens:Lens}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
   const values=comparableTotals(current,previous,lens.include,lens.source),p=palette(dark);
   if(!values.length)return null;
-  return <View style={[styles.comparison,{borderColor:p.border}]}><Text accessibilityRole="header" style={[styles.laneTitle,{color:p.text}]}>{translateUi("Previous period")}</Text><Text style={[styles.reportNote,{color:p.muted}]}>{periodDate(previous.from,previous.to, locale)}</Text>{values.map(value=>{const delta=BigInt(value.difference);return <Text key={value.currency} style={[styles.copy,{color:p.text}]}>{value.currency} · {formatReportAmount(value.previous,value.currency, locale)} · {delta===0n?translateUi("No change"):translateUi(delta>0n?'{amount} more':'{amount} less',{amount:formatReportAmount((delta<0n?-delta:delta).toString(),value.currency, locale)})}</Text>;})}</View>;
+  return <View style={[styles.comparison,{borderColor:p.border}]}><Text accessibilityRole="header" style={[styles.laneTitle,{color:p.text}]}>{translateUi("Previous period")}</Text><Text style={[styles.reportNote,{color:p.muted}]}>{periodDate(previous.from,previous.to, locale)}</Text>{values.map(value=><Text key={value.currency} style={[styles.copy,{color:p.text}]}>{comparisonText(translateUi,value,locale)}</Text>)}</View>;
 }
 const periodLabels={Today:'Today',Week:'This week',Month:'This month',Custom:'Custom range'} as const;
 type ReportRange={start:string;end:string};
@@ -222,7 +238,7 @@ function CustomRangeFields({dark,range,onChange,onApply}:Theme&{range:ReportRang
   return <>
     <DateField dark={dark} label={translateUi("Start date (YYYY-MM-DD)")} title={translateUi("Choose start date")} value={range.start} onChange={start=>onChange(current=>current?{...current,start}:current)}/>
     <DateField dark={dark} label={translateUi("End date (YYYY-MM-DD)")} title={translateUi("Choose end date")} value={range.end} onChange={end=>onChange(current=>current?{...current,end}:current)}/>
-    {!valid?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{translateUi("Enter valid dates with the start on or before the end.")}</Copy></View>:null}
+    {!valid&&(range.start||range.end)?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{translateUi("Enter valid dates with the start on or before the end.")}</Copy></View>:null}
     <Action dark={dark} variant="primary" label={translateUi("Apply range")} disabled={!valid} onPress={()=>{if(valid)onApply();}}/>
   </>;
 }
@@ -232,13 +248,23 @@ function initialReportRange(lens:Lens,report:Report|null):ReportRange {
 function rangeMatches(range:ReportRange|null,initial:ReportRange|null) {
   return range?.start===initial?.start&&range?.end===initial?.end;
 }
+function PeriodTrigger({dark,compactLabel,period,open,onPress}:Theme&{compactLabel?:string;period:string;open:boolean;onPress():void}) {
+  const {t:translateUi}=useMobileLanguage();
+  const trigger=useRef<React.ComponentRef<typeof View>>(null);
+  const {remember}=useAccessibilityReturnFocus(open);
+  const choose=()=>{remember(trigger);onPress();};
+  return compactLabel?<Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={translateUi('Choose spending period')}
+    accessibilityState={{expanded:open}} accessibilityValue={{text:period}} onPress={choose}
+    style={{minHeight:48,minWidth:48,justifyContent:'center',flexShrink:1}} android_ripple={{color:palette(dark).ripple}}>
+    <Text style={[pulseText.support,{color:palette(dark).muted}]}>{compactLabel}</Text>
+  </Pressable>:<Action dark={dark} variant="disclosure" label={translateUi("Choose spending period")} text={period} value={period} expanded={open} onActivate={remember} onPress={onPress}/>;
+}
 export function ReportPeriodPicker({dark,report,lens,onLens,compactLabel}:Theme&{compactLabel?:string;report:Report|null;lens:Lens;onLens(value:Lens):void}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
   const [open,setOpen]=useState(false);
-  const trigger=useRef<React.ComponentRef<typeof View>>(null);
   const [range,setRange]=useState<ReportRange|null>(null),initialRange=useRef<ReportRange|null>(null);
-  const {remember}=useAccessibilityReturnFocus(open),period=systemMessage(translateUi,activePeriod(report,lens, locale));
+  const period=systemMessage(translateUi,activePeriod(report,lens, locale));
   const dismiss=()=>{setRange(null);setOpen(false);};
   const close=()=>{
     if(!range||rangeMatches(range,initialRange.current)){dismiss();return;}
@@ -256,11 +282,7 @@ export function ReportPeriodPicker({dark,report,lens,onLens,compactLabel}:Theme&
   };
   const apply=(draft:ReportRange)=>{onLens({...lens,window:'Custom',startDate:draft.start,endDate:draft.end});dismiss();};
   return <>
-    {compactLabel?<Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={translateUi('Choose spending period')}
-      accessibilityState={{expanded:open}} accessibilityValue={{text:period}} onPress={()=>{remember(trigger);setOpen(true);}}
-      style={{minHeight:48,minWidth:48,justifyContent:'center',flexShrink:1}} android_ripple={{color:palette(dark).ripple}}>
-      <Text style={[pulseText.support,{color:palette(dark).muted}]}>{compactLabel}</Text>
-    </Pressable>:<Action dark={dark} variant="disclosure" label={translateUi("Choose spending period")} text={period} value={period} expanded={open} onActivate={remember} onPress={()=>setOpen(true)}/>}
+    <PeriodTrigger dark={dark} compactLabel={compactLabel} period={period} open={open} onPress={()=>setOpen(true)}/>
     {open?<DetailModal dark={dark} sheet title={range?translateUi("Custom date range"):translateUi("Choose reporting period")} onClose={close} dismissOutside compactClose>
       {range?<CustomRangeFields dark={dark} range={range} onChange={setRange} onApply={()=>apply(range)}/>:
         (Object.keys(periodLabels) as Lens['window'][]).map(window=><Action key={window} dark={dark} label={translateUi("Report window: {value1}", {value1: translateUi(window)})} text={translateUi(periodLabels[window])} selected={window===lens.window} radio onPress={()=>choose(window)}/>)}
@@ -400,32 +422,103 @@ function ReviewCount({dark,count,onOpen}:Theme&{count:number;onOpen?():void}) {
     <Text accessible={false} importantForAccessibility="no" style={[styles.disclosureLabel,{color:p.review}]}>›</Text>
   </Pressable>;
 }
-type ActivityExtras={icons?:Map<string,IconCategory>;comparison?:React.ReactNode};
-export type ActivityProps=Theme&ActivityExtras&{refreshing?:boolean;actions?:React.ReactNode;state:LoadState<Transactions>;facetRows?:Transaction[];timeZone?:string;filters:Partial<ActivityQuery>;selected:Transaction|null;draft?:{category:string;note:string};mutation?:MutationState;onRetry():void;onFilter(value:Partial<ActivityQuery>):void;onOpen(id:string):void;onLoadMore():void;onClose():void;onDraft(value:{category:string;note:string}):void;onSave():void;onEdit?():void;onDelete?():void;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>};
+type ActivityExtras={dateLocked?:boolean;icons?:Map<string,IconCategory>;comparison?:React.ReactNode};
+export type ActivityProps=Theme&ActivityExtras&{accounts?:Snapshot['accounts'];refreshing?:boolean;actions?:React.ReactNode;state:LoadState<Transactions>;facetRows?:Transaction[];timeZone?:string;evidenceById?:ReadonlyMap<string,ReportEvidenceRow>;reportingCurrency?:string|null;filters:Partial<ActivityQuery>;selected:Transaction|null;draft?:{category:string;note:string};mutation?:MutationState;onRetry():void;onFilter(value:Partial<ActivityQuery>):void;onOpen(id:string):void;onLoadMore():void;onClose():void;onDraft(value:{category:string;note:string}):void;onSave():void;onEdit?():void;onDelete?():void;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>};
 type ActivityFacetName='currency'|'category'|'status'|'source';
 const activityFacetNames:ActivityFacetName[]=['currency','category','status','source'];
-function activityFacetLabel(name:ActivityFacetName){return name==='status'?'State':name[0].toUpperCase()+name.slice(1);}
+const activityFacetLabels:Record<ActivityFacetName,string>={currency:'Currency',category:'Category',status:'State',source:'Source'};
+function activityFacetLabel(name:ActivityFacetName){return activityFacetLabels[name];}
 function activityFacetValue(transaction:Transaction,name:ActivityFacetName){return name==='source'?transaction.sourceLabel:transaction[name];}
+function activityFacetText(name:string,value:string,t:ReturnType<typeof useMobileLanguage>['t']){
+  if(name==='status')return transactionStatusLabel(value,t)||t('Confirmed');
+  return name==='source'?systemMessage(t,reportSourceLabel(value)):value;
+}
 function ActivityFacet({dark,facetRows,filters,onFilter,name}:{dark:boolean;facetRows:Transaction[];filters:Partial<ActivityQuery>;onFilter(value:Partial<ActivityQuery>):void;name:ActivityFacetName}){
   const {t:translateUi}=useMobileLanguage();
   const values=[...new Set(facetRows.map(transaction=>activityFacetValue(transaction,name)).filter((value):value is string=>!!value))].sort();
-  return <Choices dark={dark} label={systemMessage(translateUi,activityFacetLabel(name))} value={filters[name]??null} values={values} onChange={value=>onFilter({...filters,[name]:value})}/>;
+  return <Choices dark={dark} label={systemMessage(translateUi,activityFacetLabel(name))} value={filters[name]??null} values={values} name={value=>activityFacetText(name,value,translateUi)} onChange={value=>onFilter({...filters,[name]:value})}/>;
 }
-function ActivityFilters({dark,facetRows,filters,onFilter,actions,status,onRetry}:Theme&{facetRows:Transaction[];filters:Partial<ActivityQuery>;onFilter(value:Partial<ActivityQuery>):void;actions?:React.ReactNode;status:React.ReactNode;onRetry():void}){
-  const {t:translateUi}=useMobileLanguage();
+const ACCOUNT_PAGE_SIZE=10;
+type AccountChoicesProps=Theme&{options:ReturnType<typeof accountOptions>;value?:string|null;onChange(id:string|null):void};
+function AccountChoices({dark,options,value,onChange}:AccountChoicesProps){
+  const {t}=useMobileLanguage(),title=t('Account');
+  return <View style={styles.wrap}>
+    <Action dark={dark} label={title+': '+t('All')} text={t('All')} selected={value==null} radio onPress={()=>onChange(null)}/>
+    {options.map(({id,label})=><Action key={id} dark={dark} label={title+': '+label} text={label} selected={id===value} radio onPress={()=>onChange(id)}/>)}
+  </View>;
+}
+function AccountSearch({dark,options,value,onChange}:AccountChoicesProps){
+  const {t}=useMobileLanguage(),p=palette(dark);
+  const [query,setQuery]=useState(''),[page,setPage]=useState(0);
+  const term=query.trim().toLowerCase();
+  const matches=options.filter(option=>option.label.toLowerCase().includes(term));
+  const last=Math.max(0,Math.ceil(matches.length/ACCOUNT_PAGE_SIZE)-1),current=Math.min(page,last);
+  const start=current*ACCOUNT_PAGE_SIZE,end=Math.min(start+ACCOUNT_PAGE_SIZE,matches.length);
+  return <>
+    <TextInput accessibilityLabel={t('Search accounts')} placeholder={t('Search accounts')} placeholderTextColor={p.muted}
+      value={query} onChangeText={text=>{setQuery(text);setPage(0);}} autoCorrect={false}
+      style={[styles.input,{backgroundColor:p.surface,color:p.text,borderColor:p.inputBorder}]} selectionColor={p.accent}/>
+    <View accessibilityLiveRegion="polite"><Copy dark={dark}>{matches.length?t('{value1}–{value2} of {value3}',{value1:String(start+1),value2:String(end),value3:String(matches.length)}):t('No matching accounts.')}</Copy></View>
+    <AccountChoices dark={dark} options={matches.slice(start,end)} value={value} onChange={onChange}/>
+    {last>0?<View style={styles.wrap}>
+      <Action dark={dark} label={t('Previous accounts')} disabled={current===0} onPress={()=>setPage(current-1)}/>
+      <Action dark={dark} label={t('Next accounts')} disabled={current===last} onPress={()=>setPage(current+1)}/>
+    </View>:null}
+  </>;
+}
+function ActivityAccounts(props:AccountChoicesProps){
+  const {dark,options,value}=props,{t}=useMobileLanguage();
+  const [open,setOpen]=useState(false);
+  if(options.length===0&&value==null)return null;
+  const title=t('Account');
+  if(options.length<=ACCOUNT_PAGE_SIZE)return <View style={styles.section}><Copy dark={dark} heading>{title}</Copy><AccountChoices {...props}/></View>;
+  const selected=value==null?t('All'):options.find(option=>option.id===value)?.label??t('Account unavailable');
+  return <View style={styles.section}>
+    <Action dark={dark} variant="disclosure" label={title} text={title+' · '+selected} value={selected} expanded={open} onPress={()=>setOpen(!open)}/>
+    {open?<AccountSearch {...props}/>:null}
+  </View>;
+}
+function ActivityDateRange({dark,filters,onFilter,period}:Pick<ActivityProps,'dark'|'filters'|'onFilter'>&{period:string}){
+  const {t}=useMobileLanguage();
+  const [range,setRange]=useState<ReportRange|null>(null);
+  const {from,to}=filters;
+  const apply=(start:string|null,end:string|null)=>{
+    setRange(null);
+    onFilter({...filters,from:start,to:end});
+  };
+  return <>
+    <Action dark={dark} variant="disclosure" label={t('Custom date range')} expanded={Boolean(range)}
+      onPress={()=>setRange(range?null:{start:from??'',end:to??''})}/>
+    {range?<CustomRangeFields dark={dark} range={range} onChange={setRange} onApply={()=>apply(range.start,range.end)}/>:null}
+    {period?<><Copy dark={dark}>{period}</Copy>
+      <Action dark={dark} label={t('Full history')} onPress={()=>apply(null,null)}/></>:null}
+  </>;
+}
+function ActivityFilters({dark,dateLocked,accounts,facetRows,filters,onFilter,actions,status,onRetry}:Theme&{dateLocked?:boolean;accounts:Snapshot['accounts'];facetRows:Transaction[];filters:Partial<ActivityQuery>;onFilter(value:Partial<ActivityQuery>):void;actions?:React.ReactNode;status:React.ReactNode;onRetry():void}){
+  const {t:translateUi,language}=useMobileLanguage();
 
   const p=palette(dark);
-  const chips=activityFacetNames.filter(name=>filters[name]).map(name=>({
-    label:systemMessage(translateUi,activityFacetLabel(name))+': '+filters[name],
-    text:String(filters[name]),
-  }));
+  const chips=activityFacetNames.filter(name=>filters[name]).map(name=>{
+    const value=String(filters[name]);
+    const text=activityFacetText(name,value,translateUi);
+    return {label:systemMessage(translateUi,activityFacetLabel(name))+': '+text,text};
+  });
+  const period=filters.from&&filters.to?periodDate(filters.from,filters.to,language):'';
+  if(period&&!dateLocked)chips.push({label:translateUi('Custom date range')+': '+period,text:period});
+  const options=React.useMemo(()=>accountOptions(accounts.map(({id,institution,displayName})=>({id,institution,name:displayName}))),[accounts]);
+  const accountText=filters.accountId==null?null:(options.find(option=>option.id===filters.accountId)?.label??translateUi('Account unavailable'));
+  if(accountText)chips.push({label:translateUi('Account')+' · '+accountText,text:accountText});
   return <>
     <View style={styles.activityToolbar}>
       <TextInput accessibilityLabel={translateUi("Search merchant, account, status")} placeholder={translateUi("Search activity")} placeholderTextColor={p.muted} value={filters.query??''} onChangeText={query=>onFilter({...filters,query})} style={[styles.input,styles.search,{backgroundColor:p.surface,color:p.text,borderColor:p.inputBorder}]} selectionColor={p.accent} returnKeyType="search"/>
       {actions??<RefreshMenu dark={dark} refresh={onRetry}/>}
     </View>
     <View style={styles.activityToolbar}>
-      <FilterDisclosure dark={dark} chips={chips} modal label={translateUi("Activity filters")} summary={translateUi("{value1} active", {value1: String(activityFacetNames.filter(name=>filters[name]).length)})}>{activityFacetNames.map(name=><ActivityFacet key={name} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} name={name}/>)}</FilterDisclosure>
+      <FilterDisclosure dark={dark} chips={chips} modal label={translateUi("Activity filters")} summary={translateUi("{value1} active", {value1: String(chips.length)})}>
+        {!dateLocked&&<ActivityDateRange period={period} dark={dark} filters={filters} onFilter={onFilter}/>}
+        <ActivityAccounts dark={dark} options={options} value={filters.accountId} onChange={accountId=>onFilter({...filters,accountId})}/>
+        {activityFacetNames.map(name=><ActivityFacet key={name} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} name={name}/>)}
+      </FilterDisclosure>
       {status}
     </View>
   </>;
@@ -436,30 +529,40 @@ function activityDate(value:string,formatter:Intl.DateTimeFormat, locale?: strin
   return Number.isNaN(date.getTime())?value:formatter.format(date);
 }
 const activitySources=new Set(['manual','statement','alert','plaid','lunchflow']);
-function displayTransactionAmount(transaction:Transaction,locale:string){
-  const {currency,kind,sourceAmountMinor,signedMinorUnits}=transaction;
-  const raw=sourceAmountMinor??(['expense','fee'].includes(kind)?'-':'')+signedMinorUnits.replace(/^-/,'');
-  return (BigInt(raw)>0n?'+':'')+formatReportAmount(raw,currency,locale)+' '+currency;
+function activityKindLabel(kind:string,translateUi:ReturnType<typeof useMobileLanguage>['t']){
+  if(kind==='refund')return systemMessage(translateUi,'Refund');
+  if(kind==='transfer')return systemMessage(translateUi,'Transfer');
+  return '';
 }
+function activitySourceName(source:string,locale:string,translateUi:ReturnType<typeof useMobileLanguage>['t']){
+  if(locale==='en')return source;
+  if(!activitySources.has(source))return source;
+  return systemMessage(translateUi,reportSourceLabel(source));
+}
+function isActivityKind(kind:string){return ['transfer','refund'].includes(kind);}
 
 function ActivityRow({dark,transaction,date,onOpen,onActivate,icons}:{icons:Map<string,IconCategory>;dark:boolean;transaction:Transaction;date:string|null;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
   const {t:translateUi,language:locale}=useMobileLanguage();
 
   const title=transaction.merchant??translateUi('Merchant unavailable');
   const status=exceptionLabel(transaction.status,locale)??transactionStatusLabel(transaction.status,translateUi);
-  const kind=['transfer','refund'].includes(transaction.kind)?systemMessage(translateUi,transaction.kind==='refund'?'Refund':'Transfer'):'';
+  const kind=activityKindLabel(transaction.kind,translateUi);
   const category=transaction.category??translateUi('Uncategorized');
   const tile=icons.get(category)??{name:category};
   const details=[category,kind,status].filter(Boolean).join(' · ');
   const source=transaction.sourceLabel??translateUi('unavailable');
-  const sourceName=locale!=='en'&&activitySources.has(source)?systemMessage(translateUi,reportSourceLabel(source)):source;
+  const sourceName=activitySourceName(source,locale,translateUi);
   const provenance=[translateUi('Account: ')+(transaction.accountLabel??translateUi('unavailable')),translateUi('Source: ')+sourceName];
-  const accessibilityDetails=[...(date?[date]:[]),details,!kind&&systemMessage(translateUi,transaction.kind),...provenance];
+  const kindDetail=isActivityKind(transaction.kind)?null:systemMessage(translateUi,transaction.kind);
+  const accessibilityDetails=[...(date?[date]:[]),details,kindDetail,...provenance];
   const amount=displayTransactionAmount(transaction,locale),p=palette(dark);
   const ref=useRef<React.ComponentRef<typeof View>>(null);
   return <Pressable ref={ref} accessibilityRole="button" android_ripple={{color:p.ripple}}
     accessibilityLabel={[translateUi('Open activity: ')+title,amount,...accessibilityDetails].filter(Boolean).join(' · ')}
-    onPress={()=>{onActivate(ref);onOpen(transaction.id);}} style={[styles.activityRow,{borderColor:p.border}]}>
+    onPress={()=>{
+      // A search keyboard left open returns after the payment closes, and its Enter key opens the row again.
+      hideKeyboard();onActivate(ref);onOpen(transaction.id);
+    }} style={[styles.activityRow,{borderColor:p.border}]}>
     <CategoryTile dark={dark} category={tile} parent={tile.parent?icons.get(tile.parent):undefined}/>
     <View style={styles.activityIdentity}>
       <Text style={[pulseText.amount,{color:p.text}]}>{title}</Text>
@@ -483,10 +586,10 @@ function ActivityResults({icons,dark,state,rows,timeZone,onLoadMore,onOpen,onAct
   const dates=React.useMemo(()=>rows.map(row=>activityDate(row.occurredAt,formatter,locale)),[rows,formatter,locale]);
   const cursor=state.data?.nextCursor??null;
   const pagination=useScrollPagination(cursor,state.phase==='ready',onLoadMore);
-  return <FlatList data={rows} keyExtractor={item=>item.id} contentContainerStyle={{paddingHorizontal:20,paddingBottom:32}}
+  return <FlatList data={rows} keyboardShouldPersistTaps="handled" keyExtractor={item=>item.id} contentContainerStyle={{paddingHorizontal:20,paddingBottom:32}}
     {...pagination} onEndReachedThreshold={0.35}
     ListHeaderComponent={header} onRefresh={onRefresh} refreshing={refreshing&&Boolean(state.data)}
-    ListEmptyComponent={state.data?<Copy dark={dark}>{t('No activity matches this search.')}</Copy>:undefined}
+    ListEmptyComponent={state.data&&!cursor?<Copy dark={dark}>{t('No activity matches this search.')}</Copy>:undefined}
     ListFooterComponent={state.data?.nextCursor?<Action dark={dark} label={t('Load more Activity')} disabled={state.phase==='loading'} onPress={onLoadMore}/>:undefined}
     renderItem={({item,index})=><>
       {dates[index]!==dates[index-1]?<Text accessibilityRole="header" style={[styles.activityDay,{color:p.muted}]}>{dates[index]}</Text>:null}
@@ -503,15 +606,26 @@ function ReceiptFact({dark,label,value}:Theme&{label:string;value:string|number}
   </View>;
 }
 
-function ActivityReceipt({dark,selected,timeZone,readOnly}:Theme&{selected:Transaction;timeZone:string;readOnly:boolean}) {
+function ReceiptAmounts({dark,amounts}:Theme&{amounts:ReturnType<typeof detailAmounts>}) {
+  const {t:translateUi}=useMobileLanguage();
+  const showReporting=amounts.reportingText!==null&&amounts.reportingText!==amounts.originalText;
+  if(showReporting)return <>
+    <Text style={{...pulseText.page,color:palette(dark).text}}>{amounts.reportingText}</Text>
+    <Copy dark={dark} muted>{translateUi('Converted')}</Copy>
+  </>;
+  return amounts.rateUnavailable?<Copy dark={dark} muted>{translateUi('No converted amount')}</Copy>:null;
+}
+function ActivityReceipt({dark,selected,timeZone,readOnly,evidence,reportingCurrency}:Theme&{selected:Transaction;timeZone:string;readOnly:boolean;evidence?:ReportEvidenceRow;reportingCurrency?:string|null}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
   const p=palette(dark);
   const when=systemMessage(translateUi,reportTimestamp(selected.occurredAt,timeZone,locale));
   const kind=systemMessage(translateUi,selected.kind.charAt(0).toUpperCase()+selected.kind.slice(1));
   const status=transactionStatusLabel(selected.status,translateUi);
+  const amounts=detailAmounts(selected,evidence,reportingCurrency??null,locale);
   return <>
     <Copy dark={dark} heading>{selected.merchant??translateUi("Merchant unavailable")}</Copy>
-    <Text style={{...pulseText.page,color:p.text}}>{displayTransactionAmount(selected,locale)}</Text>
+    <Text style={{...pulseText.page,color:p.text}}>{amounts.originalText}</Text>
+    <ReceiptAmounts dark={dark} amounts={amounts}/>
     <Copy dark={dark} muted>{[when,kind,status].filter(Boolean).join(' · ')}</Copy>
     <View style={[styles.receiptFacts,{borderColor:p.border}]}>
       {selected.status==='confirmed'?<ReceiptFact dark={dark} label={translateUi('State')} value={activityCopy(locale)('confirmed')}/>:null}
@@ -530,55 +644,71 @@ function ActivityTechnicalDetails({dark,selected}:Theme&{selected:Transaction}) 
     {expanded?<View style={styles.activity}>
       <ReceiptFact dark={dark} label={translateUi("Source")} value={selected.sourceLabel?systemMessage(translateUi,reportSourceLabel(selected.sourceLabel)):translateUi("Unavailable")}/>
       <ReceiptFact dark={dark} label={translateUi("Stored timestamp")} value={selected.occurredAt}/>
-      <ReceiptFact dark={dark} label={translateUi("Revision")} value={[selected.editRevision,selected.revision].filter(value=>value!=null).join(' · ')}/>
     </View>:null}
   </>;
 }
 
-export function ActivityDetail({comparison,dark,selected,timeZone='UTC',draft,mutation,onDraft,onSave,onClose,onEdit,onDelete}:ActivityExtras&{dark:boolean;selected:Transaction;timeZone?:string;draft:{category:string;note:string};mutation:MutationState;onDraft(value:{category:string;note:string}):void;onSave():void;onClose():void;onEdit?():void;onDelete?():void;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>}){
+type ActivityDetailProps=ActivityExtras&{dark:boolean;selected:Transaction;timeZone?:string;evidence?:ReportEvidenceRow;reportingCurrency?:string|null;draft:{category:string;note:string};mutation:MutationState;onDraft(value:{category:string;note:string}):void;onSave():void;onClose():void;onEdit?():void;onDelete?():void;onCategoryCleanup?(cleanup:CategoryCleanup):Promise<boolean>};
+function canEdit(selected:Transaction){return selected.editRevision!=null&&selected.sourceAmountMinor!=null&&Boolean(selected.accountId);}
+function isDraftDirty(selected:Transaction,draft:{category:string;note:string}){return draft.category!==(selected.category??'')||draft.note!==(selected.note??'');}
+function AnnotationEditor({dark,draft,mutation,onDraft,onSave,picker}:Theme&{draft:{category:string;note:string};mutation:MutationState;onDraft(value:{category:string;note:string}):void;onSave():void;picker:React.ComponentProps<typeof CategoryPicker>}){
   const {t:translateUi}=useMobileLanguage();
-
-  const p=palette(dark),[choosingCategory,setChoosingCategory]=useState(false);
-  const blocked=mutation.blocked;
-  const list=useCategoryList(!onEdit);
-  const picker={list,dark,disabled:blocked,value:draft.category,onChange:(category:string)=>onDraft({...draft,category}),onOpenChange:setChoosingCategory};
-  const editAvailable=selected.editRevision!=null&&selected.sourceAmountMinor!=null&&Boolean(selected.accountId);
-  const close=()=>{
-    if(choosingCategory){setChoosingCategory(false);return;}
-    if(mutation.status==='saving')return;
-    if(draft.category!==(selected.category??'')||draft.note!==(selected.note??'')){
-      confirmDiscardChanges(translateUi,onClose);return;
-    }
-    onClose();
-  };
-  return <DetailModal dark={dark} title={choosingCategory?translateUi("Choose category"):translateUi("Activity detail")} onClose={close} dismissOutside={!choosingCategory} compactClose fullScreen={choosingCategory} closeLabel={choosingCategory?translateUi("Back"):undefined} childStep={choosingCategory?<CategoryPicker {...picker} open/>:undefined}>
-    <ActivityReceipt dark={dark} selected={selected} timeZone={timeZone} readOnly={Boolean(onEdit)}/>
-    {onEdit?<>
-      <Action dark={dark} variant="primary" label={translateUi("Edit transaction")} onPress={onEdit} disabled={blocked||!editAvailable}/>
-      {!editAvailable?<Copy dark={dark}>{translateUi("Refresh Activity and reopen this transaction to edit it.")}</Copy>:null}
-      <MutationStatus dark={dark} mutation={mutation}/>
-    </>:<>
+  const p=palette(dark),blocked=mutation.blocked;
+  return <>
     <CategoryPicker {...picker} open={false}/>
     <Copy dark={dark}>{translateUi("Note")}</Copy><TextInput accessibilityLabel={translateUi("Note")} editable={!blocked} value={draft.note} multiline maxLength={1000} onChangeText={note=>onDraft({...draft,note})} selectionColor={p.accent} style={[styles.input,{color:p.text,borderColor:p.inputBorder}]}/>
     <MutationStatus dark={dark} mutation={mutation}/><Copy dark={dark}>{translateUi("Changes affect only the category and note.")}</Copy>
     <Action dark={dark} label={translateUi("Save annotation")} onPress={onSave} disabled={blocked||mutation.status==='revision_conflict'||!draft.category.trim()}/>
-    </>}
+  </>;
+}
+function EditorActions({dark,mutation,onEdit,editAvailable}:Theme&{mutation:MutationState;onEdit():void;editAvailable:boolean}){
+  const {t:translateUi}=useMobileLanguage();
+  return <>
+    <Action dark={dark} variant="primary" label={translateUi("Edit transaction")} onPress={onEdit} disabled={mutation.blocked||!editAvailable}/>
+    {!editAvailable?<Copy dark={dark}>{translateUi("Refresh Activity and reopen this transaction to edit it.")}</Copy>:null}
+    <MutationStatus dark={dark} mutation={mutation}/>
+  </>;
+}
+function DeleteAction({dark,selected,mutation,onDelete}:Theme&{selected:Transaction;mutation:MutationState;onDelete():void}){
+  const {t:translateUi}=useMobileLanguage();
+  return <Action dark={dark} variant="danger" label={translateUi("Delete transaction")} onPress={onDelete} disabled={mutation.blocked||selected.editRevision==null}/>;
+}
+export function ActivityDetail({comparison,dark,selected,timeZone='UTC',draft,mutation,onDraft,onSave,onClose,onEdit,onDelete,evidence,reportingCurrency}:ActivityDetailProps){
+  const {t:translateUi}=useMobileLanguage();
+
+  const [choosingCategory,setChoosingCategory]=useState(false);
+  const blocked=mutation.blocked;
+  const list=useCategoryList(!onEdit);
+  const {trigger}=useAccessibilityReturnFocus(choosingCategory);
+  const picker={triggerRef:trigger,list,dark,disabled:blocked,value:draft.category,onChange:(category:string)=>onDraft({...draft,category}),onOpenChange:setChoosingCategory};
+  const editAvailable=canEdit(selected);
+  const draftDirty=isDraftDirty(selected,draft);
+  const close=()=>{
+    if(choosingCategory){setChoosingCategory(false);return;}
+    if(mutation.status==='saving')return;
+    if(draftDirty){confirmDiscardChanges(translateUi,onClose);return;}
+    onClose();
+  };
+  return <DetailModal dark={dark} title={choosingCategory?translateUi("Choose category"):translateUi("Activity detail")} onClose={close} sheet dismissOutside={!choosingCategory} compactClose fullScreen={choosingCategory} closeLabel={choosingCategory?translateUi("Back"):undefined} childStep={choosingCategory?<CategoryPicker {...picker} open/>:undefined}>
+    <ActivityReceipt dark={dark} selected={selected} timeZone={timeZone} readOnly={Boolean(onEdit)} evidence={evidence} reportingCurrency={reportingCurrency}/>
+    {onEdit?<EditorActions dark={dark} mutation={mutation} onEdit={onEdit} editAvailable={editAvailable}/>:
+    <AnnotationEditor dark={dark} draft={draft} mutation={mutation} onDraft={onDraft} onSave={onSave} picker={picker}/>}
     {comparison}
-    {onDelete?<Action dark={dark} variant="danger" label={translateUi("Delete transaction")} onPress={onDelete} disabled={blocked||selected.editRevision==null}/>:null}
+    {onDelete?<DeleteAction dark={dark} selected={selected} mutation={mutation} onDelete={onDelete}/>:null}
     <ActivityTechnicalDetails key={selected.id} dark={dark} selected={selected}/>
   </DetailModal>;
 }
-export function ActivityView({icons=new Map(),comparison,dark,state,refreshing=state.phase==='loading',actions,facetRows=state.data?.items??[],timeZone="UTC",filters,selected,draft={category:'',note:''},mutation={blocked:true,status:'checking'},onRetry,onFilter,onOpen,onLoadMore,onClose,onDraft,onSave,onCategoryCleanup,onEdit,onDelete}:ActivityProps) {
+export function ActivityView({dateLocked,accounts=[],icons=new Map(),comparison,dark,state,refreshing=state.phase==='loading',actions,facetRows=state.data?.items??[],timeZone="UTC",evidenceById,reportingCurrency,filters,selected,draft={category:'',note:''},mutation={blocked:true,status:'checking'},onRetry,onFilter,onOpen,onLoadMore,onClose,onDraft,onSave,onCategoryCleanup,onEdit,onDelete}:ActivityProps) {
   const {t:translateUi}=useMobileLanguage();
 
   const visibleRows=React.useMemo(()=>filterActivity(state.data?.items??[],filters),[state.data,filters]);
   const {remember:rememberOpener}=useAccessibilityReturnFocus(Boolean(selected));
   const status=<Status dark={dark} state={state} onRetry={onRetry} label={translateUi("Activity")}/>;
   const ready=state.phase==='ready'&&!state.message;
-  const header=<ActivityFilters dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} actions={actions} status={ready?null:status} onRetry={onRetry}/>;
+  const header=<ActivityFilters accounts={accounts} dateLocked={dateLocked} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} actions={actions} status={ready?null:status} onRetry={onRetry}/>;
   return <View style={{flex:1}}>
     <ActivityResults icons={icons} dark={dark} state={state} rows={visibleRows} timeZone={timeZone} onLoadMore={onLoadMore} onOpen={onOpen} onActivate={rememberOpener} header={header} refreshing={refreshing} onRefresh={onRetry}/>
-    {selected?<ActivityDetail comparison={comparison} dark={dark} selected={selected} timeZone={timeZone} draft={draft} mutation={mutation} onDraft={onDraft} onSave={onSave} onClose={onClose} onCategoryCleanup={onCategoryCleanup} onEdit={onEdit} onDelete={onDelete}/>:null}
+    {selected?<ActivityDetail comparison={comparison} dark={dark} selected={selected} timeZone={timeZone} evidence={evidenceById?.get(selected.id)} reportingCurrency={reportingCurrency} draft={draft} mutation={mutation} onDraft={onDraft} onSave={onSave} onClose={onClose} onCategoryCleanup={onCategoryCleanup} onEdit={onEdit} onDelete={onDelete}/>:null}
   </View>;
 }
 export function MutationStatus({dark,mutation}:Theme&{mutation:MutationState}) {
@@ -617,7 +747,7 @@ const styles=StyleSheet.create({
   ledgerAmount:{...pulseText.amount,flexShrink:1,maxWidth:'100%',marginLeft:'auto',textAlign:'right'},
   ledgerMeta:pulseText.support,
   rowPressed:{opacity:0.65},
-  disclosureLabel:{fontFamily:'DMSans',fontSize:15,lineHeight:22,fontWeight:'600'},
+  disclosureLabel:{fontFamily:'Manrope-650',fontSize:15},
   filterTrigger:{minHeight:48,paddingVertical:6},
   overview:{gap:0},
   spendingHeading:{paddingHorizontal:20,flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',columnGap:8},
@@ -642,12 +772,12 @@ const styles=StyleSheet.create({
   copy:copyStyle,
   card:{padding:16,borderWidth:StyleSheet.hairlineWidth,borderRadius:14,gap:8},
   wrap:{flexDirection:'row',flexWrap:'wrap',gap:8},
-  action:{minHeight:48,borderWidth:1,borderRadius:8,paddingHorizontal:14,paddingVertical:10,flexDirection:'row',alignItems:'center',justifyContent:'flex-start',flexShrink:1,gap:8},
+  action:{minHeight:48,borderWidth:1,borderRadius:20,paddingHorizontal:14,paddingVertical:10,flexDirection:'row',alignItems:'center',justifyContent:'flex-start',flexShrink:1,gap:8},
   radioAction:{paddingHorizontal:10,gap:6},
   selectionIndicator:{width:16,height:16,borderWidth:2,borderRadius:8,alignItems:'center',justifyContent:'center'},
   selectionDot:{width:6,height:6,borderRadius:3},
   disclosureIndicator:{width:9,height:9,borderRightWidth:2,borderBottomWidth:2,marginLeft:4},
   expandedIndicator:{transform:[{rotate:'225deg'}],marginBottom:-3},
   collapsedIndicator:{transform:[{rotate:'45deg'}],marginBottom:3},
-  input:{minHeight:48,borderWidth:1,borderRadius:10,paddingHorizontal:12,paddingVertical:8,fontFamily:'DMSans',fontSize:16},
+  input:{minHeight:48,borderWidth:1,borderRadius:10,paddingHorizontal:12,paddingVertical:8,fontFamily:'Manrope-500',fontSize:16},
 });

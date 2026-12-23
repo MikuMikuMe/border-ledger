@@ -13,11 +13,11 @@ import {LedgerAccessError} from './tenant-context';
 import {financialAuthorityPredicate} from './financial-authority';
 import {merchantFragment} from '../shared/purchase-description';
 import {parseQuestion} from './pulse-question';
-import {preparePulseText,providerGuard,sendPulseText} from './pulse-text';
+import {preparePulseText,providerGuard,sendPulseAsk,sendPulseText} from './pulse-text';
 
 type Fields = Record<string,unknown>;
 type Guard = ReturnType<typeof financialAuthorityPredicate>;
-const stale = () => json({code:'preview_changed',message:'The server rejected this request. Refresh the data and review before trying again.'},409);
+const stale = (code='preview_changed') => json({code,message:'The server rejected this request. Refresh the data and review before trying again.'},409);
 const digest = (value:string) => hashBytes(new TextEncoder().encode(value));
 
 function parseText(value:unknown):PulseText {
@@ -103,23 +103,36 @@ async function sign(request:Request,{context,sessionKey}:Route,binding:{current:
   return signGatewayBody(key,String(binding.expiresAt),JSON.stringify(payload));
 }
 
+// An Android app from before notes and switched-off puzzles rejects its whole settings when it meets one.
+// It would then have no way to withdraw sharing, so it gets the settings that it can read.
+function readableSettings({context}:Route,request:Request,saved:PulseSettings):PulseSettings{
+  if(!('credentialType' in context)||request.headers.get('X-Pulse-Memory')==='2')return saved;
+  return {...saved,memory:saved.memory.filter(({value})=>value.type!=='note'&&!(value.type==='discoveries'&&value.mode==='off'))};
+}
+
 function success(result:PulseResponse){return json(result);}
 type Review={decision:Decision;proof:PulseProof;guard:Guard;request:Request;current:PulseSettings};
 async function applyTool(route:Route,decision:Extract<Decision,{kind:'tool'}>,{proof,guard,request,current}:Review){
   const result=await sendPulseTool(route,decision,{proof,guard,request,settingsRevision:current.revision});
   return result===null?stale():success({version:1,operation:'confirm',result});
 }
-async function applyText(route:Route,decision:Extract<Decision,{kind:'text'}>,{proof,guard}:Review){
+async function applyAsk(route:Route,decision:Extract<Decision,{kind:'text'}>,{proof,guard}:Review){
+  const reply=await sendPulseAsk(route,decision,proof,guard);
+  return reply?success({version:1,operation:'confirm',analysis:reply.answer,reply}):stale();
+}
+async function applyText(route:Route,decision:Extract<Decision,{kind:'text'}>,review:Review){
+  if(decision.disclosure.ask)return applyAsk(route,decision,review);
+  const {proof,guard}=review;
   const analysis=await sendPulseText(route,decision,proof,guard);
   return analysis===null?stale():success({version:1,operation:'confirm',analysis});
 }
 async function apply(route:Route,review:Review) {
-  const {decision,guard}=review;
+  const {decision,guard,request}=review;
   if(decision.kind==='tool')return applyTool(route,decision,review);
   if(decision.kind==='text')return applyText(route,decision,review);
   const result=await applyPreference(route,decision.disclosure,guard);
   if(!result) return stale();
-  return success({version:1,operation:decision.disclosure.kind,settings:await settings(route,authority(route,decision.disclosure.kind))});
+  return success({version:1,operation:decision.disclosure.kind,settings:readableSettings(route,request,await settings(route,authority(route,decision.disclosure.kind)))});
 }
 
 function reviewAuthority(route:Route,change:PulseChange,operation:unknown){
@@ -127,17 +140,33 @@ function reviewAuthority(route:Route,change:PulseChange,operation:unknown){
   return authority(route,search?'confirm':operation);
 }
 
+async function prepareAskConfirmation(route:Route,change:PulseChange,current:PulseSettings){
+  try{return await prepare(route,change,current);}
+  catch(error){
+    if(error instanceof RangeError)return null;
+    throw error;
+  }
+}
+
+function confirmationPolicy(change:PulseChange,proof:PulseProof|null){
+  const question=change.kind==='text' && change.ask;
+  if(proof && question){
+    return {rejection:'ask_not_sent',prepareDecision:prepareAskConfirmation};
+  }
+  return {rejection:'preview_changed',prepareDecision:prepare};
+}
+
 async function decide(request:Request,route:Route,body:Fields) {
   const change=parseChange(body.change);
   const proof=approval(body,change);
+  const {rejection,prepareDecision}=confirmationPolicy(change,proof);
   const now=Math.floor(Date.now()/1000);
-  const expiresAt=proof?.expiresAt??now+300;
-  if(expiresAt<=now) return stale();
+  const {expiresAt=now+300,nonce=crypto.randomUUID()}=proof??{};
+  if(expiresAt<=now) return stale(rejection);
   const guard=reviewAuthority(route,change,body.operation);
   const current=await settings(route,guard);
-  const decision=await prepare(route,change,current);
-  if(!decision) return stale();
-  const nonce=proof?.nonce??crypto.randomUUID();
+  const decision=await prepareDecision(route,change,current);
+  if(!decision) return stale(rejection);
   const binding={current,decision,nonce,expiresAt};
   const previewHash=await sign(request,route,binding);
   const snapshot=decisionGuard(route,guard,binding);
@@ -146,7 +175,7 @@ async function decide(request:Request,route:Route,body:Fields) {
     if(!active) return stale();
     return success({version:1,operation:'preview',userId:route.context.userId,ledgerId:route.context.ledgerId,proof:{nonce,expiresAt,previewHash},disclosure:decision.disclosure});
   }
-  if(proof.previewHash!==previewHash) return stale();
+  if(proof.previewHash!==previewHash) return stale(rejection);
   return apply(route,{decision,proof,guard:snapshot,request,current});
 }
 
@@ -156,7 +185,7 @@ export async function pulseOperation(request:Request,route:Route,body:Fields) {
   if(body.operation==='housekeeping') return housekeepingOperation(request,route,body,authority(route,'read'));
   if(body.operation==='read'){
     fields(body,['version','operation']);
-    return success({version:1,operation:'read',settings:await settings(route,authority(route,'read'))});
+    return success({version:1,operation:'read',settings:readableSettings(route,request,await settings(route,authority(route,'read')))});
   }
   if(reviewedOperations.has(body.operation)) return decide(request,route,body);
   return json({code:'unsupported_operation',message:'This operation is unavailable.'},404);

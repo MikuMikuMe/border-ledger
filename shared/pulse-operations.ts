@@ -5,12 +5,24 @@ import type {PulseTool,PulseToolDisclosure,PulseToolResult} from './pulse-tools'
 import type {PulseEdit,PulseForget,PulseSettings} from './pulse-preferences';
 export type {PulseEdit,PulseForget,PulseSettings} from './pulse-preferences';
 
+export type PulseTurn = {question:string;answer:string};
+export const turnLimits={turns:3,question:500,answer:1500} as const;
 export type PulseQuestion = {
   selection:import('./chart-evidence').ChartSelection;
   periodKey:import('./spending-periods').PeriodKey;
   question:string;merchantSummary:boolean;transactionDetails:boolean;
-  day?:string;paymentId?:string;
+  day?:string;throughDay?:string;paymentId?:string;
+  budgetMode?:'tracking'|'envelope';budgetRevision?:number;budgetAmounts?:{planned:number;remaining:number};
+  /** Earlier turns, included in the exact text that the user reviews. */
+  history?:PulseTurn[];
+  /** The AI may read more of the same kinds of facts before it answers. Older apps do not ask for this. */
+  lookups?:true;
+  /** Words for one public web search that the person approved. */
+  web?:string;
 };
+/** What an AI said, checked by the server. `unchecked` lists amounts it could not trace to the ledger. */
+export type AskStep = {what:'spending'|'payments'|'income'|'bills'|'cash'|'plan'|'web';about?:string;from?:string;to?:string};
+export type AskReply = {answer:string;next:string[];remember:string|null;unchecked:string[];steps:AskStep[];search:string|null;sources:{title:string;url:string}[]};
 export type PulseText = {kind:'text'} & (
   | {provider:'openai'|'anthropic'|'deepseek';from:string;to:string;ask?:PulseQuestion;purchase?:never}
   | {provider:'openai';purchase:string;from?:never;to?:never;ask?:never}
@@ -57,6 +69,6 @@ export type PulseResponse = {version:1} & (
   | {operation:'preview';proof:PulseProof;userId:string;ledgerId:string;disclosure:PulseEdit|PulseForget|PulseToolDisclosure|(PulseText & {
       endpoint:string;model:string;configurationRevision:string;prompt:string;
     })}
-  | {operation:'confirm';analysis:string}
+  | {operation:'confirm';analysis:string;reply?:AskReply}
   | {operation:'confirm';result:PulseToolResult}
 );

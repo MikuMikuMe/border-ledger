@@ -1,6 +1,7 @@
 import {parseMoneyMinor} from '../../src/domain/currencies';
 
 export function activityService(seed,complete){
+  const listeners=new Set();
   const rows=seed.transactions, deleted=new Map(), originals=new Map(rows.map(row=>[row.id,row]));
   function missing(){throw Error('Transaction unavailable');}
   function revised(row,body){
@@ -23,6 +24,10 @@ export function activityService(seed,complete){
     }else throw Error('Unsupported probe operation');
   }
   return {
+    onChanged(listener){
+      listeners.add(listener);
+      return {remove:()=>listeners.delete(listener)};
+    },
     async readTransactionOriginal(id){
       const row=originals.get(id);
       if(!row||deleted.has(id))missing();
@@ -48,6 +53,7 @@ export function activityService(seed,complete){
       }else{
         change(index,action,draft,key);
       }
+      for(const listener of listeners)listener();
       return {...complete(id,'manual_'+action),resultId:action==='create'?id:null};
     },
   };

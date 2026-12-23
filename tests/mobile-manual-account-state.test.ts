@@ -13,11 +13,12 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   StatusBar:{currentHeight:27},Image:'Image',FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),NativeModules:{NativeReceiptScanner:{scan:()=>native.scan()}},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
 const native=vi.hoisted(()=>({alert:vi.fn(),write:vi.fn(async()=>({status:'completed',operationId:'op'})),matches:[] as unknown[],operations:[] as unknown[],settings:vi.fn(async()=>{throw new Error('unavailable');}),scan:vi.fn<()=>Promise<string|null>>(async()=> 'COFFEE SHOP\n2026-11-20\nTOTAL $12.50')}));
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:{readCategories:async()=>JSON.stringify({categories:[{name:"Food",archived:false}]}),readManualMatches:async()=>JSON.stringify({matches:native.matches}),startManualWrite:native.write,onChanged:()=>({remove(){}})}}));
-vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:{readOperations:async()=>native.operations}}));
+vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:{readOperations:async()=>native.operations,queryOperation:async({operationId}:{operationId:string})=>(native.operations as {operationId:string}[]).find(row=>row.operationId===operationId)??null}}));
 vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:{execute:native.settings}}));
 const {CategoryServicesContext}=await import('../mobile/src/features/finance/categoryServices');
 const categoryServices={readCategories:async()=>JSON.stringify({categories:[{name:'Food',archived:false}]}),categoryAction:async(action:string)=>JSON.stringify(action==='preview'?{from:'Food',to:'Dining',transactions:1,budget:{},conflicts:[],version:'v1'}:{ok:true})};
 const {EntryLayer}=await import('../mobile/src/components/ui/DetailModal');
+vi.mock('../mobile/node_modules/@shopify/react-native-skia/lib/module/index.js',()=>({Canvas:'Canvas',Path:'Path'}));
 const {ShellNavigation}=await import('../mobile/src/screens/ShellNavigation');
 const {ManualTransactions}=await import('../mobile/src/features/finance/ManualTransactions');
 import type {AddRequest} from '../mobile/src/features/finance/ManualTransactions';
@@ -177,7 +178,7 @@ describe('manual transaction account states',()=>{
     try{
       act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
       const search=tree.root.findByProps({accessibilityLabel:'Search or add a category'});
-      expect(search.props).toMatchObject({placeholder:'Search or add a category',multiline:true,submitBehavior:'blurAndSubmit'});
+      expect(search.props).toMatchObject({placeholder:'Search or add a category',multiline:true,submitBehavior:'submit'});
       const heading=tree.root.findByProps({accessibilityRole:'header'});
       expect(Object.assign({},...heading.props.style.flat()).lineHeight).toBeUndefined();
     }finally{act(()=>tree.unmount());}
@@ -203,6 +204,22 @@ describe('manual transaction account states',()=>{
     expect(JSON.stringify(tree.toJSON())).not.toContain('Add an account before');
     act(()=>tree.unmount());
   });
+  it('retires Undo only for the changed payment and preserves the last posting choice',async()=>{
+    const {ManualConfirmation,useManualConfirmation,useRetireSavedPayment}=await import('../mobile/src/features/finance/ManualConfirmation');
+    const last={accountId:'everyday',currency:'CAD'};
+    let current:ReturnType<typeof useManualConfirmation>;
+    let retire:(id:string)=>void;
+    function Banner(){current=useManualConfirmation();return null;}
+    function Activity(){retire=useRetireSavedPayment();return null;}
+    let tree:any;
+    act(()=>{tree=create(React.createElement(ManualConfirmation,null,React.createElement(Banner),React.createElement(Activity)));});
+    act(()=>current[1]({last,status:'saved',transactionId:'new'}));
+    act(()=>retire('older'));
+    expect(current![0]).toEqual({last,status:'saved',transactionId:'new'});
+    act(()=>retire('new'));
+    expect(current![0]).toEqual({last});
+    act(()=>tree.unmount());
+  });
   it('saves once when a manual transaction receives two quick Save taps',async()=>{
     native.write.mockClear();const {tree,controller,update}=await render({phase:'ready',data:snapshot([account]),message:null});
     const {MutationGate}=await import('../mobile/src/features/finance/model');
@@ -222,7 +239,7 @@ describe('manual transaction account states',()=>{
     native.write.mockClear();const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('COFFEE SHOP');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('12.50');
-    act(()=>tree.root.findByProps({accessibilityLabel:'Transaction details'}).props.onPress());
+    act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='Type').props.onPress());
     expect(tree.root.findByProps({accessibilityLabel:'Date (YYYY-MM-DD)'}).props.value).toBe('2026-11-20');
     expect(tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.disabled).toBe(true);
     act(()=>tree.root.findByProps({accessibilityLabel:'Confirm receipt currency'}).props.onPress());
@@ -275,7 +292,7 @@ describe('manual transaction account states',()=>{
     const {tree,open}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     let complete!:(value:string)=>void;native.scan.mockImplementationOnce(()=>new Promise<string>(resolve=>{complete=resolve;}));
     act(()=>tree.root.findByProps({accessibilityLabel:'Scan again'}).props.onPress());
-    for(const accessibilityLabel of ['Transaction details','Choose date'])act(()=>tree.root.findByProps({accessibilityLabel}).props.onPress());
+    act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='Choose date').props.onPress());
     const calendar={accessibilityLabel:'Dismiss Choose date'};
     expect(tree.root.findAllByProps(calendar)).toHaveLength(1);
     await act(async()=>{open('manual');});
@@ -336,6 +353,32 @@ describe('manual transaction account states',()=>{
     act(()=>tree.root.findByProps({accessibilityLabel:'Open Accounts'}).props.onPress());
     expect(onAccounts).toHaveBeenCalledOnce();
     act(()=>tree.unmount());
+  });
+  it('shows an offline scan result beside Amount and clears it on cancellation without overwriting edits',async()=>{
+    const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    try{
+      act(()=>field('Amount').props.onChangeText('30'));
+      act(()=>field('Description').props.onChangeText('Sephora'));
+      let cancel!:()=>void;
+      native.scan.mockRejectedValueOnce(Object.assign(Error('offline'),{code:'scanner_offline'}))
+        .mockImplementationOnce(()=>new Promise(resolve=>{cancel=()=>resolve(null);}));
+      await act(async()=>field('Scan receipt').props.onPress());
+      const content=()=>JSON.stringify(tree.toJSON());
+      const message='Connect to the internet to set up receipt scanning';
+      expect(content().split(message)).toHaveLength(2);
+      expect(content().indexOf(message)).toBeLessThan(content().indexOf('Describe purchase'));
+      await act(async()=>field('Scan receipt').props.onPress());
+      expect(native.scan).toHaveBeenCalledTimes(2);
+      expect(content()).not.toContain(message);
+      const reading=tree.root.findAllByProps({accessibilityLiveRegion:'polite'}).filter((node:any)=>node.findAllByProps({children:'Reading receipt…'}).length);
+      expect(reading).toHaveLength(1);
+      await act(async()=>cancel());
+      expect(content()).not.toContain('Reading receipt…');
+      expect(field('Amount').props.value).toBe('30');
+      expect(field('Description').props.value).toBe('Sephora');
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
   });
   it('returns focus to the existing amount on an explicit manual receipt fallback',async()=>{
     const {tree,focus}=await render({phase:'ready',data:snapshot([account]),message:null});
@@ -404,6 +447,9 @@ it('offers an explicit local merchant match, saves and undoes exactly the return
     expect(native.write).toHaveBeenCalledTimes(2);
     expect(native.write).toHaveBeenLastCalledWith('op','delete',expect.stringContaining('"transactionId":"saved-payment"'));
     expect(native.write).toHaveBeenLastCalledWith('op','delete',expect.stringContaining('"expectedRevision":0'));
+    expect(tree.root.findAllByProps({accessibilityLabel:'Undo'})).toHaveLength(0);
+    const {confirmation}=tree.root.find((node:any)=>node.props.save?.confirmation).props.save;
+    expect(confirmation).toMatchObject({status:'undone',transactionId:'saved-payment'});
   }finally{act(()=>tree.unmount());}
 });
 it('leaves bottom sheet titles room for descenders at enlarged font sizes',async()=>{
@@ -424,7 +470,7 @@ it('uses the tabular Pulse amount face and a compact full-screen dismiss control
     const titleStyle=Object.assign({},...title.props.style.flat());
     expect(titleStyle.fontFamily).toBe('Manrope-700');
     expect(titleStyle.lineHeight).toBeUndefined();
-    expect(Object.assign({},...[title.parent.props.style].flat())).toMatchObject({paddingHorizontal:20,paddingEnd:8,gap:8});
+    expect(Object.assign({},...[title.parent.props.style].flat())).toMatchObject({paddingHorizontal:8,gap:8});
     const close=tree.root.findByProps({accessibilityLabel:'Close'});
     expect(close.findAllByType('Text').map((item:any)=>item.children.join(''))).not.toContain('Close');
   }finally{act(()=>tree.unmount());}
@@ -460,6 +506,97 @@ it.each(['completed','rejected'])('retains a draft after a lost response and res
       expect(tree.root.findAllByProps({accessibilityLabel:'Undo'})).toHaveLength(0);
     }
   }finally{act(()=>tree.unmount());}
+});
+
+it.each([true,false])('keeps an unresolved save in sight after closing and never lets it claim the next draft (overview: %s)',async overview=>{
+  native.write.mockRejectedValueOnce(Error('offline'));
+  const {default:ledger}=await import('../mobile/src/native/specs/NativeLedger');
+  const settled={status:'completed',operationId:'op',kind:'manual_create',resultId:'first'};
+  const listeners=new Set<()=>void>();
+  Object.assign(ledger,{resumeManualWrite:vi.fn(async()=>settled),onChanged:(listener:()=>void)=>{listeners.add(listener);return {remove:()=>listeners.delete(listener)};}});
+  const {MutationGate}=await import('../mobile/src/features/finance/model');
+  let tree:any,request:AddRequest|null=null;
+  const controller:any=makeController({phase:'ready',data:snapshot([account]),message:null});
+  const element=()=>React.createElement(EntryLayer,null,React.createElement(CategoryServicesContext.Provider,{value:categoryServices},
+    React.createElement(ManualTransactions,{dark:false,controller,overview,operationId:()=>'op',addRequest:request})));
+  const gate=new MutationGate(()=>tree?.update(element()));
+  Object.assign(controller,{mutation:gate,recover:()=>gate.recover(async()=>native.operations as never)});
+  const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label}),shown=(label:string)=>tree.root.findAllByProps({accessibilityLabel:label}).length>0;
+  const open=()=>act(async()=>{request={mode:'manual',onAccounts:vi.fn(),onClose:()=>{request=null;tree.update(element());}};tree.update(element());});
+  const fill=(amount:string)=>{
+    act(()=>field('Amount').props.onChangeText(amount));
+    act(()=>field('Description').props.onChangeText('Sephora'));
+    act(()=>field('Choose category').props.onPress());
+    act(()=>field('Food').props.onPress());
+  };
+  try{
+    await act(async()=>{tree=create(element());await gate.recover(async()=>[]);});
+    await open();fill('30');
+    native.operations=[{operationId:'op',kind:'manual_create',status:'reconciliation_required'}];
+    await act(async()=>field('Save transaction').props.onPress());
+    act(()=>field('Close').props.onPress());
+    act(()=>native.alert.mock.lastCall?.[2][1].onPress());
+    expect(shown('Amount')).toBe(false);
+    expect(shown('Retry submitted manual change')).toBe(true);
+    // A background check settles it, and the user starts another payment.
+    native.operations=[settled];
+    await act(async()=>{await controller.recover();for(const changed of listeners)changed();});
+    await open();
+    expect(shown('Retry submitted manual change')).toBe(false);
+    fill('45');
+    await act(async()=>field('Save transaction').props.onPress());
+    expect(native.write).toHaveBeenCalledTimes(2);
+    expect(JSON.parse((native.write.mock.lastCall as unknown as string[])[2]).amount).toBe('45');
+  }finally{native.operations=[];act(()=>tree.unmount());}
+});
+
+it.each(['open','reopened'])('closes the %s form when the journal says the save went through, so it cannot be sent twice',async form=>{
+  native.write.mockRejectedValueOnce(Error('offline'));
+  const {default:ledger}=await import('../mobile/src/native/specs/NativeLedger');
+  const settled={status:'completed',operationId:'op',kind:'manual_create',resultId:'first'};
+  // The retry works, but its answer is lost on the way back to the form.
+  Object.assign(ledger,{resumeManualWrite:vi.fn(async()=>{native.operations=[settled];throw Error('native_unavailable');}),onChanged:()=>({remove(){}})});
+  const {MutationGate}=await import('../mobile/src/features/finance/model');
+  let tree:any,request:AddRequest|null=null;
+  const controller:any=makeController({phase:'ready',data:snapshot([account]),message:null});
+  const element=()=>React.createElement(EntryLayer,null,React.createElement(CategoryServicesContext.Provider,{value:categoryServices},
+    React.createElement(ManualTransactions,{dark:false,controller,overview:true,operationId:()=>'op',addRequest:request})));
+  const gate=new MutationGate(()=>tree?.update(element()));
+  Object.assign(controller,{mutation:gate,recover:()=>gate.recover(async()=>native.operations as never)});
+  const all=(label:string)=>tree.root.findAllByProps({accessibilityLabel:label}),press=(label:string)=>act(async()=>{await all(label)[0].props.onPress();});
+  try{
+    await act(async()=>{tree=create(element());await gate.recover(async()=>[]);});
+    const close=()=>{request=null;tree.update(element());},open=()=>act(async()=>{request={mode:'manual',onAccounts:vi.fn(),onClose:close};tree.update(element());});
+    await open();
+    act(()=>all('Amount')[0].props.onChangeText('30'));act(()=>all('Description')[0].props.onChangeText('Sephora'));
+    await press('Choose category');await press('Food');
+    native.operations=[{operationId:'op',kind:'manual_create',status:'reconciliation_required'}];
+    await press('Save transaction');
+    if(form==='reopened'){await act(async()=>close());await open();expect(all('Amount')).toHaveLength(0);}
+    // The button sends the payment again, so it must not be called a check.
+    expect(all('Check pending changes')).toHaveLength(0);
+    await act(async()=>{await all('Retry submitted manual change').at(-1).props.onPress();});
+    await act(async()=>{await controller.recover();}); // The app comes back to the front.
+    expect(all('Amount')).toHaveLength(0);
+    expect(native.write).toHaveBeenCalledTimes(1);
+  }finally{native.operations=[];act(()=>tree.unmount());}
+});
+
+it('lets the removal message go after it could be read',async()=>{
+  const {ManualConfirmation,useManualConfirmation}=await import('../mobile/src/features/finance/ManualConfirmation');
+  let confirm:any;
+  const Set=()=>{[,confirm]=useManualConfirmation();return null;};
+  vi.useFakeTimers();
+  let tree:any;
+  try{
+    await act(async()=>{tree=create(React.createElement(ManualConfirmation,null,React.createElement(Set),
+      React.createElement(ManualTransactions,{dark:false,overview:true,controller:makeController({phase:'ready',data:snapshot([account])}) as never,operationId:()=>'op',addRequest:null})));});
+    act(()=>confirm({status:'undone',last:{accountId:'boc',currency:'CNY'}}));
+    const text=()=>JSON.stringify(tree.toJSON());
+    expect(text()).toContain('Transaction removed.');
+    act(()=>{vi.advanceTimersByTime(8000);});
+    expect(text()).not.toContain('Transaction removed.');
+  }finally{act(()=>tree.unmount());vi.useRealTimers();}
 });
 
 it('does not confirm or undo a response for a different operation',async()=>{

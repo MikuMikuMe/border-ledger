@@ -224,8 +224,8 @@ async function run(ctx,journey){
         await journey(page,ctx,image,log);
         await checkPrivacy(page,ctx,store,log);
         if(journey===adverse)await locales(page,ctx);
-      }catch(error){await capture(page,ctx,'failed');throw error;}
-    });
+      }catch(error){await capture(page,ctx,'failed').catch(()=>{});throw error;}
+    },{singleProcess:false});
     contracts(ctx);
   }catch(error){
     writeFileSync(join(ctx.output,'failed.log'),String(error.stack).replace(/data:image[^\s]+/g,'[removed]'));throw error;

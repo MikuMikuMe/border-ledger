@@ -1,4 +1,5 @@
 import {useLayoutEffect,useRef,useState} from 'react';
+import {ArrowUpRight} from 'lucide-react';
 import type {AskDiscoveries} from '../../shared/ask-discovery-session';
 import type {DiscoveryResult} from '../../shared/ask-discovery';
 import {discoveryCopy,discoveryModes} from '../../shared/i18n/discovery';
@@ -41,7 +42,14 @@ function Answer({model,result,onSave}:Props&{result:DiscoveryResult;onSave():voi
   </>;
 }
 
-function Choices({model}:Props){
+// The small bars stand for two amounts beside one.
+export function InviteCard({title,note,disabled,onClick}:{title:string;note:string;disabled?:boolean;onClick():void}){
+  return <button type="button" className="ask-invite" disabled={disabled} onClick={onClick}>
+    <span className="ask-invite-art" aria-hidden="true"><i/><i/><i/></span><span>{title}<small>{note}</small></span><ArrowUpRight aria-hidden="true" size={18}/>
+  </button>;
+}
+
+export function DiscoveryChoices({model}:Props){
   const {label,text}=useCopy();
   const menu=useRef<HTMLDetailsElement>(null);
   return <details className="discovery-choices" ref={menu}>
@@ -68,10 +76,10 @@ function Saved({model,onForget,focus}:Props&{onForget():void;focus:boolean}){
 
 function DiscoveryResultCard({model,result,focus,onSave}:{model:AskDiscoveries;result:DiscoveryResult;focus():void;onSave():void}){
   const {label}=useCopy();
+  const {t}=askCopy(useWebLanguage().language);
   const showInvite=!model.updated&&model.mode==='question';
   return <div className="discovery-result">
-    {showInvite&&<button type="button" aria-expanded={model.revealed}
-      onClick={()=>model.reveal()}>{label('invite')}</button>}
+    {showInvite&&!model.revealed&&<InviteCard title={label('invite')} note={t('puzzleNote')} onClick={()=>model.reveal()}/>}
     {model.revealed&&<Answer model={model} result={result} onSave={onSave}/>}
     <div className="discovery-controls">
       <button type="button" disabled={model.busy} onClick={()=>{model.dismiss();focus();}}>{label('dismiss')}</button>
@@ -84,13 +92,12 @@ export function AskDiscovery({model}:{model?:AskDiscoveries}){
   const {status}=useCopy();
   const menu=useRef<HTMLDivElement>(null);
   const [saving,setSaving]=useState(false);
-  if(!model)return null;
+  if(!model||![model.result,model.saved,model.status].some(Boolean))return null;
   const {result,saved}=model;
-  const focus=()=>menu.current?.querySelector('summary')?.focus();
-  return <div className="ask-discovery">
+  const focus=()=>menu.current?.focus();
+  return <div className="ask-discovery" ref={menu} tabIndex={-1}>
     {result&&<DiscoveryResultCard model={model} result={result} focus={focus} onSave={()=>{setSaving(true);void model.save();}}/>}
     {saved&&<Saved model={model} focus={saving} onForget={()=>{void model.forget();focus();}}/>}
-    <div ref={menu}><Choices model={model}/></div>
     <small role="status" className={model.status==='saved'?'shell-sr':undefined}>{status(model)}</small>
   </div>;
 }

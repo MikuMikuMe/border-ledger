@@ -2,10 +2,10 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {build} from 'vite';
-import {measureHeadings,bounds,target} from './native-controls.mjs';
+import {measureHeadings,bounds,target,validateHost} from './native-controls.mjs';
 import {withWebApp} from './web-host.mjs';
 
-const proof='.omo/evidence/pulse-phase-6/run1/task-9-pulse-phase-6';
+const proof=process.env.PULSE_CONTROLS_CAPTURE??'.omo/evidence/pulse-phase-6/run1/task-9-pulse-phase-6';
 const save=(output,name,data)=>writeFileSync(join(output,name+'.json'),JSON.stringify(data,null,2));
 
 async function probe(page,origin,stress) {
@@ -102,6 +102,7 @@ async function paymentForm(page,check,output,stress){
   await page.click('nav .nav-item:has-text("Transactions")');
   await page.click('.transaction-entry .section-heading > button:has-text("Add transaction")');
   const field=page.locator('.manual-form input[type=date]').first();
+  await page.locator('.draft-details summary').click();
   await field.fill('2026-11-01');
   await field.press('Alt+ArrowDown');
   await page.locator('[data-calendar-value="2026-11-01"]:focus').waitFor();
@@ -166,6 +167,7 @@ async function exercise(page,{check,output,origin},stress){
 const readProof=file=>JSON.parse(readFileSync(join(proof,file),'utf8'));
 function validateBundle(check,capture){
   const [apk,bundle]=readProof('native-bundle-hashes.json');
+  validateHost(apk,bundle);
   check('host hash',apk.Hash.toLowerCase(),capture.buildSha256);
   check('bundle hash',bundle.Hash.toLowerCase(),capture.bundleSha256);
   const id=/index-(\d+)\.android\.bundle$/.exec(bundle.Path)[1];
@@ -187,7 +189,7 @@ function validateArtifacts(check,entry){
 }
 
 function checkSheet(check,dir,mode,read){
-  const {screen}=readProof(dir+'/launch.json');
+  const {screen}=read('launch');
   const tree=id=>readFileSync(join(proof,dir,mode+'-'+id+'.xml'),'utf8');
   for(const id of ['editor',mode==='happy'?'keyboard':'large-keyboard']){
     const {footer,ime}=read(id);
@@ -213,6 +215,7 @@ function native(check,stress){
   const entry=capture[mode];
   for(const key of stress?['reduced','large','save']:['back','focus','rotate','save'])check('Android '+key,entry[key],true);
   const dir=validateArtifacts(check,entry);
+  check('on-device bundle hash',readProof(dir+'/'+mode+'-bundle.json').loaded,capture.bundleSha256);
   check('settings restored',readProof(dir+'/restored.json'),capture.before);
   const read=id=>readProof(dir+'/'+mode+'-'+id+'.json');
   checkSheet(check,dir,mode,read);

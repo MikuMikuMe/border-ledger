@@ -68,10 +68,13 @@ export function mergeImportedTransactions(existing: Transaction[], imported: Tra
 
 export function filterTransactions(
   transactions: Transaction[],
-  filters: { query?: string; currency?: CurrencyCode | 'all'; category?: string | 'all'; status?: Transaction['status'] | 'all'; source?: Transaction['source'] | 'all' } = {},
+  filters: { accountId?: string; dateRange?: {start: string; end: string}; query?: string; currency?: CurrencyCode | 'all'; category?: string | 'all'; status?: Transaction['status'] | 'all'; source?: Transaction['source'] | 'all' } = {},
 ) {
+  const {dateRange} = filters;
   const query = filters.query?.trim().toLowerCase();
   return transactions.filter((transaction) => {
+    if (filters.accountId && transaction.accountId !== filters.accountId) return false;
+    if (dateRange && (transaction.date < dateRange.start || transaction.date > dateRange.end)) return false;
     const matchesQuery = !query || `${transaction.merchant} ${transaction.category} ${transaction.note ?? ''}`.toLowerCase().includes(query);
     const matchesCurrency = !filters.currency || filters.currency === 'all' || transaction.currency === filters.currency;
     const matchesCategory = !filters.category || filters.category === 'all' || transaction.category === filters.category;

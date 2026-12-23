@@ -12,6 +12,7 @@ export type Category = {
 export type CategorySnapshot = {
   categories: Category[];
   treeVersion?: string;
+  undoMergeId?: string;
 };
 
 export type CategoryRow = {

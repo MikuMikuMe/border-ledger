@@ -62,7 +62,7 @@ async function switchMode(page,{check},key){
   const mode=page.locator('.home-mode');
   const before=await mode.boundingBox();
   await mode.press('Enter');
-  check(key+' switch to Quick look',await page.locator('.is-compact [data-trace=current]').count(),1);
+  check(key+' switch to Quick look',await page.locator('.home-spark path').count(),1);
   check(key+' same target after switching',await mode.boundingBox(),before);
   await mode.press('Enter');
   check(key+' restore Chart',await page.getByRole('slider').count(),1);
