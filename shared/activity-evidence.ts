@@ -2,7 +2,7 @@ import type {EvidenceScope,HomeNavigation} from './pulse-navigation';
 import type {ReportEvidenceRow} from './report-evidence';
 import type {ChartSeries} from './spending-series';
 
-export type ActivityRows=Map<string,ReportEvidenceRow>|null|'loading'|undefined;
+export type ActivityRows=Map<string,ReportEvidenceRow>|null|'loading'|'failed'|undefined;
 
 export function authorizedSelection(identity:HomeNavigation['identity'],scope?:EvidenceScope){
   const selection=scope?.selection;
@@ -30,6 +30,7 @@ export function matchesPayment(row:Match,rows:ActivityRows){
   if(!(rows instanceof Map))return false;
   const item=rows.get(row.id);
   if(!item)return false;
-  const keys=['accountId','date','currency','merchant','category','kind','status','annotationRevision'] as const;
+  // Not the shop name: the report shows the group a person saved, Activity the name on the payment. An edit changes the revision.
+  const keys=['accountId','date','currency','category','kind','status','annotationRevision'] as const;
   return keys.every(key=>row[key]===item[key])&&row.editRevision===item.revision&&String(row.amountMinor)===String(item.sourceMinorUnits);
 }

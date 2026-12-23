@@ -37,6 +37,13 @@ function conflict(): never {
 const activeMerge = `SELECT after_revision,undo_json FROM pulse_review_operations WHERE ledger_id=? AND user_id=?
   AND operation_id=? AND kind='merge' AND undone_at IS NULL`;
 
+// A later tree change makes a merge permanent, so at most one can be offered.
+export async function undoableMerge(db: D1Database, context: FinancialContext, treeVersion: string) {
+  return db.prepare(`SELECT operation_id FROM pulse_review_operations WHERE ledger_id=? AND user_id=?
+    AND kind='merge' AND undone_at IS NULL AND after_revision=?`)
+    .bind(context.ledgerId, context.userId, treeVersion).first<string>('operation_id');
+}
+
 function requireIdentity(impact: Impact, category: Category, name: string | null) {
   const row = impact.identities.find(item => item.categoryId === category.categoryId);
   if (!row || row.name !== name) conflict();

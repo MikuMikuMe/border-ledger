@@ -1,3 +1,4 @@
+import { portfolioIssues } from '../shared/wealth-import-issues';
 import type { D1Database, D1Statement } from './db-types';
 import type { FinancialContext } from './financial-authority';
 import { previewRow } from './wealth-import-records';
@@ -27,14 +28,7 @@ export async function readWealthPreview(db: D1Database, context: FinancialContex
 
 export function previewDiagnostics(rows: readonly CsvPreviewRow[], validationErrors: readonly string[]) {
   const rowErrors = rows.filter(row => row.error).map(({ rowId, rowIndex, error }) => ({ rowId, rowIndex, error }));
-  const remaining = new Map<string, number>();
-  for (const { error } of rowErrors) if (error) remaining.set(error, (remaining.get(error) ?? 0) + 1);
-  const portfolioErrors: string[] = [];
-  for (const error of validationErrors) {
-    const count = remaining.get(error) ?? 0;
-    if (count > 0) remaining.set(error, count - 1);
-    else portfolioErrors.push(error);
-  }
+  const portfolioErrors = portfolioIssues(rowErrors, validationErrors);
   return {
     errors: [...rowErrors, ...portfolioErrors.map(error => ({ rowId: '__portfolio__', rowIndex: -1, error }))],
     duplicates: rows.filter((row) => row.duplicateOf).map(({ rowId, rowIndex, duplicateOf }) => ({ rowId, rowIndex, duplicateOf })),
@@ -68,6 +62,7 @@ export interface PreviewStatementContext {
   readonly operationId: string;
   readonly csvHash: string;
   readonly mappingJson: string;
+  readonly errorCount: number;
   readonly rows: readonly CsvPreviewRow[];
   readonly revision: number;
   readonly guard: { readonly sql: string; readonly bindings: readonly unknown[] };
@@ -75,13 +70,9 @@ export interface PreviewStatementContext {
 
 export function previewStatements(context: PreviewStatementContext): D1Statement[] {
   const statements: D1Statement[] = [context.db.prepare(`INSERT INTO wealth_import_previews(ledger_id,id,operation_id,csv_sha256,mapping_json,row_count,error_count,duplicate_count,state,revision) SELECT ?,?,?,?,?,?,?,?,'preview',? WHERE ${context.guard.sql}`)
-    .bind(context.context.ledgerId, context.previewId, context.operationId, context.csvHash, context.mappingJson, context.rows.length, errorCount(context.rows), duplicateCount(context.rows), context.revision, ...context.guard.bindings)];
+    .bind(context.context.ledgerId, context.previewId, context.operationId, context.csvHash, context.mappingJson, context.rows.length, context.errorCount, duplicateCount(context.rows), context.revision, ...context.guard.bindings)];
   for (const row of context.rows) statements.push(previewRowStatement(context, row));
   return statements;
-}
-
-function errorCount(rows: readonly CsvPreviewRow[]): number {
-  return rows.filter((row) => row.error).length;
 }
 
 function duplicateCount(rows: readonly CsvPreviewRow[]): number {

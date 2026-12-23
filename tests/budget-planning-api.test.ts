@@ -4,6 +4,8 @@ import {handleBudgetApi} from '../worker/budget-http';
 import {configureBudget,setBudgetAllocation} from '../worker/budget-store';
 import {readTrackingView,readRolloverPreview} from '../worker/budget-planning-view';
 import {readBudgetView} from '../worker/budget-view';
+import {saveMerchantAlias} from '../worker/merchant-aliases';
+import {decodeBudgetView} from '../mobile/src/features/budget/decodeBudget';
 import {readBudgetState,saveRolloverPolicy,saveTrackingPlan,readTrackingPlans} from '../worker/budget-planning-store';
 const owner={userId:'owner',ledgerId:'personal'};
 const fixtures:ReturnType<typeof createSqliteD1Fixture>[]=[];
@@ -56,6 +58,39 @@ describe('budget planning API',()=>{
   await expect(saveRolloverPolicy(f.db,owner,{...policy,expectedRevision:preview.revision,operationId:'stale'})).rejects.toThrow('conflict');
   const revision=(await readBudgetState(f.db,owner)).revision;await saveRolloverPolicy(f.db,owner,{...policy,expectedRevision:revision,operationId:'reset'});
   const view=await readBudgetView(f.db,owner,'2026-03');expect(view.summary.categories).toMatchObject([{category:'Food',openingMinor:0},{category:'Rent',openingMinor:200}]);
+ });
+ it('names each shop with only this ledger’s grouping and leaves every total alone',async()=>{
+  const f=await fixture();
+  for(const [id,merchant,amount] of [['a','Metro Inc',-1200],['b','Metro',-300],['c','Corner Market',-500]] as const){
+   await transaction(f,{id,kind:'expense',amount});
+   await f.db.prepare('UPDATE transactions SET merchant=? WHERE id=?').bind(merchant,id).run();
+  }
+  const now=()=>new Date('2026-10-31T12:00:00Z');
+  const read=async()=>[await readTrackingView(f.db,owner,'2026-10',{now}),await readBudgetView(f.db,owner,'2026-10',{now})];
+  const names=(views:Awaited<ReturnType<typeof read>>)=>views.map(view=>view.activity.map(row=>row.merchant));
+  const withoutNames=(views:Awaited<ReturnType<typeof read>>)=>views.map(view=>({...view,activity:view.activity.map(({merchant,...row})=>row)}));
+  await f.db.prepare("INSERT INTO users(id,status)VALUES('other','active')").run();await f.db.prepare("INSERT INTO ledgers(id,user_id)VALUES('other','other')").run();
+  await saveMerchantAlias(f.db,{userId:'other',ledgerId:'other'},{alias:'Corner Market',canonical:'Private name'});
+  const before=await read();
+  expect(names(before)).toEqual(Array(2).fill(['Metro Inc','Metro','Corner Market']));
+  await saveMerchantAlias(f.db,owner,{alias:'Metro Inc',canonical:'Metro'});
+  const after=await read();
+  expect(names(after)).toEqual(Array(2).fill(['Metro','Metro','Corner Market']));
+  expect(withoutNames(after)).toEqual(withoutNames(before));
+  expect(after[0].summary).toMatchObject({actualExpenseMinor:2000});
+  expect(after[1].summary.categories).toMatchObject([{category:'Food',activityMinor:-2000}]);
+ });
+ it.each(['tracking','envelope'])('leaves shop names out of a %s reply that an installed phone would refuse',async mode=>{
+  const f=await fixture();
+  await f.db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+   INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id)
+   SELECT 'many-'||i,'acct','2026-10-05','A shop with a rather long name for one row, branch '||i,-1,'CAD','Food','expense','confirmed','manual','many-'||i,'personal' FROM n`).run();
+  const body=await (await handleBudgetApi(new Request('https://pf.example/api/budget/view?month=2026-10&mode='+mode),f.db,owner,'/api/budget'))!.text();
+  expect(new TextEncoder().encode(body).byteLength).toBeLessThanOrEqual(1024*1024);
+  const view=decodeBudgetView(body);
+  expect(view.activity).toHaveLength(5000);
+  expect(view.activity[0]).not.toHaveProperty('merchant');
+  expect(view.summary).toMatchObject(mode==='tracking'?{actualExpenseMinor:5000}:{categories:[{activityMinor:-5000}]});
  });
  it('keeps tracking plans and views isolated between ledgers',async()=>{
   const f=await fixture();await f.db.prepare("INSERT INTO users(id,status)VALUES('other','active')").run();await f.db.prepare("INSERT INTO ledgers(id,user_id)VALUES('other','other')").run();

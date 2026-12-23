@@ -51,6 +51,21 @@ describe('mobile navigation dismissal', () => {
     });
   }
 
+  it('keeps Pulse utilities in the drawer and returns focus to the brand trigger', async () => {
+    await renderApp();
+    const trigger = container!.querySelector<HTMLButtonElement>('.mobile-menu')!;
+    expect(trigger.textContent).toContain('Border Ledger');
+    openNavigation();
+    const drawer = container!.querySelector('aside')!;
+    expect(drawer.querySelector('.workspace-refresh')).toBeTruthy();
+    expect(drawer.querySelector('[aria-label="Notifications"]')).toBeTruthy();
+    act(() => drawer.querySelector<HTMLButtonElement>('.avatar')!.click());
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(container!.querySelector('#profile-panel button'));
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('routes a direct link and records only an opaque key and allowlisted view', async () => {
     history.replaceState(null, '', '/app?view=transactions');
     await renderApp();

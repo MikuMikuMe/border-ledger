@@ -13,7 +13,6 @@ export function formatDecimal(formatter: Intl.NumberFormat, value: string | numb
 }
 
 // Cache only the known table formats. Arbitrary caller options still go directly to Intl.
-const originalAmountOptions = { style: 'decimal', signDisplay: 'exceptZero' } as const;
 const moneyFormats = new Map<string, Intl.NumberFormat>();
 const dateFormats = new Map<string, { formatter: Intl.DateTimeFormat; days: Map<string, string> }>();
 
@@ -28,7 +27,6 @@ function singleOption(options: object, name: 'signDisplay' | 'style' | 'year') {
 
 function moneyVariant(options?: Intl.NumberFormatOptions) {
   if (!options) return '';
-  if (options === originalAmountOptions) return ':original';
   if (options.style === 'decimal' && singleOption(options, 'style')) return ':decimal';
   if (options.signDisplay !== 'never') return null;
   return singleOption(options, 'signDisplay') ? ':unsigned' : null;
@@ -63,7 +61,13 @@ export function formatMoney(amountMinor: number, currency: CurrencyCode, options
 }
 
 export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode, locale?: string) {
-  return `${formatMoney(amountMinor, currency, originalAmountOptions, locale)} ${currency}`;
+  return formatSigned(amountMinor, currency, locale);
+}
+
+/** “−CAD 30.00”: the sign, the currency, the amount. */
+export function formatSigned(amountMinor: number, currency: CurrencyCode, locale?: string) {
+  const sign = amountMinor > 0 ? '+' : amountMinor < 0 ? '−' : '';
+  return `${sign}${currency}\u00a0${formatMoney(Math.abs(amountMinor), currency, { style: 'decimal' }, locale)}`;
 }
 
 function dateCacheKey(locale: string, options?: Intl.DateTimeFormatOptions) {

@@ -12,6 +12,20 @@ it('requires confirmation before replacing plans and submits both preview revisi
  act(()=>tree.root.findByProps({accessibilityLabel:'Confirm copy previous month'}).props.onPress());
  expect(writes).toEqual([['tracking-copy',{month:'2026-11',sourceMonth:'2026-10',expectedRevision:8,expectedSourceRevision:7,operationId:'copy-op'}]]);act(()=>tree.unmount());
 });
+it('names the rollover policy in Japanese and Spanish',async()=>{
+ const {translatorFor}=await import('../shared/i18n');
+ const mobileLanguage=await import('../mobile/src/i18n/mobile-language');
+ const tJa=translatorFor('mobile','ja'),tEs=translatorFor('mobile','es');
+ expect(tJa('Carry all balances')).toBe('すべての残高を繰り越す');
+ expect(tEs('Carry positive balances only')).toBe('Trasladar solo saldos positivos');
+ const language=vi.spyOn(mobileLanguage,'useMobileLanguage').mockReturnValue({language:'ja',status:'idle',t:translatorFor('mobile','ja')});
+ try{
+  let tree:any;act(()=>{tree=create(React.createElement(RolloverChangePreview,{dark:true,currency:'CAD',busy:false,preview:{category:'食費',effectiveMonth:'2026-09',policy:'carry_positive',revision:11,changes:[]},onWrite:()=>{},onCancel:()=>{}}));});
+  expect(JSON.stringify(tree.toJSON())).toContain('プラスの残高のみ繰り越す');
+  expect(JSON.stringify(tree.toJSON())).not.toContain('Carry positive balances only');
+  act(()=>tree.unmount());
+ }finally{language.mockRestore();}
+});
 it('confirms the historical policy and unknown balances from the reviewed preview',()=>{
  const writes:any[]=[];let tree:any;act(()=>{tree=create(React.createElement(RolloverChangePreview,{dark:true,currency:'CAD',busy:false,preview:{category:'Food',effectiveMonth:'2026-09',policy:'reset',revision:11,changes:[{month:'2026-10',category:'Food',beforeOpeningMinor:null,afterOpeningMinor:0,beforeClosingMinor:null,afterClosingMinor:3000}]},onWrite:(action:string,build:any)=>writes.push([action,build('rollover-op')]),onCancel:()=>{}}));});
  expect(JSON.stringify(tree.toJSON())).toContain('Unavailable');expect(JSON.stringify(tree.toJSON())).toContain('Reset next month to zero');expect(writes).toEqual([]);

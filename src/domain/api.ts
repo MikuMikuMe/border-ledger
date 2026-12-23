@@ -37,6 +37,11 @@ function apiFailure(response: Response, value: unknown): LedgerApiError {
   return new LedgerApiError(response.status, message, code, { retryable: body.retryable === true, details: value });
 }
 
+// A lost connection reaches the page as the browser's own English text, such as "Failed to fetch".
+async function send(url: string, init: RequestInit): Promise<Response> {
+  try { return await fetch(url, init); }
+  catch (error) { throw error instanceof TypeError ? new Error('The ledger could not be reached. Check your connection and try again.') : error; }
+}
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : 'Sign in again.'; }
 function setBodyContentType(headers: Headers, init: RequestInit): void {
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
@@ -68,7 +73,7 @@ export class LedgerSession {
   }
   private async revalidate(captured: SessionView): Promise<void> {
     try {
-      const response = await fetch(`${apiBaseUrl}/api/session`, { credentials: 'include', cache: 'no-store' });
+      const response = await send(`${apiBaseUrl}/api/session`, { credentials: 'include', cache: 'no-store' });
       const value = await payload(response);
       if (captured.epoch !== this.view.epoch) return;
       if (!response.ok) throw apiFailure(response, value);
@@ -88,7 +93,7 @@ export class LedgerSession {
       const headers = new Headers(init.headers);
       headers.set('X-Ledger-Expected-Session', captured.identity!.session);
       setBodyContentType(headers, init);
-      const response = await fetch(`${apiBaseUrl}${path}`, { ...init, headers, credentials: 'include', cache: 'no-store' });
+      const response = await send(`${apiBaseUrl}${path}`, { ...init, headers, credentials: 'include', cache: 'no-store' });
       const value = await payload(response);
       if (this.verification) await this.verification;
       this.assertCurrent(captured);

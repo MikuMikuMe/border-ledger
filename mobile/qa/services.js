@@ -9,10 +9,10 @@ import {filesProbe} from './files-pulse';
 import {receiptProbe,resetReceiptScan} from './receipt-scan';
 import {wealthProbe} from './wealth-pulse';
 import {recurringProbe} from './recurring-pulse';
-import {comparisonBudget} from './budget-pulse';
+import {comparisonBudget,pilotBudget,rentBudget as createRentBudget} from './budget-pulse';
 import {activityService} from './activity-service';
-import {homeReport} from './home-evidence.mjs';
-import {settingsPulse,resetSettingsPulse} from './settings-pulse';
+import {homeOwner,homeReport} from './home-evidence.mjs';
+import {settingsPulse,resetSettingsPulse,createReportingProbe} from './settings-pulse';
 import {createProbeIdentifier,probeAnalysis,resetProbeAnalysis} from './secondary-services';
 import {categoryStore} from './categoryStore';
 import {aggregateReportTransactions} from '../../src/domain/reporting';
@@ -28,24 +28,56 @@ const now = () => new Date().toISOString();
 const subscription = () => ({remove(){}});
 const complete = (operationId,kind) => ({operationId,kind,status:'completed',updatedAt:now(),resultId:null});
 const unsupported = async () => {throw Error('Unsupported probe operation');};
-export function initialize(data,timing=false) {
+// Conditions a tester can switch while the app runs. Everything stays in memory.
+const calm={network:'online',provider:'answers'};
+let conditions=calm,owner=homeOwner,unsent=null;
+export function setConditions(next){conditions={...conditions,...next};}
+async function network(){
+  if(conditions.network==='slow')await new Promise(resolve=>setTimeout(resolve,4000));
+  if(conditions.network==='offline')throw Object.assign(Error('offline'),{code:'offline'});
+}
+const unsentOperation=()=>({operationId:unsent.id,kind:'manual_'+unsent.action,status:'reconciliation_required',updatedAt:now(),resultId:null});
+function manualWrites({startManualWrite}){
+  return {
+    async startManualWrite(id,action,body){
+      try{await network();}catch(error){unsent={id,action,body};throw error;}
+      return startManualWrite(id,action,body);
+    },
+    async resumeManualWrite(id){
+      if(unsent?.id!==id)throw Error('Unknown operation');
+      await network();
+      const {action,body}=unsent;
+      unsent=null;
+      return startManualWrite(id,action,body);
+    },
+  };
+}
+export function initialize(data,timing=false,identity=homeOwner) {
+  conditions=calm;owner=identity;unsent=null;
   timingRevision=timing?0:null;
   resetReminderProbe(data.missing===true);
   publicProbe=data.id.startsWith('comparison-')?createPublicProbe(data):undefined;
+  reporting.reset(data.id.startsWith('comparison-'));
   initializeServices(data);
 }
 function initializeServices(data){
-  seed=data;resetReceiptScan();resetProbeAnalysis();resetSettingsPulse();Object.assign(Ledger,activityService(seed,complete));
+  seed=data;resetReceiptScan();resetProbeAnalysis();resetSettingsPulse(owner);
+  const activity=activityService(seed,complete);Object.assign(Ledger,activity,manualWrites(activity));
   Object.assign(CaptureDevices,data.id.startsWith('comparison-')?captureProbe(data,ports.capture):baselineCapture);
   Object.assign(Accounts,data.id.startsWith('comparison-')?connectionProbe(complete):baselineAccounts);
   Object.assign(Files,data.id.startsWith('comparison-')?filesProbe(data,complete):baselineFiles);
   categories=categoryStore(data);
   if(data.id.startsWith('comparison-'))categories=iconProbe(data,categories,settingsPulse);
-  Budget=data.id.startsWith('comparison-')?comparisonBudget(data,complete):rentBudget;
   wealthService=data.id.startsWith('comparison-')?{...baselineWealth,...wealthProbe(data,complete)}:baselineWealth;
   recurringStream={...stream,...data.recurringDates};
-  recurringService=data.id.startsWith('comparison-')?recurringProbe(data,complete):baselineRecurring;
+  initializeBudget(data);
   initializeReview(data);
+}
+function initializeBudget(data){
+  const pilot=data.guide===true;
+  Budget=pilot?pilotBudget(data,complete):data.id.startsWith('comparison-')?comparisonBudget(data,complete):createRentBudget(data,complete);
+  recurringService=data.id.startsWith('comparison-')?recurringProbe(data,complete):baselineRecurring;
+  if(pilot)recurringService={...baselineRecurring,readPlans:Budget.guidePlans,readPlanOccurrences:Budget.guideOccurrences};
 }
 function initializeReview(data){
   reviewItems=[alert];
@@ -75,7 +107,7 @@ function searchMatches(row,query) {
   return !query || [row.id,row.merchant,row.category].some(value=>value.toLowerCase().includes(query.toLowerCase()));
 }
 function activityRows(query) {
-  const fields={currency:'currency',status:'status',source:'sourceLabel'};
+  const fields={accountId:'accountId',currency:'currency',status:'status',source:'sourceLabel'};
   return seed.transactions.filter(row=>Object.entries(fields).every(([key,field])=>!query[key] || row[field]===query[key])
     && categoryMatches(row,query.category) && dateMatches(row.occurredAt.slice(0,10),query)
     && searchMatches(row,query.query));
@@ -95,24 +127,34 @@ function readReport(query) {
   const wire=row=>({...row,confirmedMinorUnits:String(row.confirmedMinorUnits),provisionalMinorUnits:String(row.provisionalMinorUnits)});
   const totals=result.currencyTotals.map(wire),daily=result.dailyTotals.map(wire);
   const converted=totals.find(row=>row.currency==='CAD');
-  const day=seed.transactions[0].occurredAt.slice(0,10);
-  const current=query.startDate<=day && day<=query.endDate;
-  if(converted && current)timingResult('spending',cad(converted.confirmedMinorUnits));
   const missing=totals.filter(row=>row.currency!=='CAD').map(row=>row.currency);
   const fx={provider:'Synthetic daily rates',complete:missing.length===0,unavailableSourceCurrencies:missing,lockedDateCount:0,earliest:null,latest:null,chineseBankBand:null};
   return {...report,...result,reviewCount:reviewItems.filter(item=>item.state==='needs_review').length,currencyTotals:totals,dailyTotals:daily,
     reportingCurrency:'CAD',convertedTotals:converted??null,convertedDailyTotals:daily.filter(row=>row.currency==='CAD'),fx,
     asOf:now(),sourceCoverage:Object.entries(result.sourceCoverage).map(([source,count])=>({source,count}))};
 }
+function isTimingOverview(report) {
+  if(report.reportingCurrency!=='CAD' || !report.fx.complete)return false;
+  if(report.includeProvisional)return false;
+  if(report.scope.filters.category || report.scope.filters.currency)return false;
+  const day=seed.transactions[0].occurredAt.slice(0,10);
+  return report.from<=day && day<=report.to;
+}
+function readReportEvidence(query) {
+  const report=homeReport(seed,query,owner);
+  if(timingRevision!==null && isTimingOverview(report))timingResult('spending',cad(report.convertedTotals.confirmedMinorUnits));
+  return JSON.stringify({report});
+}
 function counted(name,read) {
   return async query=>{
     console.info('UX_PROBE_READ '+JSON.stringify({name,query:query??null}));
+    if(conditions.network!=='online')await network();
     return read(query);
   };
 }
 export const Ledger = {
   getSnapshot:counted('getSnapshot',snapshot),refreshSnapshot:counted('refreshSnapshot',refreshSnapshot),onChanged:subscription,readReport:counted('readReport',readReport),
-  readReportEvidence:counted('readReportEvidence',query=>JSON.stringify({report:homeReport(seed,query)})),
+  readReportEvidence:counted('readReportEvidence',readReportEvidence),
   readTransactions:counted('readTransactions',query=>{
     const rows=activityRows(query), start=Number(query.cursor??0), end=start+query.limit;
     if(!start && rows[0]?.currency==='CAD')timingResult('activity','Open activity: '+rows[0].merchant+' · '+cad(rows[0].signedMinorUnits));
@@ -121,9 +163,22 @@ export const Ledger = {
   readCategories:()=>categories.readCategories(),createCategory:name=>categories.createCategory(name),categoryAction:(...args)=>categories.categoryAction(...args),
   readDeletedTransactions:async()=>'{"items":[]}',readManualMatches:async()=>'{"matches":[]}',
 };
-export const Session={readOperations:async()=>[],queryOperation:async()=>null};
-export const Preferences={...ports.preferences,readReporting:async()=>({...await ports.preferences.readReporting(),preferredCurrency:'CAD'}),
-  getConstants:()=>({versionName:'0.2.0 probe',versionCode:'1000'}),startUpdateReporting:unsupported};
+export const Session={readOperations:async()=>unsent?[unsentOperation()]:[],queryOperation:async({operationId})=>unsent?.id===operationId?unsentOperation():null};
+const reporting=createReportingProbe();
+let display={appearanceMode:'System',filter:'All',reducedMotion:false};
+const displayListeners=new Set();
+let storedDisplay;
+// The host passes the real native module, so display settings survive a restart.
+export function useStoredDisplay(module){storedDisplay=module;}
+export const Preferences={...ports.preferences,getSnapshot:async()=>storedDisplay?storedDisplay.getSnapshot():display,
+  updateDisplay:async value=>{
+    if(storedDisplay)return storedDisplay.updateDisplay(value);
+    display=value;for(const listener of displayListeners)listener(value);return value;},
+  onChanged:listener=>{
+    if(storedDisplay)return storedDisplay.onChanged(listener);
+    displayListeners.add(listener);return {remove(){displayListeners.delete(listener);}};},
+  readReporting:reporting.readReporting,startUpdateReporting:reporting.startUpdateReporting,
+  getConstants:()=>({versionName:'0.2.0 probe',versionCode:'1000'})};
 const baselineCapture={...ports.capture,selectSource:({sourceProfileId,currency})=>ports.capture.selectSource(sourceProfileId,currency),
   startAuthorizeCapture:unsupported,startRevokeDevice:unsupported};
 export const CaptureDevices={...baselineCapture};
@@ -163,22 +218,39 @@ export const Recurring={onChanged:subscription,readPage:recurringPort('readPage'
   readPlanOccurrences:recurringPort('readPlanOccurrences'),readDetail:recurringPort('readDetail'),readSummary:recurringPort('readSummary'),
   startSavePlan:recurringPort('startSavePlan'),startClassify:recurringPort('startClassify')};
 
+// A reviewed question can be sent once, and only exactly as reviewed.
+let reviewedAsk;
+function askPreview({version,operation,change}){
+  const issued={previewHash:'a'.repeat(64),nonce:createProbeIdentifier(),expiresAt:Math.floor(Date.now()/1000)+300};
+  reviewedAsk=JSON.stringify([change,issued]);
+  return JSON.stringify({version,operation,userId:owner.userId,ledgerId:owner.ledgerId,proof:issued,disclosure:{...change,
+    endpoint:'https://example.org',model:'sample-model',configurationRevision:'synthetic-revision',prompt:'Synthetic rules\n'+JSON.stringify({question:change.ask?.question,months:[],shops:[],plan:{},bills:[],aboutThem:[]})}});
+}
+// A made-up reply in the shape of a real one. It shows how the page treats an answer, not how good an AI is.
+function askReply({web}){
+  const answer='You have CAD 150.00 left in this month’s entertainment plan. Your CAD 20.00 cinema pass is due Dec 28, so setting that aside leaves CAD 130.00.';
+  return {answer,next:['How am I doing on dining?','What bills are coming up?'],remember:'You are saving for a trip to Japan in spring.',unchecked:[],steps:[{what:'spending',about:'Dining'},{what:'cash'},{what:'bills'}],search:web?null:'cinema ticket price Toronto',sources:web?[{title:'Ticket prices',url:'https://example.org/prices'}]:[]};
+}
+function askProbe(request){
+  const {version,operation,change,proof}=request;
+  if(operation==='preview')return askPreview(request);
+  const reviewed=reviewedAsk;
+  reviewedAsk=undefined;
+  if(operation!=='confirm'||JSON.stringify([change,proof])!==reviewed)throw Error('Review needed');
+  if(conditions.provider==='refuses')throw Object.assign(Error('Provider refused'),{code:'provider_authentication'});
+  const reply=askReply(change.ask);
+  return JSON.stringify({version,operation,analysis:reply.answer,reply});
+}
+const comparesHousekeeping=request=>request.operation==='housekeeping'&&seed.id.startsWith('comparison-');
 function executePulse(body){
   const request=JSON.parse(body);
+  if(request.change?.kind==='text')return Promise.resolve(body).then(()=>askProbe(request));
   if(publicProbe&&request.change?.tool==='web_search')return publicProbe(body);
-  if(request.operation==='housekeeping'&&seed.id.startsWith('comparison-'))return housekeepingProbe(request,seed);
+  if(comparesHousekeeping(request))return housekeepingProbe(request,seed);
   return (categories?.executePulse??settingsPulse)(body);
 }
 export const Analysis={execute:(action,body)=>receiptProbe(action,body,probeAnalysis),executePulse};
-const settings={currency:'CAD',revision:1,preferredMode:'envelope'};
 export let Budget;
-const rentBudget={readSettings:async()=>JSON.stringify({settings}),readModeView:async({month})=>{
-  const rows=seed.transactions.filter(row=>row.category==='Rent'&&row.currency==='CAD'&&row.status==='confirmed'&&row.occurredAt.startsWith(month));
-  const activity=rows.map(row=>({id:row.id,date:row.occurredAt.slice(0,10),category:row.category,sourceCurrency:'CAD',sourceMinor:-Number(row.signedMinorUnits),activityMinor:-Number(row.signedMinorUnits),rateDate:null,rate:null}));
-  const assignedMinor=240000,activityMinor=activity.reduce((sum,row)=>sum+row.activityMinor,0);
-  return JSON.stringify({settings,mode:'envelope',currentMonth:month,startMonth:month,asOf:now(),activity,balances:[],summary:{month,cashMinor:350000,unassignedMinor:110000,
-    categories:[{category:'Rent',assignedMinor,activityMinor,openingMinor:0,availableMinor:assignedMinor+activityMinor,targetMinor:null,suggestedMinor:null,suggestionBasis:null,missingTransactionIds:[]}]}});
-}};
 const history=[{date:'2026-10-10',totals:{CAD:120000},complete:true},{date:'2026-11-10',totals:{CAD:147000},complete:true}];
 const baselineWealth={createIdentifier:createProbeIdentifier,onStateChanged:subscription,readSnapshot:async()=>JSON.stringify({asOf:history[1].date,revision:1,totalByCurrency:history[1].totals,history,accounts:[],positions:[],cash:[],missingData:[]}),
   readQuoteSettings:async()=>'{}',readEvents:async()=>'{"events":[]}',readValuations:async()=>'{"valuations":[]}'};

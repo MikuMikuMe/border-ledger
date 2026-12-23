@@ -18,6 +18,17 @@ function fixture(){
 }
 
 describe('Category symbols happy',()=>{
+  it('keeps the pilot order and each preset reachable once',async()=>{
+    const {iconSections,iconGroups}=await import('../shared/icon-chooser');
+    const {symbols}=await import('../shared/category-symbols');
+    const {suggested,everyday}=iconSections('Skin Care','');
+    expect(suggested.map(s=>s.key)).toEqual(['pump','drop','sun','leaf','heart']);
+    expect(everyday?.[1].map(s=>s.key)).toEqual(['basket','cup','bag','house','book','tram','cross','gift','camera','music']);
+    for(const name of ['Rent','Skin Care','Meals','Books','Unknown']){
+      const keys=iconGroups(name,'').flatMap(([,items])=>items.map(s=>s.key));
+      expect(keys.sort()).toEqual(symbols.map(s=>s.key).sort());
+    }
+  });
   it('suggests a house for housing rent and distinguishes other rentals',async()=>{
     const {resolveIcon,suggestions,searchIcons}=await import('../shared/category-symbols');
     for(const name of ['Rent','Apartment-rent','房租','租金','家賃','Loyer','Alquiler','Vivienda']){
@@ -157,5 +168,5 @@ it('distinguishes a manual override from the same automatic glyph',async()=>{
 
 it('regenerates exactly the shipped native alpha masks and Metro index',()=>{
   const report=execFileSync(process.execPath,['scripts/qa/pulse/category-icon-assets.mjs','--check'],{encoding:'utf8'});
-  expect(JSON.parse(report)).toEqual({icons:46,side:88,write:false});
+  expect(JSON.parse(report)).toEqual({icons:49,side:88,write:false});
 });

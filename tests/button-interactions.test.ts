@@ -3,13 +3,16 @@ import { IdentityResponse as Response, privateFetchSpy } from './helpers/web-ses
 
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import App from '../src/App';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import App, { preloadViews } from '../src/App';
 import { demoAccounts, demoTransactions } from '../src/domain/demo-data';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLDialogElement.prototype.showModal = function() { this.setAttribute('open', ''); };
 HTMLDialogElement.prototype.close = function() { this.removeAttribute('open'); };
+
+// Idle time preloads these screens in the app.
+beforeAll(async () => { await preloadViews(); });
 
 describe('button interactions', () => {
   let container: HTMLDivElement | null = null;
@@ -162,7 +165,7 @@ describe('button interactions', () => {
     const review = container!.querySelector('section[aria-labelledby="ledger-review-title"]');
     const reviewText = review?.textContent ?? '';
     expect(reviewText).toContain('滴滴出行');
-    expect(reviewText).toContain('35.60 CNY');
+    expect(reviewText).toContain('−CNY\u00a035.60');
     expect(reviewText).toContain('Alert needs matching against a statement row.');
     expect(reviewText).not.toContain('盒马鲜生');
     expect(container?.textContent).not.toMatch(/rows? ready|Nothing waiting yet/);
@@ -229,6 +232,46 @@ describe('button interactions', () => {
     expect(surface.textContent).toContain('1 row saved');
   });
 
+  it('gives every page in the menu its own icon', async () => {
+    await renderApp();
+    const icons = [...container!.querySelectorAll('nav[aria-label="Main navigation"] svg')].map(icon => icon.innerHTML);
+    expect(icons.length).toBeGreaterThan(7);
+    expect(new Set(icons).size).toBe(icons.length);
+  });
+
+  it('repeats what the bank said when linking it failed', async () => {
+    const fetchWorkspace = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation(async (input, init) => String(input).endsWith('/api/plaid/link-token')
+      ? new Response(JSON.stringify({ link_token: 'link' })) : fetchWorkspace(input, init));
+    vi.stubGlobal('Plaid', { create: ({ onExit }: { onExit(error: object, metadata: object): void }) => ({
+      open: () => queueMicrotask(() => onExit({ display_message: 'Your bank is not available right now.' }, {})), destroy() {},
+    }) });
+    try {
+      await renderApp();
+      openView('Accounts & settings');
+      await act(async () => clickButton('Start bank connection'));
+      expect(container!.textContent).toContain('Your bank is not available right now.');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('says why the server refused an import and keeps the file', async () => {
+    const fetchWorkspace = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation(async (input, init) => String(input).endsWith('/api/imports/commit')
+      ? new Response(JSON.stringify({ error: 'Currency USD is not approved for this account.' }), { status: 400 })
+      : fetchWorkspace(input, init));
+    vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new Uint8Array(32).buffer);
+    await renderApp();
+    openView('Import & review');
+    const input = container!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(['Date,Description,Amount,Currency\n2026-10-14,Example Market,-12.34,CNY'], 'statement.csv', { type: 'text/csv' });
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await act(async () => clickButton('Commit 1 row'));
+    expect(container!.textContent).toContain('Currency USD is not approved for this account.');
+    expect(container!.textContent).not.toContain('Could not confirm the import');
+    expect(container!.textContent).toContain('Example Market');
+  });
+
   it('opens the profile menu with the active access boundary', async () => {
     await renderApp();
 
@@ -265,6 +308,16 @@ describe('button interactions', () => {
     vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
     await act(async()=>clickButton('Export ledger'));
     expect(container?.textContent).toContain('CSV export prepared for 12 ledger records.');
+  });
+
+  it('announces an export of exactly one record in the singular', async () => {
+    transactions = demoTransactions.slice(0, 1);
+    vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+    await renderApp();
+    await act(async () => openView('Transactions'));
+    act(() => container!.querySelector<HTMLElement>('details.transaction-tools summary')!.click());
+    await act(async()=>clickButton('Export ledger'));
+    expect(container?.textContent).toContain('CSV export prepared for 1 ledger record.');
   });
 
   function exportPage(ledger:typeof demoTransactions,offset:number,mode:string,read:number){
@@ -356,7 +409,7 @@ describe('button interactions', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => clickButton('Preview changes'));
-    expect(container!.textContent).toContain('3 transactions');
+    expect(container!.textContent).toContain('Transactions: 3');
     await act(async () => clickButton('Confirm changes'));
     expect(container!.textContent).toContain('Category updated.');
 
@@ -365,11 +418,36 @@ describe('button interactions', () => {
     expect(transaction?.textContent).toContain('Food shopping');
   });
 
+  it.each([
+    ['Week starts on', 'monday', 'sunday'],
+    ['Time zone', 'America/Toronto', 'Asia/Shanghai'],
+    ['Currency for totals', '', 'EUR'],
+  ])('keeps a failed %s save visible beside the restored value until retry', async (label, initial, next) => {
+    await renderApp();
+    await act(async () => openView('Accounts & settings'));
+    const select = container!.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+    const choose = () => act(async () => {
+      select.value = next;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await choose();
+    expect(select.value).toBe(initial);
+    const alert = select.closest('.settings-row')!.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('We couldn’t confirm the save');
+    expect(select.getAttribute('aria-describedby')).toBe(alert?.id);
+    expect(container!.querySelector('.app-notice')).toBeNull();
+    await choose();
+    expect(select.value).toBe(next);
+    expect(container!.querySelector('#reporting-settings [role="alert"]')).toBeNull();
+    expect(select.hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('saves the selected reporting timezone and uses it in the next report', async () => {
     await renderApp();
     await act(async () => openView('Accounts & settings'));
 
-    const select = container!.querySelector<HTMLSelectElement>('select[aria-label="Reporting timezone"]')!;
+    const select = container!.querySelector<HTMLSelectElement>('select[aria-label="Time zone"]')!;
     expect(select.value).toBe('America/Toronto');
     await act(async () => {
       select.value = 'Asia/Shanghai';
@@ -385,12 +463,25 @@ describe('button interactions', () => {
     expect(reportCalls.some(url => url.searchParams.get('timeZone') === 'Asia/Shanghai')).toBe(true);
   });
 
+  it('uses plain currency and date labels for both visible and spoken controls', async () => {
+    await renderApp();
+    openView('Accounts & settings');
+
+    const panel = container!.querySelector('#reporting-settings')!;
+    expect(panel.querySelector('h2')?.textContent).toBe('Currency and dates');
+    expect(panel.textContent).not.toMatch(/reporting/i);
+    expect(panel.querySelector('option[value="CAD"]')?.textContent).toBe('CAD');
+    expect(panel.querySelector('option[value="America/Toronto"]')?.textContent).toBe('Toronto');
+    for (const row of panel.querySelectorAll('.settings-row')) {
+      expect(row.querySelector('select')?.getAttribute('aria-label')).toBe(row.querySelector('strong')?.textContent);
+    }
+  });
+
   it('persists the total spending currency and requests it as a reporting target', async () => {
     await renderApp();
     openView('Accounts & settings');
 
-    expect(container?.textContent).toContain('Total spending currency');
-    const select = container?.querySelector<HTMLSelectElement>('select[aria-label="Preferred reporting currency"]');
+    const select = container?.querySelector<HTMLSelectElement>('select[aria-label="Currency for totals"]');
     expect(select).not.toBeNull();
     await act(async () => {
       if (select) {

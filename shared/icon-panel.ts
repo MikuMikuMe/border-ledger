@@ -54,14 +54,16 @@ export function panelLines(editor:IconGeneration,text:Copy){
   }
 }
 
-export function panelActions(editor:IconGeneration,text:Copy,custom:boolean):Action[]{
+export type PanelAction=Action&{subtitle?:string};
+
+export function panelActions(editor:IconGeneration,text:Copy,custom:boolean):PanelAction[]{
   const keep={label:text('Keep current'),run:()=>editor.keep()};
   const retry={label:text('Try again'),run:()=>editor.retry()};
   const use={label:text('Use icon'),run:()=>void editor.use(),primary:true,disabled:!!editor.custom&&!editor.checked};
   const stop={label:text('Stop'),run:()=>editor.stop()};
-  const actions:Record<IconGeneration['stage'],Action[]>={
+  const actions:Record<IconGeneration['stage'],PanelAction[]>={
     idle:[
-      {label:text('Generate an icon'),run:()=>editor.start('image_generation'),primary:true},
+      {label:text('Generate an icon'),subtitle:text('Preview before you use it'),run:()=>editor.start('image_generation'),primary:true},
       {label:text('Suggest a preset'),run:()=>editor.start('icon_suggestion')},
       ...custom?[{label:text('Delete custom icon'),run:()=>editor.remove()}]:[],
     ],

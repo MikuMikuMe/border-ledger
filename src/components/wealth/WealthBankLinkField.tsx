@@ -88,7 +88,7 @@ function transactionOptions(value: unknown, linkedAccounts: readonly WealthLinke
 }
 
 function optionLabel(formats: WebFormats, option: BankTransactionOption): string {
-  return `${option.date} · ${option.merchant} · ${option.accountName} · ${formats.formatWealthMoney(option.amountMinor, option.currency)}`;
+  return `${option.date} · ${option.merchant} · ${option.accountName} · ${formats.formatOriginalAmount(option.amountMinor, option.currency)}`;
 }
 
 export function WealthBankLinkField({ api, linkedAccounts, value, onChange }: { api: LedgerApi; linkedAccounts: readonly WealthLinkedAccountOption[]; value: string; onChange(value: string): void }) {

@@ -12,7 +12,7 @@ function exchange({check,output},scenario){
   check('Android Home renderer exited successfully',run.status,0);
   const {testResults}=JSON.parse(readFileSync(report,'utf8'));
   const tests=testResults.flatMap(file=>file.assertionResults).filter(test=>test.ancestorTitles.includes(suite));
-  check('All exchange cases ran',tests.length,scenario==='happy'?2:3);
+  check('All exchange cases ran',tests.length,3);
   for(const test of tests)check(test.title,test.status,'passed');
 }
 

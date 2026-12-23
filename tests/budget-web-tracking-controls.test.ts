@@ -21,8 +21,8 @@ describe('tracking budget controls',()=>{
   }) as LedgerApi;
   const view=await mount(api);
   try {
-   expect(view.node.textContent).toContain('Planned savings');expect(view.node.textContent).toContain('$2,000.00');expect(view.node.textContent).toContain('Unavailable');
-   expect(view.node.textContent).not.toContain('Available to assign');expect(view.node.textContent).toContain('2026-10-12');expect(view.node.textContent).toContain('Rate unavailable');
+   expect(view.node.textContent).toContain('Planned savings');expect(view.node.textContent).toContain('2,000.00 CAD');expect(view.node.textContent).toContain('Unavailable');
+   expect(view.node.textContent).not.toContain('Available to assign');expect(view.node.textContent).toContain('2026-10-12');expect(view.node.textContent).toContain('No exchange rate');
    expect(view.node.textContent).not.toContain('Approx. rate unavailable');
    await act(async()=>click(view.node,'Copy previous month'));
    expect(writes).toHaveLength(0);expect(view.node.textContent).toContain('2026-09');
@@ -60,7 +60,7 @@ describe('tracking budget controls',()=>{
    const input=view.node.querySelector('[aria-label="Planned expense for Food"]') as HTMLInputElement;
    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'900');input.dispatchEvent(new Event('input',{bubbles:true}));});
    await act(async()=>click(view.node,'Save Food plan'));
-   expect(input.value).toBe('900');expect(view.node.textContent).toContain('$2,000.00');expect(view.node.querySelector('[role="alert"]')?.textContent).toContain('changed');
+   expect(input.value).toBe('900');expect(view.node.textContent).toContain('2,000.00 CAD');expect(view.node.querySelector('[role="alert"]')?.textContent).toContain('changed');
   }finally{view.close();}
  });
 

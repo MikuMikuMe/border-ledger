@@ -22,7 +22,7 @@ const {TrackingContent}=await import('../mobile/src/features/budget/TrackingCont
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 const base={settings:{currency:'CAD',revision:2,preferredMode:'envelope'},currentMonth:'2026-03',asOf:'2026-03-09T16:00:00Z',balances:[],startMonth:'2026-02'};
 const activity=[{id:'rail',date:'2026-03-08',category:'Travel',sourceCurrency:'CAD',sourceMinor:-35000,activityMinor:-35000,rate:null,rateDate:null}];
-const envelope={...base,activity:[...activity,{...activity[0],id:'prior',date:'2026-02-28'}],summary:{month:'2026-03',cashMinor:55000,unassignedMinor:37500,categories:[{category:'Travel',assignedMinor:50000,openingMinor:2500,availableMinor:17500,activityMinor:-35000,targetMinor:null,suggestedMinor:null,suggestionBasis:null,missingTransactionIds:[]}]}};
+const envelope={...base,activity:[...activity,{...activity[0],id:'prior',date:'2026-02-28'}],summary:{month:'2026-03',cashMinor:55000,unassignedMinor:37500,categories:[{category:'Travel',assignedMinor:50000,openingMinor:0,availableMinor:15000,activityMinor:-35000,targetMinor:null,suggestedMinor:null,suggestionBasis:null,missingTransactionIds:[]}]}};
 const tracking={...base,mode:'tracking',settings:{...base.settings,preferredMode:'tracking'},activity,plans:[],summary:{month:'2026-03',plannedIncomeMinor:80000,plannedExpenseMinor:50000,plannedSavingsMinor:30000,actualIncomeMinor:80000,actualExpenseMinor:35000,actualSavingsMinor:45000,categories:[{category:'Travel',direction:'expense',plannedMinor:50000,actualMinor:35000,varianceMinor:15000,missingTransactionIds:[]}]}};
 function mount(view:typeof envelope|typeof tracking){
   let tree:any;
@@ -30,7 +30,7 @@ function mount(view:typeof envelope|typeof tracking){
   return tree;
 }
 describe('Pulse Budget happy',()=>{
-  it('previews a separate bill against the plan, apart from the carried balance',async()=>{
+  it('previews a separate bill against the available balance',async()=>{
     const home={visible:true,identity:{userId:march.ownerId,ledgerId:march.ledgerId},ask:vi.fn()};
     state.view=envelope;
     let tree:any;
@@ -43,7 +43,8 @@ describe('Pulse Budget happy',()=>{
       await act(async()=>find().props.onPress());
       expect(JSON.stringify(tree.toJSON())).toContain('90.00 CAD');
       await press('Discard scenario');
-      expect(JSON.stringify(tree.toJSON())).not.toContain('90.00 CAD');
+      expect(JSON.stringify(tree.toJSON())).not.toContain('Balance in this scenario');
+      expect(JSON.stringify(tree.toJSON())).toContain('Setting aside 60.00 CAD');
     }finally{act(()=>tree.unmount());}
   });
   it('keeps a mode confirmation out of the editor and acknowledges a subsequent plan save',async()=>{
@@ -61,6 +62,18 @@ describe('Pulse Budget happy',()=>{
       state.mutation={status:'completed',blocked:false};
       await act(async()=>tree.update(screen()));
       expect(editor()).toContain('Saved');
+    }finally{act(()=>tree.unmount());}
+  });
+  it.each([['Corner Market','Corner Market','Mar 8, 2026 · Travel','Corner Market, Travel, Mar 8, 2026, '],[undefined,'Travel','Mar 8, 2026','Travel, Mar 8, 2026, ']])('titles a counted payment with its shop %s',async(merchant,title,detail,spoken)=>{
+    const {BudgetActivityRow}=await import('../mobile/src/features/budget/BudgetControls');
+    let tree:any;
+    await act(async()=>{tree=create(React.createElement(BudgetActivityRow,{...activity[0],merchant,dark:false,currency:'CAD'}));});
+    try{
+      const lines=tree.root.findAllByType('Text').map((node:any)=>node.children.join(''));
+      expect(lines[0]).toBe(title);
+      expect(lines).toContain(detail);
+      expect(lines).toContain('−CAD\u00a0350.00');
+      expect(tree.root.findByProps({accessible:true}).props.accessibilityLabel.startsWith(spoken)).toBe(true);
     }finally{act(()=>tree.unmount());}
   });
   it('names a missing rate once in both visible and spoken activity',async()=>{
@@ -82,7 +95,7 @@ describe('Pulse Budget happy',()=>{
     let tree:any;
     await act(async()=>{tree=create(React.createElement(BudgetScreen,{dark:false}));});
     try{
-      expect(JSON.stringify(tree.toJSON())).not.toContain('Refresh to read the current server revision');
+      expect(JSON.stringify(tree.toJSON())).not.toContain('Refresh to see the latest data');
       expect(JSON.stringify(tree.toJSON())).toContain('Saved');
     }finally{act(()=>tree.unmount());}
   });
@@ -111,9 +124,9 @@ describe('Pulse Budget happy',()=>{
       act(()=>tree.root.findByProps({accessibilityLabel:'Edit '+direction+' Travel'}).props.onPress());
       const modal=JSON.stringify(tree.root.findByType('Modal').findAllByType('Text').map((n:any)=>n.children));
       expect(modal).toContain('150.00');
-      expect(modal).toContain('Left in Travel');
-      expect(modal).toContain('2026-03-08');
-      expect(modal).not.toContain('2026-02-28');
+      expect(modal).toContain('Left in the Travel plan');
+      expect(modal).toContain('Mar 8, 2026');
+      expect(modal).not.toContain('Feb 28, 2026');
     }finally{act(()=>tree.unmount());}
   });
 });

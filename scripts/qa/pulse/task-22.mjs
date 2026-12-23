@@ -94,7 +94,9 @@ async function hold(page,name){
 
 async function point(page,name,ratio){
   const box=await tile(page,name).boundingBox();
-  await page.mouse.move(box.x+box.width/2,box.y+box.height*ratio);
+  const x=box.x+box.width/2,y=box.y+box.height*ratio;
+  await page.mouse.move(x,y);
+  return {x,y};
 }
 
 async function drop(page,source,target,ratio){
@@ -205,8 +207,11 @@ async function success(page,ctx,db,events){
   ctx.check('historical purchases seeded',original.length,2);
   ctx.check('starting root order',(await db.rows()).filter(r=>!r.depth).map(r=>r.category.name),['Food','Skin Care','Travel']);
   await shot(page,ctx,'before');
-  await hold(page,'Food');await point(page,'Travel',.88);
+  await hold(page,'Food');
+  const pointer=await point(page,'Travel',.88);
   await page.locator('.is-drop-after:not(.is-drop-invalid)').waitFor();
+  const lift=await page.locator('.category-lift').boundingBox();
+  ctx.check('floating label follows pointer',Math.abs(lift.x-pointer.x+36)<1&&Math.abs(lift.y-pointer.y+84)<1,true);
   await shot(page,ctx,'gap');
   ctx.check('single sibling release',await waitForMove(page,()=>page.mouse.up()),200);
   ctx.check('persisted sibling order',(await db.rows()).filter(r=>!r.depth).map(r=>r.category.name),['Skin Care','Travel','Food']);

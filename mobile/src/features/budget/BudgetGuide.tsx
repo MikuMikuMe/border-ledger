@@ -1,16 +1,26 @@
 import React,{useEffect,useState} from 'react';
-import {View} from 'react-native';
+import {Text,View} from 'react-native';
 import {guideCopy} from '../../../../shared/budget-guidance-copy';
 import {readGuide,type Guide,type GuideSource} from '../../../../shared/budget-guidance';
 import {canAsk,categoryProgress,type BudgetContext} from '../../../../shared/budget-pulse';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {Action,Copy} from '../finance/FinanceViews';
+import {palette} from '../../components/ui/palette';
+import {pulseText} from '../../components/ui/typography';
 
 type Props={dark:boolean;context:BudgetContext;row:Parameters<typeof categoryProgress>[0];source:GuideSource};
+
+function NarrativeText({dark,text,accent}:{dark:boolean;text:string;accent?:string}){
+  const p=palette(dark);
+  if(!accent)return <Copy dark={dark}>{text}</Copy>;
+  // Mirror web BudgetGuide accents: split on the exact amount substring, never reformat it.
+  return <Text style={{...pulseText.body,color:p.text}}>{text.split(accent).map((piece,i)=><React.Fragment key={i}>{i>0&&<Text style={{color:p.accent}}>{accent}</Text>}{piece}</React.Fragment>)}</Text>;
+}
 
 function Numbers({dark,context,row,source}:Props){
   const copy=guideCopy(useMobileLanguage().language);
   const [selected,choose]=useState<string>(),[guide,setGuide]=useState<Guide|null>();
+  const [factsOpen,showFacts]=useState(false);
   useEffect(()=>{
     let active=true;
     setGuide(undefined);
@@ -20,9 +30,18 @@ function Numbers({dark,context,row,source}:Props){
   if(guide===null)return <Copy dark={dark} error>{copy.text('changed')}</Copy>;
   if(!guide)return <Copy dark={dark} muted>{copy.text('checking')}</Copy>;
   const {choices,scenario,currency}=guide;
-  const lines=copy.facts(guide);
+  const narrative=copy.narrative(guide,row.category,categoryProgress(row).spent);
+  const p=palette(dark);
   return <View style={{gap:12}}>
-    {lines.map((line,i)=><Copy key={i} dark={dark} muted={i===0}>{line}</Copy>)}
+    {narrative&&<>
+      <Text accessibilityRole="header" style={{...pulseText.section,color:p.text}}>{narrative.question}</Text>
+      <View accessible style={{gap:4}}>
+        {narrative.parts.map((part,i)=><NarrativeText key={i} dark={dark} text={part.text} accent={part.accent}/>)}
+      </View>
+      {narrative.uncertainty.length>0&&<Copy dark={dark} muted>{narrative.uncertainty.join(' ')}</Copy>}
+    </>}
+    <Action dark={dark} variant="disclosure" label={copy.text('factsSummary')} expanded={factsOpen} onPress={()=>showFacts(!factsOpen)}/>
+    {factsOpen&&<View style={{gap:4}}>{copy.facts(guide).map((line,i)=><Copy key={i} dark={dark} muted>{line}</Copy>)}</View>}
     {choices.length>0&&<Copy dark={dark} heading>{copy.text('what')}</Copy>}
     {scenario?<View accessibilityLiveRegion="polite" style={{gap:8}}>
       <Copy dark={dark}>{copy.option(scenario.chosen,currency)}</Copy>

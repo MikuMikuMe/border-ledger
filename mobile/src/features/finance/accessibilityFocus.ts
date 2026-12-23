@@ -21,7 +21,8 @@ export function focusAccessibility(ref:FocusTarget|null) {
   else AccessibilityInfo.setAccessibilityFocus(node);
 }
 export function useAccessibilityReturnFocus(open:boolean){
-  const target=useRef<FocusTarget|null>(null),wasOpen=useRef(false),suppressed=useRef(false);
+  const trigger=useRef<React.ComponentRef<typeof View>>(null);
+  const target=useRef<FocusTarget>(trigger),wasOpen=useRef(false),suppressed=useRef(false);
   useEffect(()=>{
     if(open){wasOpen.current=true;return;}
     if(!wasOpen.current)return;
@@ -31,5 +32,5 @@ export function useAccessibilityReturnFocus(open:boolean){
     const timer=setTimeout(()=>focusAccessibility(target.current),350);
     return()=>clearTimeout(timer);
   },[open]);
-  return {remember:(ref:FocusTarget)=>{target.current=ref;},suppress:()=>{suppressed.current=true;}};
+  return {trigger,remember:(ref:FocusTarget)=>{target.current=ref;},suppress:()=>{suppressed.current=true;}};
 }

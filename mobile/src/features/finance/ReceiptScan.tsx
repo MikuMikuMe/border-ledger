@@ -11,7 +11,8 @@ import {Action,Copy} from './FinanceViews';
 import {ReceiptOcrSettings,type OcrConfiguration} from './ReceiptOcrSettings';
 
 type Configuration={provider:string;model:string;revision:string};
-type Props={dark:boolean;disabled:boolean;preparing?:boolean;allowRescan?:boolean;scanRequest?:number;onBusy(value:boolean):void;onResult(value:ReceiptSuggestion,clearMissingDate?:boolean,clearMissingAmount?:boolean):void;onInitialCancel?():void;onEnterManually?():void};
+export type ScanFeedback={busy:boolean;message:string};
+type Props={dark:boolean;disabled:boolean;preparing?:boolean;allowRescan?:boolean;scanRequest?:number;onLocalStatus?(status:ScanFeedback|null):void;onBusy(value:boolean):void;onResult(value:ReceiptSuggestion,clearMissingDate?:boolean,clearMissingAmount?:boolean):void;onInitialCancel?():void;onEnterManually?():void};
 type ScanOperation={busy:boolean};
 const supportedProviders=new Set(['openai','anthropic','deepseek']);
 function AiControls({dark,configurations,provider,disabled,onProvider,onImprove}:{dark:boolean;configurations:Configuration[];provider:string;disabled:boolean;onProvider(value:string):void;onImprove():void}) {
@@ -40,18 +41,23 @@ function configurationsFrom(value:unknown):Configuration[] {
   const configurations=(value as Record<string,unknown>).configurations;
   return Array.isArray(configurations)?configurations.filter(isConfiguration):[];
 }
-function ScanStatus({dark,busy,message}:{dark:boolean;busy:boolean;message:string}) {
+export function ScanStatus({dark,busy,message}:ScanFeedback & {dark:boolean}) {
   const {t:translateUi}=useMobileLanguage();
-return <>{busy?<Copy dark={dark}>{translateUi("Reading receipt…")}</Copy>:null}{!busy&&message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{systemMessage(translateUi,message)}</Copy></View>:null}</>;}
+  if(!busy&&!message)return null;
+  return <View accessibilityLiveRegion="polite"><Copy dark={dark}>
+    {busy?translateUi("Reading receipt…"):systemMessage(translateUi,message)}
+  </Copy></View>;
+}
 async function executeOcr(action:string,body:string) {const {default:analysis}=await import('../../native/specs/NativeAnalysis');return analysis.execute(action,body);}
 function cloudScan(value:unknown):{text:string;image:string;contentType:string}|null {
   if(typeof value!=='string')return null;
   try {const item=JSON.parse(value) as Record<string,unknown>;return typeof item.text==='string' && typeof item.image==='string' && typeof item.contentType==='string'?{text:item.text,image:item.image,contentType:item.contentType}:null;}catch{return null;}
 }
-export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,scanRequest=0,onBusy,onResult,onInitialCancel,onEnterManually}:Props) {
+export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,scanRequest=0,onLocalStatus,onBusy,onResult,onInitialCancel,onEnterManually}:Props) {
   const {t:translateUi,language}=useMobileLanguage();
 
   const [options,setOptions]=useState(false);
+  const [local,setLocal]=useState(false);
   const [preview,setPreview]=useState<ReceiptSuggestion|null>(null);
   const [conflict,setConflict]=useState(false);
   const colors=palette(dark);
@@ -68,6 +74,8 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,sca
     active.current={busy:false};
     return()=>{active.current=null;};
   },[]);
+  const inline=local&&!!onLocalStatus;
+  useLayoutEffect(()=>{onLocalStatus?.(inline?{busy,message}:null);},[inline,busy,message,onLocalStatus]);
   const lastRequest=useRef(scanRequest);
   useEffect(()=>{
     if(lastRequest.current===scanRequest)return;
@@ -80,11 +88,12 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,sca
     const timer=setTimeout(()=>{autoStarted.current=true;void scan(true);},0);
     return()=>clearTimeout(timer);
   },[shouldAutoStart]);
-  function start() {
+  function start(localScan=false) {
     if(!active.current)return null;
     if(blocked.current||active.current.busy)return null;
     const operation={busy:true};
     active.current=operation;
+    setLocal(localScan);
     setBusy(true);
     return operation;
   }
@@ -99,7 +108,7 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,sca
     active.current={busy:false};setBusy(false);clearScan();setOptions(false);onEnterManually?.();
   }
   async function scan(initial:boolean) {
-    const operation=start();
+    const operation=start(true);
     if(!operation)return;
     clearScan();
     try {
@@ -187,7 +196,7 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,sca
       <Copy dark={dark}>{receiptLabel(language,'review')}</Copy>
       <Copy dark={dark}>{[preview.merchant,preview.date,preview.amount,preview.currency].filter(Boolean).join(' · ')}</Copy>
     </View>:null}
-    <ScanStatus dark={dark} busy={busy} message={message}/>
+    {!inline&&<ScanStatus dark={dark} busy={busy} message={message}/>}
     {message||busy?<Action dark={dark} label={conflict?receiptLabel(language,'verify'):translateUi('Enter manually')} disabled={disabled} onPress={enterManually}/>:null}
     <Action dark={dark} label={translateUi('Receipt options')} variant="disclosure" expanded={options} onPress={()=>setOptions(!options)}/>
     {options?<><Copy dark={dark}>{receiptLabel(language,'privacy')}</Copy><ReceiptOcrSettings dark={dark} disabled={disabled||busy} execute={executeOcr} onConfiguration={setOcrConfiguration}/>

@@ -1,5 +1,5 @@
 import {useMobileLanguage} from '../../i18n/mobile-language';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {ScrollView,Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
@@ -18,6 +18,8 @@ const usePanGesture=gestureHandler?.usePanGesture??((_config:GestureConfig) => (
 export type DragHighlight={name:string;zone:CategoryPlacement}|null;
 const TOP_LEVEL_TARGET='';
 type Frame={top:number;bottom:number};
+export const GripLayoutContext=React.createContext<((name:string,bounds:GripBounds)=>void)|undefined>(undefined);
+
 type Props={
  dark?:boolean;
  rows:CategoryRow[];
@@ -37,8 +39,11 @@ export function dragZone(offset:number,height:number):CategoryPlacement {
  return offset<=edge?'before':offset>=height-edge?'after':'inside';
 }
 
+export type GripBounds={left:number;right:number;top:number;bottom:number};
 type Layout={
  frames:Map<string,Frame>;
+ // Child layout can arrive before the row or stay unchanged when the row moves.
+ grips:Map<string,GripBounds>;
  names:Set<string>;
  offset:number;
  height:number;
@@ -77,11 +82,21 @@ function frameAt(layout:Layout,y:number) {
  return null;
 }
 
-function within(point:number,size:number){return point>=0&&point<=size;}
+function within(point:number,start:number,end:number){return point>=start&&point<=end;}
+
+export function gripRowAt(layout:Layout,x:number,y:number):string|null {
+ for(const [name,rect] of layout.grips){
+  const frame=layout.frames.get(name);
+  if(!frame||!layout.names.has(name))continue;
+  const localY=y-frame.top;
+  if(within(x,rect.left,rect.right)&&within(localY,rect.top,rect.bottom))return name;
+ }
+ return null;
+}
 
 function hitAt({layout,gesture}:Drag):DragHighlight {
  const {x,y,source}=gesture;
- if(!within(x,layout.width)||!within(y,layout.height))return null;
+ if(!within(x,0,layout.width)||!within(y,0,layout.height))return null;
  const point=y+layout.offset;
  const hit=frameAt(layout,point);
  if(!hit||hit.name===source)return null;
@@ -138,10 +153,11 @@ function trackEdge(drag:Drag) {
 }
 
 function activate({layout,gesture,effects}:Drag) {
- const hit=frameAt(layout,gesture.startY);
  if(gesture.startOffset!==layout.offset){effects.cancel();return;}
- if(!hit?.name){effects.cancel();return;}
- gesture.source=hit.name;
+ // Grip-only: source is the grip's row, not any row under the finger's Y.
+ const source=gripRowAt(layout,gesture.x,gesture.startY);
+ if(!source){effects.cancel();return;}
+ gesture.source=source;
  effects.active(true);
 }
 
@@ -173,9 +189,31 @@ function reset({gesture,effects}:Drag) {
  effects.active(false);
 }
 
+function discardHiddenRows(layout:Layout) {
+ for(const measurements of [layout.frames,layout.grips]){
+  for(const name of measurements.keys()){
+   if(!layout.names.has(name))measurements.delete(name);
+  }
+ }
+}
+
+function useRowLayout(rows:CategoryRow[]) {
+ const layout=useRef<Layout>({frames:new Map(),grips:new Map(),names:new Set(),offset:0,height:0,width:0,contentHeight:0}).current;
+ layout.names=new Set([TOP_LEVEL_TARGET,...rows.map(row=>row.category.name)]);
+ useEffect(()=>discardHiddenRows(layout),[layout,rows]);
+ const register=(name:string)=>(event:{nativeEvent:{layout:{y:number;height:number}}})=>{
+  const {y,height}=event.nativeEvent.layout;
+  layout.frames.set(name,{top:y,bottom:y+height});
+ };
+ const onGripLayout=useCallback((name:string,bounds:GripBounds)=>{
+  layout.grips.set(name,bounds);
+ },[layout]);
+ return {layout,register,onGripLayout};
+}
+
 function useCategoryDrag(props:Props) {
+ const {layout,register,onGripLayout}=useRowLayout(props.rows);
  const scroll=useRef<React.ComponentRef<typeof ScrollView>>(null);
- const layout=useRef<Layout>({frames:new Map(),names:new Set(),offset:0,height:0,width:0,contentHeight:0}).current;
  const gesture=useRef<Gesture>({source:null,startY:0,startOffset:0,x:0,y:0,target:null,direction:0}).current;
  const [dragging,setDragging]=useState(false);
  const lift=useRef<React.ComponentRef<typeof View>>(null);
@@ -183,7 +221,6 @@ function useCategoryDrag(props:Props) {
  currentVersion.current=props.treeVersion;
  const [highlight,setHighlight]=useState<DragHighlight>(null);
  const available=()=>!props.busy&&gesture.startVersion===currentVersion.current;
- layout.names=new Set([TOP_LEVEL_TARGET,...props.rows.map(row=>row.category.name)]);
  const effects:Effects={
   highlight:value=>{setHighlight(value);props.onHighlight(value);},
   expand:props.onHoverExpand,drop:props.onDrop,cancel:props.onCancel,active:setDragging,
@@ -207,11 +244,7 @@ function useCategoryDrag(props:Props) {
   onDeactivate:event=>deactivate(drag,event),
   onFinalize:()=>reset(drag),
  });
- const register=(name:string)=>(event:{nativeEvent:{layout:{y:number;height:number}}})=>{
-  const {y,height}=event.nativeEvent.layout;
-  layout.frames.set(name,{top:y,bottom:y+height});
- };
- return {lift,gesture,scroll,layout,pan,dragging,highlight,register};
+ return {lift,gesture,scroll,layout,pan,dragging,highlight,register,onGripLayout};
 }
 
 type RowLayout=(event:{nativeEvent:{layout:{y:number;height:number}}})=>void;
@@ -238,10 +271,10 @@ function TopLevelDrop({dark,highlighted,onLayout}:{dark:boolean;highlighted:bool
 export function CategoryOrganizer(props:Props) {
   const {t:translateUi}=useMobileLanguage();
 
- const {lift,gesture,scroll,layout,pan,dragging,highlight,register}=useCategoryDrag(props);
+ const {lift,gesture,scroll,layout,pan,dragging,highlight,register,onGripLayout}=useCategoryDrag(props);
  const colors=palette(Boolean(props.dark)),copy=organizerCopy(useMobileLanguage().language);
  const path=highlight&&props.rows.find(row=>row.category.name===highlight.name)?.path.join(' / ');
- return <GestureRoot style={{flex:1}}><GestureDetector gesture={pan}>
+ return <GestureRoot style={{flex:1}}><GestureDetector gesture={pan}><GripLayoutContext.Provider value={onGripLayout}>
   <View accessibilityLabel={translateUi("Category organizer")} style={{flex:1}}>
    <ScrollView ref={scroll} scrollEnabled={!dragging} nestedScrollEnabled keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
     onLayout={event=>{layout.height=event.nativeEvent.layout.height;layout.width=event.nativeEvent.layout.width;}}
@@ -259,5 +292,5 @@ export function CategoryOrganizer(props:Props) {
     {highlight&&<Text accessibilityLiveRegion="polite" style={{...pulseText.support,color:colors.accent}}>{path?copy(highlight.zone)+' · '+path:translateUi('Top level')}</Text>}
    </View>}
   </View>
- </GestureDetector></GestureRoot>;
+ </GripLayoutContext.Provider></GestureDetector></GestureRoot>;
 }

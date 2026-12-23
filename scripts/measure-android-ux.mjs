@@ -1,7 +1,7 @@
 import {groupedJourney,receiptDate} from '../mobile/qa/grouped-journey.mjs';
 import {performanceJourney} from '../mobile/qa/performance.mjs';
 import {timingJourney,createCaptureDir} from '../mobile/qa/pulse-capture.mjs';
-import {replayNative} from '../mobile/qa/pulse-native.mjs';
+import {financialTotal,replayNative} from '../mobile/qa/pulse-native.mjs';
 import {navigation as secondaryNavigation} from '../mobile/qa/secondary-journeys.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -129,15 +129,13 @@ const back=async()=>{gesture('keyevent','KEYCODE_BACK');await pause(400);};
 
 async function hideIme(){
   if(!/mInputShown=true/.test(shell('dumpsys','input_method')))return;
-  gesture('tap',Math.round(log.width*.16),Math.round(log.height*.974));
-  await pause(350);
+  await back();
   assert(!/mInputShown=true/.test(shell('dumpsys','input_method')),'IME did not dismiss through its system affordance');
 }
 const matches=(tree,text)=>Boolean(locate(tree,text));
 async function openSeed(seedNode){
   const started=performance.now();
   tapNode(seedNode);
-  const financialTotal=/^CAD\s+[\d,]+\.\d{2}$/;
   let spending=dump();
   while(!matches(spending,financialTotal) && performance.now()-started<30000){
     await pause(250);
@@ -240,7 +238,11 @@ async function begin({skipLogin=false,mode='Synthetic'}={}) {
   }
   capture('launch-failed');throw Error('Signed-out synthetic host did not start');
 }
-async function activity() {await tap(/^Activity$/i);await pause(450);}
+async function activity() {
+  await tap(/^Activity$/i);
+  if(timing)await search(/^Open activity: /i);
+  else await pause(450);
+}
 async function navigation(){
   await secondaryNavigation({capture,tap,back,search,dump,matches,swipe,activity,pause,gesture,variant:values.variant,routes,fresh:()=>begin({skipLogin:true})});
 }
@@ -252,7 +254,7 @@ async function entry(){
   if(matches(tree,/^Enter manually$/i)){capture('entry-menu',tree);await tap(/^Enter manually$/i);}
   capture('entry-draft');
   await tap(/^Amount$/i,{editable:true});gesture('text','12.34');await pause(350);await hideIme();
-  await tap(/^Description$/i,{swipes:3,editable:true});gesture('text','QA%spurchase');await pause(350);await hideIme();
+  await tap(/^Merchant$/i,{swipes:3,editable:true});gesture('text','QA%spurchase');await pause(350);await hideIme();
   await tap(/^Choose category(?:$|,)/i,{swipes:7});await tap(/^Search or add a category$/i,{swipes:3,editable:true});
   gesture('text','Rent');await pause(300);await hideIme();capture('entry-rent');await tap(/^Rent$/i,{swipes:2});
   await tap(/^Save transaction$/i,{swipes:8});await pause(600);

@@ -15,7 +15,7 @@ function contracts({output,check},scenario){
   check('Ask contracts exited successfully',run.status,0);
   const report=JSON.parse(readFileSync(path,'utf8'));
   const results=report.testResults.flatMap(file=>file.assertionResults).filter(test=>test.ancestorTitles.includes(suite));
-  check('All Ask cases ran',results.length,scenario==='happy'?6:9);
+  check('All Ask cases ran',results.length,scenario==='happy'?17:12);
   for(const [i,result] of results.entries())check('Ask '+(i+1)+' '+result.title.replace(/[^\w -]/g,'').slice(0,65),result.status,'passed');
 }
 
@@ -56,7 +56,7 @@ async function capture(page,output,name){
   writeFileSync(join(output,name+'.txt'),await page.locator('body').ariaSnapshot());
 }
 async function localeChecks(page,ctx,state){
-  const labels={'zh-Hans':'有哪些变化？','zh-Hant':'有哪些變化？',ja:'何が変わった？',fr:'Qu’est-ce qui a changé ?',es:'¿Qué cambió?'};
+  const labels={'zh-Hans':'告诉我最近支出中有趣的事','zh-Hant':'告訴我最近支出中有趣的事',ja:'最近の支出について面白い事実を教えて',fr:'Raconte-moi un fait intéressant sur mes dépenses récentes',es:'Cuéntame un dato interesante sobre mis gastos recientes'};
   for(const [language,question] of Object.entries(labels)){
     state.language=language;
     state.revision++;
@@ -85,7 +85,8 @@ async function browser(ctx,adverse){
       const ask=page.locator('.pulse-ask');
       await ask.waitFor();
       ctx.check('Exactly one local composer',await ask.locator('textarea').count(),1);
-      const question=ask.getByRole('button',{name:'What changed?'});
+      await ask.getByRole('textbox').fill('What changed?');
+      const question=ask.getByRole('button',{name:'Ask locally'});
       await question.focus();
       ctx.check('Keyboard focus visible',await question.evaluate(el=>getComputedStyle(el).outlineStyle!=='none'),true);
       state.stale=adverse;
@@ -129,7 +130,7 @@ async function browser(ctx,adverse){
       writeFileSync(join(ctx.output,'failure.log'),String(error.stack));
       throw error;
     }finally{writeFileSync(join(ctx.output,'observations.json'),JSON.stringify(state,null,2));}
-  });
+  },{singleProcess:false});
 }
 export async function happy(ctx){contracts(ctx,'happy');await browser(ctx,false);}
 export async function failure(ctx){contracts(ctx,'failure');await browser(ctx,true);}

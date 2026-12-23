@@ -10,7 +10,7 @@ function shortSwipe(ctx){
   return [action,x,y,x,Math.round(y-(y-to)/3),480];
 }
 
-const question=/^Question about this spending$/;
+const question=/^Ask about your spending$/;
 
 export function reviewState(ui,ready){
   assert.equal(Boolean(ui.seen(/^Search once$/)),ready,'Unexpected approval');

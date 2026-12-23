@@ -1,8 +1,9 @@
 import {focus, icon, shape, space} from '../../../shared/ui/pulse';
 import {EntryLayer} from '../components/ui/DetailModal';
 import {PulseMark} from '../components/ui/PulseMark';
+import {PulseIcon} from '../components/ui/PulseIcon';
 import {pulseText} from '../components/ui/typography';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useDeferredValue, useEffect, useRef, useState} from 'react';
 import {BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {useMobileLanguage} from '../i18n/mobile-language';
@@ -101,21 +102,6 @@ function SettingsLinks({dark, onOpen, onAbout, visible}: DirectoryProps & {visib
     <DirectoryRow dark={dark} title={t('About Border Ledger')} onPress={onAbout}/>
   </>;
 }
-function ShellIcon({page, color}: {page: Page | 'add'; color: string}) {
-  const stroke = {backgroundColor: color, borderRadius: 2, height: icon.stroke};
-  const box = {borderColor: color, borderWidth: icon.stroke, borderRadius: 3};
-  return <View accessible={false} pointerEvents="none" style={styles.glyph}>
-    {page === 'overview' && [9, 19, 13, 17].map(height => <View key={height} style={[stroke, {width: 2.5, height, alignSelf: 'flex-end'}]}/>)}
-    {page === 'activity' && <View style={{gap: 4}}>
-      {[18, 14, 18].map((width, index) => <View key={index} style={[stroke, {width}]}/>)}
-    </View>}
-    {page === 'review' && <View style={[box, {width: 19, height: 19, alignItems: 'center'}]}>
-      <View style={{width: 10, height: 6, marginTop: 3, borderColor: color, borderBottomWidth: icon.stroke, borderLeftWidth: icon.stroke, transform: [{rotate: '-45deg'}]}}/>
-    </View>}
-    {page === 'more' && [0,1,2].map(i => <View key={i} style={[stroke, {width: 4, height: 4}]}/>)}
-    {page === 'add' && <><View style={[stroke, {width: 18}]}/><View style={[stroke, {width: 18, position: 'absolute', transform: [{rotate:'90deg'}]}]}/></>}
-  </View>;
-}
 function BottomItem({page, active, dark, twoColumns, onSelect}: {page: Page; active: boolean; dark: boolean; twoColumns: boolean; onSelect(page: Page): void}) {
   const {t} = useMobileLanguage();
   const p = palette(dark);
@@ -123,8 +109,11 @@ function BottomItem({page, active, dark, twoColumns, onSelect}: {page: Page; act
   return <Pressable accessibilityRole="tab" accessibilityState={{selected: active}} onPress={() => onSelect(page)}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} android_ripple={{color: p.ripple}}
     style={({pressed}) => [styles.tab, twoColumns && styles.tabHalf, {borderColor: focused ? p.accent : 'transparent'}, pressed && styles.pressed]}>
-    <View style={[styles.indicator, twoColumns && styles.inlineIndicator, {backgroundColor: active ? p.selection : 'transparent'}]}><ShellIcon page={page} color={active ? p.accent : p.muted}/></View>
-    <Text style={[styles.tabText, {color: active ? p.accent : p.muted}, active && styles.activeText]}>{t(titles[page])}</Text>
+    {/* On API 35 the corners turned square after switching tabs, so mount the indicator afresh. */}
+    <View key={String(active)} style={[styles.indicator, twoColumns && styles.inlineIndicator, {backgroundColor: active ? p.selection : 'transparent'}]}>
+      <PulseIcon name={page as 'overview' | 'activity' | 'review' | 'more'} size={22} color={active ? p.accent : p.muted}/>
+      <Text style={[styles.tabText, {color: active ? p.accent : p.muted}, active && styles.activeText]}>{t(titles[page])}</Text>
+    </View>
   </Pressable>;
 }
 function EntryAction({dark, onChoose, target}: {dark: boolean; onChoose(ref: FocusTarget): void; target: FocusTarget}) {
@@ -132,26 +121,27 @@ function EntryAction({dark, onChoose, target}: {dark: boolean; onChoose(ref: Foc
 
   const p = palette(dark);
   return <Pressable ref={target} accessibilityRole="button" accessibilityLabel={t('Add transaction')}
-    onPress={() => onChoose(target)} android_ripple={{color: p.ripple}}
+    onPress={() => onChoose(target)} android_ripple={{color: p.ripple, borderless: true, radius: shape.target / 2}}
     style={({pressed}) => [styles.entryButton, {backgroundColor: p.selection}, pressed && styles.pressed]}>
-    <ShellIcon page="add" color={p.accent}/>
+    <PulseIcon name="add" color={p.accent}/>
   </Pressable>;
 }
 type Props = {
   dark: boolean; initialDestination: ShellDestination; isFocused?: boolean; onAbout(): void; onSignOut(): Promise<void>;
   renderPage(page: Page, onOpen: Open, addRequest: AddRequest | null, scrollToTop: () => void, scope: RouteScope, visible: boolean, add: () => void): React.ReactNode;
 };
-function useHeaderLayout(title: string, page: Page, previous?: Route, actions?: React.ReactNode) {
+function useHeaderLayout(page: Page, previous?: Route, actions?: React.ReactNode) {
   const {width, fontScale} = useWindowDimensions();
   if (!previous) return 'wrap';
-  if (width / fontScale < 320 || title.length > 12) return 'stacked';
+  if (width / fontScale < 320) return 'stacked';
   return actions && !primary.includes(page) ? 'inline' : 'wrap';
 }
-function HeaderBackButton({previous,dark,back}:{previous:Route;dark:boolean;back():void}){
+function HeaderBackButton({previous,dark,back}:{previous?:Route;dark:boolean;back():void}){
   const {t} = useMobileLanguage();
   const p = palette(dark);
+  if (!previous) return null;
   return <Pressable accessibilityRole="button" accessibilityLabel={t('Back to {value1}', {value1: t(titles[previous.page])})}
-    onPress={back} android_ripple={{color: p.ripple}} style={styles.back}><Text style={[styles.actionText, {color: p.accent}]}>{t('Back')}</Text></Pressable>;
+    onPress={back} android_ripple={{color: p.ripple}} style={styles.back}><PulseIcon name="back" color={p.text}/></Pressable>;
 }
 function StackedHeader({dark,backButton,actions,title}:{dark:boolean;backButton:React.ReactNode;actions?:React.ReactNode;title:string}){
   return <View style={[styles.header, styles.stackedHeader]}>
@@ -164,14 +154,14 @@ function PageHeader({page, previous, dark, back, actions}: {page: Page; previous
   const p = palette(dark);
   const spending = page === 'overview';
   const title = t(spending ? 'Border Ledger' : titles[page]);
-  const layout = useHeaderLayout(title, page, previous, actions);
-  const backButton = previous ? <HeaderBackButton previous={previous} dark={dark} back={back}/> : null;
+  const layout = useHeaderLayout(page, previous, actions);
+  const backButton = <HeaderBackButton previous={previous} dark={dark} back={back}/>;
   if (layout === 'stacked') return <StackedHeader dark={dark} backButton={backButton} actions={actions} title={title}/>;
   const secondaryMenu = layout === 'inline';
   return <View style={[styles.header, secondaryMenu && styles.secondaryHeader, spending && {backgroundColor: p.chartField}]}>
-    {spending && <PulseMark color={p.accent}/>}
+    {spending && <PulseMark dark={dark}/>}
     {backButton}
-    <Text accessibilityRole="header" style={[styles.title, secondaryMenu && styles.secondaryTitle, spending && styles.brand, {color: p.text}]}>{title}</Text>
+    <Text accessibilityRole="header" style={[styles.title, secondaryMenu && styles.secondaryTitle, spending && styles.brand, previous && styles.pageTitle, {color: p.text}]}>{title}</Text>
     {actions}
   </View>;
 }
@@ -180,8 +170,8 @@ function PageBody({route, previous, back, dark, onOpen, onAbout, onSignOut, rend
   const addTarget = useRef<React.ComponentRef<typeof View>>(null);
   const scrollToTop = useCallback(() => scroll.current?.scrollTo({y: 0, animated: false}), []);
   const {page} = route;
-  const header = (actions?: React.ReactNode) => visible && <PageHeader page={page} previous={previous} back={back} dark={dark} actions={actions}/>;
-  if (financePages.has(page)) return <>{visible && header(<EntryAction dark={dark} onChoose={onChoose} target={addTarget}/>)}{renderPage(page, onOpen, request, scrollToTop, route, visible, () => onChoose(addTarget))}</>;
+  const header = (actions?: React.ReactNode) => <PageHeader page={page} previous={previous} back={back} dark={dark} actions={actions}/>;
+  if (financePages.has(page)) return <>{header(<EntryAction dark={dark} onChoose={onChoose} target={addTarget}/>)}{renderPage(page, onOpen, request, scrollToTop, route, visible, () => onChoose(addTarget))}</>;
   return <RouteRefreshFrame dark={dark} scrollRef={scroll} contentStyle={page==='categories'?[styles.content,styles.categoryViewport]:styles.content} header={header}>
     {page === 'more' ? <MorePage dark={dark} onOpen={onOpen} onAbout={onAbout} onSignOut={onSignOut}/> : renderPage(page, onOpen, null, scrollToTop, route, visible, () => onChoose(addTarget))}
     {page === 'settings' && <SettingsLinks dark={dark} onOpen={onOpen} onAbout={onAbout} visible={visible}/>}
@@ -219,17 +209,24 @@ function useShellNavigation(initialDestination: ShellDestination, isFocused: boo
   return {path, request, choose, back, open, select: (page: Page) => setPath([{page}])};
 }
 
+function sameRoute(before?: Route, after?: Route) {
+  if (!before || !after) return before === after;
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].every(key => before[key as keyof Route] === after[key as keyof Route]);
+}
 const MountedPage = React.memo(PageBody, (before, after) => {
-  if (before.visible || after.visible) return false;
-  return before.route === after.route && before.renderPage === after.renderPage && before.dark === after.dark;
+  const same = (['visible', 'renderPage', 'dark', 'request'] as const).every(key => before[key] === after[key]);
+  return same && sameRoute(before.route, after.route) && sameRoute(before.previous, after.previous);
 });
 
 function PageSlot({route, path, index, ...props}: Omit<React.ComponentProps<typeof PageBody>, 'route' | 'visible' | 'previous'> & {route: Route; path: Route[]; index: number}) {
   const visible = index === path.length - 1;
+  // Swap the pages at once. What each one does when shown or hidden follows in the next render.
+  const settled = useDeferredValue(visible);
   if (!visible && !retainedPages.has(route.page)) return null;
   const previous = index < path.length ? path[index - 1] : undefined;
-  return <View style={visible ? styles.body : styles.hidden} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
-    <MountedPage {...props} route={route} previous={previous} visible={visible} request={visible ? props.request : null}/>
+  // Never collapsed: gaining or losing this native view would reattach the page and rebuild its chart surface.
+  return <View collapsable={false} style={visible ? styles.body : styles.hidden} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
+    <MountedPage {...props} route={route} previous={previous} visible={settled} request={visible ? props.request : null}/>
   </View>;
 }
 
@@ -241,9 +238,10 @@ function PageStack({path, ...props}: Omit<React.ComponentProps<typeof PageBody>,
     if (financePages.has(primaryPage)) setVisited(current => current.some(route => route.page === primaryPage) ? current : [...current, {page:primaryPage}]);
   }, [primaryPage]);
   const cached = visited.filter(route => route.page !== primaryPage);
-  return [...path, ...cached].map((route, index) => (
-    <PageSlot key={(index < path.length ? index : 0) + route.page} {...props} route={route} path={path} index={index}/>
-  ));
+  const slots = [...path, ...cached].map((route, index) => ({route, index, key: (index < path.length ? index : 0) + route.page}));
+  // A fixed order, because Android detaches a page that moves among its siblings.
+  slots.sort((a, b) => a.key < b.key ? -1 : 1);
+  return slots.map(({key, ...slot}) => <PageSlot key={key} {...props} {...slot} path={path}/>);
 }
 
 export function ShellNavigation({dark, initialDestination, isFocused = true, onAbout, onSignOut, renderPage}: Props) {
@@ -254,7 +252,7 @@ export function ShellNavigation({dark, initialDestination, isFocused = true, onA
   const activeTab = path[0].page;
   return <EntryLayer><SafeAreaView style={[styles.safe, {backgroundColor: p.background}]} edges={['top', 'bottom', 'left', 'right']}>
     <PageStack path={path} onChoose={choose} back={back} dark={dark} request={request} onOpen={open} onAbout={onAbout} onSignOut={onSignOut} renderPage={renderPage}/>
-    <View accessibilityRole="tablist" style={[styles.bar, {borderColor: p.border, backgroundColor: p.surface}]}>
+    <View accessibilityRole="tablist" style={[styles.bar, {borderColor: p.border, backgroundColor: p.background}]}>
       {primary.map(page => <BottomItem key={page} page={page} active={activeTab === page} dark={dark} twoColumns={twoColumns} onSelect={select}/>)}
     </View>
   </SafeAreaView></EntryLayer>;
@@ -266,7 +264,9 @@ const styles = StyleSheet.create({
   stackedTitle: {width: '100%', flexShrink: 0, ...pulseText.page, lineHeight: undefined},
   secondaryHeader: {flexWrap: 'nowrap'},
   secondaryTitle: {flexBasis: 0, flexShrink: 1},
-  title: {flexGrow: 1, flexShrink: 0, maxWidth: '100%', ...pulseText.page},
+  // The 34 dp line cuts the tail of a "g", so the font sets its own height.
+  title: {flexGrow: 1, flexShrink: 0, maxWidth: '100%', ...pulseText.page, lineHeight: undefined},
+  pageTitle: {...pulseText.section, fontSize: 22},
   back: {minWidth: shape.target, minHeight: shape.target, justifyContent: 'center'},
   content: {width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: space.gutter, paddingBottom: 32},
   categoryViewport: {flex: 1, paddingBottom: 0},
@@ -279,12 +279,11 @@ const styles = StyleSheet.create({
   description: {...pulseText.support, marginTop: space.grid},
   chevron: {width: 8, height: 8, borderTopWidth: icon.stroke, borderRightWidth: icon.stroke, transform: [{rotate: '45deg'}], marginEnd: 4},
   signOut: {alignSelf: 'flex-start', minHeight: shape.target, justifyContent: 'center', marginTop: 18},
-  bar: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch', paddingHorizontal: 6, paddingVertical: 2, borderTopWidth: StyleSheet.hairlineWidth},
-  tab: {flex: 1, minWidth: shape.target, minHeight: shape.target, alignItems: 'center', justifyContent: 'center', paddingHorizontal: focus.offset, paddingVertical: focus.offset, borderWidth: focus.width, borderRadius: 6},
+  bar: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch', paddingHorizontal: 8, paddingVertical: 4, borderTopWidth: StyleSheet.hairlineWidth},
+  tab: {flex: 1, minWidth: shape.target, minHeight: shape.target, alignItems: 'center', justifyContent: 'center', paddingHorizontal: focus.offset, paddingVertical: focus.offset, borderWidth: focus.width, borderRadius: 18},
   tabHalf: {flexBasis: '50%', flexGrow: 0, flexShrink: 0, flexDirection: 'row', flexWrap: 'wrap', columnGap: space.related, alignContent: 'center'},
-  inlineIndicator: {width: 32, marginBottom: 0},
-  indicator: {width: 52, height: 32, marginBottom: 2, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
-  glyph: {width: icon.size, height: icon.size, flexDirection: 'row', gap: 3, alignItems: 'center', justifyContent: 'center'},
+  inlineIndicator: {flexDirection: 'row', flexWrap: 'wrap', columnGap: space.related},
+  indicator: {alignSelf: 'stretch', gap: 2, paddingVertical: 6, paddingHorizontal: space.grid, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
   tabText: {...pulseText.support, textAlign: 'center'},
   activeText: {fontFamily: pulseText.section.fontFamily}, pressed: {opacity: 0.7},
 });

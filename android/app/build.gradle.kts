@@ -10,8 +10,12 @@ plugins {
 
 extra["REACT_NATIVE_NODE_MODULES_DIR"] = file("../../mobile/node_modules/react-native").absolutePath
 
+// Release-type build of a synthetic host for timing and journeys. Absent unless the property is set.
+val pulseQaRoot = providers.gradleProperty("pulseQaRoot").orNull
+
 react {
-    root.set(file("../../mobile"))
+    root.set(file(pulseQaRoot ?: "../../mobile"))
+    if (pulseQaRoot != null) bundleConfig.set(file("$pulseQaRoot/qa/metro.config.cjs"))
     reactNativeDir.set(file("../../mobile/node_modules/react-native"))
     codegenDir.set(file("../../mobile/node_modules/@react-native/codegen"))
     cliFile.set(file("../../mobile/node_modules/react-native/cli.js"))
@@ -91,7 +95,9 @@ val verifyDebugSigningIdentity = tasks.register("verifyDebugSigningIdentity") {
 tasks.matching {
     it.name.startsWith("validateSigningDebug") ||
         it.name.startsWith("packageDebug") ||
-        it.name.startsWith("signDebug")
+        it.name.startsWith("signDebug") ||
+        it.name.startsWith("validateSigningQa") ||
+        it.name.startsWith("packageQa")
 }.configureEach {
     dependsOn(verifyDebugSigningIdentity)
 }
@@ -154,6 +160,18 @@ android {
                 }
             }
         }
+    }
+    if (pulseQaRoot != null) {
+        buildTypes.create("qa") {
+            initWith(buildTypes.getByName("release"))
+            matchingFallbacks += "release"
+            applicationIdSuffix = ".probe"
+            // Native services must never reach production from a synthetic host.
+            buildConfigField("String", "MOBILE_API_ORIGIN", "\"https://127.0.0.1:65535\"")
+            buildConfigField("String", "MOBILE_CALLBACK_HOST", "\"127.0.0.1\"")
+            signingConfig = signingConfigs.getByName(if (providers.gradleProperty("borderLedgerDebugKeystore").isPresent) "localDebug" else "debug")
+        }
+        sourceSets.getByName("qa").setRoot("src/debug")
     }
     buildFeatures {
         buildConfig = true

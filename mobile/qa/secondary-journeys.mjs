@@ -115,10 +115,10 @@ export async function navigation({capture,tap,back,search,dump,matches,swipe,act
   });
   await visit('settings','Settings',async()=>{
     await inspect('settings',/^Appearance(?:$|[, ·])/i,3);
-    if(redesigned)await tap(/^Ledger reporting(?:$|[, ·])/i,deep);
-    await tap(/^Choose reporting currency/i,deep);
-    await search(/^Total spending currency$/i);
-    await search(/^Search ISO currency$/i,{editable:true});
+    if(redesigned)await tap(/^Currency and dates(?:$|[, ·])/i,deep);
+    await tap(redesigned ? /^Choose currency/i : /^Choose reporting currency/i,deep);
+    await search(redesigned ? /^Currency for totals$/i : /^Total spending currency$/i);
+    await search(redesigned ? /^Search by currency code$/i : /^Search ISO currency$/i,{editable:true});
     capture('settings-currency');
     await back();
   });

@@ -15,7 +15,7 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({FlatList:renderNati
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:mock.ledger}));
 vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:mock.session}));
 vi.mock('../mobile/src/native/specs/NativeRecurring',()=>({default:{onChanged:()=>({remove(){}})}}));
-vi.mock('../mobile/src/native/specs/NativePreferences',()=>({default:{readReporting:async()=>({reportingTimezone:'UTC',weekStart:1,preferredCurrency:'CAD',revision:0,updatedAt:null})}}));
+vi.mock('../mobile/src/native/specs/NativePreferences',()=>({default:{getSnapshot:async()=>({appearanceMode:'System',filter:'All',reducedMotion:false}),onChanged:()=>({remove(){}}),readReporting:async()=>({reportingTimezone:'UTC',weekStart:1,preferredCurrency:'CAD',revision:0,updatedAt:null})}}));
 vi.mock('../mobile/src/native/specs/NativeReview',()=>({default:{}}));
 vi.mock('../mobile/src/screens/HomeOutlet',()=>({HomeOutlet:()=>null}));
 vi.mock('../mobile/src/features/finance/ManualTransactions',()=>({ManualTransactions:()=>null}));
@@ -24,7 +24,7 @@ const {FinanceScreen}=await import('../mobile/src/screens/FinanceScreen');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
 
 const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
-function operation(id:string,action:string){return {operationId:id,kind:action,status:'completed',updatedAt:'2026-11-01',resultId:null};}
+function operation(id:string,action:string){return {operationId:id,kind:'manual_'+action,status:'completed',updatedAt:'2026-11-01',resultId:null};}
 
 function installLedgerFixture(f:ReturnType<typeof createSqliteD1Fixture>){
   const read=async(query:any={})=>{
@@ -57,7 +57,7 @@ describe('transaction screen and ledger integration',()=>{
    await act(async()=>{tree=create(React.createElement(FinanceScreen,{dark:false,destination:'activity'}));await settle();});
    const open=()=>ownerRows(tree)[0].props.onPress();
    await act(async()=>{open();await settle();});act(()=>tree.root.findByProps({accessibilityLabel:'Edit transaction'}).props.onPress());
-  act(()=>tree.root.findByProps({accessibilityLabel:'Transaction details'}).props.onPress());
+  act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='Type').props.onPress());
    act(()=>tree.root.findByProps({accessibilityLabel:'Date (YYYY-MM-DD)'}).props.onChangeText('2026-10-25'));
    await act(async()=>{tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.onPress();await settle();});
    expect((await read()).items.find(row=>row.id==='owner-tx-1')?.occurredAt).toBe('2026-10-25');

@@ -7,7 +7,7 @@ import {device,launch,serial,serve,verifyHost} from './native-baseline-device.mj
 import {probeNodes} from './native-baseline.mjs';
 import {amount,bounds,checkReturn,checkSave,measureFooter,measureHeadings,paymentDay,readState,target,validateHost} from './native-controls.mjs';
 
-const proof=resolve('.omo/evidence/pulse-phase-6/run1/task-9-pulse-phase-6');
+const proof=resolve(process.env.PULSE_CONTROLS_CAPTURE??'.omo/evidence/pulse-phase-6/run1/task-9-pulse-phase-6');
 assert.equal(realpathSync(proof),proof);
 const [apk,bundle]=JSON.parse(readFileSync(join(proof,'native-bundle-hashes.json'),'utf8'));
 validateHost(apk,bundle);
@@ -45,10 +45,24 @@ function restore(ctx,before) {
   assert.deepEqual(after,before);
 }
 
+const sheetTargets={
+  months:'November 2026',editor:'Choose Date',calendar:'November 1, 2026',
+  reopened:'November 1, 2026',year:'Calendar year','calendar-closed':'Choose Date',
+};
+
 async function observe(ctx,name) {
   const id=ctx.mode+'-'+name;
   await ctx.pause(600);
+  const expected=sheetTargets[name];
   ctx.tree=ctx.dump();
+  if(expected){
+    const deadline=performance.now()+15000;
+    while(!ctx.tree.includes('content-desc="'+expected)&&performance.now()<deadline){
+      await ctx.pause(300);
+      ctx.tree=ctx.dump();
+    }
+    assert(ctx.tree.includes('content-desc="'+expected),'Missing sheet control: '+expected);
+  }
   ctx.capture(id,ctx.tree);
   const state=readState(readLog(ctx));
   const row={id,state,ime:ctx.ime(),zone:zone(ctx)};
@@ -182,6 +196,10 @@ async function run(ctx,mode) {
   set(ctx,'font_scale',scale);
   await ctx.pause(1000);
   await launch(ctx,/^Edit payment$/);
+  writeFileSync(join(output,mode+'-launch.json'),readFileSync(join(output,'launch.json')),{flag:'wx'});
+  const loaded=ctx.shell('run-as',ctx.pkg,'sha256sum','files/BridgelessReactNativeDevBundle.js').split(/\s+/)[0];
+  ctx.json(mode+'-bundle.json',{loaded});
+  assert.equal(loaded,bundle.Hash.toLowerCase(),'Loaded controls bundle differs from the served build');
   rotate(ctx,0);
   await ctx.pause(900);
   const {state}=await observe(ctx,'start');
@@ -215,5 +233,5 @@ await serve(apk,bundle,async(buildSha256,bundleSha256)=>{
     const failure=await run(ctx,'failure');
     ctx.json('result.json',{...meta,happy,failure});
   } finally {restore(ctx,before);}
-  writeFileSync(join(proof,'native.json'),readFileSync(join(output,'result.json')));
+  writeFileSync(join(proof,'native.json'),readFileSync(join(output,'result.json')),{flag:'wx'});
 });

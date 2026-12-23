@@ -4,6 +4,8 @@ import {provisionWebOwner,VERIFIED_WEB_ENV,VERIFIED_WEB_HEADERS} from './helpers
 import {ClientRequest} from './helpers/client-request';
 import worker from '../worker/index';
 import {readLedgerReport} from '../worker/ledger-reports';
+import {configureBudget,setBudgetAllocation} from '../worker/budget-store';
+import {readBudgetState} from '../worker/budget-planning-store';
 import {OWNER_LEDGER} from './helpers/tenants';
 
 const origin='https://pf.example.com';
@@ -41,6 +43,30 @@ beforeAll(async()=>{
 afterAll(async()=>{await fixture?.dispose();});
 afterEach(()=>{vi.unstubAllGlobals();outgoing.mockClear();});
 
+describe('Pulse follow-up question',()=>{
+  const history=[{question:'Why the increase?',answer:'Rail rose by 120.'}];
+  it('sends the earlier turns only as part of the exact approved text',async()=>{
+    vi.stubGlobal('fetch',outgoing);
+    const base=await change(),next={...base,ask:{...base.ask,history}};
+    const {proof,disclosure}=await (await preview(next)).json() as {proof:unknown;disclosure:{prompt:string;ask:unknown}};
+    expect(disclosure.ask).toEqual(next.ask);
+    expect(disclosure.prompt).toContain('Rail rose by 120.');
+    expect(outgoing).not.toHaveBeenCalled();
+    const altered={...next,ask:{...next.ask,history:[{...history[0],answer:'Something else'}]}};
+    expect((await confirm(altered,proof)).ok).toBe(false);
+    expect((await confirm(base,proof)).ok).toBe(false);
+    expect(outgoing).not.toHaveBeenCalled();
+    expect((await confirm(next,proof)).status).toBe(200);
+    expect(JSON.parse(String(outgoing.mock.calls[0][1]?.body)).messages).toEqual([{role:'user',content:disclosure.prompt}]);
+  });
+  it('rejects oversized or malformed earlier turns',async()=>{
+    const base=await change();
+    for(const bad of [[],'text',Array(4).fill(history[0]),[{...history[0],extra:1}],[{...history[0],answer:'x'.repeat(1501)}],[{question:'',answer:'a'}]]){
+      expect((await preview({...base,ask:{...base.ask,history:bad}})).ok,JSON.stringify(bad).slice(0,40)).toBe(false);
+    }
+  });
+});
+
 describe('Pulse purchase preview',()=>{
   const change={kind:'text',provider:'openai',purchase:'Paid Metro for lunch'};
   it('previews the exact fragment, without ledger data, before one approved send',async()=>{
@@ -75,6 +101,35 @@ describe('Pulse purchase preview',()=>{
 });
 
 describe('Pulse Ask happy',()=>{
+  it('requires exact budget consent, sends only reviewed amounts and rejects stale plans',async()=>{
+    vi.stubGlobal('fetch',outgoing);
+    const {db}=fixture;
+    await configureBudget(db,OWNER_LEDGER,'CAD','2026-03');
+    const allocation={month:'2026-03',category:'Travel',assignedMinor:50000};
+    await setBudgetAllocation(db,OWNER_LEDGER,allocation);
+    const {revision,preferredMode}=await readBudgetState(db,OWNER_LEDGER);
+    const {scope}=await readLedgerReport(db,OWNER_LEDGER,{from:'2026-03-01',to:'2026-03-09',reportingCurrency:'CAD',category:'Travel'});
+    const input=await change();
+    const ask={...input.ask,question:'How much is left?',selection:scope,budgetMode:preferredMode,budgetRevision:revision};
+    const budgetAmounts={planned:50000,remaining:35000};
+    const approved={...input,ask:{...ask,budgetAmounts}};
+    expect((await preview({...input,ask})).status).toBe(400);
+    expect((await preview({...input,ask:{...ask,budgetAmounts:{...budgetAmounts,remaining:35001}}})).status).toBe(400);
+    const response=await preview(approved);
+    expect(response.status).toBe(200);
+    const {proof,disclosure}=await response.json() as {proof:unknown;disclosure:{prompt:string}};
+    expect(disclosure.prompt).toContain('"delta":null');
+    expect(disclosure.prompt).toContain(JSON.stringify({mode:preferredMode,planned:'500.00',remaining:'350.00'}));
+    expect(disclosure.prompt).not.toMatch(/previous|Union Rail|Local Grocery|budgetRevision|ownerId|ledgerId|accountId/);
+    expect((await confirm({...input,ask},proof)).ok).toBe(false);
+    expect(outgoing).not.toHaveBeenCalled();
+    expect((await confirm(approved,proof)).status).toBe(200);
+    expect(JSON.parse(String(outgoing.mock.calls[0][1]?.body)).messages[0].content).toBe(disclosure.prompt);
+    const next=await (await preview(approved)).json() as {proof:unknown};
+    await setBudgetAllocation(db,OWNER_LEDGER,{...allocation,assignedMinor:51000});
+    expect((await confirm(approved,next.proof)).ok).toBe(false);
+    expect(outgoing).toHaveBeenCalledOnce();
+  });
   it('previews exact scope, sends one reviewed question, and withholds merchants and private rows',async()=>{
     vi.stubGlobal('fetch',outgoing);
     const input=await change();
@@ -83,16 +138,27 @@ describe('Pulse Ask happy',()=>{
     const {proof,disclosure}=await response.json() as {proof:unknown;disclosure:{prompt:string;endpoint:string}};
     expect(disclosure.endpoint).toBe(provider.endpoint);
     expect(disclosure.prompt).toContain('Why the CAD 120 increase?');
-    expect(disclosure.prompt).toContain('"delta":12000');
+    expect(disclosure.prompt).toContain('"delta":"120.00"');
     expect(disclosure.prompt).not.toMatch(/Union Rail|Local Grocery|ownerId|ledgerId|accountId|receipt|wealth|synthetic-key/i);
     expect(outgoing).not.toHaveBeenCalled();
     expect((await confirm(input,proof)).status).toBe(200);
     expect(JSON.parse(String(outgoing.mock.calls[0][1]?.body)).messages[0].content).toBe(disclosure.prompt);
-    expect((await confirm(input,proof)).status).toBe(409);
+    const replay=await confirm(input,proof);
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toMatchObject({code:'preview_changed'});
     expect(outgoing).toHaveBeenCalledOnce();
   });
 });
 describe('Pulse Ask failure',()=>{
+  it('rejects expired confirmation without forwarding the question',async()=>{
+    vi.stubGlobal('fetch',outgoing);
+    const input=await change();
+    const {proof}=await (await preview(input)).json() as {proof:object};
+    const expired=await confirm(input,{...proof,expiresAt:1});
+    expect(expired.status).toBe(409);
+    expect(await expired.json()).toMatchObject({code:'ask_not_sent'});
+    expect(outgoing).not.toHaveBeenCalled();
+  });
   it('rejects mismatched owners, wider fields, unapproved details and stale data before egress',async()=>{
     vi.stubGlobal('fetch',outgoing);
     const input=await change();
@@ -105,7 +171,9 @@ describe('Pulse Ask failure',()=>{
     expect(response.status).toBe(200);
     const {proof}=await response.json() as {proof:unknown};
     await fixture.db.prepare("UPDATE transactions SET amount_minor=-16000 WHERE id='b'").run();
-    expect((await confirm(input,proof)).ok).toBe(false);
+    const denied=await confirm(input,proof);
+    expect(denied.status).toBe(409);
+    expect(await denied.json()).toMatchObject({code:'ask_not_sent'});
     expect(outgoing).not.toHaveBeenCalled();
   });
   it('rejects a changed previous period even when its financial total is unchanged',async()=>{
@@ -115,7 +183,9 @@ describe('Pulse Ask failure',()=>{
     expect(response.status).toBe(200);
     const {proof}=await response.json() as {proof:unknown};
     await fixture.db.prepare("UPDATE transactions SET merchant='Other grocery' WHERE id='a'").run();
-    expect((await confirm(input,proof)).ok).toBe(false);
+    const denied=await confirm(input,proof);
+    expect(denied.status).toBe(409);
+    expect(await denied.json()).toMatchObject({code:'ask_not_sent'});
     expect(outgoing).not.toHaveBeenCalled();
   });
   it('discards a provider reply after an edit in flight',async()=>{
@@ -130,7 +200,9 @@ describe('Pulse Ask failure',()=>{
     });
     const result=await confirm(input,proof);
     expect(result.status).toBe(409);
-    expect(await result.text()).not.toContain('Obsolete explanation');
+    const error=await result.json();
+    expect(error).toMatchObject({code:'preview_changed'});
+    expect(JSON.stringify(error)).not.toContain('Obsolete explanation');
     expect(outgoing).toHaveBeenCalledOnce();
   });
 });

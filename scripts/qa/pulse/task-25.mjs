@@ -264,6 +264,23 @@ async function dimensions(session){
   const style=await page.addStyleTag({content:'html {font-size:200% !important}'});
   await capture(session,'large');
   ctx.check('200 percent text without page overflow',await fits(),true);
+  const amounts=await page.locator('.wealth-net-worth-amounts dd, .wealth-overview-subtotals strong, .wealth-account-row-value strong, .wealth-holding-row > span:nth-child(2) strong').evaluateAll(elements=>{
+    const lines=[];
+    for(const element of elements){
+      const walker=document.createTreeWalker(element,NodeFilter.SHOW_TEXT);
+      while(walker.nextNode()){
+        const node=walker.currentNode;
+        for(const match of node.data.matchAll(/(?:US)?\$[\d,]+\.\d{2}/g)){
+          const range=document.createRange();
+          range.setStart(node,match.index);
+          range.setEnd(node,match.index+match[0].length);
+          lines.push(new Set([...range.getClientRects()].map(rect=>rect.top)).size);
+        }
+      }
+    }
+    return lines;
+  });
+  ctx.check('totals and account and holding amounts stay on one line',amounts.length>0&&amounts.every(count=>count===1),true);
   await style.evaluate(node=>node.remove());
   for(const language of ['zh-Hans','zh-Hant','ja','fr','es']){
     log.language=language;

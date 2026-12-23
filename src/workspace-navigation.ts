@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, useState} from 'react';
 import {freshHome, type EvidenceScope, type HomeState} from '../shared/pulse-navigation';
+import type {AskVisit} from '../shared/ask-periods';
 import type {Transaction} from './domain/types';
 import {ledgerSession} from './domain/api';
 
@@ -8,11 +9,15 @@ export type View = typeof destinations[number];
 export type ActivityFilters = {
   query: string; currency: string; category: string;
   status: Transaction['status'] | 'all'; source: Transaction['source'] | 'all';
+  accountId?: string;
+  dateRange?: {start: string; end: string};
   expanded: boolean;
 };
+export type PaymentChange = 'edit' | 'delete';
+export type PaymentNotice = 'deletedDone' | 'restoredDone';
 type Entry = {
-  key: string; view: View; home: HomeState; evidence?: EvidenceScope;
-  filters?: ActivityFilters; scroll: number; focus?: string;
+  key: string; view: View; home: HomeState; evidence?: EvidenceScope; visit?: AskVisit;
+  filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean; notice?: PaymentNotice;
 };
 
 function directView(): View {
@@ -48,10 +53,17 @@ function capture(entry: Entry) {
   if (entry.view === 'overview') entry.home = {...entry.home, scroll: entry.scroll, focus: entry.focus};
 }
 
-function restore(entry: Entry) {
+function focusTarget(focus?: string) {
+  if (!focus) return;
+  const controls = [...document.querySelectorAll<HTMLElement>('button[data-focus], input[data-focus]')];
+  const target = controls.find(node => node.dataset.focus === focus && node.getClientRects().length);
+  if (!target && focus.startsWith('payment:')) return controls.find(node => node.dataset.focus === 'search');
+  return target;
+}
+
+export function restoreWorkspace(entry: Pick<Entry,'focus'|'scroll'>) {
   const main = document.getElementById('workspace');
-  const target = entry.focus && [...document.querySelectorAll<HTMLElement>('button[data-focus], input[data-focus]')]
-    .find(node => node.dataset.focus === entry.focus && node.getClientRects().length);
+  const target = focusTarget(entry.focus);
   (target || main)?.focus({preventScroll:true});
   if (entry.scroll !== window.scrollY) window.scrollTo(0, entry.scroll);
 }
@@ -62,7 +74,10 @@ function shouldSkipNavigation(entry: Entry, view: View, evidence?: EvidenceScope
 
 function nextNavigationEntry(entry: Entry, view: View, evidence?: EvidenceScope) {
   const next = createEntry(view, entry.home, evidence && {...evidence, returnKey:entry.key});
-  if (view === 'transactions' && view === entry.view) next.filters = entry.filters;
+  if (view === 'transactions') {
+    next.fromOverview = entry.view === 'overview';
+    if (entry.view === view) next.filters = entry.filters;
+  }
   return next;
 }
 
@@ -70,13 +85,39 @@ function patchHomeEntry(active: Entry, key: string, change: Partial<HomeState>) 
   return active.key === key ? {...active, home:{...active.home, ...change}} : active;
 }
 
+// An open form can ask before Back drops what was typed.
+let mayLeave: () => boolean = () => true;
+export function guardLeave(guard: () => boolean) {
+  mayLeave = guard;
+  return () => { if (mayLeave === guard) mayLeave = () => true; };
+}
+
 function restorePopEntry(event: PopStateEvent, entries: Map<string, Entry>, current: Entry, setEntry: (next: Entry) => void) {
   const saved = entries.get(event.state?.key);
   if (saved === current) return;
+  if (!mayLeave()) {
+    recordEntry(current, false);
+    return;
+  }
   capture(current);
   const next = saved ?? createEntry(directView());
   if (!saved) recordEntry(next, true);
   setEntry(next);
+}
+
+function noticeFor(change?: PaymentChange): PaymentNotice | undefined {
+  return change === 'delete' ? 'deletedDone' : undefined;
+}
+
+function returnToList(current: Entry, entry: Entry, list: Entry | undefined, change?: PaymentChange) {
+  if (current !== entry) return;
+  // The list is rebuilt on return, so it carries the confirmation.
+  if (list) list.notice = noticeFor(change);
+  if (change && list?.fromOverview) {
+    list.refreshActivity = true;
+    if (change === 'delete') list.focus = 'deleted';
+  }
+  history.back();
 }
 
 // Only opaque keys reach browser storage. All financial state dies with the session provider.
@@ -105,14 +146,14 @@ function useWorkspaceHistory() {
     current.current = entry;
     if (!hosted) return;
     entries.current.set(entry.key, entry);
-    if (changed) restore(entry);
+    if (changed) restoreWorkspace(entry);
   }, [entry, hosted]);
   function push(next: Entry) {
     if (hosted) recordEntry(next, false);
     setEntry(next);
   }
-  function closePayment() {
-    if (hosted && entry.evidence?.returnKey) history.back();
+  function closePayment(change?: PaymentChange) {
+    if (hosted && entry.evidence?.returnKey) returnToList(current.current, entry, entries.current.get(entry.evidence.returnKey), change);
     else setEntry(active => ({...active, evidence:undefined}));
   }
   return {entry, setEntry, current, push, closePayment};

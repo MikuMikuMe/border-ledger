@@ -5,12 +5,13 @@ const React = require('react');
 const {act, create} = require('react-test-renderer');
 const device = vi.hoisted(() => ({back: undefined as undefined | (() => boolean), focus:vi.fn(), alert:vi.fn(), width: 411, fontScale: 1}));
 vi.mock('../mobile/node_modules/react-native/index.js', () => ({
-  Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', Alert:{alert:device.alert}, Platform:{OS:'android'},NativeModules:{NativeAccessibilityFocus:{focus:device.focus}},AccessibilityInfo:{setAccessibilityFocus:vi.fn()},findNodeHandle:(node:any)=>node?.tag??null,
+  Image: 'Image', Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView', KeyboardAvoidingView: 'KeyboardAvoidingView', RefreshControl: 'RefreshControl', Alert:{alert:device.alert}, Platform:{OS:'android'},NativeModules:{NativeAccessibilityFocus:{focus:device.focus}},AccessibilityInfo:{setAccessibilityFocus:vi.fn()},findNodeHandle:(node:any)=>node?.tag??null,
   StyleSheet: {create: (value: unknown) => value, hairlineWidth: 1},
   useWindowDimensions: () => ({width: device.width, fontScale: device.fontScale}),
   BackHandler: {addEventListener: (_: string, handler: () => boolean) => {device.back = handler; return {remove() {device.back = undefined;}};}},
 }));
-vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js', () => ({SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({top: 0, bottom: 0, left: 0, right: 0})}));
+vi.mock('../mobile/node_modules/@shopify/react-native-skia/lib/module/index.js',()=>({Canvas:'Canvas',Path:'Path'}));
 const {useRouteRefresh} = await import('../mobile/src/components/ui/RouteRefresh');
 const {ShellNavigation} = await import('../mobile/src/screens/ShellNavigation');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -38,6 +39,23 @@ describe('Android shell navigation', () => {
     press('Pulse');
     expect(activePage()).toBe(report);
     expect(report.props.visible).toBe(true);
+  });
+  it('never moves or collapses a kept tab, so Android does not rebuild its chart surface', () => {
+    mount();
+    press('Activity');
+    const slots = () => tree.root.findAllByProps({collapsable: false}).map((node: any) => node.findByType('Page').props.page);
+    for (const [tab, expected] of [['Review', ['activity', 'overview', 'review']], ['Activity', ['activity', 'overview']], ['Pulse', ['activity', 'overview']]] as const) {
+      press(tab);
+      expect(slots()).toEqual(expected);
+    }
+  });
+  it('gives a page title its natural height, so the tail of a letter is not cut', () => {
+    mount();
+    press('More');press('Budget');
+    const title = tree.root.findAllByType('Text').find((node: any) => node.props.accessibilityRole === 'header' && node.props.children === 'Budget');
+    const style = Object.assign({}, ...[title.props.style].flat(3).filter(Boolean));
+    expect(style.fontSize).toBe(22);
+    expect(style.lineHeight).toBeUndefined();
   });
   it('keeps already hidden finance tabs idle across unrelated primary navigation', () => {
     const renderPage=vi.fn((page:string,_open:unknown,_request:unknown,_scroll:unknown,_scope:unknown,visible:boolean)=>
@@ -124,15 +142,29 @@ describe('Android shell navigation', () => {
     press('Activity');
     expect(activePage().props.scope.category).toBeUndefined();
   });
+  // A hidden page keeps its header, but touch and screen readers must not reach it.
+  const reachable = () => tree.root.findAllByProps({accessibilityLabel:addLabel}).filter((node: any) => {
+    for (let at = node.parent; at; at = at.parent) if (at.props.importantForAccessibility === 'no-hide-descendants') return at.props.style.display !== 'none';
+    return true;
+  });
+  it('shows a page before it updates the one it replaces', () => {
+    const seen: string[] = [];
+    act(() => {tree = create(React.createElement(ShellNavigation, {dark:false, initialDestination:'overview', onAbout(){}, onSignOut:async () => {},
+      renderPage: (...[page, , , , , visible]: any[]) => {seen.push(page + (visible ? ' shown' : ' hidden')); return null;}}));});
+    press('Activity');
+    seen.length = 0;
+    press('Review');
+    expect(seen).toEqual(['review shown', 'activity hidden']);
+  });
   it('keeps primary routes mounted across tab changes and excludes hidden header actions', () => {
     mount();
     const home = activePage();
     expect(label(tree.root.findByProps({accessibilityRole:'header'}).parent)).toContain('Border Ledger');
     press('Activity');
     const activity = activePage();
-    expect(tree.root.findAllByProps({accessibilityLabel:addLabel})).toHaveLength(1);
+    expect(reachable()).toHaveLength(1);
     press('More');
-    expect(tree.root.findAllByProps({accessibilityLabel:addLabel})).toHaveLength(0);
+    expect(reachable()).toHaveLength(0);
     press('Ask your ledger');
     expect(current()).toBe('analysis');
     press('Activity');
@@ -159,12 +191,12 @@ describe('Android shell navigation', () => {
     expect(wrapper().props.enabled).toBe(false);
     expect(tree.root.findByType('ConditionalRead')).toBe(before);
   });
-  it.each([
-    ['capture', 'Notification capture', 360, 2],
-    ['devices', 'Connected devices', 320, 1],
-    ['files', 'Import and export', 411, 1],
-    ['accounts', 'Accounts', 360, 2],
-  ] as const)('gives %s a full-width title below Back and refresh at %s, %idp × %i', (initialDestination, title, width, fontScale) => {
+  for (const [initialDestination, title, width, fontScale, place] of [
+    ['capture', 'Notification capture', 360, 2, 'below'],
+    ['devices', 'Connected devices', 320, 1, 'beside'],
+    ['files', 'Import and export', 411, 1, 'beside'],
+    ['accounts', 'Accounts', 360, 2, 'below'],
+  ] as const) it(`gives ${initialDestination} an uncut title with Back and refresh at ${title}, ${width}dp × ${fontScale}, ${place} Back`, () => {
     device.width = width;
     device.fontScale = fontScale;
     function Readable() {
@@ -175,16 +207,20 @@ describe('Android shell navigation', () => {
       onSignOut: async () => {}, renderPage: () => React.createElement(Readable)}));});
     const heading = tree.root.findByProps({accessibilityRole:'header'});
     expect(heading.children).toEqual([title]);
-    const titleStyle = Object.assign({}, ...heading.props.style);
-    expect(titleStyle).toMatchObject({width:'100%', flexShrink:0, fontSize:28, fontFamily:'Manrope-720'});
+    const titleStyle = Object.assign({}, ...[heading.props.style].flat().filter(Boolean));
+    const below = place === 'below';
+    expect(titleStyle).toMatchObject(below ? {width:'100%', flexShrink:0, fontSize:28, fontFamily:'Manrope-720'}
+      : {flexGrow:1, flexShrink:1, flexBasis:0, fontSize:22, fontFamily:'Manrope-700'});
     expect(titleStyle.lineHeight).toBeUndefined();
+    // A title beside Back wraps instead of ending in dots.
+    expect(heading.props.numberOfLines).toBeUndefined();
     const header = heading.parent;
-    expect(Object.assign({}, ...header.props.style).flexWrap).toBe('wrap');
+    expect(Object.assign({}, ...header.props.style.filter(Boolean)).flexWrap).toBe(below ? 'wrap' : 'nowrap');
     expect(header.findAllByType('Pressable').map((item:any) => item.props.accessibilityLabel)).toEqual(['Back to More', 'More options']);
-    expect(header.findAllByType('Text').at(-1)).toBe(heading);
+    if (below) expect(header.findAllByType('Text').at(-1)).toBe(heading);
     press('More options');
     expect(device.alert.mock.lastCall![2].map((item:any) => item.text)).toContain('Refresh');
-    press('Back');
+    press('Back to More');
     expect(tree.root.findAllByType('Readable')).toHaveLength(0);
   });
   it('pull and overflow share one pending read without remounting or changing routes', async () => {
@@ -231,14 +267,14 @@ describe('Android shell navigation', () => {
     press('Connected devices'); expect(current()).toBe('devices');
     act(() => {device.back?.();}); expect(current()).toBe('settings');
     press('Notification capture'); expect(current()).toBe('capture');
-    press('Back'); expect(current()).toBe('settings');
+    press('Back to Settings'); expect(current()).toBe('settings');
     press('Activity'); expect(current()).toBe('activity');
     act(() => {device.back?.();}); expect(current()).toBe('overview');
     expect(device.back?.()).toBe(false);
   });
   it('retains notification deep links and supplies a return path', () => {
     mount('capture'); expect(current()).toBe('capture');
-    press('Back'); expect(tree.root.findAllByType('Page')).toHaveLength(0);
+    press('Back to More'); expect(tree.root.findAllByType('Page')).toHaveLength(0);
     press('Pulse'); expect(current()).toBe('overview');
   });
   it.each(['Notification capture','Connected devices','Categories'])('returns to the original Settings scroll owner and %s control', name => {

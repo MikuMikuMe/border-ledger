@@ -7,6 +7,10 @@ import {convertMinorUnits,isFxProviderError,type ValidatedFxRates} from './fx-ra
 export type ViewDependencies={now?:()=>Date;fetcher?:typeof fetch};
 export type Account={id:string;name:string;currency:string};
 export interface FundingBalance {id:string;accountId?:string;name:string;source:'manual'|'lunchflow'|'unavailable'|'excluded';sourceCurrency:string;sourceMinor:number|null;amountMinor:number|null;observedAt:string|null;rateDate:string|null;rate?:string|null}
+/** The accounts whose balance is money to spend. A credit card is not. */
+export async function readCashAccounts(db:D1Database,{ledgerId}:{ledgerId:string}):Promise<Account[]> {
+  return (await db.prepare("SELECT id,name,currency FROM accounts WHERE ledger_id=? AND kind IN ('chequing','savings') ORDER BY name,id").bind(ledgerId).all<Account>()).results;
+}
 export function fundingInputs(accounts:Account[],cash:ManualCash[],synced:StoredBalance[],now:Date):FundingBalance[] {
   const overrides=new Map(cash.filter(item=>item.accountId).map(item=>[item.accountId!,item]));
   const linked=new Map(synced.map(item=>[item.accountId,item]));

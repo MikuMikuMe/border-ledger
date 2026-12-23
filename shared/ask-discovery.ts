@@ -1,6 +1,8 @@
+import {evidenceAmount} from './spending-series';
 import {getReportWindows} from '../src/domain/reporting';
 import type {AskContext} from './ask-thread';
-import type {ReportEvidenceRow} from './report-evidence';
+import {shopKey,type ReportEvidenceRow} from './report-evidence';
+import {sensitiveShop} from './public-shop';
 import type {ChartSeries} from './spending-series';
 import {ownsSelection} from './pulse-ask';
 import {matches} from './pulse-operations';
@@ -33,7 +35,7 @@ function currentWindow({from,to,timeZone:zone}:ChartSelection,period:'week'|'mon
 }
 
 function eligibleSelection(identity:AskContext['identity'],selection:ChartSelection){
-  return ownsSelection(identity,selection) && !!selection.reportingCurrency && selection.lens==='confirmed'
+  return ownsSelection(identity,selection) && selection.lens==='confirmed'
     && matches(selection.filters,{category:null,currency:null});
 }
 
@@ -55,12 +57,42 @@ export function discoveryScope(context:AskContext){
 
 export type DiscoveryScope=NonNullable<ReturnType<typeof discoveryScope>>;
 const everyday=new Set([
-  'groceries','travel','books','transport','dining','food','restaurants','cafes','coffee','shopping','hotels','taxi',
+  'home','household','entertainment','groceries','travel','books','transport','dining','food','restaurants','cafes','coffee','shopping','hotels','taxi',
   '食品杂货','食品雜貨','杂货','雜貨','旅行','旅游','旅遊','交通','餐饮','餐飲','食料品','書籍','épicerie','voyages','supermercado','viajes',
 ]);
-const sensitive=/pharma|clinic|hospital|medical|therapy|health|cancer|fertility|abortion|rehab|religio|politic|药|藥|医|醫|診|诊|病院|farmacia|clínica|santé|[<>\u0000-\u001f]/iu;
+const markup=/[<>\u0000-\u001f]/u;
 function safePayment(row:ReportEvidenceRow){
-  return everyday.has(row.category.toLowerCase())&&!sensitive.test(row.merchant)&&row.status==='confirmed';
+  return everyday.has(row.category.toLowerCase())&&!sensitiveShop.test(row.merchant)&&!markup.test(row.merchant)&&row.status==='confirmed';
+}
+
+export type Puzzle={kind:'sum'|'busiest';rows:ReportEvidenceRow[];key:string};
+const spent=(row:ReportEvidenceRow)=>safePayment(row)&&row.kind==='expense'&&(evidenceAmount(row)??0)>0;
+function differentShops(rows:ReportEvidenceRow[]){
+  return new Set(rows.map(row=>shopKey(row.merchant))).size===rows.length;
+}
+function twoMakeThird(rows:ReportEvidenceRow[]){
+  const byAmount=new Map(rows.map(row=>[evidenceAmount(row)!,row]));
+  for(let i=0;i<rows.length;i++)for(const second of rows.slice(i+1)){
+    const third=byAmount.get(evidenceAmount(rows[i])!+evidenceAmount(second)!);
+    if(third&&differentShops([rows[i],second,third]))return [rows[i],second,third];
+  }
+}
+function purchasesByDay(rows:readonly ReportEvidenceRow[]){
+  const days=new Map<string,ReportEvidenceRow[]>();
+  for(const row of rows)if(row.kind==='expense')days.set(row.date,[...days.get(row.date)??[],row]);
+  return [...days.values()];
+}
+// Every purchase counts towards the busiest day. It stays unasked when that day holds a payment it may not show.
+function busiestDay(all:readonly ReportEvidenceRow[]){
+  const [first,second]=purchasesByDay(all).sort((a,b)=>b.length-a.length);
+  if(!(first?.length>=2&&first.length>(second?.length??0)))return;
+  if(first.every(spent))return first;
+}
+// Only everyday payments, only arithmetic, only on this device. The newest forty keep the search instant.
+export function purchasePuzzle(all:readonly ReportEvidenceRow[]):Puzzle|undefined{
+  const rows=all.filter(spent).slice(-40);
+  const sum=twoMakeThird(rows),found=sum??busiestDay(all);
+  return found&&{kind:sum?'sum':'busiest',rows:found,key:fingerprint(['puzzle',found.map(row=>[row.id,evidenceAmount(row)])])};
 }
 
 function categoryTotals(rows:readonly ReportEvidenceRow[]){
@@ -88,9 +120,15 @@ function ranking(rows:readonly ReportEvidenceRow[]){
   return {first,second};
 }
 
+function hasRefund(rows:readonly ReportEvidenceRow[],{merchant}:ReportEvidenceRow){
+  return rows.some(row=>row.convertedMinorUnits!<0&&shopKey(row.merchant)===shopKey(merchant));
+}
+
 function crossing(rows:readonly ReportEvidenceRow[],first:{name:string;amount:number},second:number){
   const purchase=rows.slice().reverse().find(row=>row.kind==='expense');
   if(purchase?.category!==first.name)return;
+  // Without a refunded purchase, its refund would be gone too.
+  if(hasRefund(rows,purchase))return;
   const without=first.amount-purchase.convertedMinorUnits!;
   if(without>=second||!Number.isSafeInteger(without))return;
   return {purchase,without};

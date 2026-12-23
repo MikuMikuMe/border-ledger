@@ -55,7 +55,7 @@ const locales=localeTags.map((locale,i)=>({
   locale,
   model:['OpenAI model','OpenAI 模型','OpenAI 模型','OpenAI モデル','Modèle OpenAI','Modelo de OpenAI'][i],
   budget:['Budget changed','预算已更改','預算已變更','予算が変更されました','Le budget a changé','El presupuesto cambió'][i],
-  account:['Account unavailable','账户不可用','帳戶無法使用','口座を利用できません','Compte non disponible','Cuenta no disponible'][i],
+  account:['This account is not available. Choose another account.','此账户无法使用，请选择其他账户。','此帳戶無法使用，請選擇其他帳戶。','この口座は利用できません。別の口座を選んでください。','Ce compte n’est pas disponible. Choisissez-en un autre.','Esta cuenta no está disponible. Elige otra.'][i],
 }));
 
 it.each(locales)('shows the verified shop model in $locale on both clients without sending a search',async({locale,model})=>{

@@ -1,11 +1,21 @@
 import React, {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, type ScrollViewProps} from 'react-native';
+import {Alert, KeyboardAvoidingView, Pressable, RefreshControl, ScrollView, StyleSheet, Text, type ScrollViewProps} from 'react-native';
 import {useMobileLanguage} from '../../i18n/mobile-language';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {palette} from './palette';
 
 type Reload = () => Promise<unknown> | void;
 type Register = (reload: Reload) => () => void;
 const Registration = createContext<Register | null>(null);
+const Footer = createContext<((content: React.ReactNode) => void) | null>(null);
+
+// Keeps one control under the scrolling page and above the keyboard.
+export function useRouteFooter(content: React.ReactNode) {
+  const show = useContext(Footer);
+  useLayoutEffect(() => {show?.(content);}, [show, content]);
+  useLayoutEffect(() => () => show?.(null), [show]);
+  return Boolean(show);
+}
 
 export function useRouteRefresh(reload?: Reload) {
   const register = useContext(Registration);
@@ -56,9 +66,12 @@ export const RouteScroll = createContext<Props['scrollRef'] | null>(null);
 export function RouteRefreshFrame({dark, scrollRef, contentStyle, header, children}: Props) {
   const {t} = useMobileLanguage();
   const {reads, register, available} = useRegisteredReads();
+  // The page starts below the status bar, but the keyboard reports its place on the whole screen.
+  const {top} = useSafeAreaInsets();
   const busy = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [footer, setFooter] = useState<React.ReactNode>(null);
   const reload = async () => {
     if (!available || busy.current) return;
     busy.current = true;
@@ -73,17 +86,19 @@ export function RouteRefreshFrame({dark, scrollRef, contentStyle, header, childr
       setRefreshing(false);
     }
   };
-  return <Registration.Provider value={register}>
+  return <Registration.Provider value={register}><KeyboardAvoidingView behavior="padding" enabled={Boolean(footer)} keyboardVerticalOffset={top} style={styles.frame}>
     {header(available ? <RefreshMenu dark={dark} refresh={reload}/> : null)}
     <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={contentStyle}
       // Android changes its native parent when refreshControl is added or removed. Keep registered children mounted.
       refreshControl={<RefreshControl enabled={available} refreshing={refreshing} onRefresh={reload}/>}>
       {failed && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{color: palette(dark).error}}>{t('Refresh failed. Try again.')}</Text>}
-      <RouteScroll.Provider value={scrollRef}>{children}</RouteScroll.Provider>
+      <Footer.Provider value={setFooter}><RouteScroll.Provider value={scrollRef}>{children}</RouteScroll.Provider></Footer.Provider>
     </ScrollView>
-  </Registration.Provider>;
+    {footer}
+  </KeyboardAvoidingView></Registration.Provider>;
 }
 const styles = StyleSheet.create({
+  frame: {flex: 1},
   menu: {minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center'},
   dots: {fontSize: 24, fontWeight: '600'},
 });

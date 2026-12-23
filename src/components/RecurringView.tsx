@@ -99,20 +99,20 @@ function RecurringStreams({ page, feed, showFilters, onOpen }: {
 }
 
 function ChangeRow({ row, onOpen }: { row: RecurringStream; onOpen: (id: string) => void }) {
-  const { formatMoney, t } = useRecurringFormats();
+  const { formatOriginalAmount, t } = useRecurringFormats();
   const comparison = compareCharges(row.memberships);
   return <button type="button" onClick={() => onOpen(row.id)}>
     <Repeat2 aria-hidden size={22}/>
     <span><strong>{row.merchantName ?? t('Unnamed stream')}</strong><small>{t('Compare charges')}</small></span>
     {comparison?.difference != null && <b>
-      {formatMoney(Number(comparison.difference), comparison.current.currency, {style:'decimal', signDisplay:'always'})} {comparison.current.currency}
+      {formatOriginalAmount(Number(comparison.difference), comparison.current.currency)}
     </b>}
     <ChevronRight aria-hidden size={20}/>
   </button>;
 }
 
 function RecurringActivity({ summary, onOpen }: { summary: RecurringSummary; onOpen: (id: string) => void }) {
-  const { formatDate, formatMoney, t } = useRecurringFormats();
+  const { formatDate, formatMoney, formatOriginalAmount, t } = useRecurringFormats();
   const [next, ...upcoming] = summary.upcoming;
   const amount = (minor: number | null, currency: string) =>
     minor === null ? t('Unavailable') : formatMoney(minor, currency, { style: 'decimal' });
@@ -128,7 +128,7 @@ function RecurringActivity({ summary, onOpen }: { summary: RecurringSummary; onO
         <summary>{t('Upcoming · next 30 days')} · {upcoming.length}</summary>
         {upcoming.map(row => <button type="button" className="recurring-next-row" key={row.id} onClick={() => onOpen(row.id)}>
           <span>{row.predictedNextDate && formatDate(row.predictedNextDate)} · {row.merchantName ?? t('Unnamed stream')}</span>
-          <b>{amount(row.nextExpectedAmountMinor,row.currency)} {row.currency}</b>
+          <b>{row.nextExpectedAmountMinor === null ? t('Unavailable') : formatOriginalAmount(row.nextExpectedAmountMinor, row.currency)}</b>
         </button>)}
       </details>}
     </div>

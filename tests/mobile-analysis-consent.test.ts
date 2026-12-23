@@ -15,9 +15,10 @@ const preview={provider:configuration.provider,configurationRevision:configurati
 const initialSettings={configurations:[configuration],detailedTransactions:false};
 const analysis={analysis:'Synthetic analysis result.'};
 
+const fold='Monthly analysis with AI';
 beforeEach(()=>{alert.mockClear();});
 
-async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unknown>={}) {
+async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unknown>={},unfold=true) {
   let tree:ReturnType<typeof create>;
   const element=(active:boolean)=>React.createElement(AnalysisContent,{dark:true,month:'2026-10',through:preview.to,execute,...props,active});
   await act(async()=>{tree=create(element(true),{
@@ -30,7 +31,10 @@ async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unkno
   const labels=()=>tree.root.findAll((node:{props:{accessibilityLabel?:string}})=>Boolean(node.props.accessibilityLabel))
     .map((node:{props:{accessibilityLabel:string}})=>node.props.accessibilityLabel);
   const focus=(active:boolean)=>act(async()=>{tree.update(element(active));});
-  return {control,enter,press,text,labels,focus,unmount:()=>act(()=>tree.unmount())};
+  // The monthly analysis starts folded under the conversation, on first opening and after a result.
+  const monthly=()=>act(async()=>{const opening=labels().find((label:string)=>label===fold||label.includes('月次'));if(opening)control(opening).props.onPress();});
+  if(unfold)await monthly();
+  return {control,enter,press,text,labels,focus,monthly,unmount:()=>act(()=>tree.unmount())};
 }
 
 async function answerConsent(label:'Allow'|'Cancel') {
@@ -48,6 +52,20 @@ it('opens Ask only with the final provider scope so a saved update survives star
     expect(screen.text()).not.toContain('Local Ask');
     await act(async()=>ready(JSON.stringify(initialSettings)));
     expect(screen.text()).toContain(configuration.model);
+  }finally{screen.unmount();}
+});
+
+it('keeps the monthly analysis folded under the conversation until it is opened',async()=>{
+  const execute=vi.fn<AnalysisExecute>(async()=>JSON.stringify(initialSettings));
+  const ask=()=>React.createElement('Text',null,'Local Ask');
+  const screen=await renderAnalysis(execute,{ask},false);
+  try{
+    expect(screen.text()).toContain('Local Ask');
+    for(const label of ['Run analysis','From (YYYY-MM-DD)','Share merchant summaries with AI','Group merchant names'])expect(screen.labels()).not.toContain(label);
+    expect(screen.control(fold).props.accessibilityState.expanded).toBe(false);
+    await screen.monthly();
+    expect(screen.labels()).toEqual(expect.arrayContaining(['Run analysis','From (YYYY-MM-DD)','Share merchant summaries with AI','Group merchant names']));
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings']);
   }finally{screen.unmount();}
 });
 
@@ -101,7 +119,20 @@ it.each([undefined,null,-1,1.5,'2'])('rejects an incompatible Budget preview rev
   }finally{screen.unmount();}
 });
 
-it('keeps the reviewed Android budget revision on run and follow-up',async()=>{
+it('switches scope in one sentence in Japanese and Spanish',async()=>{
+ const {translatorFor}=await import('../shared/i18n');
+ expect(translatorFor('mobile','ja')('Switch to {value1}',{value1:'予算'})).toBe('切り替え先：予算');
+ expect(translatorFor('mobile','es')('Switch to {value1}',{value1:'presupuesto'})).toBe('Cambiar a presupuesto');
+ const language=await import('../mobile/src/i18n/mobile-language');
+ const locale=vi.spyOn(language,'useMobileLanguage').mockReturnValue({language:'ja',status:'idle',t:translatorFor('mobile','ja')});
+ try{
+  const screen=await renderAnalysis(async()=>JSON.stringify(initialSettings));
+  expect(screen.labels()).toContain('切り替え先：予算');
+  expect(screen.labels()).not.toContain('Switch to budget');
+  screen.unmount();
+}finally{locale.mockRestore();}
+});
+it('keeps the reviewed Android budget revision on run',async()=>{
   const budget={...preview,mode:'budget',budgetRevision:42};
   const execute=vi.fn<AnalysisExecute>(async action=>{
     if(action==='settings')return JSON.stringify(initialSettings);
@@ -111,11 +142,7 @@ it('keeps the reviewed Android budget revision on run and follow-up',async()=>{
   try{
     screen.press('Switch to budget');
     await act(async()=>screen.control('Run analysis').props.onPress());
-    screen.enter('Question about this spending','How much remains?');
-    await act(async()=>screen.control('Ask').props.onPress());
-    for(const action of ['run','chat']){
-      expect(JSON.parse(execute.mock.calls.find(([name])=>name===action)![1])).toMatchObject({mode:'budget',budgetRevision:42});
-    }
+    expect(JSON.parse(execute.mock.calls.find(([name])=>name==='run')![1])).toMatchObject({mode:'budget',budgetRevision:42});
   }finally{screen.unmount();}
 });
 it('cancels a pending Android analysis when the date changes',async()=>{
@@ -215,6 +242,7 @@ it('asks once for a legacy key and records consent before analysis for its revis
     expect(JSON.parse(execute.mock.calls[1][1])).toEqual({provider:'openai',configurationRevision:configuration.revision});
     expect(screen.text()).toContain(analysis.analysis);
     screen.press('New analysis');
+    await screen.monthly();
     await act(async()=>{screen.control('Run analysis').props.onPress();});
     expect(alert).toHaveBeenCalledTimes(2);
     expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','consent','preview','run','preview','run']);
@@ -405,6 +433,7 @@ it('restores analysis display preferences and saves the next choice for the ledg
     expect(preferences.merchantSummary).toBe(true);
     await act(async()=>{screen.control('Run analysis').props.onPress();});
     screen.press('New analysis');
+    await screen.monthly();
     expect(screen.control('Share merchant summaries with AI').props.value).toBe(true);
     expect(screen.control('Include transaction details').props.value).toBe(true);
     expect(JSON.parse(execute.mock.calls.find(([action])=>action==='preferences')![1])).toMatchObject({merchantSummary:true,transactionDetails:true,expectedRevision:4});
@@ -467,27 +496,19 @@ it('keeps a newer preference choice when an earlier write fails',async()=>{
   } finally {screen.unmount();}
 });
 
-it('sends an explicit follow-up question with the retained analysis scope',async()=>{
+it('offers follow-ups through the reviewed Ask for the analyzed dates and sends nothing itself',async()=>{
   const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
     if(action==='settings')return JSON.stringify(initialSettings);
-    if(action==='chat')return JSON.stringify({analysis:'Synthetic follow-up.'});
     return JSON.stringify(action==='preview'?{...preview,...JSON.parse(body),comparison:{from:'2026-09-01',to:'2026-09-10',currencies:[]}}:analysis);
   });
-  const screen=await renderAnalysis(execute);
+  const ask=vi.fn((_config:unknown,_details:boolean,period?:{from:string;to:string})=>period?React.createElement('Text',null,'Reviewed Ask'):null);
+  const screen=await renderAnalysis(execute,{ask});
   try {
     await act(async()=>screen.control('Run analysis').props.onPress());
-    const question=screen.control('Question about this spending');
-    expect(question.props.multiline).toBe(true);
-    expect(question.props.onSubmitEditing).toBeUndefined();
-    act(()=>question.props.onChangeText('Which category changed most?'));
-    await act(async()=>screen.control('Ask').props.onPress());
-    const [action,body]=execute.mock.calls.find(([name])=>name==='chat')!;
-    expect(action).toBe('chat');
-    expect(JSON.parse(body)).toMatchObject({
-      provider:'openai',configurationRevision:configuration.revision,from:preview.from,to:preview.to,detail:false,mode:'ledger',merchantPatterns:'local',confirmed:true,consentMode:'provider',
-      messages:[{role:'assistant',content:analysis.analysis},{role:'user',content:'Which category changed most?'}],
-    });
-    expect(screen.labels()).toContain('AI: Synthetic follow-up.');
+    expect(screen.text()).toContain('Reviewed Ask');
+    expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({revision:configuration.revision}),false,{from:preview.from,to:preview.to});
+    expect(screen.labels()).not.toContain('Ask about your spending');
+    expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preview','run']);
   } finally {screen.unmount();}
 });
 

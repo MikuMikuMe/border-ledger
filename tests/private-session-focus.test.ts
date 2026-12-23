@@ -46,3 +46,24 @@ it.each(['a', 'b'])('focus verification retains a pending file only for the exac
     expect(fetcher).toHaveBeenCalledTimes(2);
   }
 });
+
+it.each(['a', 'b'])('returns the cursor and selection after verification only to the same owner (%s)', async user => {
+  let verify!: (response: Response) => void;
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response());
+  host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
+  await act(async () => { root!.render(createElement(PrivateSession, { children: createElement('input', { defaultValue: 'unsaved choice' }) })); });
+  const input = host.querySelector('input')!;
+  input.focus(); input.setSelectionRange(2, 7, 'backward');
+  fetcher.mockImplementationOnce(() => new Promise(resolve => { verify = resolve; }));
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  // jsdom keeps focus inside a hidden subtree; a browser drops it.
+  input.blur(); input.setSelectionRange(0, 0);
+  await act(async () => { verify(response(user)); });
+  if (user === 'a') {
+    expect(document.activeElement).toBe(input);
+    expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([2, 7, 'backward']);
+  } else {
+    expect(document.activeElement).toBe(document.body);
+    expect(input.isConnected).toBe(false);
+  }
+});

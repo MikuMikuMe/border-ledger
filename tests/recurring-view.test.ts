@@ -3,8 +3,8 @@ import { IdentityResponse as Response, privateFetchSpy } from './helpers/web-ses
 
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import App from '../src/App';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import App, { preloadViews } from '../src/App';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,6 +55,9 @@ const summary = {
   lastError: null,
   state: 'ready' as const,
 };
+
+// Idle time preloads these screens in the app.
+beforeAll(async () => { await preloadViews(); });
 
 describe('recurring workspace view', () => {
   let container: HTMLDivElement | null = null;
@@ -146,7 +149,7 @@ describe('recurring workspace view', () => {
     });
     await clickButton('Transit pass');
     const comparison = textAt('.recurring-comparison');
-    expect(comparison).toContain('+3.00 CAD');
+    expect(comparison).toContain('+CAD\u00a03.00');
     expect(comparison).toContain('Sep 5, 2026');
     expect(comparison).toContain('Oct 5, 2026');
     expect(comparison).not.toContain('90.00');
@@ -234,11 +237,11 @@ describe('recurring workspace view', () => {
         ? {stream:changed,history:[previous],nextCursor:null,classification:'unclassified'}
         : {stream:changed,history:[current],nextCursor:'older',classification:'unclassified'},
     });
-    expect(textAt('.recurring-changes')).toContain('+3.00 CAD');
+    expect(textAt('.recurring-changes')).toContain('+CAD\u00a03.00');
     await clickButton('Compare charges');
     expect(textAt('.recurring-comparison')).toBe('');
     await clickButton('Load more history');
-    expect(textAt('.recurring-comparison')).toContain('+3.00 CAD');
+    expect(textAt('.recurring-comparison')).toContain('+CAD\u00a03.00');
     expect(container?.querySelectorAll('.recurring-history-row')).toHaveLength(2);
   });
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createSqliteD1Fixture } from './helpers/sqlite-d1';
 import { handleWealthApi } from '../worker/wealth-http';
 import { BodyTooLargeError } from '../worker/security';
-import { createWealthImportPreview, upsertWealthAccount } from '../worker/wealth-store';
+import { commitWealthImport, createWealthImportPreview, upsertWealthAccount } from '../worker/wealth-store';
 import { previewDiagnostics } from '../worker/wealth-import-preview';
 import type { CsvPreviewRow } from '../worker/wealth-import-types';
 
@@ -27,7 +27,7 @@ describe('Wealth CSV HTTP payload boundaries', () => {
     expect(await createWealthImportPreview(f.db, context, input)).toEqual(preview);
   });
 
-  it('surfaces an unmatched global validation error on the first eligible row', async () => {
+  it('keeps a bank link parsing error on the offending account', async () => {
     const f = createSqliteD1Fixture();
     fixtures.push(f);
     await upsertWealthAccount(f.db, context, { id: 'maple', name: 'Maple', kind: 'manual_asset', mode: 'aggregate', currency: 'CAD' });
@@ -39,6 +39,43 @@ describe('Wealth CSV HTTP payload boundaries', () => {
     const preview = await createWealthImportPreview(f.db, context, { operationId: 'global-error', csv });
     expect(preview.rows[0].error).toBeTruthy();
     expect(preview.errors).toContainEqual(expect.objectContaining({ rowId: 'row-1' }));
+  });
+
+  it('keeps an unlocated quantity error off the account and blocks the invalid import', async () => {
+    const f = createSqliteD1Fixture();
+    fixtures.push(f);
+    const input = { operationId: 'missing-quantity', csv: [
+      'record_type,id,name,account_kind,account_mode,currency,active,source_id,date,kind,account_id,exchange,ticker,type,units',
+      'account,maple,Maple,brokerage,holdings,CAD,1,,,,,,,,',
+      'event,shares,,,,CAD,,shares,2026-03-01,opening_position,maple,TSX,SHOP,stock,10',
+    ].join('\n') };
+    const preview = await createWealthImportPreview(f.db, context, input);
+    expect(preview.errors).toEqual([{ rowId: '__portfolio__', rowIndex: -1, error: 'Invalid decimal quantity.' }]);
+    expect(preview.rows[0].error).toBeNull();
+    const stored = await f.db.prepare('SELECT error_count FROM wealth_import_previews WHERE id=? AND ledger_id=?')
+      .bind(preview.previewId, context.ledgerId).first();
+    expect(stored).toMatchObject({ error_count: 1 });
+    const replay = await createWealthImportPreview(f.db, context, input);
+    expect(replay.errors).toEqual(preview.errors);
+    await expect(commitWealthImport(f.db, context, preview.previewId, { expectedRevision: preview.revision }))
+      .rejects.toMatchObject({ code: 'invalid_csv' });
+  });
+
+  it('keeps every diagnostic when a full CSV exceeds the stored error count limit', async () => {
+    const f = createSqliteD1Fixture();
+    fixtures.push(f);
+    await upsertWealthAccount(f.db, context, { id: 'maple', name: 'Maple', kind: 'manual_asset', mode: 'aggregate', currency: 'CAD' });
+    const csv = [
+      'record_type,id,account_id,effective_date,from_mode,to_mode,opening_cash_minor,currency',
+      'mode_transition,t,maple,2026-01-02,aggregate,holdings,1000,CAD',
+      'mode_transition,u,maple,2026-01-03,aggregate,holdings,2000,CAD',
+      ...Array(9998).fill('unknown,x,,,,,,'),
+    ].join('\n');
+    const preview = await createWealthImportPreview(f.db, context, { csv });
+    expect(preview.errors).toHaveLength(10001);
+    const stored = await f.db.prepare('SELECT error_count FROM wealth_import_previews WHERE id=? AND ledger_id=?')
+      .bind(preview.previewId, context.ledgerId).first();
+    expect(stored).toMatchObject({ error_count: 10000 });
   });
 
   it('keeps a portfolio copy when a row error has identical wording', () => {

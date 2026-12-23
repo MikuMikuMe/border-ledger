@@ -101,8 +101,10 @@ function shapeDrag(options:GestureOptions,hit:Hit|null):Drag {
 }
 
 function followPointer(tree:HTMLElement,point:Point) {
- tree.style.setProperty('--lift-x',Math.max(8,Math.min(point.clientX-36,window.innerWidth-248))+'px');
- tree.style.setProperty('--lift-y',Math.max(8,point.clientY-84)+'px');
+ // Only the initial position needs to be inherited while the lift mounts.
+ const lift=tree.querySelector<HTMLElement>('.category-lift')??tree;
+ lift.style.setProperty('--lift-x',Math.max(8,Math.min(point.clientX-36,window.innerWidth-248))+'px');
+ lift.style.setProperty('--lift-y',Math.max(8,point.clientY-84)+'px');
 }
 
 function updateTarget(options:GestureOptions,position:GesturePosition) {
@@ -169,7 +171,10 @@ function startGesture(options:GestureOptions,start:Point,observe:Observe) {
   finish(destination,destination?undefined:'Choose a different drop location.');
  },()=>finish(null),signal);
  window.addEventListener('keydown',event=>{
-  if(event.key==='Escape')finish(null,'Category move cancelled.');
+  if(event.key!=='Escape')return;
+  finish(null,'Category move cancelled.');
+  const grip=options.tree.querySelector<HTMLElement>('.category-grip:focus');
+  if(position.active)grip?.scrollIntoView?.({block:'nearest',inline:'nearest',behavior:'instant'});
  },{signal});
  window.addEventListener('blur',()=>finish(null),{signal});
  window.addEventListener('scroll',()=>{if(!position.active)finish(null);},{capture:true,signal});
@@ -178,12 +183,6 @@ function startGesture(options:GestureOptions,start:Point,observe:Observe) {
 }
 
 type Begin=(name:string,start:Point,observe:Observe)=>void;
-
-function ignoreSyntheticClick(event:MouseEvent<HTMLDivElement>,until:number) {
- if(event.detail===0||performance.now()>=until)return;
- event.preventDefault();
- event.stopPropagation();
-}
 
 function startPointer(event:PointerEvent<HTMLDivElement>,name:string,begin:Begin) {
  if(event.button!==0||event.pointerType==='touch')return;
@@ -205,7 +204,7 @@ export function focusGrip(tree:HTMLElement|null,name:string,preventScroll=false)
 export function useCategoryDrag(options:Props) {
  const tree=useRef<HTMLDivElement>(null);
  const stop=useRef<(()=>void)|null>(null);
- const suppressClickUntil=useRef(0);
+ const suppressRelease=useRef(false);
  const [drag,setDrag]=useState<Drag|null>(null);
  useEffect(()=>()=>stop.current?.(),[]);
  useLayoutEffect(()=>{
@@ -221,13 +220,21 @@ export function useCategoryDrag(options:Props) {
   focusGrip(list,name,true);
   stop.current=startGesture({
    ...options,name,tree:list,render:setDrag,
-   onStop:dragged=>{stop.current=null;suppressClickUntil.current=dragged?performance.now()+220:0;},
+   onStop:dragged=>{stop.current=null;suppressRelease.current=dragged;},
   },start,observe);
  }
 
 
+ function clickCapture(event:MouseEvent<HTMLDivElement>) {
+  if(event.detail===0||!suppressRelease.current)return;
+  suppressRelease.current=false;
+  event.preventDefault();
+  event.stopPropagation();
+ }
+
  return {
-  tree,drag,clickCapture:(event:MouseEvent<HTMLDivElement>)=>ignoreSyntheticClick(event,suppressClickUntil.current),handling:()=>Boolean(stop.current),
+  tree,drag,clickCapture,handling:()=>Boolean(stop.current),
+  resetRelease:()=>{suppressRelease.current=false;},
   pointerDown:(event:PointerEvent<HTMLDivElement>,name:string)=>startPointer(event,name,begin),
   touchStart:(event:TouchEvent<HTMLDivElement>,name:string)=>startTouch(event,name,begin),
  };

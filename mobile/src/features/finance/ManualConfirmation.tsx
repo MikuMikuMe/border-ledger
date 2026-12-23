@@ -16,3 +16,9 @@ export function useManualConfirmation(){
   const local=useConfirmationState();
   return useContext(Context)??local;
 }
+
+// Undo targets revision zero. Editing or deleting that payment invalidates it.
+export function useRetireSavedPayment(){
+  const [,confirm]=useManualConfirmation();
+  return (id:string)=>confirm(current=>current.transactionId===id?{last:current.last}:current);
+}

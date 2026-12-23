@@ -138,11 +138,13 @@ describe('Category identity happy', () => {
       });
       const { operationId } = await apply(review);
       expect(operationId).toEqual(expect.any(String));
+      expect(await call()).toMatchObject({ undoMergeId: operationId });
       expect(await call('/resolve?name=Food')).toMatchObject({ categoryId: target.categoryId });
       expect(await category('Lunch')).toMatchObject({ parent: 'Dining' });
       const reverse = await call('/reversal-preview', { operationId }) as { version: string };
       expect(reverse).toMatchObject({ from: 'Dining', to: 'Meals', transactions: 3, version: expect.any(String) });
       await call('/reverse', { operationId, version: reverse.version });
+      expect(await call()).not.toHaveProperty('undoMergeId');
       expect(await category('Meals')).toEqual(source);
       expect(await category('Dining')).toEqual(target);
       expect(await category('Lunch')).toMatchObject({ parent: 'Meals' });
@@ -247,6 +249,33 @@ describe('Category identity failure', () => {
     } finally { await fixture.dispose(); }
   }, 60000);
 
+  it('stops offering a merge once the categories change again, and never to another person', async () => {
+    const { db, close } = createSqliteD1Fixture();
+    try {
+      await seed(db);
+      const { create, preview, apply, call } = api(db);
+      await create('Dining');
+      const { operationId } = await apply(await preview('Food', 'Dining'));
+      expect(await call()).toMatchObject({ undoMergeId: operationId });
+      expect(await api(db, SECOND_LEDGER).call()).not.toHaveProperty('undoMergeId');
+      await create('Gifts');
+      expect(await call()).not.toHaveProperty('undoMergeId');
+    } finally { close(); }
+  }, 60000);
+
+  it('stops offering a merge once a later payment makes undo impossible', async () => {
+    const { db, close } = createSqliteD1Fixture();
+    try {
+      await seed(db);
+      const { create, preview, apply, call } = api(db);
+      await create('Dining');
+      const { operationId } = await apply(await preview('Food', 'Dining'));
+      expect(await call()).toMatchObject({ undoMergeId: operationId });
+      await db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
+        VALUES ('later','personal','owner-account','2026-11-24','Cafe',-30,'CAD','Dining','expense','confirmed','statement','later')`).run();
+      expect(await call()).not.toHaveProperty('undoMergeId');
+    } finally { close(); }
+  }, 60000);
   it('refuses reversal if the detached archived identity changes', async () => {
     const { db, close } = createSqliteD1Fixture();
     try {

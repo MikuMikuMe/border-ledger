@@ -10,13 +10,13 @@
     "Owner authorization is required.": 1,
     "Refresh before saving.": 1,
     "Refresh native service state before continuing.": 1,
-    "The native operation was interrupted. Query its operation ID before continuing.": 1,
-    "The native service could not complete the request. Reconcile submitted operations before continuing.": 1,
+    "The action was interrupted. Check whether your change was saved before you continue.": 1,
     "The provider rate limit was reached. Wait and try again.": 1,
     "The provider rejected the API key. Replace it and try again.": 1,
+    "The request could not be completed. Check whether your change was saved before you continue.": 1,
     "The request is not valid.": 1,
-    "The server rejected this request. Refresh the data and review before trying again.": 2,
     "The service is offline.": 1,
+    "This change was not accepted. Refresh, check the details, then try again.": 2,
     "Update Border Ledger and sign in again.": 1,
     "Wealth access changed. Sign in again to continue.": 1
   },
@@ -72,17 +72,13 @@
     "Category restored.": 1,
     "Choose a different category location.": 1
   },
-  "mobile/src/features/finance/FinanceViews.tsx": {
-    "unavailable": 4
-  },
   "mobile/src/features/finance/ManualTransactions.tsx": {
     "Could not check submitted manual changes.": 1,
     "Could not check the submitted change. Try again when connected.": 1,
-    "Could not load possible duplicates.": 1,
+    "Could not load possible duplicates. Refresh and try again.": 1,
     "Duplicate decision saved.": 1,
     "Submitted change saved.": 1,
-    "The submitted change still needs review.": 1,
-    "Transaction saved.": 1
+    "The submitted change still needs review.": 1
   },
   "mobile/src/features/finance/PlanPanel.tsx": {
     "Enter a valid amount greater than zero.": 1
@@ -122,13 +118,7 @@
     "Latest known rate date": 1
   },
   "mobile/src/features/tools/ToolsViews.tsx": {
-    "Android": 1,
-    "connected": 1,
-    "disconnected": 1,
-    "none": 3,
-    "required": 1,
-    "row": 2,
-    "rows": 2
+    "Android": 1
   },
   "mobile/src/features/update/UpdateControls.tsx": {
     "Allow installs from Border Ledger in Android settings, then return here.": 1,
@@ -167,7 +157,7 @@
     "Border Ledger": 1
   },
   "src/App.tsx": {
-    "AI analysis": 1,
+    "Ask your ledger": 1,
     "Accounts & settings": 1,
     "America/Toronto": 1,
     "Asia/Shanghai": 1,
@@ -201,12 +191,11 @@
     "A previous save is unresolved. Retry this same entry to check safely.": 1,
     "Category updated, but Activity could not be refreshed. Refresh before editing an affected transaction.": 1,
     "Confirm the receipt currency before saving.": 1,
-    "Could not load possible duplicates.": 1,
-    "Could not restore the previous manual entry.": 1,
+    "Could not load possible duplicates. Refresh and try again.": 1,
+    "Could not restore your unfinished entry. Check Activity to see if it was saved before you add it again.": 1,
     "Could not update the match. Refresh and try again.": 1,
     "Duplicate confirmed.": 1,
     "Match dismissed.": 1,
-    "Save status is unknown. Retry this same entry to check safely.": 1,
     "Transaction saved, but refresh failed. Refresh to see the latest activity.": 1,
     "Transaction saved.": 1
   },

@@ -61,5 +61,5 @@ function BudgetSession({home,entry,view,children}:Route&{view:PlanView;children:
 }
 
 export function BudgetRoute({dark,home,entry}:Route&{dark:boolean}){
-  return <BudgetSymbols key={JSON.stringify(home.identity)}><BudgetScreen dark={dark} initialMonth={budgetReturn(entry,home)?.month} renderPlan={(view,body)=><BudgetSession entry={entry} home={home} view={view}>{body}</BudgetSession>}/></BudgetSymbols>;
+  return <BudgetSymbols key={JSON.stringify(home.identity)}><BudgetScreen dark={dark} refreshLedger={()=>NativeLedger.refreshSnapshot()} initialMonth={budgetReturn(entry,home)?.month} renderPlan={(view,body)=><BudgetSession entry={entry} home={home} view={view}>{body}</BudgetSession>}/></BudgetSymbols>;
 }

@@ -1,12 +1,14 @@
 import {ToolFailure} from './pulse-tool-error';
 
 const size=48;
+// Work on 4-pixel cells. The preset icons use a 1.85 line on a 24 grid, which is 3.7 of these 48.
+const cells=256,live=42,line=3.7,margin=32;
 function invalid():never{throw new ToolFailure('invalid_result');}
 
 type Neighbors={left:number;up:number;corner:number};
 type FilterSample=Neighbors&{filter:number};
 type ScanState={y:number;previous:Uint8Array;sums:Uint32Array};
-type Bounds={start:number;end:number};
+type Box={left:number;top:number;right:number;bottom:number};
 type InkStats={ink:number;edges:number};
 
 function paeth({left,up,corner}:Neighbors){
@@ -30,42 +32,77 @@ function predictor({filter,left,up,corner}:FilterSample){
 function scanRow(bytes:Uint8Array,{y,previous,sums}:ScanState){
   const offset=y*4097;
   let left=0,corner=0;
-  const row=Math.floor(y*size/1024)*size;
+  const row=(y>>>2)*cells;
   for(let x=0;x<1024;x++){
     const up=previous[x];
     left=(bytes[offset+x*4+4]+predictor({filter:bytes[offset],left,up,corner}))&255;
-    if(left>64&&Math.min(x,y,1023-x,1023-y)<32)invalid();
+    if(left>64&&Math.min(x,y,1023-x,1023-y)<margin)invalid();
     previous[x]=left;corner=up;
-    sums[row+Math.floor(x*size/1024)]+=left;
+    sums[row+(x>>>2)]+=left;
   }
 }
 
-function validateExtent({start,end}:Bounds){
-  if(end-start<16||Math.abs(end+start-47)>9)invalid();
-}
 function validateInk({ink,edges}:InkStats){
   if(ink<160||ink>930)invalid();
-  if(edges>220||edges<55)invalid();
+  if(edges>220||edges<40)invalid();
 }
-function checkShape(mask:Uint8Array){
-  let ink=0,edges=0,xMin=size,yMin=size,xMax=0,yMax=0;
+function inked(mask:Uint8Array,i:number){return mask[i]>=128;}
+function longerSide({left,top,right,bottom}:Box){return Math.max(right-left,bottom-top)+1;}
+function shape(mask:Uint8Array,side:number){
+  const box={left:side,top:side,right:-1,bottom:-1};
+  let ink=0,edges=0;
   for(let i=0;i<mask.length;i++){
-    if(mask[i]<128)continue;
-    const x=i%size,y=Math.floor(i/size);
-    ink++;xMin=Math.min(xMin,x);xMax=Math.max(xMax,x);yMin=Math.min(yMin,y);yMax=Math.max(yMax,y);
-    if(mask[i-1]<128)edges++;
-    if(mask[i-size]<128)edges++;
+    if(!inked(mask,i))continue;
+    const x=i%side,y=Math.floor(i/side);
+    ink++;
+    box.left=Math.min(box.left,x);box.right=Math.max(box.right,x);box.top=Math.min(box.top,y);box.bottom=Math.max(box.bottom,y);
+    if(x===0||!inked(mask,i-1))edges++;
+    if(!inked(mask,i-side))edges++;
   }
-  validateInk({ink,edges});
-  validateExtent({start:xMin,end:xMax});
-  validateExtent({start:yMin,end:yMax});
+  return {ink,edges,box};
 }
 
+function disc(radius:number){
+  const reach=Math.ceil(radius),near:number[]=[];
+  for(let y=-reach;y<=reach;y++)for(let x=-reach;x<=reach;x++)if(x*x+y*y<=radius*radius)near.push(y*cells+x);
+  return near;
+}
+
+// A provider often draws thinner lines than the presets. Widen them by the same amount on every side.
+function widen(mask:Uint8Array,radius:number){
+  if(radius<=0)return mask;
+  const out=new Uint8Array(mask.length),near=disc(radius);
+  for(let i=0;i<mask.length;i++){
+    if(!inked(mask,i))continue;
+    for(const step of near)if(i+step>=0&&i+step<out.length)out[i+step]=255;
+  }
+  return out;
+}
+
+// Centre the drawing and let its longer side fill the same space as a preset.
+function fit(mask:Uint8Array,box:Box){
+  const {left,top,right,bottom}=box,step=longerSide(box)/live;
+  const x0=(left+right+1-step*size)/2,y0=(top+bottom+1-step*size)/2,parts=4;
+  const at=(x:number,y:number)=>x<0||y<0||x>=cells||y>=cells?0:mask[Math.floor(y)*cells+Math.floor(x)];
+  return Uint8Array.from({length:size*size},(_,i)=>{
+    let sum=0;
+    for(let n=0;n<parts*parts;n++)sum+=at(x0+(i%size+(n%parts+.5)/parts)*step,y0+(Math.floor(i/size)+(Math.floor(n/parts)+.5)/parts)*step);
+    return Math.round(sum/parts/parts);
+  });
+}
+
+// Upright and level lines have one edge per cell of length, slanted ones up to 1.4.
+function thickness({ink,edges}:InkStats){return 1.1*ink/edges;}
+
 export function iconMask(bytes:Uint8Array){
-  const sums=new Uint32Array(size*size),previous=new Uint8Array(1024);
+  const sums=new Uint32Array(cells*cells),previous=new Uint8Array(1024);
   for(let y=0;y<1024;y++)scanRow(bytes,{y,previous,sums});
-  const extent=(n:number)=>Math.ceil((n+1)*1024/size)-Math.ceil(n*1024/size);
-  const mask=Uint8Array.from(sums,(sum,i)=>Math.round(sum/extent(i%size)/extent(Math.floor(i/size))));
-  checkShape(mask);
+  const drawn=Uint8Array.from(sums,sum=>Math.round(sum/16)),found=shape(drawn,cells),{box}=found;
+  const span=longerSide(box);
+  if(span<cells/4)invalid();
+  const wanted=line*span/live,missing=(wanted-thickness(found))/2;
+  const wide=widen(drawn,Math.min(missing*live/(live-line),margin/4));
+  const mask=fit(wide,shape(wide,cells).box);
+  validateInk(shape(mask,size));
   return btoa(String.fromCharCode(...mask));
 }

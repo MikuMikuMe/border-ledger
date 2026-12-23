@@ -49,10 +49,12 @@ function BudgetDetailsContent({data,accounts,busy,remove,assign,target,transfer,
   const { t } = useWebLanguage();
   const currency=data.settings.currency;
   const hasMissingCategoryRates=data.summary.categories.some(row=>row.missingTransactionIds.length>0);
+  const {cashMinor,unassignedMinor,futureReservedMinor:reservedMinor=null}=data.summary;
+  const heldByCategories=cashMinor===null||unassignedMinor===null||reservedMinor===null?null:Number(BigInt(cashMinor)-BigInt(unassignedMinor)-BigInt(reservedMinor));
   return <>
     <table className="budget-totals-table budget-funding-summary" aria-label={t("Budget totals")}><tbody>
-      <tr><th scope="row">{t("Available to assign")} <small>{currency}</small></th><td><strong>{money(data.summary.unassignedMinor,currency)}</strong>{data.summary.month!==data.currentMonth&&<><br/><small>{t("Current month only")}</small></>}</td></tr>
-      <tr><th scope="row">{t("Current cash")} <small>{currency}</small></th><td><strong>{money(data.summary.cashMinor,currency)}</strong><br/><small>{data.summary.cashMinor===null?t('Balance missing or stale'):t('As of {date}', { date: formatTimestamp(data.asOf) })}</small></td></tr>
+      <tr><th scope="row">{t("Available to assign")}</th><td><strong>{money(data.summary.unassignedMinor,currency)}</strong>{data.summary.month!==data.currentMonth&&<><br/><small>{t("Current month only")}</small></>}{heldByCategories!==null&&Number.isSafeInteger(heldByCategories)&&<><br/><small>{t("Held in categories {amount}",{amount:money(heldByCategories,currency)})}</small></>}{reservedMinor!==null&&reservedMinor>0&&<><br/><small>{t("Reserved for future months: {amount}",{amount:money(reservedMinor,currency)})}</small></>}</td></tr>
+      <tr><th scope="row">{t("Current cash")}</th><td><strong>{money(data.summary.cashMinor,currency)}</strong><br/><small>{data.summary.cashMinor===null?t('Balance missing or stale'):t('As of {date}', { date: formatTimestamp(data.asOf) })}</small></td></tr>
     </tbody></table>
     <section className="budget-section">
       <h2>{t("Categories")}</h2>

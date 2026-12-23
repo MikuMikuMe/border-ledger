@@ -1,6 +1,6 @@
 export default {
   "Where you spent": ["Where you spent","支出去向","支出去向","支出の内訳","Répartition des dépenses","En qué gastaste"],
-  "Category changes need complete rates for both periods.": ["Category changes need complete rates for both periods.","比较类别变化需要两个期间的完整汇率。","比較類別變化需要兩個期間的完整匯率。","カテゴリ別の変化を比較するには両期間の為替レートがすべて必要です。","La comparaison par catégorie nécessite tous les taux pour les deux périodes.","Para comparar las categorías se necesitan todos los tipos de cambio de ambos periodos."],
+  "Category changes need complete rates for both periods.": ["Category changes need complete rates for both periods.","比较类别变化需要两个期间的完整汇率。","比較類別變化需要兩個期間的完整匯率。","カテゴリー別の変化を比較するには両期間の為替レートがすべて必要です。","La comparaison par catégorie nécessite tous les taux pour les deux périodes.","Para comparar las categorías se necesitan todos los tipos de cambio de ambos periodos."],
   "New analysis": ["New analysis","新分析","新分析","新規分析","Nouvelle analyse","Nuevo análisis"],
   "Prepare an analysis": ["Prepare an analysis","准备分析","準備分析","分析を準備","Préparer une analyse","Preparar un análisis"],
   "Compare confirmed spending with the previous month. Your provider may charge for requests.": ["Compare confirmed spending with the previous month. Your provider may charge for requests.","与上月的已确认支出进行比较。服务商可能按请求收费。","與上月的已確認支出比較。服務商可能按請求收費。","確認済みの支出を前月と比較します。提供元がリクエスト料金を請求する場合があります。","Comparez les dépenses confirmées avec le mois précédent. Votre fournisseur peut facturer les requêtes.","Compara los gastos confirmados con el mes anterior. Tu proveedor puede cobrar por las solicitudes."],

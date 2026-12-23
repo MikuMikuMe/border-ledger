@@ -3,6 +3,9 @@ import type {PulseMemory,PulseSharing,PulseValue} from '../pulse-preferences';
 import {flags,providerNames,type EditorState} from '../pulse-settings-editor';
 
 const rows={
+  ask:['Ask your ledger','问问账本','問問帳本','家計簿に聞く','Interroger le registre','Pregunta al registro'],
+  puzzles:['Purchase puzzles','消费小谜题','消費小謎題','買い物クイズ','Énigmes d’achats','Acertijos de compras'],
+  puzzlesHelp:['Show an occasional question based on your payments. It is worked out here and sends nothing.','偶尔根据你的付款出一道小问题。只在本机计算，不发送任何内容。','偶爾根據你的付款出一道小問題。只在本機計算，不傳送任何內容。','支払いをもとにした質問をときどき表示します。この端末で計算し、何も送信しません。','Affiche parfois une question tirée de vos paiements. Le calcul se fait ici et rien n’est envoyé.','Muestra de vez en cuando una pregunta sobre tus pagos. Se calcula aquí y no se envía nada.'],
   discoveries:['Discoveries','发现','探索','発見','Découvertes','Descubrimientos'],
   question:['Questions','问题','問題','質問','Questions','Preguntas'],
   fact:['Facts','事实','事實','事実','Faits','Datos'],
@@ -48,12 +51,12 @@ const rows={
   merchantFields:['Merchant names, totals and payment counts.','商家名称、总额和付款笔数。','商家名稱、總金額和付款筆數。','店舗名、合計額、支払い回数。','Noms des commerçants, totaux et nombres de paiements.','Nombres de comercios, totales y número de pagos.'],
   paymentFields:['Dates, categories, currencies, amounts and payment status.','日期、类别、币种、金额和付款状态。','日期、類別、幣別、金額和付款狀態。','日付、分類、通貨、金額、支払い状況。','Dates, catégories, devises, montants et état des paiements.','Fechas, categorías, monedas, importes y estado de los pagos.'],
   bothFields:['Each payment also includes its merchant.','每笔付款还包含商家名称。','每筆付款也會包含商家名稱。','各支払いに店舗名も含まれます。','Le nom du commerçant figure aussi sur chaque paiement.','Cada pago también incluye el nombre del comercio.'],
-  permission:['Also enable “Allow transaction details” in AI analysis to use this option.','如需使用此选项，还需在 AI 分析中开启“允许交易明细”。','若要使用此選項，還需在 AI 分析中開啟「允許交易明細」。','この設定を使うには AI 分析で「取引の詳細を許可」も有効にしてください。','Activez aussi « Autoriser les détails des opérations » dans Analyse IA pour utiliser cette option.','Activa también «Permitir detalles de transacciones» en Análisis de IA para usar esta opción.'],
+  permission:['Also enable “Allow transaction details” in Ask your ledger to use this option.','如需使用此选项，还需在“问问账本”中开启“允许提供交易详情”。','若要使用此選項，還需在「問問帳本」中開啟「允許提供交易詳情」。','この設定を使うには「家計簿に聞く」で「取引詳細の提供を許可」も有効にしてください。','Activez aussi « Autoriser les détails des transactions » dans « Interroger le registre » pour utiliser cette option.','Activa también «Permitir detalles de transacciones» en «Pregunta al registro» para usar esta opción.'],
   confirm:['Confirm sharing','确认共享设置','確認分享設定','共有設定を確定','Confirmer le partage','Confirmar preferencias'],
   on:['On','开启','開啟','オン','Activé','Sí'],
   off:['Off','关闭','關閉','オフ','Désactivé','No'],
   help:['Saving sends nothing to a provider. Review each request before sending. Providers may keep past requests under their own policies.','保存设置不会向服务商发送内容。每次发送前请先检查。服务商可能根据自身政策保留过去的请求。','儲存設定不會傳送資料給供應商。每次傳送前請先檢查。供應商可能依自身政策保留過去的請求。','保存しても送信されません。送信前に毎回確認します。過去のリクエストは提供元のポリシーに従い保持される場合があります。','Enregistrer n’envoie rien au fournisseur. Vérifiez chaque demande avant l’envoi. Le fournisseur peut conserver les demandes passées selon ses propres règles.','Al guardar no se envían datos al proveedor. Revisa cada solicitud antes de enviarla. El proveedor puede conservar las anteriores según sus políticas.'],
-  setup:['Manage keys in AI analysis. Review sharing again after replacing a key.','请在 AI 分析中管理密钥，更换后请重新确认共享设置。','在 AI 分析中管理金鑰，替換後請重新確認分享設定。','AI 分析でキーを管理できます。交換後は共有設定を再度確認してください。','Gérez les clés dans Analyse IA. Vérifiez le partage après avoir remplacé une clé.','Gestiona las claves en Análisis de IA. Revisa las preferencias al cambiar la clave.'],
+  setup:['Manage keys in Ask your ledger. Review sharing again after replacing a key.','请在“问问账本”中管理密钥，更换后请重新确认共享设置。','在「問問帳本」中管理金鑰，替換後請重新確認分享設定。','「家計簿に聞く」でキーを管理できます。交換後は共有設定を再度確認してください。','Gérez les clés dans « Interroger le registre ». Vérifiez le partage après avoir remplacé une clé.','Gestiona las claves en «Pregunta al registro». Revisa las preferencias al cambiar la clave.'],
   providerHelp:['Review Pulse sharing in Settings → AI and privacy. Replacing a key resets those choices.','在设置 → AI 与隐私中检查 Pulse 共享设置。更换密钥会重置这些选项。','在設定 → AI 與隱私中檢查 Pulse 分享設定。更換金鑰會重設這些選項。','設定 → AI とプライバシーで共有設定を確認できます。キーの交換で設定はリセットされます。','Vérifiez le partage de Pulse dans Réglages → IA et confidentialité. Changer de clé réinitialise ces choix.','Revisa las opciones de Pulse en Ajustes → IA y privacidad. Cambiar la clave restablece estas preferencias.'],
   cancel:['Cancel','取消','取消','キャンセル','Annuler','Cancelar'],
   retry:['Retry','重试','重試','再試行','Réessayer','Reintentar'],
@@ -80,6 +83,7 @@ function sharingReview(text:Label,sharing:PulseSharing){
 }
 function valueName(text:Label,value:PulseValue){
   if(value.type==='discoveries')return text('discoveries')+' · '+text(value.mode);
+  if(value.type==='note')return value.text;
   if(value.type==='summary')return text(value.frequency);
   if(value.type==='question')return text(value.question)+' · '+text(value.period);
   return text(value.type)+' · '+text(value.topic);

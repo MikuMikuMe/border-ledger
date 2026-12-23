@@ -2,6 +2,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
+import {pulseMark} from '../shared/ui/pulse';
 
 const root = process.cwd();
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8').replace(/\r\n?/g, '\n');
@@ -32,6 +33,12 @@ describe('Android React Native production surface', () => {
     expect(launcherTag).toContain('android:windowSoftInputMode="adjustResize"');
   });
 
+  it('keeps a typed payment when the text size changes and still tells React Native the new size', () => {
+    const launcherTag = manifest.match(/<activity\b(?=[^>]*android:name="\.MainActivity")[^>]*>/s)?.[0] ?? '';
+    expect(launcherTag).toMatch(/android:configChanges="[^"]*\bfontScale\b/);
+    expect(reactActivity).toContain('getNativeModule("DeviceInfo") as? LifecycleEventListener)?.onHostResume()');
+  });
+
   it('accepts the React Native Threads login in the Android production static gate', () => {
     const output = execFileSync('pwsh', [
       '-NoProfile',
@@ -42,13 +49,24 @@ describe('Android React Native production surface', () => {
     expect(output).toContain('TASK5_STATIC_OK');
   }, 15_000);
 
+  it('uses the shared Border Ledger silhouette on the Android splash screen', () => {
+    const mark = read('android/app/src/main/res/drawable/pulse_mark.xml');
+    for(const path of pulseMark.paths)expect(mark).toContain(`android:pathData="${path}"`);
+    for(const [file,tone] of [['values',pulseMark.light],['values-night',pulseMark.dark]] as const){
+      const colors=[...read(`android/app/src/main/res/${file}/themes.xml`).matchAll(/pulse_mark_\d[ab]">(#\w+)/g)].map(([,color])=>color);
+      expect(colors).toEqual(tone.flat());
+    }
+  });
+
   it('keeps the installed launcher name while opening the shared React host', () => {
     expect(manifest).toContain('android:name=".MainActivity"');
     expect(manifest).toContain('android:icon="@drawable/border_ledger_logo"');
     expect(mainActivity).toContain('class MainActivity : BorderLedgerReactActivity()');
     expect(reactActivity).toContain('abstract class BorderLedgerReactActivity : ReactActivity(), NativeServiceHost');
     expect(androidTheme).toContain('Theme.AppCompat.DayNight.NoActionBar');
-    expect(existsSync(resolve(root, 'android/app/src/main/res/drawable-nodpi/border_ledger_logo.png'))).toBe(true);
+    expect(read('android/app/src/main/res/drawable/border_ledger_logo.xml')).toContain('<foreground android:drawable="@drawable/launcher_mark" />');
+    const launcher=read('android/app/src/main/res/drawable/launcher_mark.xml');
+    for(const path of pulseMark.paths)expect(launcher).toContain(`android:pathData="${path}"`);
   });
 
   it('enables Metro only for the app debug build', () => {

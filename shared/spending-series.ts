@@ -71,13 +71,16 @@ function chartLane({scope, rows}: Evidence, currency: string) {
   return { currency, rows, points, select, range, coveredMinor, totalMinor };
 }
 
+function laneCurrencies(rows: Evidence['rows'], unit: string | null) {
+  return unit ? [unit] : [...new Set(rows.map(row => row.currency))].sort();
+}
+
 export function chartSeries(payload: unknown, selection: ChartSelection) {
   const evidence = chartEvidence(payload, selection);
   if (!evidence) return null;
   const {scope, rows} = evidence;
   const unit = scope.reportingCurrency ?? scope.filters.currency;
-  const currencies = unit ? [unit] : [...new Set(rows.map(row => row.currency))].sort();
-  const lanes = currencies.map(currency => chartLane({
+  const lanes = laneCurrencies(rows, unit).map(currency => chartLane({
     scope, rows: unit ? rows : rows.filter(row => row.currency === currency),
   }, currency));
   return { scope, lanes, totalMinor: lanes.length === 1 ? lanes[0].totalMinor : null };
@@ -90,4 +93,11 @@ export async function readSelectedChart(selection: ChartSelection, read: (pinned
   };
   const chart = chartSeries(await read(pinned), pinned);
   return chart && matchesSelection(chart.scope, selection) ? chart : null;
+}
+
+/** The currency shown first when totals are not converted. */
+export function originalLane(chart:ChartSeries){
+  if(chart.scope.reportingCurrency||chart.scope.filters.currency)return;
+  if(chart.lanes.some(lane=>lane.currency==='CAD'))return 'CAD';
+  return chart.lanes[0]?.currency;
 }

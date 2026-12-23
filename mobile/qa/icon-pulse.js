@@ -42,10 +42,18 @@ export function iconProbe(data,base,settings){
   const rent=data.categories.find(row=>row.name==='Rent');
   if(!rent)throw new Error('Missing Rent');
   rent.categoryId??='qa-rent';
-  let pending,chosen;
+  let pending;
+  const chosenById=new Map();
   const decision=(change,{previewHash,nonce,expiresAt})=>JSON.stringify([change,previewHash,nonce,expiresAt]);
+  function targetFor(categoryId){
+    const row=data.categories.find(item=>item.categoryId===categoryId && [rent.categoryId,'qa-skin-care'].includes(categoryId));
+    if(!row)throw new Error('Unknown category');
+    return row;
+  }
   function check(target){
-    if(target.categoryId!==rent.categoryId||target.revision!==(rent.icon?.revision??0))throw new Error('Stale icon');
+    const row=targetFor(target.categoryId);
+    if(target.revision!==(row.icon?.revision??0))throw new Error('Stale icon');
+    return row;
   }
   function consume(request){
     if(request.operation!=='confirm'||request.consent!==true)throw new Error('Approval required');
@@ -65,17 +73,19 @@ export function iconProbe(data,base,settings){
     if(change.concept==='refuse')return JSON.stringify({version:1,operation,error:{code:'refused',source:'provider',mayHaveBeenCharged:true}});
     return JSON.stringify({version:1,operation,result:toolReply(change,proof)});
   }
-  function read(request){
-    if(request.readAsset!==rent.icon?.assetId)throw new Error('Asset unavailable');
-    return JSON.stringify({draft:chosen});
+  function read(row,request){
+    const draft=chosenById.get(row.categoryId);
+    if(!draft || request.readAsset!==row.icon.assetId)throw new Error('Asset unavailable');
+    return JSON.stringify({draft});
   }
   async function categoryAction(action,body){
     if(action!=='icon')return base.categoryAction(action,body);
     const input=JSON.parse(body);
-    check(input);
-    if(input.readAsset)return read(input);
-    chosen=input.custom?.draft;
-    rent.icon=iconChoice(input,chosen);
+    const row=check(input);
+    if(input.readAsset)return read(row,input);
+    const draft=input.custom?.draft;
+    row.icon=iconChoice(input,draft);
+    if(draft)chosenById.set(row.categoryId,draft);else chosenById.delete(row.categoryId);
     return '{"ok":true}';
   }
   return {...base,categoryAction,executePulse};

@@ -2,10 +2,14 @@ import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useState} from 'react';
 import {View} from 'react-native';
 import {Action,Copy} from '../finance/FinanceViews';
-import {formatMoney,transactionStatusLabel} from '../finance/model';
+import {formatMoney,transactionStatusLabel,signedAmount} from '../finance/model';
 import type {Alert} from './contracts';
 
-export const money=(value:Alert['affectedMoney'], locale?: string)=>value?formatMoney(value.amountMinor,value.currency,'code', locale):'unavailable';
+export const money=(value:Alert['affectedMoney'], locale?: string)=>{
+  if(!value)return 'unavailable';
+  // A positive review amount can be the size of a payment, so it gets no plus.
+  return BigInt(value.amountMinor)<0n?signedAmount(String(value.amountMinor),value.currency,locale):formatMoney(value.amountMinor,value.currency,'code', locale);
+};
 
 function SourceEvidence({dark,evidence}:{dark:boolean;evidence:Alert['sourceEvidence']}){
   const {t:translateUi,language:locale}=useMobileLanguage();

@@ -6,7 +6,7 @@ import { useWebLanguage } from '../i18n/web-language';
 import type {PlanOccurrence,RecurringPlan} from '../domain/recurring-plans';
 const labels = { expected: 'Expected', matched: 'Matched', pending: 'Pending', ambiguous: 'Review matches', potentially_missing: 'Possibly missing', not_assessable: 'Unable to assess' } as const;
 function Occurrence({item}:{item:PlanOccurrence}) {
-  const { formatMoney, formatDate, locale } = useWebFormats();
+  const { formatOriginalAmount, formatDate, locale } = useWebFormats();
   const { t, language } = useWebLanguage();
   const date = (value: string) => language === 'en' ? value : formatDate(value, { year: 'numeric' });
   return <p>
@@ -15,7 +15,7 @@ function Occurrence({item}:{item:PlanOccurrence}) {
     {item.status === 'ambiguous' && <> {t('({count} candidates)', { count: item.candidateCount.toLocaleString(locale) })}</>}
     {item.status === 'not_assessable' && <> {t('— sync or statement coverage is insufficient.')}</>}
     {item.status === 'potentially_missing' && <> {t('— a provider update may still be pending.')}</>}
-    {item.candidateDetails?.map(candidate => <span key={candidate.id}> · {date(candidate.date)}: {candidate.merchant}, {formatMoney(candidate.amountMinor, candidate.currency)} ({systemMessage(t, candidate.status)})</span>)}
+    {item.candidateDetails?.map(candidate => <span key={candidate.id}> · {date(candidate.date)}: {candidate.merchant}, {formatOriginalAmount(candidate.amountMinor, candidate.currency)} ({systemMessage(t, candidate.status)})</span>)}
     {item.candidateCount > 2 && <> {t('· Showing two; search Activity for the payee to review the rest.')}</>}
   </p>;
 }

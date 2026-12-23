@@ -19,7 +19,8 @@ module.exports = {...config, resolver: {...config.resolver, resolveRequest(conte
   if (request === '../../native/reminders') return {type:'sourceFile', filePath:path.join(__dirname, 'reminder-pulse.js')};
   if (request === '../../native/receiptScanner') return {type:'sourceFile', filePath:path.join(__dirname, 'receipt-scan.js')};
   const name = request.match(/(?:^|\/)native\/specs\/Native(\w+)$/)?.[1];
-  const nativeSessionGuard = name === 'Session' && path.basename(context.originModulePath) === 'JourneyHost.jsx';
-  if (!nativeSessionGuard && redirected.has(name)) return {type:'sourceFile', filePath:path.join(generated, name + '.js')};
+  // The host reads the real session and hands the real display storage to the stub service.
+  const nativeHost = ['Session', 'Preferences'].includes(name) && path.basename(context.originModulePath) === 'JourneyHost.jsx';
+  if (!nativeHost && redirected.has(name)) return {type:'sourceFile', filePath:path.join(generated, name + '.js')};
   return standardResolve(context, request, platform);
 }}};

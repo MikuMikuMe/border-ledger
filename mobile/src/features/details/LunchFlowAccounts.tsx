@@ -29,7 +29,7 @@ function LunchFlowAccountCard({dark,account,draft,disabled,onChange}:{dark:boole
   const currencyDisabled=disabled||!draft.selected;
   return <Card
       dark={dark}>
-    <Pressable accessibilityRole="checkbox" accessibilityLabel={translateUi("{value1} Lunch Flow account {value2}", {value1: String(draft.selected?'Deselect':'Select'), value2: String(account.name)})} accessibilityState={{checked:draft.selected,disabled:selectionDisabled}}
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={draft.selected?translateUi("Deselect Lunch Flow account {value1}", {value1: String(account.name)}):translateUi("Select Lunch Flow account {value1}", {value1: String(account.name)})} accessibilityState={{checked:draft.selected,disabled:selectionDisabled}}
       disabled={selectionDisabled}
       onPress={()=>onChange({...draft,selected:!draft.selected})} style={styles.choice}>
       <Copy

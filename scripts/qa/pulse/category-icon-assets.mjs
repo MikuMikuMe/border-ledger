@@ -42,11 +42,29 @@ ${entries.join('\n')}
   console.log(JSON.stringify({icons:entries.length,side,write}));
 }
 
+async function generatePulse(icons){
+  for(const [key,{path,grid,stroke}] of Object.entries(icons)){
+    const paint=stroke?`fill="none" stroke="black" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"`:'fill="black"';
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${grid*4}" height="${grid*4}" viewBox="0 0 ${grid} ${grid}"><path d="${path}" ${paint}/></svg>`;
+    await emit('mobile/assets/icons/pulse-'+key+'.png',await sharp(Buffer.from(svg)).png().toBuffer());
+  }
+}
+
+async function generateMark({paths,...tones}){
+  for(const [tone,lines] of Object.entries(tones)){
+    const body=paths.map((path,i)=>`<linearGradient id="g${i}"><stop stop-color="${lines[i][0]}"/><stop offset="1" stop-color="${lines[i][1]}"/></linearGradient><path d="${path}" fill="url(#g${i})"/>`).join('');
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24">${body}</svg>`;
+    await emit(`mobile/assets/icons/pulse-mark-${tone}.png`,await sharp(Buffer.from(svg)).png().toBuffer());
+  }
+}
+
 const vite=await createServer({configFile:false,envDir:false,server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
 try{
   const {symbols}=await vite.ssrLoadModule('/shared/category-symbols.ts');
-  const {icon}=await vite.ssrLoadModule('/shared/ui/pulse.ts');
+  const {icon,pulseIcons,pulseMark}=await vite.ssrLoadModule('/shared/ui/pulse.ts');
   await generate(symbols,icon);
+  await generatePulse(pulseIcons);
+  await generateMark(pulseMark);
 }finally{
   await vite.close();
 }

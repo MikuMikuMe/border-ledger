@@ -3,7 +3,7 @@ import type {D1Database} from './db-types';
 import type {FinancialContext} from './financial-authority';
 import {listCategoryTree,createCategory,createCategoryAtVersion,moveCategory,removeCategory,type CategoryTree} from './category-store';
 import {archiveCategory,restoreCategory,previewCategoryCleanup,applyCategoryCleanup} from './category-management';
-import { previewCategoryReversal, reverseCategoryMerge } from './category-reversal';
+import { previewCategoryReversal, reverseCategoryMerge, undoableMerge } from './category-reversal';
 import { previewCategoryPurge, purgeCategory } from './category-purge';
 import { reconcileCategoryIdentities } from './pulse-storage';
 import { immutableFinancialContext } from './financial-authority';
@@ -85,9 +85,17 @@ function categoryError(error:unknown) {
  if(error instanceof Error&&error.message.startsWith('Category cleanup conflict'))return json({code:'category_conflict',message:'Categories or budgets changed. Refresh categories or preview and retry.'},409);
  throw error;
 }
+// Later payments or budget changes can make the last merge permanent.
+async function usableMerge(db:D1Database,context:FinancialContext,treeVersion:string) {
+ const id=await undoableMerge(db,context,treeVersion);
+ return id?previewCategoryReversal(db,context,id).then(()=>id,()=>undefined):undefined;
+}
 async function categoryGet(db:D1Database,context:FinancialContext,url:URL,root:string) {
  if(url.pathname===root+'/resolve')return resolveCategory(db,context,url.searchParams);
- if(url.pathname===root)return json(categoryResponse(await listCategoryTree(db,context)));
+ if(url.pathname===root){
+  const tree=await listCategoryTree(db,context);
+  return json({...categoryResponse(tree),undoMergeId:await usableMerge(db,context,tree.treeVersion)});
+ }
  return json({code:'not_found',message:'Not found'},404);
 }
 export async function handleCategoryApi(request:Request,db:D1Database,context:FinancialContext,route:string|{root:string;sessionKey?:string}):Promise<Response|null> {

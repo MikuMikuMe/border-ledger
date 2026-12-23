@@ -33,7 +33,7 @@ function Samples({dark, appearanceMode, choose}) {
     <StatusBar barStyle={statusBarStyle('shell', dark)}/>
     <View style={{padding: 20, gap: 16}}>
       <View style={{...row, alignItems: 'center'}}>
-        <PulseMark color={p.accent}/>{sample('title', 'page')}
+        <PulseMark dark={dark}/>{sample('title', 'page')}
       </View>
       <View style={row}>{sample('total', 'hero')}{sample('currency', 'support', p.muted)}</View>
       <View style={{...row, justifyContent: 'space-between'}}>

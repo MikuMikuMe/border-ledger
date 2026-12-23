@@ -8,14 +8,14 @@ export function usableRow(sample, expected) {
   const actual = [route, query, revision, focused, selectable, rows];
   const wanted = ['Transactions', expected.query, expected.revision, true, true, expected.rows];
   if (!isDeepStrictEqual(actual, wanted)) return null;
-  const label = rows[0]?.[1] ?? null;
+  const label = rows[0] ?? null;
   return label === expected.previous ? null : label;
 }
 
 function options(categories, query, parent = null, prefix = '') {
   return categories.filter(row => row.parent === parent && !row.archived).flatMap(({name}) => {
     const label = prefix + name;
-    const current = label.toLowerCase().includes(query) ? [[name, label]] : [];
+    const current = label.toLowerCase().includes(query) ? [label] : [];
     return current.concat(options(categories, query, name, label + ' / '));
   });
 }
@@ -28,7 +28,7 @@ function arm({query, revision}) {
     mark.at = performance.now();
     mark.revision++;
     function feedback() {
-      const field = document.querySelector('.category-picker-extra input');
+      const field = document.querySelector('.draft-category [role=combobox]');
       const form = document.querySelector('.manual-form input');
       if (query ? field.value === query : form?.getClientRects().length) {
         mark.feedback = performance.now();
@@ -42,26 +42,29 @@ function arm({query, revision}) {
 }
 
 function observe() {
-  const select = document.querySelector('.category-picker > select');
-  const input = document.querySelector('.category-picker-extra input');
+  const input = document.querySelector('.draft-category [role=combobox]');
+  const list = document.getElementById(input.getAttribute('aria-controls'));
+  const rows = Array.from(list.querySelectorAll('.category-matches [role=option]'));
+  const first = rows[0];
   function visible(element) {
     const box = element.getBoundingClientRect();
-    return element === document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   }
   return {
     ...window.pulse, usable: performance.now(), query: input.value,
     focused: document.activeElement === input && !input.matches(':disabled') && visible(input),
     route: document.querySelector('nav [aria-current="page"]')?.textContent,
-    selectable: visible(select) && !select.matches(':disabled') && !select.options[1]?.disabled,
-    rows: Array.from(select.options).slice(1).map(option => [option.value, option.label]),
+    selectable: input.getAttribute('aria-expanded') === 'true' && first?.matches('[aria-selected=true]:enabled')
+      && input.getAttribute('aria-activedescendant') === first.id && visible(first),
+    // The preceding aria-hidden category tile may contain a decorative initial.
+    rows: rows.map(option => option.lastChild.nodeValue),
   };
 }
 
 async function interact(page, query) {
   if (query) return page.keyboard.press(query.at(-1));
   await page.click('.transaction-entry .section-heading > button:has-text("Add transaction")');
-  await page.click('.category-picker-extra summary');
-  await page.click('.category-picker-extra input:enabled');
+  await page.click('.draft-category [role=combobox]:enabled');
 }
 
 function recordInput(trace, sample, expected) {
@@ -69,7 +72,7 @@ function recordInput(trace, sample, expected) {
   const id = 'web-' + revision;
   const base = {id, revision, route: 'transactions'};
   trace.events.push({...base, kind: 'input', at: sample.at, release: sample.release, previous,
-    action: query ? 'query' : 'picker', previousRevision: revision - 1, expected: rows[0][1]});
+    action: query ? 'query' : 'picker', previousRevision: revision - 1, expected: rows[0]});
   trace.events.push({...base, kind: 'feedback', at: sample.feedback});
   return {base, id, frameId: id + '-raf'};
 }
@@ -100,8 +103,11 @@ async function openTransactions(page, narrow) {
 }
 
 async function selectRent(page, output) {
-  await page.locator('.category-picker > select').press('ArrowDown');
-  await page.waitForFunction(() => document.querySelector('.category-picker > select')?.value === 'Rent');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => {
+    const input = document.querySelector('.draft-category [role=combobox]');
+    return input.value === 'Rent' && input.getAttribute('aria-expanded') === 'false' && input.validity.valid;
+  });
   await page.screenshot({path: join(output, 'web-selected.png')});
 }
 
@@ -109,7 +115,7 @@ export async function captureWeb(context) {
   const {fixture, output} = context;
   const trace = {host: 'web', events: [], frames: [],
     revisionSource: 'Trusted input sequence starting at fixture revision, not a server revision',
-    method: 'Native select options after manual search focus. Animation frame proxy only, no physical presentation or IME claim.'};
+    method: 'Focused category combobox with active, selectable match. Animation frame proxy only, no physical presentation or IME claim.'};
   try {
     await withWebApp(context, async page => {
       await openTransactions(page, context.narrow);

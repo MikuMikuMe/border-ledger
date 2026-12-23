@@ -64,7 +64,7 @@ async function inspectMonth(page,ctx,width){
   await feb.getByRole('button').press('Enter');
   check(width+' active month row',await feb.getByRole('button').getAttribute('aria-pressed'),'true');
   check(width+' full month with empty end date',await readings(page),['Through Feb 28 · 726.20 CAD','Feb 1 – Feb 28 · 726.20 CAD']);
-  check(width+' Ask indicates full period',await page.locator('[data-focus=home-ask]').innerText(),'Ask · Jan 6 – Mar 9');
+  check(width+' Ask indicates selected interval',await page.locator('[data-focus=home-ask]').innerText(),'Ask · Feb 1 – Feb 28');
   await capture(page,output,width+'-monthly');
   check(width+' unambiguous See all',await button(page,'See all').count(),1);
   await button(page,'Show more payments').click();

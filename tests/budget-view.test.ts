@@ -104,9 +104,42 @@ describe('budget view',()=>{
    await saveManualCash(f.db,owner,{id:'cash',name:'Wallet',currency:'CAD',amountMinor:10000});
    await setBudgetAllocation(f.db,owner,{month:'2026-11',category:'Food',assignedMinor:5000});
    await setBudgetAllocation(f.db,owner,{month:'2026-12',category:'Food',assignedMinor:-5000});
-   expect((await readBudgetView(f.db,owner,'2026-10',{now:()=>new Date('2026-10-20T12:00:00Z')})).summary.unassignedMinor).toBe(5000);
+   const first=await readBudgetView(f.db,owner,'2026-10',{now:()=>new Date('2026-10-20T12:00:00Z')});
+   expect(first.summary.unassignedMinor).toBe(5000);
+   expect(first.summary).toMatchObject({futureReservedMinor:5000});
    await setBudgetAllocation(f.db,owner,{month:'2026-11',category:'Rent',assignedMinor:-5000});
-   expect((await readBudgetView(f.db,owner,'2026-10',{now:()=>new Date('2026-10-20T12:00:00Z')})).summary.unassignedMinor).toBe(10000);
+   const second=await readBudgetView(f.db,owner,'2026-10',{now:()=>new Date('2026-10-20T12:00:00Z')});
+   expect(second.summary.unassignedMinor).toBe(10000);
+   expect(second.summary).toMatchObject({futureReservedMinor:0});
   }finally{f.close();}
  });
+  it('explains the cinema bridge: cash minus held positives minus the April reservation',async()=>{
+   const f=createSqliteD1Fixture();try {
+    const clock=()=>new Date('2026-03-09T12:00:00Z');
+    await configureBudget(f.db,owner,'CAD','2026-02');
+    await addAccount(f.db);
+    await saveManualCash(f.db,owner,{id:'cash',name:'Wallet',currency:'CAD',amountMinor:100000});
+    await saveManualCash(f.db,owner,{id:'override',name:'Everyday',accountId:'acct',currency:'CAD',amountMinor:0});
+    await setBudgetAllocation(f.db,owner,{month:'2026-03',category:'Entertainment',assignedMinor:50000});
+    await f.db.prepare("INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id) VALUES('tx','acct','2026-03-08','Cinema',-35000,'CAD','Entertainment','expense','confirmed','manual','fp1','personal')").run();
+    await setBudgetAllocation(f.db,owner,{month:'2026-03',category:'Food',assignedMinor:2500});
+    await setBudgetAllocation(f.db,owner,{month:'2026-04',category:'Entertainment',assignedMinor:1000});
+    const view=await readBudgetView(f.db,owner,'2026-03',{now:clock});
+    expect(view.summary).toMatchObject({cashMinor:100000,futureReservedMinor:1000,unassignedMinor:81500});
+    expect(view.summary.categories).toMatchObject([{category:'Entertainment',availableMinor:15000},{category:'Food',availableMinor:2500}]);
+    const held=view.summary.categories.reduce((sum,row)=>sum+Math.max(0,row.availableMinor!),0);
+    expect(held).toBe(17500);
+    expect(view.summary.cashMinor!-held-view.summary.futureReservedMinor!).toBe(view.summary.unassignedMinor);
+   }finally{f.close();}
+  });
+  it('withholds the future reservation when the displayed total is unavailable',async()=>{
+   const f=createSqliteD1Fixture();try {
+    await configureBudget(f.db,owner,'CAD','2026-10');
+    await addAccount(f.db);
+    await setBudgetAllocation(f.db,owner,{month:'2026-11',category:'Food',assignedMinor:3000});
+    const view=await readBudgetView(f.db,owner,'2026-10',{now:()=>new Date('2026-10-20T12:00:00Z')});
+    expect(view.summary.unassignedMinor).toBeNull();
+    expect(view.summary).toMatchObject({futureReservedMinor:null});
+   }finally{f.close();}
+  });
 });

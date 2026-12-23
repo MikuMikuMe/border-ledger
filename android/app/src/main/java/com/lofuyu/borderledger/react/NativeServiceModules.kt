@@ -241,6 +241,7 @@ class LedgerModule(context: ReactApplicationContext, private val r: NativeServic
             category = q.text("category"),
             from = q.text("from"),
             to = q.text("to"),
+            accountId = q.text("accountId"),
         )
         activityPayload(r.container.ledgerRepository.readOwnerTransactions(query))
     }

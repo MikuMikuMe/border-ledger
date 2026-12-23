@@ -47,11 +47,18 @@ describe('category picker',()=>{
   const select=el.querySelector('select')!;
   act(()=>{select.value='Food';select.dispatchEvent(new Event('change',{bubbles:true}));});
   expect(onChange).toHaveBeenCalledWith('Food');
-  const disclosure=[...el.querySelectorAll('summary')].find(node=>node.textContent==='Search or create a category')!;
-  expect(disclosure.parentElement?.hasAttribute('open')).toBe(false);
-  act(()=>disclosure.click());
-  const input=el.querySelector('input')!;
-  act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Coffee');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const input=el.querySelector<HTMLInputElement>('input[aria-label="Search categories"]')!;
+  onChange.mockClear();
+  setInput(input,'Foo');
+  const results=el.querySelectorAll('.category-picker-search button');
+  expect(results[0].textContent).toContain('Food');
+  expect(results[1].textContent).toContain('Create “Foo”');
+  const enter=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
+  act(()=>{input.dispatchEvent(enter);});
+  expect(enter.defaultPrevented).toBe(true);
+  expect(onChange).toHaveBeenCalledWith('Food');
+  expect(api).toHaveBeenCalledTimes(1);
+  setInput(input,'Coffee');
   await act(async()=>el.querySelector('button')!.click());
   expect(api).toHaveBeenCalledWith('/api/categories',expect.objectContaining({method:'POST',body:JSON.stringify({name:'Coffee'})}));
   expect(onChange).toHaveBeenCalledWith('Coffee');act(()=>root.unmount());el.remove();
@@ -68,6 +75,70 @@ describe('category picker',()=>{
  });
 });
 
+const setInput=(input:HTMLInputElement,value:string)=>act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));});
+const setSelect=(select:HTMLSelectElement,value:string)=>act(()=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));});
+
+function renameSetup({value,onChange,onCleanup,seeds}:{value:string;onChange:(value:string)=>void;onCleanup:()=>void;seeds:Array<Array<Record<string,unknown>>>}) {
+ const queue:unknown[]=seeds.map(categories=>({categories,treeVersion:'v1'}));
+ const api=vi.fn(async(path:string,init?:RequestInit)=>{
+  if(init?.method==='POST'){
+   const body=JSON.parse(init.body as string);
+   if(path==='/api/categories/preview')return {from:body.from,to:body.to,treeVersion:'v1',version:'a'.repeat(64),transactions:1,plans:0,budget:{},aliases:[],children:[],conflicts:[],retained:false};
+   if(path==='/api/categories/cleanup')return {ok:true};
+   return {ok:true};
+  }
+  const next=queue.shift();
+  return next??{categories:seeds.at(-1),treeVersion:'v1'};
+ });
+ const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+ const button=(name:string)=>[...el.querySelectorAll('button')].find(node=>node.ariaLabel===name||node.textContent===name)!;
+ const rename=async(from:string,to:string)=>{
+  await act(async()=>root.render(createElement(CategoryPicker,{api:api as never,value,onChange,onCleanup,disabled:false})));
+  act(()=>el.querySelector<HTMLElement>('.category-picker-manage summary')!.click());
+  act(()=>button(`More actions for ${from}`).click());
+  act(()=>button('Rename or merge…').click());
+  const source=el.querySelector<HTMLSelectElement>('label[for] select, .category-merge-panel select')??[...el.querySelectorAll('select')].at(-1)!;
+  setSelect(source,from);
+  const target=[...el.querySelectorAll<HTMLInputElement>('.category-merge-panel input')].at(-1)!;
+  setInput(target,to);
+  const previewButton=[...el.querySelectorAll('button')].find(node=>node.textContent==='Preview changes')!;
+  await act(async()=>previewButton.click());
+  const confirm=[...el.querySelectorAll('button')].find(node=>node.textContent==='Confirm changes')!;
+  await act(async()=>confirm.click());
+ };
+ return {api,el,root,rename};
+}
+
+it('rewrites the picker value and fires onCleanup when the manager renames the selected category',async()=>{
+ const onChange=vi.fn(),onCleanup=vi.fn();
+ const {api,el,root,rename}=renameSetup({value:'Food',onChange,onCleanup,seeds:[
+  [{name:'Food',archived:false},{name:'Travel',archived:false}],[{name:'Groceries',archived:false},{name:'Travel',archived:false}],
+ ]});
+ try{
+  await rename('Food','Groceries');
+  expect(api.mock.calls.map(([path])=>path)).toContain('/api/categories/preview');
+  expect(api.mock.calls.map(([path])=>path)).toContain('/api/categories/cleanup');
+  expect(onChange).toHaveBeenCalledWith('Groceries');
+  expect(onCleanup).toHaveBeenCalledTimes(1);
+ }finally{act(()=>root.unmount());el.remove();}
+});
+
+it('does not rewrite the picker value when the manager renames an unselected category',async()=>{
+ const onChange=vi.fn(),onCleanup=vi.fn();
+ const {api,el,root,rename}=renameSetup({value:'Food',onChange,onCleanup,seeds:[
+  [{name:'Food',archived:false},{name:'Travel',archived:false}],[{name:'Food',archived:false},{name:'Journeys',archived:false}],
+ ]});
+ try{
+  await rename('Travel','Journeys');
+  expect(api.mock.calls.map(([path])=>path)).toContain('/api/categories/preview');
+  expect(api.mock.calls.map(([path])=>path)).toContain('/api/categories/cleanup');
+  expect(onChange).not.toHaveBeenCalled();
+  // HEAD semantics: managerChanged fires onCleanup for any rename (from&&to), selected or not; only the value rewrite is gated on from===value.
+  expect(onCleanup).toHaveBeenCalledTimes(1);
+  expect(el.querySelector('select')?.value).toBe('Food');
+ }finally{act(()=>root.unmount());el.remove();}
+});
+
 it('keeps an enclosing transaction intact and returns focus after the removed row disappears on refresh',async()=>{
  const rent={name:'Rent',categoryId:'rent-id',archived:true};
  const food={name:'Food',categoryId:'food-id',archived:false};
@@ -82,10 +153,15 @@ it('keeps an enclosing transaction intact and returns focus after the removed ro
  const button=(name:string)=>[...el.querySelectorAll('button')].find(node=>node.ariaLabel===name||node.textContent===name)!;
  try{
   await act(async()=>root.render(createElement('form',{onSubmit},createElement(CategoryPicker,{api,value:'Food',onChange,disabled:false}))));
-  act(()=>el.querySelector<HTMLElement>('.category-picker-manage summary')!.click());
+  const summary=el.querySelector<HTMLElement>('.category-picker-manage summary')!;
+  expect(button('Actions for Rent')).toBeUndefined();
+  act(()=>summary.click());
   act(()=>button('Actions for Rent').click());
   await act(async()=>button('Delete permanently…').click());
   const confirm=button('Delete permanently');
+  act(()=>summary.click());
+  act(()=>summary.click());
+  expect(button('Delete permanently')).toBe(confirm);
   await act(async()=>{confirm.click();confirm.click();});
   expect(api.mock.calls.map(([path])=>path)).toEqual(['/api/categories','/api/categories/purge-preview','/api/categories/purge','/api/categories']);
   expect(button('Actions for Rent').disabled).toBe(true);

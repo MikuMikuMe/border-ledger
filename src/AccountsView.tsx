@@ -1,7 +1,7 @@
 import {accountBalance,accountCopy,accountTime} from '../shared/i18n/pulse-accounts';
 import {formatMoney} from './domain/format';
 import './accounts.css';
-import {useEffect,useId,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowUpRight,FileUp,Landmark,MoreHorizontal,RefreshCw,ShieldCheck,X} from 'lucide-react';
 import {systemMessage} from '../shared/i18n';
 import {useWebLanguage} from './i18n/web-language';
@@ -56,6 +56,8 @@ function PlaidAccountSelectionDialog({
   </section>;
 }
 
+export type ReportingField = 'weekStartsOn' | 'reportingTimezone' | 'preferredCurrency';
+
 export function AccountsView({
   api,
   identity,
@@ -68,6 +70,7 @@ export function AccountsView({
   weekStartsOn,
   preferredCurrency,
   preferencesBusy,
+  reportingFailure,
   onReportingPreferencesChange,
   onConnect,
   onConfirmConnection,
@@ -88,7 +91,8 @@ export function AccountsView({
   weekStartsOn: WeekStartsOn;
   preferredCurrency: CurrencyCode | null;
   preferencesBusy: boolean;
-  onReportingPreferencesChange: (next: { reportingTimezone: ReportingTimezone; weekStartsOn: WeekStartsOn; preferredCurrency: CurrencyCode | null }) => void;
+  reportingFailure: {field: ReportingField; detail: string | null} | null;
+  onReportingPreferencesChange: (next: { field: ReportingField; reportingTimezone: ReportingTimezone; weekStartsOn: WeekStartsOn; preferredCurrency: CurrencyCode | null }) => void;
   onConnect: () => void;
   onConfirmConnection: (accountIds: string[]) => void;
   onCancelConnection: () => void;
@@ -99,6 +103,22 @@ export function AccountsView({
 }) {
   const { t } = useWebLanguage();
   const [policyOpen, setPolicyOpen] = useState(false);
+  const errorId = useId();
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const pendingSelect = useRef<HTMLSelectElement | null>(null);
+  useLayoutEffect(() => {
+    if (preferencesBusy) return;
+    const select = pendingSelect.current;
+    pendingSelect.current = null;
+    if (select?.isConnected && document.activeElement === document.body) select.focus({preventScroll: true});
+  }, [preferencesBusy]);
+  useEffect(() => {
+    if (reportingFailure) errorRef.current?.scrollIntoView?.({block: 'nearest'});
+  }, [reportingFailure]);
+  const failure = reportingFailure && <p id={errorId} role="alert" ref={errorRef} className="reporting-error">
+    {t("We couldn’t confirm the save. Try again.")}
+    {reportingFailure.detail && ' ' + systemMessage(t, reportingFailure.detail)}
+  </p>;
 
   return <>
     <h1 className="compact-page-title">{t("Accounts & settings")}</h1>
@@ -108,7 +128,7 @@ export function AccountsView({
     {identity&&<PulsePreferences key={JSON.stringify([identity.userId,identity.ledgerId])} api={api} identity={identity} onAnalysis={()=>onNavigate('analysis')}/>}
     <LanguagePicker setting />
     <nav className="account-settings-links" aria-label={t("Account settings")}>
-      <a className="text-button" href="#reporting-settings">{t("Reporting")}</a>
+      <a className="text-button" href="#reporting-settings">{t("Currency and dates")}</a>
       <a className="text-button" href="#category-settings">{t("Categories")}</a>
       <a className="text-button" href="#data-policy">{t("Data policy")}</a>
     </nav>
@@ -126,23 +146,26 @@ export function AccountsView({
     <LunchFlowSection onWorkspaceRefresh={onWorkspaceRefresh} />
     </div>
     <section className="settings-layout">
-      <section id="reporting-settings" className="panel settings-panel" tabIndex={-1}>
-        <h2>{t("Reporting settings")}</h2>
+      <section id="reporting-settings" className="panel settings-panel" tabIndex={-1}
+        onChangeCapture={({target}) => {
+          if (target instanceof HTMLSelectElement && target === document.activeElement) pendingSelect.current = target;
+        }}>
+        <h2>{t("Currency and dates")}</h2>
         <div className="settings-row">
-          <div><strong>{t("Total spending currency")}</strong><span>{t("Used by Overview and AI analysis. Original amounts and missing rates stay visible.")}</span></div>
-          <select value={preferredCurrency ?? ''} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn, preferredCurrency: event.target.value ? event.target.value as CurrencyCode : null })} aria-label={t("Preferred reporting currency")}>
-            <option value="">{t("Source currencies (no conversion)")}</option>{supportedCurrencyCodes.map((code) => <option key={code} value={code}>{t('{currency} · reporting target', {currency: code})}</option>)}
+          <div><strong>{t("Currency for totals")}</strong><span>{t("Used by Overview and AI analysis. Original amounts and missing rates stay visible.")}</span>{reportingFailure?.field === 'preferredCurrency' && failure}</div>
+          <select value={preferredCurrency ?? ''} disabled={preferencesBusy} aria-describedby={reportingFailure?.field === 'preferredCurrency' ? errorId : undefined} onChange={(event) => onReportingPreferencesChange({ field: 'preferredCurrency', reportingTimezone, weekStartsOn, preferredCurrency: event.target.value ? event.target.value as CurrencyCode : null })} aria-label={t("Currency for totals")}>
+            <option value="">{t("No conversion")}</option>{supportedCurrencyCodes.map((code) => <option key={code} value={code}>{code}</option>)}
           </select>
         </div>
         <div className="settings-row">
-          <div><strong>{t("Reporting timezone")}</strong><span>{t("Sets the reporting window. Original dates are preserved.")}</span></div>
-          <select value={reportingTimezone} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone: event.target.value as ReportingTimezone, weekStartsOn, preferredCurrency })} aria-label={t("Reporting timezone")}>
-            {(['America/Toronto','Asia/Shanghai'] satisfies ReportingTimezone[]).map(zone=><option key={zone} value={zone}>{zone}</option>)}
+          <div><strong>{t("Time zone")}</strong><span>{t("Sets when a new day starts. Transaction dates stay the same.")}</span>{reportingFailure?.field === 'reportingTimezone' && failure}</div>
+          <select value={reportingTimezone} disabled={preferencesBusy} aria-describedby={reportingFailure?.field === 'reportingTimezone' ? errorId : undefined} onChange={(event) => onReportingPreferencesChange({ field: 'reportingTimezone', reportingTimezone: event.target.value as ReportingTimezone, weekStartsOn, preferredCurrency })} aria-label={t("Time zone")}>
+            {(['America/Toronto','Asia/Shanghai'] satisfies ReportingTimezone[]).map(zone=><option key={zone} value={zone}>{zone === 'America/Toronto' ? t('Toronto') : t('Shanghai')}</option>)}
           </select>
         </div>
         <div className="settings-row">
-          <div><strong>{t("Week starts on")}</strong><span>{t("Used by the “This week” window.")}</span></div>
-          <select value={weekStartsOn} disabled={preferencesBusy} onChange={(event) => onReportingPreferencesChange({ reportingTimezone, weekStartsOn: event.target.value as WeekStartsOn, preferredCurrency })} aria-label={t("Week start")}>
+          <div><strong>{t("Week starts on")}</strong>{reportingFailure?.field === 'weekStartsOn' && failure}</div>
+          <select value={weekStartsOn} disabled={preferencesBusy} aria-describedby={reportingFailure?.field === 'weekStartsOn' ? errorId : undefined} onChange={(event) => onReportingPreferencesChange({ field: 'weekStartsOn', reportingTimezone, weekStartsOn: event.target.value as WeekStartsOn, preferredCurrency })} aria-label={t("Week starts on")}>
             <option value="monday">{t("Monday")}</option><option value="sunday">{t("Sunday")}</option>
           </select>
         </div>
@@ -154,7 +177,7 @@ export function AccountsView({
         </button>
         {policyOpen ? <div id="data-policy-details" className="policy-details" role="region" aria-label={t("Data policy")}>
           <strong>{t("This browser never receives bank passwords.")}</strong>
-          <span>{t("Statements are parsed locally before review. Cloudflare Access protects the private workspace.")}</span>
+          <span>{t("Bank statements are read on this device before you check them. Cloudflare Access protects your private workspace.")}</span>
         </div> : null}
       </section>
       <div id="category-settings" className="panel category-settings-panel" tabIndex={-1}><CategoryManager api={api} onChanged={() => { void onWorkspaceRefresh(); }} /></div>

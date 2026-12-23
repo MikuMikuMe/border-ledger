@@ -1,7 +1,7 @@
-import {matchLocale, translatorFor} from '../../../../shared/i18n';
+import {matchLocale, systemMessage, translatorFor} from '../../../../shared/i18n';
 import type {ActivityQuery,Report,ReportQuery,Transaction,Reporting,Operation} from './contracts';
 import currencies from '../../../../contracts/currencies.json';
-import {reportConversionState} from '../../../../src/domain/reporting';
+import {reportConversionState, validDateRange} from '../../../../src/domain/reporting';
 type Translate=ReturnType<typeof translatorFor>;
 export function transactionStatusLabel(status:string,t:Translate) {
   if(status==='confirmed')return '';
@@ -35,21 +35,23 @@ export function previousReportQuery(query:ReportQuery):ReportQuery {
   const previousEnd=new Date(start.getTime()-86400000),previousStart=new Date(previousEnd.getTime()-(days-1)*86400000);
   return {...query,startDate:previousStart.toISOString().slice(0,10),endDate:previousEnd.toISOString().slice(0,10)};
 }
-function comparisonDatesMatch(current:Report,previous:Report,include:boolean,source:string|null) {
+type ReportFilter={include:boolean;source:string|null};
+function comparisonDatesMatch(current:Report,previous:Report,{include,source}:ReportFilter) {
   if(![current.from,current.to,previous.from,previous.to].every(Boolean))return false;
   if(!current.from||!current.to)return false;
   const query={startDate:current.from,endDate:current.to,includeProvisional:include,currency:source,reportingCurrency:current.reportingCurrency,timeZone:current.timeZone??''};
   const expected=previousReportQuery(query);
   return Boolean(current.asOf&&previous.asOf&&previous.from===expected.startDate&&previous.to===expected.endDate);
 }
-function comparisonSettingsMatch(current:Report,previous:Report,include:boolean) {
+function comparisonSettingsMatch(current:Report,previous:Report,{include}:ReportFilter) {
   const sources=(r:Report)=>r.sourceCoverage.map(v=>v.source).sort().join('|');
   const sameBasis=previous.timeZone===current.timeZone&&previous.timeBasis===current.timeBasis;
   const checks=[sameBasis,previous.includeProvisional===current.includeProvisional,previous.includeProvisional===include,previous.reportingCurrency===current.reportingCurrency,Boolean(sources(current)||sources(previous)),!sources(current)||!sources(previous)||sources(previous)===sources(current),!current.reportingCurrency||[current.fx.complete,previous.fx.complete].every(Boolean)];
   return checks.every(Boolean);
 }
 export function comparableTotals(current:Report,previous:Report,include:boolean,source:string|null) {
-  if(!comparisonDatesMatch(current,previous,include,source)||!comparisonSettingsMatch(current,previous,include))return [];
+  const filter={include,source};
+  if(!comparisonDatesMatch(current,previous,filter)||!comparisonSettingsMatch(current,previous,filter))return [];
   if(current.reportingCurrency&&!current.convertedTotals)return [];
   const prior=reportView(previous,include,source).totals;
   if(!prior.length)return [];
@@ -80,8 +82,9 @@ function groupInteger({value,separator,primary,secondary}:{value:string;separato
   while(whole.length>size){chunks.unshift(whole.slice(-size));whole=whole.slice(0,-size);size=secondary;}
   chunks.unshift(whole);return chunks.join(separator);
 }
+type MoneyStyle={locale?:string;currency:string;currencyDisplay:'symbol'|'code';digits:number};
 // Only reusable locale rules live here, never account values or rendered balances.
-function moneyPattern(locale:string|undefined,currency:string,currencyDisplay:'symbol'|'code',digits:number) {
+function moneyPattern({locale,currency,currencyDisplay,digits}:MoneyStyle) {
   const formatter=new Intl.NumberFormat(locale,{style:'currency',currency,currencyDisplay,minimumFractionDigits:digits,maximumFractionDigits:digits});
   const numbers=localDigits(formatter);
   return {
@@ -94,19 +97,20 @@ function moneyPattern(locale:string|undefined,currency:string,currencyDisplay:'s
 const moneyPatterns=new Map<string,ReturnType<typeof moneyPattern>>();
 const currencyByCode=new Map(currencies.map(meta=>[meta.code,meta] as const));
 
-function cachedMoneyPattern(locale:string|undefined,currency:string,currencyDisplay:'symbol'|'code',digits:number) {
-  if (!locale) return moneyPattern(locale,currency,currencyDisplay,digits);
+function cachedMoneyPattern(style:MoneyStyle) {
+  const {locale,currency,currencyDisplay}=style;
+  if (!locale) return moneyPattern(style);
   const key=locale+':'+currency+':'+currencyDisplay;
   const cached=moneyPatterns.get(key);
   if (cached) return cached;
-  const pattern=moneyPattern(locale,currency,currencyDisplay,digits);
+  const pattern=moneyPattern(style);
   if (moneyPatterns.size>=64) moneyPatterns.clear();
   moneyPatterns.set(key,pattern);
   return pattern;
 }
 
-function formatExactMoney({value,currency,digits,currencyDisplay,locale}:{value:string;currency:string;digits:number;locale?:string;currencyDisplay:'symbol'|'code'}){
-  const pattern=cachedMoneyPattern(locale,currency,currencyDisplay,digits);
+function formatExactMoney(money:MoneyStyle&{value:string}){
+  const {value,digits}=money,pattern=cachedMoneyPattern(money);
   const amount=exactAmount({value,digits});
   const grouped=groupInteger({value:amount.integer,...pattern.shape});
   const whole=pattern.digits?localizeDigits({value:grouped,digits:pattern.digits}):grouped;
@@ -124,6 +128,97 @@ export function formatMoney(value:string,currency:string,currencyDisplay:'symbol
 }
 export function formatReportAmount(amount:string,currency:string, locale?: string) {
   return formatMoney(amount,currency,'code', locale).replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
+}
+
+/** One amount style for a screen: 20.00 CAD, as on Home. */
+export function amountWithCode(value:string,currency:string,locale?:string){
+  return formatReportAmount(value,currency,locale)+'\u00a0'+currency;
+}
+/** The agreed signed form, as formatSigned writes it, from exact minor-unit text. */
+export function signedAmount(value:string,currency:string,locale?:string){
+  const minor=BigInt(value),sign=minor>0n?'+':minor<0n?'−':'';
+  return sign+currency+'\u00a0'+formatReportAmount(String(minor<0n?-minor:minor),currency,locale);
+}
+export function monthLabel(month:string,locale?:string){
+  const date=new Date(month+'-01T12:00:00Z');
+  return Number.isNaN(date.getTime())?month:new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:'UTC'}).format(date);
+}
+export function dayLabel(value:string,locale?:string){
+  return shortDate(value.slice(0,10),locale)??value;
+}
+
+/** The server names a rhythm in capitals: MONTHLY reads as Monthly. */
+export function frequencyLabel(value:string,t:Translate){
+  const text=systemMessage(t,value.replaceAll('_',' '));
+  return text===text.toUpperCase()?text.charAt(0)+text.slice(1).toLowerCase():text;
+}
+
+export type DetailAmount={
+  originalAmount:string;
+  originalCurrency:string;
+  reportingAmount:string|null;
+  reportingCurrency:string|null;
+  rateUnavailable:boolean;
+  /** True when the authoritative evidence is a manual row, so callers keep manual/refund wording distinct. */
+  manual:boolean;
+};
+
+/** The one signed-minor formatter shared by the Activity row and the detail receipt. */
+export function displayTransactionAmount(transaction:Transaction,locale?:string):string {
+  return displayMinor({raw:rawMinorOf(transaction),currency:transaction.currency},locale);
+}
+
+type MinorAmount={raw:string;currency:string};
+function displayMinor({raw,currency}:MinorAmount,locale?:string):string {
+  return signedAmount(raw,currency,locale);
+}
+
+function rawMinorOf(transaction:Transaction):string {
+  return transaction.sourceAmountMinor??(['expense','fee'].includes(transaction.kind)?'-':'')+transaction.signedMinorUnits.replace(/^-/,'');
+}
+
+// Unscoped Activity has no evidence row. Only show its original amount.
+type DetailEvidence=Pick<import('../../../../shared/report-evidence').ReportEvidenceRow,'convertedMinorUnits'|'reason'|'effectiveDate'|'requestedDate'|'snapshotDigest'|'currency'|'source'>;
+
+// The original amount, labelled with the reporting currency, is right only when no conversion was needed.
+function reportingAmountFor(evidence:DetailEvidence,unconverted:MinorAmount):{amount:MinorAmount|null;rateUnavailable:boolean}{
+  switch(evidence.reason){
+    case 'identity':return {amount:unconverted.currency===evidence.currency?unconverted:null,rateUnavailable:false};
+    case 'snapshot_unavailable':case 'rate_unavailable':return {amount:null,rateUnavailable:true};
+    case 'converted':break;
+    default:return {amount:null,rateUnavailable:false};
+  }
+  if(evidence.convertedMinorUnits===null||!hasSnapshot(evidence))return {amount:null,rateUnavailable:true};
+  // Evidence amounts carry the spending sign (expense positive, refund negative);
+  // detail shows the transaction sign, so negate to match the original amount.
+  return {amount:{raw:String(-evidence.convertedMinorUnits),currency:unconverted.currency},rateUnavailable:false};
+}
+
+function reportingLabels(amount:MinorAmount|null,locale?:string) {
+  if(!amount)return {reportingAmount:null,reportingCurrency:null,reportingText:null};
+  return {reportingAmount:amount.raw,reportingCurrency:amount.currency,reportingText:displayMinor(amount,locale)};
+}
+
+export function detailAmounts(
+  transaction:Transaction,
+  evidence:DetailEvidence|undefined,
+  reportingCurrency:string|null|undefined,
+  locale?:string,
+):DetailAmount&{originalText:string;reportingText:string|null} {
+  const raw=rawMinorOf(transaction);
+  const target=reportingCurrency;
+  const {amount:converted,rateUnavailable}=target&&evidence?.currency===transaction.currency
+    ?reportingAmountFor(evidence,{raw,currency:target}):{amount:null,rateUnavailable:false};
+  return {
+    originalAmount:raw,originalCurrency:transaction.currency,
+    ...reportingLabels(converted,locale),rateUnavailable,
+    manual:transaction.sourceLabel==='manual'||evidence?.source==='manual',
+    originalText:displayMinor({raw,currency:transaction.currency},locale),
+  };
+}
+
+function hasSnapshot(evidence:{effectiveDate:string|null;requestedDate:string;snapshotDigest:string|null}):boolean{
+  return Boolean(evidence.effectiveDate&&validDateRange(evidence.effectiveDate,evidence.requestedDate)&&evidence.snapshotDigest&&/^[a-f0-9]{64}$/.test(evidence.snapshotDigest));
 }
 
 const shortDateFormatters=new Map<string|undefined,Intl.DateTimeFormat>();
@@ -166,9 +261,9 @@ function dailyTotals(report:Report,sourceValues:ReturnType<typeof sourceTotals>)
   const currencies=new Set(sourceValues.map(total=>total.currency));
   return report.dailyTotals.filter(daily=>currencies.has(daily.currency));
 }
-function currencyOrder(a:string,b:string){const rank=(currency:string)=>currency==='CAD'?0:currency==='CNY'?1:2;return rank(a)-rank(b)||a.localeCompare(b);}
+const laneRank=new Map([['CAD',0],['CNY',1]]);
 function reportLanes({daily,include}:{daily:Report['dailyTotals'];include:boolean}){
-  const currencies=[...new Set(daily.map(value=>value.currency))].sort(currencyOrder);
+  const currencies=[...new Set(daily.map(value=>value.currency))].sort((a,b)=>(laneRank.get(a)??2)-(laneRank.get(b)??2)||a.localeCompare(b));
   return currencies.map(currency=>({currency,points:daily.filter(value=>value.currency===currency).sort((a,b)=>a.date.localeCompare(b.date)).map(value=>({date:value.date,amount:moneyTotal({...value,include}),confirmed:value.confirmedMinorUnits,provisional:value.provisionalMinorUnits}))}));
 }
 export function reportCalendarDays(from:string|null,to:string|null) {
@@ -196,7 +291,7 @@ export function fillReportDays(lane:ChartLane,days:string[],missingRates:Readonl
   })};
 }
 function convertedTotals({report,include}:{report:Report;include:boolean}){const target=report.reportingCurrency;return target&&report.convertedTotals?[{currency:target,amount:moneyTotal({...report.convertedTotals,include})}]:[];}
-function spendingNotice(conversion:ReturnType<typeof reportConversionState>,source:string|null,hasSourceTotals:boolean,hasTotals:boolean) {
+function spendingNotice({conversion,source,hasSourceTotals,hasTotals}:{conversion:ReturnType<typeof reportConversionState>;source:string|null;hasSourceTotals:boolean;hasTotals:boolean}) {
   if(conversion==='unavailable')return {message:'Converted total unavailable',error:true};
   if(!hasSourceTotals)return {message:source?`No ${source} spending in this period`:'No spending in this period',error:false};
   if(!hasTotals)return {message:'Spending total unavailable',error:true};
@@ -214,7 +309,7 @@ export function reportView(report:Report,include:boolean,source:string|null) {
     sourceTotals:sourceValues,
     lanes:totals.length?reportLanes({daily:dailyTotals(report,sourceValues),include}):[],
     unavailable,
-    notice:spendingNotice(conversion,source,sourceValues.length>0,totals.length>0),
+    notice:spendingNotice({conversion,source,hasSourceTotals:sourceValues.length>0,hasTotals:totals.length>0}),
     activeFilters:totals.length?[sourceScope(source),include&&'Includes provisional activity'].filter(Boolean).join(' · '):'',
   };
 }
@@ -223,12 +318,13 @@ export function reportChartLanes(report:Report,lanes:ReturnType<typeof reportLan
   const missingRates=datesWithPossiblyMissingRates(report);
   return {lanes:lanes.map(lane=>fillReportDays(lane,days,missingRates)),recordedOnly:days.length===0,missingRates};
 }
+export function matchesAccount(transaction:Transaction,accountId?:string|null){return accountId==null||transaction.accountId===accountId;}
 function matchesFacets(transaction:Transaction,q:Partial<ActivityQuery>){return (!q.currency||transaction.currency===q.currency)&&(!q.category||transaction.category===q.category)&&(!q.status||transaction.status===q.status)&&(!q.source||transaction.sourceLabel===q.source);}
 function searchableValues(transaction:Transaction){return [transaction.merchant,transaction.accountLabel,transaction.status,transaction.sourceLabel,transaction.category,transaction.note];}
 function matchesSearch({transaction,search}:{transaction:Transaction;search:string|undefined}){return !search||searchableValues(transaction).some(value=>value?.toLocaleLowerCase().includes(search));}
 export function filterActivity(rows:Transaction[],q:Partial<ActivityQuery>):Transaction[] {
   const search=q.query?.trim().toLocaleLowerCase();
-  return rows.filter(transaction=>matchesFacets(transaction,q)&&matchesSearch({transaction,search}));
+  return rows.filter(transaction=>matchesAccount(transaction,q.accountId)&&matchesFacets(transaction,q)&&matchesSearch({transaction,search}));
 }
 export function mergeRows<T extends {id:string;revision:number}>(previous:T[],next:T[]):T[] {
   const map=new Map(previous.map(t=>[t.id,t]));next.forEach(t=>{if(!map.has(t.id)||map.get(t.id)!.revision<=t.revision)map.set(t.id,t);});return [...map.values()];

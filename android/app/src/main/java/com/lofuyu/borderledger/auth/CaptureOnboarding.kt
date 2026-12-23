@@ -50,6 +50,7 @@ enum class CaptureHealth {
     ImportOnly,
     Paused,
     NeedsRenewal,
+    SignInAgain,
     ApiUnavailable,
     Error,
 }
@@ -301,6 +302,9 @@ class CaptureOnboardingCoordinator(
             ).recalculate()
         } catch (_: TransportFailure.Offline) {
             current.copy(health = CaptureHealth.ApiUnavailable, apiHealth = CaptureApiHealth.Offline, consentRecorded = false)
+        } catch (_: TransportFailure.Unauthorized) {
+            // The server refuses a removed phone until the owner signs in again.
+            current.copy(health = CaptureHealth.SignInAgain, apiHealth = CaptureApiHealth.OwnerSessionRequired, consentRecorded = false)
         } catch (_: TransportFailure) {
             current.copy(health = CaptureHealth.ApiUnavailable, apiHealth = CaptureApiHealth.Unavailable, consentRecorded = false)
         } catch (_: Exception) {

@@ -13,10 +13,11 @@ const copy={
   today:['Last day','最后一天','最後一天','最終日','Dernier jour','Último día'],
   ended:['Month ended','月份已结束','月份已結束','終了した月','Mois terminé','Mes finalizado'],
   future:['Upcoming month','未来月份','未來月份','今後の月','Mois à venir','Mes futuro'],
+  starts:['Your budget starts in {month}. Earlier spending is not counted here.','预算从 {month} 开始，此前的支出不计入。','預算從 {month} 開始，此前的支出不計入。','予算は{month}に始まります。それより前の支出は含まれません。','Votre budget commence en {month}. Les dépenses antérieures ne sont pas comptées ici.','Tu presupuesto empieza en {month}. Los gastos anteriores no se cuentan aquí.'],
   failed:['Could not verify these payments. Refresh and try again.','无法核实这些付款，请刷新后重试。','無法核實這些付款，請重新整理後再試。','支払いを確認できません。更新して再試行してください。','Impossible de vérifier ces paiements. Actualisez et réessayez.','No se pudieron verificar estos pagos. Actualiza y vuelve a intentarlo.'],
   funding:['Envelope balance including carryover','含结转的信封余额','含結轉的信封餘額','繰越を含む封筒残高','Solde de l’enveloppe avec report','Saldo del sobre con remanente'],
   rules:['Target and rollover','目标和结转','目標和結轉','目標と繰越','Objectif et report','Objetivo y remanente'],
-  categoryLeft:['Left in {category}','{category} 剩余','{category} 剩餘','{category}の残り','Reste pour {category}','Disponible en {category}'],
+  categoryLeft:['Left in the {category} plan','{category} 计划剩余','{category} 計畫剩餘','{category}の予算の残り','Reste du budget {category}','Disponible del plan de {category}'],
   categoryOver:['Over plan for {category}','{category} 超出计划','{category} 超出計畫','{category}の予算超過','Dépassement pour {category}','Exceso en {category}'],
 } satisfies Record<string,CatalogRow>;
 
@@ -37,5 +38,6 @@ export function budgetCopy(locale:Locale){
   function heading(remaining:number|null,category?:string){
     return text(progressLabel(remaining,category)).replace('{category}',()=>category??'');
   }
-  return {text,time,heading};
+  const starts=(month:string)=>text('starts').replace('{month}',new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T00:00:00Z')));
+  return {text,time,heading,starts};
 }

@@ -111,13 +111,33 @@ async function capture(page,ctx,name){
   if(name!=='failure-state')ctx.check(name+' no horizontal scroll',width[1]<=width[0],true);
 }
 
+async function longCategory(page,ctx){
+  const search=field(page,'Category');
+  await search.fill('Z'.repeat(80));
+  const create=page.locator('.category-create');
+  await create.scrollIntoViewIfNeeded();
+  await capture(page,ctx,'long-category');
+  const bounds=await create.evaluate(button=>{
+    const tile=button.querySelector('.category-tile').getBoundingClientRect();
+    return [tile.width,tile.height,button.scrollWidth<=button.clientWidth+1];
+  });
+  ctx.check('long category keeps a square icon and wraps within the button',bounds,[44,44,true]);
+  await search.press('Escape');
+}
+
 async function createCategory(page,ctx,view,race){
+  if(view==='transactions')await longCategory(page,ctx);
   const search=field(page,'Category');
   await search.fill(race?'skin care':tag);
   const preview=page.locator('.category-results [data-icon="pump"]');
   await preview.waitFor();
   ctx.check(view+' live pump before create',await preview.isVisible(),true);
   await capture(page,ctx,view+'-preview');
+  await search.press('Enter');
+  ctx.check(view+' unmatched Enter keeps Create unselected',await search.getAttribute('aria-activedescendant'),null);
+  ctx.check(view+' unmatched Enter retains focus',await search.evaluate(input=>input===document.activeElement),true);
+  await search.press('ArrowDown');
+  ctx.check(view+' keyboard selects Create',await page.locator('.category-create').getAttribute('aria-selected'),'true');
   await search.press('Enter');
   if(race)await page.getByRole('option',{name:tag,exact:true}).click();
   ctx.check(view+' no stale create errors',await page.locator('.draft-category [role=alert]').count(),0);
@@ -204,9 +224,12 @@ async function adverse({page,ctx,store,log,view}){
   ctx.check('scan cancel returns focus',await page.locator('input[inputmode="decimal"]').evaluate(el=>el===document.activeElement),true);
   await button(page,'Save transaction').dblclick();
   await button(page,'Retry same entry').waitFor();
+  const status=page.getByRole('dialog').getByRole('status');
+  ctx.check('retry explanation inside dialog',await status.filter({hasText:'Save status is unknown. Retry this same entry to check safely.'}).isVisible(),true);
   ctx.check('lost response with one persisted payment',[log.requests.length,(await store.selected()).length],[1,1]);
   await capture(page,ctx,'uncertain');
   await page.reload();
+  await status.filter({hasText:'A previous save is unresolved. Retry this same entry to check safely.'}).waitFor();
   await button(page,'Retry same entry').click();
   await button(page,'Undo').waitFor();
   ctx.check('same request after reload',log.requests,[log.requests[0],log.requests[0]]);

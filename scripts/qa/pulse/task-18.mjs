@@ -70,11 +70,14 @@ async function changeLanguage(page,language){
   await page.locator('html[lang="'+language+'"]').waitFor();
 }
 
+const openScreens=page=>page.locator('.preference-row').click();
+
 async function positive(page,ctx,state){
   const {check}=ctx;
   await radio(page,'Quick look').press('Space');
   await page.locator('.pulse-preferences').getByText('Saved',{exact:true}).waitFor();
   await page.reload();
+  await openScreens(page);
   await radio(page,'Quick look').waitFor();
   check('fresh web launch restores Quick look',await radio(page,'Quick look').isChecked(),true);
   await radio(page,'Chart').click();
@@ -87,9 +90,11 @@ async function positive(page,ctx,state){
   for(const field of ['Merchant summaries','Transaction details','Merchant summaries','Transaction details'])await reviewSharing(page,field);
   check('both choices switched on and back off',state.writes.filter(change=>change.sharing)
     .map(({sharing})=>[sharing.merchantSummary,sharing.transactionDetails]),[[true,false],[true,true],[false,true],[false,false]]);
-  const zone=page.getByRole('combobox',{name:'Reporting timezone'});
-  await zone.selectOption('Asia/Shanghai');
-  await page.waitForFunction(()=>document.querySelector('#reporting-settings select[aria-label="Reporting timezone"]')?.value==='Asia/Shanghai');
+  const zone=page.getByRole('combobox',{name:'Time zone'});
+  await zone.focus();
+  await zone.press('End');
+  await page.waitForFunction(()=>document.querySelector('#reporting-settings select[aria-label="Time zone"]')?.value==='Asia/Shanghai');
+  check('saved time zone retains keyboard focus',await zone.evaluate(el=>el===document.activeElement),true);
   const {module:{getReportWindows}}=await runnerImport('./src/domain/reporting.ts',{configFile:false});
   const time=new Date('2026-03-08T04:30:00Z');
   check('report day follows the chosen timezone',['America/Toronto',await zone.inputValue()].map(tz=>getReportWindows(time,tz)[0].start),
@@ -129,9 +134,11 @@ async function negative(page,ctx,state){
   await page.getByText(/Couldn’t confirm this change/).waitFor();
   check('failed save is never acknowledged',await page.getByText('Saved',{exact:true}).count(),0);
   await capture(page,ctx,'save-failure');
-  const zone=page.getByRole('combobox',{name:'Reporting timezone'});
-  await zone.selectOption('Asia/Shanghai');
+  const zone=page.getByRole('combobox',{name:'Time zone'});
+  await zone.focus();
+  await zone.press('End');
   await page.waitForFunction(()=>!document.querySelector('#reporting-settings select')?.disabled);
+  check('rejected time zone retains keyboard focus',await zone.evaluate(el=>el===document.activeElement),true);
   check('failed reporting change keeps original day boundary',await zone.inputValue(),'America/Toronto');
   state.fail=false;
   await button(page,'Retry').click();
@@ -187,6 +194,7 @@ async function run(ctx,scenario){
     page.on('pageerror',error=>errors.push(error.message));
     try{
       await page.goto(ctx.origin+'/app?view=accounts');
+      await openScreens(page);
       await radio(page,'Chart').waitFor();
       await (scenario==='happy'?positive:negative)(page,ctx,state);
       ctx.check('no unapproved provider requests',state.calls.some(([path,operation])=>

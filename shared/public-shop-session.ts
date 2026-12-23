@@ -12,7 +12,7 @@ type Input={name:string;region:string;topic:Topic;offerConsent:boolean};
 const model='gpt-6-luna';
 
 function verifyOptions(plan:PulseToolDisclosure,change:Change){
-  const expected={...change,model,endpoint:'https://api.openai.com/v1/responses',prompt:publicPrompt(change),
+  const expected={...change,model,endpoint:'https://api.openai.com/v1/responses',prompt:publicPrompt(change,plan.officialUrl),
     maxToolCalls:1,maxOutputTokens:1024,deadlineMs:30000,mayCharge:true,accountAccess:'unverified'};
   if(!matches(plan,expected)||!plan.configurationRevision)invalidPreference();
   if(!matches(plan.options,{type:'web_search',search_context_size:'low'}))invalidPreference();

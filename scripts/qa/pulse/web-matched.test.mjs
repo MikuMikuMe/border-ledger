@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {compare, labels} from './web-matched-summary.mjs';
+import {compare, labels, summary} from './web-matched-summary.mjs';
 import {createFixture} from './fixture.mjs';
 
 function trials(time) {
   return Array.from({length:20},(_,i)=>({trial:i+1,press:1,release:2,feedbackMs:time+i,usableMs:time+i+1,frames:[0,16.7,50]}));
 }
+
+test('replaying saved arms skips warmups and keeps unmatched actions visible',()=>{
+  const observations=trials(10).map(row=>({...row,name:'add'}));
+  const drag=observations.slice(0,10).map(row=>({...row,name:'drag'}));
+  const warmup={name:'add',trial:0,error:'warmup'};
+  const report=summary([{observations:[warmup,...observations,...drag]},{observations:drag}]);
+  assert.equal(report.add.baseline.n,20);
+  assert.equal(report.add.candidate.unmatched,20);
+  assert.equal(report.add.usableMs,null);
+  assert.equal(report.drag.usableMs.p95.ratio,1);
+});
 
 test('pairs all 20 trials and reports frame skips and both tails',()=>{
   const pair=compare(trials(20),trials(10),20);

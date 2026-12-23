@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createD1Fixture, currentMigrationNames } from './helpers/d1';
 import { VERIFIED_WEB_ENV, VERIFIED_WEB_HEADERS, provisionWebOwner } from './helpers/web-identity';
 import worker from '../worker/index';
+import { upsertWealthAccount, upsertWealthValuation } from '../worker/wealth-store';
 import { createOpaqueCredential, hashSecret } from '../worker/mobile-auth';
 import { computeFxSnapshotDigest } from '../worker/ledger-reports';
 
@@ -123,6 +124,42 @@ describe('wealth web API', () => {
     const report = await worker.fetch(new Request('https://pf.example.com/api/wealth/report?from=2026-01-01&to=2026-12-31', { headers: VERIFIED_WEB_HEADERS }), env as never);
     expect(report.status).toBe(200);
     expect(await report.json()).toMatchObject({ cashFlows: [], modifiedDietz: { available: false } });
+  }, 30000);
+
+  it('neither shows nor changes the wealth of another person', async () => {
+    const f = await fixture();
+    const env = webEnv({ DB: f.db } as never);
+    const other = { ledgerId: 'other-ledger', userId: 'other' } as never;
+    await f.db.batch([
+      f.db.prepare("INSERT INTO users(id) VALUES('other')"),
+      f.db.prepare("INSERT INTO ledgers(id,user_id) VALUES('other-ledger','other')"),
+      f.db.prepare("INSERT INTO accounts(id,name,institution,currency,kind,status,ledger_id) VALUES('other-bank','Hidden bank','Bank','CAD','chequing','import_only','other-ledger')"),
+    ]);
+    await upsertWealthAccount(f.db, other, { id: 'house', name: 'Hidden house', kind: 'manual_asset', mode: 'aggregate', currency: 'CAD', expectedRevision: 0 });
+    await upsertWealthValuation(f.db, other, { id: 'house-value', accountId: 'house', asOf: '2026-11-01', priceMinor: 98765400, source: 'manual', expectedRevision: 1 });
+    const stored = async () => JSON.stringify([await f.db.prepare("SELECT * FROM wealth_accounts WHERE ledger_id='other-ledger'").all().then(({ results }) => results),
+      await f.db.prepare("SELECT * FROM wealth_valuations WHERE ledger_id='other-ledger'").all().then(({ results }) => results)]);
+    const before = await stored();
+    expect(before).toContain('98765400');
+    for (const path of ['snapshot', 'accounts', 'valuations', 'events', 'instruments', 'export', 'report?from=2026-01-01&to=2026-12-31']) {
+      const response = await worker.fetch(new Request(`https://pf.example.com/api/wealth/${path}`, { headers: VERIFIED_WEB_HEADERS }), env as never);
+      expect(response.status, path).toBe(200);
+      expect(await response.text(), path).not.toMatch(/Hidden|98765400|987654/);
+    }
+    const headers = { ...VERIFIED_WEB_HEADERS, origin: 'https://pf.example.com', 'content-type': 'application/json' };
+    const write = (method: string, path: string, body: unknown) => worker.fetch(new Request(`https://pf.example.com/api/wealth/${path}`, { method, headers, body: JSON.stringify(body) }), env as never);
+    const denied = [
+      await write('PUT', 'valuations', { id: 'house-value', accountId: 'house', asOf: '2026-11-01', priceMinor: 1, source: 'manual', expectedRevision: 0 }),
+      await write('PUT', 'accounts', { id: 'mine', name: 'Mine', kind: 'linked_bank', mode: 'aggregate', currency: 'CAD', linkedBankAccountId: 'other-bank', expectedRevision: 0 }),
+    ];
+    for (const response of denied) {
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(response.status).toBeLessThan(500);
+      expect(await response.text()).not.toContain('Hidden');
+    }
+    // The same id in my own ledger is a separate account.
+    expect((await write('PUT', 'accounts', { id: 'house', name: 'My house', kind: 'manual_asset', mode: 'aggregate', currency: 'CAD', expectedRevision: 0 })).status).toBe(200);
+    expect(await stored()).toBe(before);
   }, 30000);
 
   it('marks a history point incomplete when an account lacks an observation for that date', async () => {

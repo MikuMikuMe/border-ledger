@@ -6,6 +6,7 @@ import {BudgetView} from '../src/components/BudgetView';
 import {march,purchase,report} from './fixtures/pulse-chart';
 import {ledgerSession,type LedgerApi} from '../src/domain/api';
 import {useWorkspaceNavigation} from '../src/workspace-navigation';
+import {RouteRefresh} from '../src/workspace-refresh';
 import type {HomeNavigation} from '../shared/pulse-navigation';
 
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
@@ -91,13 +92,59 @@ describe('Pulse Budget happy',()=>{
       };
       await press('Check the numbers');
       expect(ui.row.textContent).toContain('three complete months');
+      // Plate-shaped narrative: whole sentences, month scope, verified totals.
+      expect(ui.row.querySelector('.budget-guide-question')?.textContent).toBe('How much can I spend on Travel this month?');
+      expect(ui.row.querySelector('.budget-guide-lede')?.textContent).toContain('350.00 CAD from Mar 2–8, 2026 is included in the 350.00 CAD you have spent in Travel this month.');
+      expect(ui.row.querySelector('.budget-guide-lede')?.textContent).toContain('You have 175.00 CAD left in Travel this month. That includes 25.00 CAD carried over from earlier months. This month’s plan alone has 150.00 CAD left.');
+      expect(ui.row.querySelector('.budget-guide-lede')?.textContent).toContain('Setting aside 20.00 CAD for Cinema pass due Mar 12 would leave 155.00 CAD in Travel this month.');
+      expect(ui.row.querySelector('.budget-guide-accent')?.textContent).toBe('175.00 CAD');
+      expect(ui.row.querySelector('.budget-progress-labels')?.textContent).toContain('CAD 350.00 spent');
       await press('Cinema pass');
-      expect(ui.row.textContent).toContain('130.00 CAD');
+      expect(ui.row.textContent).toContain('155.00 CAD');
       await press('Discard scenario');
-      expect(ui.row.textContent).not.toContain('130.00 CAD');
+      // Scenario box is gone; the plate reserve line remains as guidance only.
+      expect(ui.row.querySelector('.budget-scenario')).toBeNull();
       expect(ui.row.textContent).toContain('150.00');
       expect(ui.home.ask).not.toHaveBeenCalled();
     }finally{ui.close();}
+  });
+  it('never calls money left when an earlier month already spent it',async()=>{
+    const row={...expense,assignedMinor:10000,openingMinor:-8000,activityMinor:-2000,availableMinor:0};
+    const spent=[{...activity[0],sourceMinor:-2000,activityMinor:-2000}];
+    const ui=await renderBudget({...view,activity:spent,summary:{...view.summary,categories:[row]}},
+      async()=>report({...scope,from:'2025-12-01',lens:'with_provisional'},[purchase('rail',2000)]));
+    try{
+      await act(async()=>[...ui.row.querySelectorAll('button')].find(button=>button.textContent==='Check the numbers')!.click());
+      const lede=ui.row.querySelector('.budget-guide-lede')!.textContent;
+      expect(lede).toContain('You have 0.00 CAD left in Travel this month. That includes -80.00 CAD carried over from earlier months. This month’s plan alone has 80.00 CAD left.');
+      expect(lede).toContain('would put Travel 20.00 CAD over this month.');
+      expect(ui.row.querySelector('.budget-guide-accent')?.textContent).toBe('0.00 CAD');
+    }finally{ui.close();}
+  });
+  it('says how far over an envelope is instead of a negative amount left',async()=>{
+    const row={...expense,assignedMinor:10000,openingMinor:-9000,activityMinor:-2000,availableMinor:-1000};
+    const spent=[{...activity[0],sourceMinor:-2000,activityMinor:-2000}];
+    const ui=await renderBudget({...view,activity:spent,summary:{...view.summary,categories:[row]}},
+      async()=>report({...scope,from:'2025-12-01',lens:'with_provisional'},[purchase('rail',2000)]));
+    try{
+      await act(async()=>[...ui.row.querySelectorAll('button')].find(button=>button.textContent==='Check the numbers')!.click());
+      expect(ui.row.querySelector('.budget-guide-lede')!.textContent).toContain('You are 10.00 CAD over in Travel this month. That includes -90.00 CAD carried over');
+    }finally{ui.close();}
+  });
+  it('lists expected payments again after a refresh, without the one that was paid',async()=>{
+    const bills={...calendar,occurrences:[...calendar.occurrences]};
+    const node=document.createElement('div'),root=createRoot(node),scopeKey={};
+    const base=budgetProps(view,undefined,bills);
+    // A real reply is a new object every time.
+    const props={...base,api:(async(path:string)=>structuredClone(await base.api(path))) as LedgerApi};
+    const render=(revision:number)=>act(async()=>root.render(createElement(RouteRefresh.Provider,{value:{scope:scopeKey,revision,setReading:()=>{}}},createElement(BudgetView,props))));
+    try{
+      await render(0);
+      expect(node.querySelector('.budget-expected')?.textContent).toContain('Cinema pass');
+      bills.occurrences=[{...bills.occurrences[0],status:'matched',candidateCount:1}];
+      await render(1);
+      expect(node.querySelector('.budget-expected')).toBeNull();
+    }finally{act(()=>root.unmount());}
   });
   it('separates March plan from carried funds and excludes already matched commitments',async()=>{
     const ui=await renderBudget();
@@ -110,10 +157,19 @@ describe('Pulse Budget happy',()=>{
       expect(ui.row.textContent).toContain('2026-03-08');
       expect(ui.row.textContent).not.toContain('2026-02-28');
       expect(ui.row.textContent).toContain('175.00');
-      expect(ui.row.textContent).toContain('Left in Travel');
+      expect(ui.row.textContent).toContain('Left in the Travel plan');
       expect(ui.row.querySelector<HTMLDetailsElement>('details.budget-rules')?.open).toBe(false);
       await act(async()=>ui.ask().click());
       expect(ui.home.ask).toHaveBeenCalledWith(scope,{periodKey:'month',budgetMode:'envelope',budgetRevision:7});
+    }finally{ui.close();}
+  });
+  it('names the shop of each counted payment, or the category from an older server',async()=>{
+    const named=(id:string,merchant?:string)=>({...activity[0],id,merchant});
+    const ui=await renderBudget({...view,activity:[named('rail','Night Train'),named('bus','City Bus'),named('old')]});
+    try{
+      const rows=[...ui.row.querySelectorAll('.budget-balance')].map(row=>[row.querySelector('strong')?.textContent,row.querySelector('p')?.textContent]);
+      expect(ui.row.querySelector('.budget-balance > strong')?.textContent).toBe('−CAD\u00a0350.00');
+      expect(rows).toEqual([['Night Train · 2026-03-08','Travel'],['City Bus · 2026-03-08','Travel'],['Travel · 2026-03-08','']]);
     }finally{ui.close();}
   });
   it('shows expense progress and matching transactions without treating income as expense',async()=>{

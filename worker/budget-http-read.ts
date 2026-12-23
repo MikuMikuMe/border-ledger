@@ -19,11 +19,16 @@ async function activityResponse(db:D1Database,context:FinancialContext,url:URL) 
  const from=url.searchParams.get('from')??'',to=url.searchParams.get('to')??'';
  return json({activity:await readBudgetActivity(db,context,{from,to,currency:settings.currency})});
 }
+// Installed phones refuse a reply over 1 MiB. Shop names are the only part they can open the budget without.
+function planJson<T extends {activity:{merchant:string}[]}>(view:T) {
+ if(new TextEncoder().encode(JSON.stringify(view)).byteLength<=1024*1024)return json(view);
+ return json({...view,activity:view.activity.map(({merchant,...row})=>row)});
+}
 async function modeView(db:D1Database,context:FinancialContext,url:URL) {
  const mode=url.searchParams.get('mode')??'envelope',month=url.searchParams.get('month')??'';validateMode(mode);
- if(mode==='tracking')return json(await readTrackingView(db,context,month));
+ if(mode==='tracking')return planJson(await readTrackingView(db,context,month));
  const view=await readBudgetView(db,context,month);
- return json(url.searchParams.has('mode')?{...view,mode}:view);
+ return planJson(url.searchParams.has('mode')?{...view,mode}:view);
 }
 export async function readBudget(db:D1Database,context:FinancialContext,root:string,url:URL) {
  if(url.pathname===root)return budgetSnapshot(db,context);

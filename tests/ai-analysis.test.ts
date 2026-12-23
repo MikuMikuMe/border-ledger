@@ -60,7 +60,7 @@ describe('analysis consent',()=>{
       const fetcher=vi.fn(async()=>Response.json({choices:[{message:{content:'test'}}]}));
       const request={...selection,configurationRevision:current.configurationRevision,confirmed:true,consentMode:'provider' as const};
       await expect(runAiAnalysis(f.db,context,{...request,budgetRevision:before.budgetRevision},{secret,origin,fetcher})).rejects.toThrow(/udget/);
-      await expect(runAiAnalysis(f.db,context,request,{secret,origin,fetcher})).rejects.toThrow(/udget/);
+      await expect(runAiAnalysis(f.db,context,request,{secret,origin,fetcher})).rejects.toThrow('Update the app to analyze this budget.');
       expect(fetcher).not.toHaveBeenCalled();
       await runAiAnalysis(f.db,context,{...request,budgetRevision:current.budgetRevision},{secret,origin,fetcher});
       expect(fetcher).toHaveBeenCalledOnce();
@@ -86,8 +86,8 @@ describe('analysis consent',()=>{
         sent.push(String(init?.body));
         return Response.json({choices:[{message:{content:'advice'}}]});
       };
-      const income={category:'Pay',currency:'CAD',kind:'income',amountMinor:3000,count:2};
-      const transfer={category:'Transfers',currency:'CAD',kind:'transfer',amountMinor:-500,count:1};
+      const income={category:'Pay',currency:'CAD',kind:'income',amount:'30.00',count:2};
+      const transfer={category:'Transfers',currency:'CAD',kind:'transfer',amount:'-5.00',count:1};
 
       for(const mode of ['ledger','budget'] as const) {
         const selection={provider:'openai' as const,from:'2026-10-01',to:'2026-10-10',detail:false,mode};

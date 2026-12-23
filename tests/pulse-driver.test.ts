@@ -14,13 +14,13 @@ beforeEach(() => {
 
 afterEach(() => rmSync(cwd, { recursive: true, force: true }));
 
-function run(args: string[], script = resolve(driver)) {
-  const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', timeout: 10_000 });
+function run(args: string[], script = resolve(driver), env = process.env) {
+  const result = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8', timeout: 10_000 });
   expect(result.error).toBeUndefined();
   return result;
 }
 
-function moduleWith(source: string) {
+function moduleWith(source: string, env = process.env) {
   const dir = join(cwd, 'pulse');
   mkdirSync(dir);
   copyFileSync(driver, join(cwd, 'pulse.mjs'));
@@ -29,8 +29,24 @@ function moduleWith(source: string) {
     writeFileSync(join(dir, file), `export * from '${url.href}';`);
   }
   writeFileSync(join(dir, 'task-42.mjs'), source);
-  return run(['--task', '42', '--case', 'happy'], 'pulse.mjs');
+  return run(['--task', '42', '--case', 'happy'], 'pulse.mjs', env);
 }
+
+it('isolates the browser build from an inherited test environment before importing the task', () => {
+  writeFileSync(join(cwd, 'index.html'), '<script type="module" src="/entry.js"></script>');
+  writeFileSync(join(cwd, 'entry.js'), 'console.log(process.env.NODE_ENV)');
+  const result = moduleWith(`
+    import { build } from 'vite';
+    const inherited = process.env.NODE_ENV;
+    export async function happy({ check }) {
+      check('clean import', inherited ?? null, null);
+      const { output } = await build({ configFile: false, envDir: false, logLevel: 'error', build: { write: false } });
+      check('production bundle', output.find(file => file.isEntry).code.includes('production'), true);
+    }
+  `, { ...process.env, NODE_ENV: 'test' });
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).environment).toMatchObject({ inheritedNodeEnv: 'test', finalNodeEnv: 'production' });
+});
 
 it('isolates checkout identity from inherited Git settings', () => {
   const result = spawnSync(process.execPath, [resolve(driver), ...valid], {
@@ -67,6 +83,8 @@ it('replays the same money and clock in separate runs and cleans temporary state
     return receipt;
   });
   expect(receipts[0].output).not.toBe(receipts[1].output);
+  expect(receipts[0].sourceSha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(receipts[1].sourceSha256).toBe(receipts[0].sourceSha256);
   expect(receipts[0].actual.totalCents).toEqual(receipts[1].actual.totalCents);
 });
 

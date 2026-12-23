@@ -28,6 +28,19 @@ function Scenarios({guide,selected,choose}:{guide:Guide;selected?:string;choose(
   </div>;
 }
 
+function Narrative({guide,row}:{guide:Guide;row:Props['row']}){
+  const copy=guideCopy(useWebLanguage().language);
+  const narrative=copy.narrative(guide,row.category,categoryProgress(row).spent);
+  if(!narrative)return null;
+  return <>
+    <h3 className="budget-guide-question">{narrative.question}</h3>
+    <p className="budget-guide-lede">{narrative.parts.map((part,i)=>part.accent
+      ?<span key={i}>{i>0&&' '}{part.text.split(part.accent).map((piece,j)=><span key={j}>{j>0&&<span className="budget-guide-accent">{part.accent}</span>}{piece}</span>)}</span>
+      :<span key={i}>{i>0&&' '}{part.text}</span>)}</p>
+    {narrative.uncertainty.length>0&&<p className="budget-guide-uncertainty">{narrative.uncertainty.join(' ')}</p>}
+  </>;
+}
+
 function Numbers({context,row,source}:Props){
   const copy=guideCopy(useWebLanguage().language);
   const [selected,choose]=useState<string>(),[guide,setGuide]=useState<Guide|null>();
@@ -40,7 +53,11 @@ function Numbers({context,row,source}:Props){
   if(!guide)return <p role="status">{copy.text('checking')}</p>;
   const [heading,...months]=copy.history(guide);
   return <div className="budget-guide">
-    <div>{copy.facts(guide).map((line,i)=><p key={i}>{line}</p>)}</div>
+    {selected===guide.scenario?.chosen.key&&<Narrative guide={guide} row={row}/>}
+    <details className="budget-guide-facts">
+      <summary>{copy.text('factsSummary')}</summary>
+      <div>{copy.facts(guide).map((line,i)=><p key={i}>{line}</p>)}</div>
+    </details>
     <Scenarios guide={guide} selected={selected} choose={choose}/>
     {months.length?<details className="budget-history">
       <summary>{heading}</summary>

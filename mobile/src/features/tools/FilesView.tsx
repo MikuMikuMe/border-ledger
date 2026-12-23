@@ -7,7 +7,7 @@ import {palette} from '../../components/ui/palette';
 import {blocked,ready,stack,choices,ToolSection,useToolsRefresh,type Props} from './ToolControls';
 import {Pressable,Text,View} from 'react-native';
 import {Action,Card,Copy,DetailModal,Status} from '../finance/FinanceViews';
-import {formatMoney} from '../finance/model';
+import {signedAmount} from '../finance/model';
 import {type ToolsController,canCommit,previewExpired} from './ToolsController';
 import type {FileSnapshot} from './contracts';
 
@@ -34,10 +34,11 @@ function ChooseStatement({dark,controller,accounts,account,snapshot,canUse,opera
  return <Action dark={dark} variant="primary" label={translateUi("Choose CSV statement")} disabled={disabled} onPress={()=>{void controller.pickImport(operationId(),account);}}/>;
 }
 
+const readable=(value:string)=>(value.charAt(0).toUpperCase()+value.slice(1)).replaceAll('_',' ');
 function ImportRow({dark,controller,row,disabled}:{dark:boolean;controller:ToolsController;row:NonNullable<RowsState['data']>['items'][number];disabled:boolean}){
  const {language,t}=useMobileLanguage();
  const p=palette(dark);
- const amount=formatMoney(row.amountMinor,row.currency,'code',language);
+ const amount=signedAmount(row.amountMinor,row.currency,language);
  const label=t('Select import row {value1} · {value2} · {value3} · {value4} · {value5} · {value6} · {value7} · {value8} · Account {value9}', {
    value1:String(row.rowIndex),value2:row.merchant,value3:amount,value4:row.currency,value5:row.date,
    value6:row.category,value7:row.kind,value8:row.status,value9:row.accountId,
@@ -49,7 +50,7 @@ function ImportRow({dark,controller,row,disabled}:{dark:boolean;controller:Tools
     <Text style={[pulseText.amount,{color:p.ink,flexShrink:1}]}>{row.merchant}</Text>
     <Text style={[pulseText.amount,{color:p.ink,flexShrink:1,textAlign:'right'}]}>{amount}</Text>
    </View>
-   <Text style={[pulseText.support,{color:p.muted}]}>{row.date} · {row.category}</Text>
+   <Text style={[pulseText.support,{color:p.muted}]}>{[row.date,row.category,systemMessage(t,readable(row.kind)),systemMessage(t,readable(row.status))].filter(Boolean).join(' · ')}</Text>
    <Text style={[pulseText.support,{color:p.accent}]}>{row.selected?'✓ '+t("Selected"):t("Not selected")}</Text>
  </Pressable>;
 }
@@ -176,7 +177,7 @@ function CommitModal({dark,controller,snapshot,canUse,confirm,setConfirm,operati
   const {t:translateUi}=useMobileLanguage();
 
  if(!confirm||!snapshot)return null;
- return <DetailModal dark={dark} title={translateUi("Confirm selected import rows")} onClose={()=>setConfirm(false)}><Copy dark={dark} heading>{controller.previewAccount()?.displayName}</Copy><Copy dark={dark}>{translateUi("Add")} {snapshot.selectedRowCount} {translateUi("selected")} {translateUi(snapshot.selectedRowCount===1?'row':'rows')} {translateUi("to your ledger?")}</Copy><Action dark={dark} label={translateUi("Confirm import commit")} variant="primary" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId(),snapshot);}}/><Action dark={dark} label={translateUi("Back to import review")} onPress={()=>setConfirm(false)}/></DetailModal>;
+ return <DetailModal dark={dark} title={translateUi("Confirm selected import rows")} onClose={()=>setConfirm(false)}><Copy dark={dark} heading>{controller.previewAccount()?.displayName}</Copy><Copy dark={dark}>{snapshot.selectedRowCount===1?translateUi("Add {value1} selected row to your ledger?", {value1: String(snapshot.selectedRowCount)}):translateUi("Add {value1} selected rows to your ledger?", {value1: String(snapshot.selectedRowCount)})}</Copy><Action dark={dark} label={translateUi("Confirm import commit")} variant="primary" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId(),snapshot);}}/><Action dark={dark} label={translateUi("Back to import review")} onPress={()=>setConfirm(false)}/></DetailModal>;
 }
 
 function usePreviewExpiry(snapshot:FileSnapshot|null){

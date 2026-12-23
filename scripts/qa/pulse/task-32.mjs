@@ -116,7 +116,7 @@ async function inspect({page,ctx}){
     return [node.clientWidth,node.clientHeight,css.maskImage.startsWith('url("data:image/png;base64,')];
   }));
   ctx.check('only local alpha masks in both palettes',boxes,[[20,20,true],[24,24,true],[20,20,true],[24,24,true]]);
-  const sheet=page.locator('.pulse-sheet');
+  const sheet=page.getByRole('dialog',{name:'Category icon',exact:true});
   ctx.check('sheet fits viewport',await sheet.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
 }
 async function happyPath(session){
@@ -165,6 +165,8 @@ async function failurePath(session){
   await review(session,'delay');
   await button(page,'Approve once').click();
   await button(page,'Stop').waitFor();
+  const deadline=Date.now()+5000;
+  while(!log.resume && Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
   if(!log.resume)throw Error('Delayed call never started');
   await button(page,'Stop').click();
   log.resume();

@@ -1,13 +1,13 @@
 import React,{createContext,useContext,useEffect,useMemo,useRef,useState} from 'react';
 import {Text,View} from 'react-native';
-import {categoryProgress,canAsk,budgetQuestion,openBudgetQuestion,monthProgress,type BudgetContext,type PlanView,type commitments} from '../../../../shared/budget-pulse';
+import {beforeBudget,categoryProgress,canAsk,budgetQuestion,openBudgetQuestion,monthProgress,type BudgetContext,type PlanView,type commitments} from '../../../../shared/budget-pulse';
 import {budgetCopy} from '../../../../shared/budget-pulse-copy';
 import {activityCopy} from '../../../../shared/activity-copy';
 import type {IconCategory} from '../../../../shared/category-symbols';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {pulseText} from '../../components/ui/typography';
 import {palette} from '../../components/ui/palette';
-import {formatReportAmount} from '../finance/model';
+import {dayLabel,formatReportAmount} from '../finance/model';
 import {Action,Copy} from '../finance/FinanceViews';
 import {CategoryTile} from '../finance/CategoryIcon';
 import {useCategoryList} from '../finance/useCategoryChoices';
@@ -41,7 +41,7 @@ function Expected({dark,items}:{dark:boolean;items:Inputs['expected']}){
   return <View style={{gap:8}}>
     {items.length>1?<Action dark={dark} variant="disclosure" label={text('upcoming')} value={String(items.length)} expanded={all} onPress={()=>setAll(!all)}/>:<Copy dark={dark} muted>{text('upcoming')}</Copy>}
     {items.slice(0,all?items.length:1).map(item=><View key={item.id+item.date} style={{flexDirection:'row',flexWrap:'wrap',gap:8,justifyContent:'space-between'}}>
-      <Copy dark={dark}>{item.merchant} · {item.date}</Copy><Copy dark={dark}>{budgetMoney(item.amount,item.currency,language)}</Copy>
+      <Copy dark={dark}>{item.merchant} · {dayLabel(item.date,language)}</Copy><Copy dark={dark}>{budgetMoney(item.amount,item.currency,language)}</Copy>
     </View>)}
   </View>;
 }
@@ -65,6 +65,13 @@ function BudgetAsk({dark,name,context,busy}:{dark:boolean;name:string;context:Bu
   </>;
 }
 
+function ProgressBar({dark,percent}:{dark:boolean;percent:number}){
+  const colors=palette(dark);
+  return <View style={{height:12,borderRadius:12,backgroundColor:colors.selection}}>
+    <View style={{height:12,borderRadius:12,backgroundColor:colors.accent,width:`${percent}%`}}/>
+  </View>;
+}
+
 type ProgressProps={category?:string;dark:boolean;currency:string;values:ReturnType<typeof monthProgress>};
 function Progress({dark,currency,values,category}:ProgressProps){
   const {language,t}=useMobileLanguage(),colors=palette(dark);
@@ -81,23 +88,26 @@ function Progress({dark,currency,values,category}:ProgressProps){
       <Text style={[pulseText.amount,{color:colors.ink}]}>{text('spent')} {amount(spent)}</Text>
       <Text style={[pulseText.support,{color:colors.muted}]}>{text('planned')} {amount(planned)}</Text>
     </View>
-    {percent!==null&&<View style={{height:12,borderRadius:12,backgroundColor:colors.selection}}>
-      <View style={{height:12,borderRadius:12,backgroundColor:colors.accent,width:`${percent}%`}}/>
-    </View>}
+    {percent!==null&&<ProgressBar dark={dark} percent={percent}/>}
   </View>;
 }
 
 export function BudgetProgress({dark,view}:{dark:boolean;view:PlanView}){
   const {expected}=useContext(BudgetInputs);
-  return <><Progress dark={dark} currency={view.settings.currency} values={monthProgress(view)}/><Expected dark={dark} items={expected}/></>;
+  const {language}=useMobileLanguage();
+  return <>{beforeBudget(view)&&'startMonth' in view?<Copy dark={dark}>{budgetCopy(language).starts(view.startMonth)}</Copy>
+    :<Progress dark={dark} currency={view.settings.currency} values={monthProgress(view)}/>}<Expected dark={dark} items={expected}/></>;
+}
+function Funding({dark,available,currency}:{dark:boolean;available:number|null;currency:string}){
+  const {language,t}=useMobileLanguage();
+  return <Copy dark={dark}>{budgetCopy(language).text('funding')} · {available===null?t('Unavailable'):budgetMoney(available,currency,language)}</Copy>;
 }
 export function CategoryProgress({dark,currency,row,busy}:{dark:boolean;currency:string;row:Direction;busy:boolean}){
   const {question,source}=useContext(BudgetInputs);
-  const {language,t}=useMobileLanguage();
   if('direction' in row&&row.direction==='income')return null;
   return <>
     <Progress category={row.category} dark={dark} currency={currency} values={categoryProgress(row)}/>
-    {'availableMinor' in row&&<Copy dark={dark}>{budgetCopy(language).text('funding')} · {row.availableMinor===null?t('Unavailable'):budgetMoney(row.availableMinor,currency,language)}</Copy>}
+    {'availableMinor' in row&&<Funding dark={dark} available={row.availableMinor} currency={currency}/>}
     {question&&<>
       {source&&<BudgetGuide dark={dark} context={question} source={source} row={row} busy={busy}/>}
       <BudgetAsk dark={dark} name={row.category} context={question} busy={busy}/>

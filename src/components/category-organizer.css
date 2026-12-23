@@ -3,7 +3,7 @@
   color:var(--ink); min-width:0; font:var(--type-body); overflow-wrap:anywhere;
 }
 .category-manager .category-manager-heading { flex-direction:row; flex-wrap:wrap; align-items:center; gap:12px; padding:0; border:0; }
-.category-manager .category-manager-heading > div { flex:1 1 16rem; min-width:0; }
+.category-manager .category-manager-heading > div { flex:1 1 8rem; min-width:0; }
 .category-manager.category-manager :is(button,input,select) { min-height:48px; }
 .category-manager .category-status,.category-manager .category-root-drop { font:var(--type-support); }
 .category-manager .category-manager-heading h2,.category-spending.category-spending h2 { font:var(--type-section); margin:0; }
@@ -21,7 +21,8 @@
   min-width:var(--shape-target); min-height:var(--shape-target); max-width:100%; overflow-wrap:anywhere; white-space:normal; color:var(--accent); font:var(--type-amount);
   border:0; border-radius:var(--shape-control); background:transparent; cursor:pointer;
 }
-.category-manager :is(.category-manager-heading,.category-form-actions) > button:first-of-type,
+.category-manager .category-manager-heading > button { padding:8px 20px; border-radius:24px; background:var(--selection); color:var(--accent); }
+.category-manager .category-form-actions > button:first-of-type,
 .category-manager .category-preview > button:first-of-type { padding:8px 16px; background:var(--accent); color:var(--onAccent); }
 .category-manager button:disabled { cursor:default; opacity:.65; }
 @supports (overflow-clip-margin:8px) {
@@ -36,7 +37,7 @@
 .category-manager .category-grip,.category-manager .category-tree-toggle,.category-manager .category-icon-trigger {
   display:grid; place-items:center; padding:0; color:var(--boundary); flex:0 0 var(--shape-target);
 }
-.category-manager .category-grip { cursor:grab; touch-action:pan-y; }
+.category-manager .category-grip { cursor:grab; touch-action:pan-y; scroll-margin-block:8px; }
 .category-manager .category-tile,.category-spending .category-tile { flex:none; }
 .category-manager .category-action-menu { position:static; display:flex; flex-wrap:wrap; box-shadow:none; border:0; background:var(--selection); padding:8px; gap:4px; min-width:0; border-radius:var(--shape-control); }
 .category-manager .category-action-menu button { padding:8px; font:var(--type-support); text-align:start; }
@@ -58,7 +59,8 @@
 }
 .category-manager .category-tree-row.is-drop-invalid .category-tree-row-main { background:transparent; outline:0; }
 .category-manager .category-lift {
-  display:grid; gap:4px; position:fixed; z-index:50; top:var(--lift-y); left:var(--lift-x);
+  display:grid; gap:4px; position:fixed; z-index:50; top:0; left:0;
+  transform:translate(var(--lift-x),var(--lift-y));
   width:min(15rem,90vw); background:var(--surface); color:var(--ink); box-shadow:0 4px 16px rgb(0 0 0 / .14);
   border:1px solid var(--boundary); border-radius:var(--shape-control); padding:12px; pointer-events:none;
 }

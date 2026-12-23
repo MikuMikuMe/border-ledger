@@ -40,7 +40,10 @@ function balance(value:unknown) {
   if(row.rate!==undefined && row.rate!==null) text(row.rate);
 }
 function transaction(value:unknown) {
-  const row=record(value);text(row.id);text(row.date);text(row.category);currency(row.sourceCurrency);
+  const row=record(value);
+  // An older server sends no shop name.
+  if(!['undefined','string'].includes(typeof row.merchant)) invalid();
+  text(row.id);text(row.date);text(row.category);currency(row.sourceCurrency);
   amount(row.sourceMinor);amount(row.activityMinor,true);
   if(row.rateDate!==null) text(row.rateDate);
   if(row.rate!==null) text(row.rate);
@@ -64,6 +67,7 @@ export function decodeBudgetView(value:string):BudgetData|TrackingData {
   if(root.mode!==undefined&&root.mode!=='envelope') invalid();
   text(root.startMonth);
   amount(summary.cashMinor,true);amount(summary.unassignedMinor,true);
+  if(summary.futureReservedMinor!==undefined) amount(summary.futureReservedMinor,true);
   list(summary.categories).forEach(category);list(root.balances).forEach(balance);list(root.activity).forEach(transaction);
   return root as unknown as BudgetData;
 }

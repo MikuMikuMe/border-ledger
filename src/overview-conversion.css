@@ -135,7 +135,7 @@
   border-top: 1px solid var(--rule);
 }
 .review-panel, .chart-panel { min-width: 0; }
-.review-callout { margin-top: 12px; color: var(--ink); font-size: 1rem; }
+.review-callout { min-height: 48px; margin-top: 12px; color: var(--ink); font-size: 1rem; }
 .review-list { margin-bottom: 14px; }
 .review-row { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
 .review-row strong { overflow-wrap: anywhere; }

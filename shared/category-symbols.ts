@@ -22,6 +22,8 @@ const families = {
     glyph('compact','Compact','beauty|makeup|cosmetics|化妆品|化妝品|美容|maquillage|maquillaje','M5 13A8 8 0 1 1 19 13M3 15Q12 10 21 15V17Q12 24 3 17ZM11 18H13'),
     glyph('scissors','Scissors','haircut|haircuts|salon|理发|理髮|美发|coiffure','M9 16A3 3 0 1 1 3 16A3 3 0 1 1 9 16L20 3M15 16A3 3 0 1 0 21 16A3 3 0 1 0 15 16L4 3'),
     glyph('comb','Comb','hair|hair care|美髮|护发','M3 16V7H21V16M6 11V16M9 11V16M12 11V16M15 11V16M18 11V16'),
+    glyph('sun','Sun','sunscreen|sun care|spf|tanning|防晒|防曬|日晒|日焼け|soin solaire|protector solar','M12 17A5 5 0 1 0 12 7A5 5 0 0 0 12 17ZM12 2V4M12 20V22M2 12H4M20 12H22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9'),
+    glyph('leaf','Leaf','botanical|herbal|natural|plant|叶子|葉子|植物|リーフ|feuille|hoja','M19 5C12 5 5 8 5 15C5 18 6 19 5 19C12 19 19 12 19 5ZM5 19C7 14 11 10 16 8'),
   ],
   Travel:[
     glyph('tram','Tram','transit|transport|transportation|metro transit|公交|交通|地铁|地鐵|transporte','M5 8Q5 5 8 5H16Q19 5 19 8V17H5ZM5 12H19M12 5V12M7 17L4 21M17 17L20 21M10 2H14'),
@@ -51,6 +53,7 @@ const families = {
     glyph('film','Film','entertainment|cinema|movies|娱乐|娛樂|电影|電影|映画|ciné|cine','M3 4H21V20H3ZM7 4V20M17 4V20M3 9H7M3 15H7M17 9H21M17 15H21'),
     glyph('ticket','Ticket','concert|events|门票|門票|演唱会','M3 6H21V10Q17 12 21 14V18H3V14Q7 12 3 10ZM14 6V9M14 12V12.1M14 15V18'),
     glyph('music','Music','audio|音乐|音樂|音楽|musique|música','M9 17A3 3 0 1 1 3 17A3 3 0 1 1 9 17V6L20 3V14A3 3 0 1 1 14 14A3 3 0 1 1 20 14'),
+    glyph('camera','Camera','photography|photo|photos|相机|相機|写真|カメラ|appareil photo|cámara','M4 8H20V19H4ZM9 8L11 5H13L15 8M12 17A3.5 3.5 0 1 0 12 10A3.5 3.5 0 0 0 12 17ZM17 11H17.1'),
     glyph('book','Book','books|reading|hobbies|书籍|書籍|图书|本|livres|libros','M12 7Q8 4 2 5V19Q8 18 12 21Q16 18 22 19V5Q16 4 12 7V21'),
     glyph('controller','Controller','games|gaming|游戏|遊戲|ゲーム|jeux|juegos','M5 7Q12 5 19 7Q26 24 17 17L15 15H9L7 17Q-2 24 5 7ZM6 11H10M8 9V13M16 10H16.1M18 12H18.1'),
     glyph('gift','Gift','gifts|礼物|禮物|プレゼント|cadeaux|regalos','M3 8H21V12H3ZM5 12V21H19V12M12 21V8Q5 8 6 4Q9 0 12 8Q15 0 18 4Q19 8 12 8'),
@@ -89,6 +92,7 @@ export function suggestions(name:string){
   const term=normalize(name);
   if(['apple','苹果','蘋果'].includes(term))return ['basket','laptop','phone'].map(key=>byKey.get(key)!);
   const match=byTerm.get(term);
+  if(match?.key==='pump')return ['pump','drop','sun','leaf','heart'].map(key=>byKey.get(key)!);
   return match?[match,...symbols.filter(s=>s.family===match.family&&s!==match).slice(0,4)]:[];
 }
 

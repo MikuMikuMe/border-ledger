@@ -13,7 +13,7 @@ describe('mobile category management',()=>{it('previews effects before confirmin
  act(()=>tree.root.findByProps({accessibilityLabel:'Manage Food'}).props.onPress());
  act(()=>tree.root.findByProps({accessibilityLabel:'Rename or merge into'}).props.onChangeText('Dining'));
  await act(async()=>tree.root.findByProps({accessibilityLabel:'Preview changes'}).props.onPress());
- expect(JSON.stringify(tree.toJSON())).toContain('transactions');
+ expect(JSON.stringify(tree.toJSON())).toContain('Transactions: 2 · Budget entries: 1');
  expect(tree.root.findByProps({accessibilityLabel:'Confirm changes'})).toBeTruthy();
  await act(async()=>tree.root.findByProps({accessibilityLabel:'Confirm changes'}).props.onPress());
  expect(api.categoryAction).toHaveBeenCalledWith('cleanup',expect.stringContaining('Dining'));expect(onChanged).toHaveBeenCalledWith('Food','Dining');act(()=>tree.unmount());

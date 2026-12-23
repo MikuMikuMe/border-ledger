@@ -3,6 +3,7 @@ import {pulseText} from '../../components/ui/typography';
 import React from 'react';
 import {StyleSheet,Text,View} from 'react-native';
 import {useMobileLanguage} from '../../i18n/mobile-language';
+import {dayLabel} from '../finance/model';
 import {systemMessage} from '../../i18n/system-message';
 import {palette} from '../../components/ui/palette';
 import {Action,Copy} from '../finance/FinanceViews';
@@ -33,7 +34,7 @@ function CandidateRow({dark,target,differentAmount}:{dark:boolean;target:Alert['
   const colors=palette(dark);
   const {t,language}=useMobileLanguage();
   return <View style={{borderTopWidth:1,borderColor:colors.rule,paddingVertical:12,gap:4}}>
-    <Text style={[styles.meta,{color:colors.muted}]}>{target.date} · {systemMessage(t,reportSourceLabel(target.source))}</Text>
+    <Text style={[styles.meta,{color:colors.muted}]}>{dayLabel(target.date,language)} · {systemMessage(t,reportSourceLabel(target.source))}</Text>
     <Copy dark={dark} heading>{target.merchant}</Copy>
     <Text style={[styles.amount,{color:differentAmount?colors.review:colors.text}]}>{money(target,language)}</Text>
   </View>;
@@ -43,7 +44,7 @@ function OriginalRecord({dark,item}:{dark:boolean;item:Alert}){
   const {language}=useMobileLanguage();
   const source=item.sourceEvidence;
   if(!item.countedMoney||!source)return null;
-  return <Copy dark={dark}>{source.merchant} · {item.reportingDate} · {money(item.countedMoney,language)}</Copy>;
+  return <Copy dark={dark}>{source.merchant} · {item.reportingDate&&dayLabel(item.reportingDate,language)} · {money(item.countedMoney,language)}</Copy>;
 }
 
 function LinkedRecord({dark,alert,original}:{dark:boolean;alert:Alert;original?:Alert}) {
@@ -52,7 +53,7 @@ function LinkedRecord({dark,alert,original}:{dark:boolean;alert:Alert;original?:
   if(!action)return null;
   if(linkImpact(action.relation)==='reverse'&&original)return <OriginalRecord dark={dark} item={original}/>;
   const target=alert.candidates.find(candidate=>candidate.statementTransactionId===action.targetId && candidate.candidateTransactionId===action.candidateTransactionId)?.targetTransaction;
-  return target?<Copy dark={dark}>{target.merchant} · {target.date} · {money(target,language)}</Copy>:null;
+  return target?<Copy dark={dark}>{target.merchant} · {dayLabel(target.date,language)} · {money(target,language)}</Copy>:null;
 }
 
 type Preview={choice:ReviewDecision;revision:number;target?:string};

@@ -142,12 +142,20 @@ describe('public landing page', () => {
     expect(buttonContaining('Load more')).toBeUndefined();
   });
 
-  it('uses the Pocket mark decoratively on the public landing brand', () => {
+  it('uses the mark decoratively on the public landing brand', () => {
     renderLandingPage();
     const brand = container?.querySelector('a.landing-brand');
     expect(brand?.getAttribute('href')).toBe('/');
-    expect(brand?.querySelector('.landing-pocket-mask[aria-hidden="true"]')).not.toBeNull();
+    expect(brand?.querySelector('svg.brand-mark[aria-hidden="true"]')).not.toBeNull();
     expect(brand?.textContent).toContain('Border Ledger');
+  });
+  it('dates each sample window', () => {
+    renderLandingPage();
+    const basis = () => container!.querySelector('.landing-snapshot-basis')!.textContent;
+    expect(basis()).toContain('Oct 1, 2026 – Oct 12, 2026');
+    clickButton('Today');
+    expect(basis()).toContain('Oct 12, 2026');
+    expect(basis()).not.toContain('–');
   });
 });
 

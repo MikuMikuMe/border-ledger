@@ -1,4 +1,4 @@
-.transactions-page .compact-page-title { line-height: 1.2; hyphens: auto; overflow-wrap: anywhere; }
+.transactions-page .compact-page-title { font-size: min(2rem, 1rem + 3vw); line-height: 1.2; hyphens: auto; overflow-wrap: anywhere; }
 .activity-records { margin-block: 1rem 2rem; }
 .transaction-entry .filter-search { border-color: var(--deep-rule); }
 .activity-record-count, .ledger-review-count { margin: 0 0 .75rem; color: var(--muted); font-size: .875rem; }
@@ -87,7 +87,7 @@
 .transaction-reconciliation p { margin: .45rem 0 0; color: var(--ink); font-size: .875rem; }
 
 .transaction-entry .manual-form fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.transaction-entry .manual-form :is(input, select) { border-color: var(--deep-rule); }
+.transaction-entry .manual-form :is(input, select, textarea) { border-color: var(--deep-rule); }
 .manual-receipt-action { grid-column: 1 / -1; }
 .transaction-entry .receipt-scan { margin-block: 0; }
 .transaction-entry .manual-match-list {
@@ -123,11 +123,28 @@
 .activity-record .category-tile { flex: 0 0 44px; }
 .activity-actions, .activity-payment { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .activity-actions { justify-content: space-between; }
+.activity-actions .transaction-tools { min-width: 0; max-width: 100%; }
+.activity-actions .custom-window-form { grid-column: 1 / -1; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); align-items: end; }
+.activity-actions .custom-window-form p { grid-column: 1 / -1; }
+.activity-actions .activity-account { grid-column: 1 / -1; }
+.activity-actions .filter-selects label { min-width: 0; max-width: 100%; font: var(--type-support); }
+.activity-actions .filter-selects select {
+  min-width: 0; max-width: 100%; min-height: var(--shape-target); font: var(--type-support);
+  padding: 0 8px; border-radius: var(--shape-control);
+}
+.activity-actions .clear-filters { grid-column: 1 / -1; justify-self: start; }
+.transaction-entry > .text-button, .activity-records > .text-button, .activity-actions button {
+  min-height: var(--shape-target); min-width: var(--shape-target);
+}
+.transaction-entry button[aria-disabled="true"] {
+  background: var(--action-soft); color: var(--muted); cursor: progress;
+}
 .activity-payment { flex-direction: column; align-items: stretch; overflow-wrap: anywhere; }
 .activity-payment :is(button, select, input), .transaction-entry .activity-actions summary { min-height: 48px; }
 .activity-payment .manual-form fieldset { grid-template-columns: minmax(0,1fr); }
 .activity-payment .record-amount { font-size: 1.75rem; text-align: start; white-space: normal; }
 .activity-payment p { margin: 0; }
+.activity-notice:empty { position: absolute; margin: 0; }
 .activity-payment .state-badge { font-size: .875rem; }
 .activity-payment .activity-delete { color: var(--danger); }
 .activity-payment .activity-review { padding: 16px; border-radius: 16px; background: var(--action-soft); }

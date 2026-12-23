@@ -34,7 +34,7 @@ export function SourceConversionNote({ report, includeProvisional }: { report: C
       currency: entry.currency,
       amount: entry.confirmedMinorUnits + (includeProvisional ? entry.provisionalMinorUnits : 0),
     }));
-  const covered = sourceLines.filter((entry) => entry.currency !== report.reportingCurrency && !unavailable.has(entry.currency));
+  const covered = sourceLines.filter((entry) => !unavailable.has(entry.currency));
   const missing = sourceLines.filter((entry) => unavailable.has(entry.currency));
   const formatSource = ({ currency, amount }: { currency: string; amount: number }) => `${currency} ${formatMoney(amount, currency)}`;
   const coveredText = covered.length > 0 ? covered.map(formatSource).join(' · ') : t('None yet');

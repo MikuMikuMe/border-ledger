@@ -2,5 +2,12 @@
 <resources>
     <color name="pulse_canvas">#091415</color>
     <color name="pulse_accent">#6CF1C1</color>
+    <color name="pulse_mark_1a">#4FA8FF</color>
+    <color name="pulse_mark_1b">#A9E4FF</color>
+    <color name="pulse_mark_2a">#58C8F7</color>
+    <color name="pulse_mark_2b">#5EF0B8</color>
+    <color name="pulse_mark_3a">#8DF7D0</color>
+    <color name="pulse_mark_3b">#FFFFFF</color>
+    <color name="pulse_surface">#112324</color>
     <bool name="pulse_light_bars">false</bool>
 </resources>

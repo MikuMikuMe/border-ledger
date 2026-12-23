@@ -6,13 +6,18 @@ import type {HomeNavigation,HomeState} from './pulse-navigation';
 import type {PulsePreferenceSession} from './pulse-preference-session';
 import {homeBuckets,previousChartPeriod,type PeriodKey} from './spending-periods';
 import {evidenceAmount,type ChartSeries} from './spending-series';
-import type {ReportEvidenceRow} from './report-evidence';
+export {originalLane} from './spending-series';
+import {shopKey,type ReportEvidenceRow} from './report-evidence';
 
 export type Lane=ChartSeries['lanes'][number];
 export type Point=Lane['points'][number];
 export type Comparison=NonNullable<ReturnType<typeof compareCharts>>;
-export type HomeData=Readonly<{current:ChartSeries;previous:ChartSeries|null;comparison:Comparison|null}>;
+export type HomeData=Readonly<{current:ChartSeries;previous:ChartSeries|null;comparison:Comparison|null;/** The earlier period exists but could not be read. */missed?:boolean}>;
 type Read=(scope:ChartSelection)=>Promise<ChartSeries|null>;
+
+export function homeIdentityKey({identity}:HomeNavigation){
+  return identity?JSON.stringify([identity.userId,identity.ledgerId]):null;
+}
 
 export function homeSelection({identity,state}:HomeNavigation,accounts:readonly {id:string}[],
   from:string,to:string,timeZone:string,target:string|null):ChartSelection|null{
@@ -44,6 +49,18 @@ function canCompare(current:ChartSeries){
   return current.totalMinor!==null && current.lanes[0]?.rows.length;
 }
 
+// Starts the previous period beside the current one, so a comparison waits for one server trip instead of two.
+export function readAhead(selection:ChartSelection,key:PeriodKey,read:Read):Read{
+  // Original amounts pick their currency from the current period first.
+  const chosen=selection.reportingCurrency||selection.filters.currency;
+  const prior=chosen?previousChartPeriod(selection,key):null;
+  if(!prior)return read;
+  const {revision,coverage,...open}=selection;
+  const previous=read({...open,...prior});
+  previous.catch(()=>{ /* comparisonFor handles it, or the current period already failed. */ });
+  return scope=>scope.from===prior.from&&scope.to===prior.to?previous:read(scope);
+}
+
 export async function comparisonFor(current:ChartSeries,key:PeriodKey,read:Read,cached?:HomeData|null):Promise<HomeData>{
   const prior=previousChartPeriod(current.scope,key);
   const {revision,coverage,...selection}=current.scope;
@@ -51,13 +68,26 @@ export async function comparisonFor(current:ChartSeries,key:PeriodKey,read:Read,
     ?await read({...selection,...prior}).catch(()=>null):null;
   // Revalidate both periods before reusing the comparison. Remote edits need not emit a local event.
   if(sameReports(current,previous,cached))return cached;
-  return {current,previous,comparison:compareCharts(current,previous,key)};
+  return {current,previous,comparison:compareCharts(current,previous,key),missed:Boolean(prior&&canCompare(current)&&!previous)};
 }
 
-export function originalLane(chart:ChartSeries){
-  if(chart.scope.reportingCurrency||chart.scope.filters.currency)return;
-  if(chart.lanes.some(lane=>lane.currency==='CAD'))return 'CAD';
-  return chart.lanes[0]?.currency;
+export type LaneTotals=Readonly<Record<string,number|null>>;
+// Unconverted amounts have one total for each currency. Choosing one must not hide the others.
+export async function laneTotals(selection:ChartSelection,first:Promise<ChartSeries|null>,read:Read):Promise<LaneTotals|null>{
+  if(selection.reportingCurrency)return null;
+  const {filters}=selection;
+  const all=await (filters.currency?read({...selection,filters:{...filters,currency:null}}):first).catch(()=>null);
+  return all&&Object.fromEntries(all.lanes.map(lane=>[lane.currency,lane.totalMinor]));
+}
+
+export function highestDay({rows,totalMinor}:Lane){
+  // A payment without a rate could belong to the highest day.
+  if(totalMinor===null)return null;
+  const days=new Map<string,number>();
+  for(const row of rows)days.set(row.date,(days.get(row.date)??0)+evidenceAmount(row)!);
+  if(days.size<2)return null;
+  const [date,amountMinor]=[...days].reduce((top,day)=>day[1]>top[1]?day:top);
+  return amountMinor>0?{date,amountMinor}:null;
 }
 
 const dayMs=86400000;
@@ -68,10 +98,18 @@ export function homePoints(lane:Lane,group:HomeState['grouping'],day?:string){
   return homeBuckets(first,last,group,day).map(({date,end})=>lane.range(date,end)!);
 }
 
-export function chartAsk(state:HomeState,scope:ChartSelection|undefined,{text,period}:HomeCopy){
-  const day=state.grouping==='daily'||state.dayOnly?state.day:undefined;
-  const label=scope&&state.day&&!day?text('ask')+' · '+period(scope.from,scope.to):text('ask');
-  return {day,label};
+function containsDay(day:string){
+  return ({date,end}:Pick<Point,'date'|'end'>)=>date<=day&&day<=end;
+}
+
+export function chartAsk({day,dayOnly,grouping}:HomeState,scope:ChartSelection|undefined,{text,period}:HomeCopy){
+  const label=text('ask');
+  if(dayOnly||grouping==='daily')return {day,throughDay:undefined,label};
+  if(!scope||!day)return {day:undefined,throughDay:undefined,label};
+  const bucket=homeBuckets(scope.from,scope.to,grouping,day).find(containsDay(day));
+  if(!bucket)return {day:undefined,throughDay:undefined,label:label+' · '+period(scope.from,scope.to)};
+  const {date,end}=bucket;
+  return {day:date,throughDay:date===end?undefined:end,label:label+' · '+period(date,end)};
 }
 
 function chartPage(scope:ChartSelection,points:Point[]){
@@ -96,7 +134,7 @@ function axisFormat(scope:ChartSelection,grouping:HomeState['grouping'],points:P
 }
 
 export function selectedPoint(points:Point[],day?:string){
-  const index=day?points.findIndex(p=>p.date<=day&&p.end>=day):-1;
+  const index=day?points.findIndex(containsDay(day)):-1;
   return index<0?points.length-1:index;
 }
 
@@ -116,6 +154,27 @@ export function evidenceGroups(data:HomeData){
     name,deltaMinor,current:currentIds.map(id=>current.get(id)!),previous:previousIds.map(id=>previous.get(id)!),
   }));
 }
+
+type Group=ReturnType<typeof evidenceGroups>[number];
+// “METRO” and “Metro” are one shop, here as in every list.
+const shops=(group:Group)=>new Map([...group.previous,...group.current].map(row=>[shopKey(row.merchant),row.merchant]));
+const spent=(rows:readonly ReportEvidenceRow[])=>rows.reduce((sum,row)=>sum-amountForPayment(row),0);
+
+/** The change that explains most of the difference, and what is left after it. Null when nothing named changed. */
+export function mainChange(data:HomeData){
+  const {comparison}=data;
+  if(!comparison)return null;
+  const groups=evidenceGroups(data),named=groups.filter(group=>group.name);
+  const main=named.find(group=>Math.sign(group.deltaMinor)===Math.sign(comparison.deltaMinor))??named[0];
+  if(!main)return null;
+  const [[key,shop],...others]=shops(main);
+  // A shop also paid in another category did not change by this much, so name the category.
+  const whole=!others.length&&!groups.some(group=>group!==main&&shops(group).has(key));
+  return {...main,category:main.name,name:whole?shop:main.name,
+    currentMinor:spent(main.current),previousMinor:spent(main.previous),
+    restMinor:comparison.deltaMinor-main.deltaMinor,rest:groups.filter(group=>group!==main)};
+}
+export type MainChange=NonNullable<ReturnType<typeof mainChange>>;
 
 export function amountForPayment(row:ReportEvidenceRow){
   return -(evidenceAmount(row)??row.spendingMinorUnits);

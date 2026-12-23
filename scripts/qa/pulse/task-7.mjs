@@ -63,7 +63,7 @@ async function measurements() {
     colors[name] = getComputedStyle(probe).color.match(/\d+/g).map(Number);
   }
   const fieldBorders = [];
-  for (const group of ['manual-form', 'transaction-detail-form', 'category-manager', 'category-picker-extra']) {
+  for (const group of ['manual-form', 'transaction-detail-form', 'category-manager', 'category-picker draft-category']) {
     const field = document.createElement('input');
     probe.className = group;
     probe.append(field);
@@ -222,6 +222,9 @@ function native(check, fallback) {
   const suffix = fallback ? '-fallback' : '';
   check('native theme pair', cases.map(c => c.id).sort(), ['dark' + suffix, 'light' + suffix]);
   for (const entry of cases) {
+    const observed = JSON.parse(readFileSync(join(proof, 'native', entry.id + '.json')));
+    check('on-device specimen bundle', observed.loadedBundleSha256, capture.bundleSha256);
+    check('indexed specimen bundle', entry.loadedBundleSha256, observed.loadedBundleSha256);
     check('native role measurements', ['digits','refund','mixed','targets','labels','theme'].every(k => entry.checks[k] === true), true);
     check('rendered digit advance', entry.digitAdvance > 0, true);
     check('exact native refund', entry.measurements.find(row => row.id === 'refund')?.text, refund);

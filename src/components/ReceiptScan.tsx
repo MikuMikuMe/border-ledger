@@ -155,7 +155,7 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
     <ScanStatus busy={busy} message={message}/>
     {busy||message?<button type="button" className="receipt-manual" disabled={disabled} onClick={enterManually}>
       {conflict?receiptLabel(language,'verify'):t('Enter manually')}
-    </button>:<p>{receiptLabel(language,'privacy')}</p>}
+    </button>:<p>{t('For a clearer scan, keep the receipt flat, in focus, and evenly lit.')} {receiptLabel(language,'privacy')}</p>}
     <ReceiptOcrSettings api={api} disabled={disabled||busy} onConfiguration={updateOcrConfiguration}/>
     {image.current && ocrConfiguration?<button type="button" disabled={disabled||busy} onClick={()=>{void analyzeImage();}}>{t("Analyze receipt image")}</button>:null}
     {hasAiOptions(text,configurations)?<AiControls configurations={configurations} provider={provider} disabled={disabled||busy} onProvider={setProvider} onImprove={()=>{void improve();}}/>:null}

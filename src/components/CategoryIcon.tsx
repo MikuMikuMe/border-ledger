@@ -9,6 +9,7 @@ import {panelLines,panelActions,technicalLines} from '../../shared/icon-panel';
 import {ledgerSession} from '../domain/api';
 import {getSymbol} from '../../shared/category-symbols';
 import {dark,light,icon} from '../../shared/ui/pulse';
+import {Search} from 'lucide-react';
 import {PulseSheet} from './PulseControls';
 import './category-icon.css';
 
@@ -62,9 +63,12 @@ function ChooserActions({editor,busy,changed,error,back,confirm}:{
   editor:IconGeneration;busy:boolean;changed:boolean;error:boolean;back():void;confirm():void;
 }){
   const text=iconCopy(useWebLanguage().language);
-  return <div className="category-icon-actions">
-    <button type="button" disabled={busy||editor.saving} onClick={back}>{text('Back')}</button>
-    {!editor.active&&<button type="button" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>}
+  return <div className="category-icon-header">
+    <button type="button" className="category-icon-back" aria-label={text('Back')} disabled={busy||editor.saving} onClick={back}>
+      <span aria-hidden="true">{'←'}</span><span className="category-icon-back-label">{text('Back')}</span>
+    </button>
+    <h2 className="pulse-section">{text('Category icon')}</h2>
+    {!editor.active&&<button type="button" className="category-icon-done" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>}
   </div>;
 }
 
@@ -102,7 +106,7 @@ function Chooser(props:IconEditorProps&{close():void}){
     finally{pending.current=false;setBusy(false);}
   }
   const back=()=>{if(!busy&&!editor.saving)editor.active?editor.keep():close();};
-  return <PulseSheet label={text('Category icon')} onClose={back}>
+  return <PulseSheet customHeader label={text('Category icon')} onClose={back}>
     <div className="category-chooser" onKeyDown={preventDraftSubmit}>
       <ChooserActions editor={editor} busy={busy} changed={selection.changed} error={error} back={back} confirm={confirm}/>
       <ChooserBody props={props} editor={editor} busy={busy} error={error} selection={selection} setChoice={setChoice} query={query} setQuery={setQuery}/>
@@ -116,21 +120,39 @@ function Catalog({category,editor,busy,error,selection,setChoice,query,setQuery}
 }){
   const text=iconCopy(useWebLanguage().language);
   const {preview,current,canReset}=selection;
-  const {groups,suggested}=iconSections(category.name,query);
+  const {groups,suggested,everyday}=iconSections(category.name,query);
   const options={busy,setChoice,selected:preview.icon?.choice==='custom'?'custom':current.key};
   return <>
       <CheckedLabel current={current} custom={options.selected==='custom'} suggested={suggested.length>0}/>
       <IconOptions items={suggested} {...options}/>
       {error&&<p role="alert">{text('Could not save. Go back and refresh categories.')}</p>}
-      <input aria-label={text('Search icons')} placeholder={text('Search icons')} type="search" maxLength={80}
-        value={query} onChange={event=>setQuery(event.target.value)}/>
+      <div className="category-icon-search">
+        <Search size={16} aria-hidden="true" focusable="false"/>
+        <input aria-label={text('Search icons')} placeholder={text('Search icons')} type="search" maxLength={80}
+          value={query} onChange={event=>setQuery(event.target.value)}/>
+      </div>
       {canReset&&<button type="button" disabled={busy} onClick={()=>setChoice(null)}>{text('Use suggested icon')}</button>}
+      {everyday&&<section>
+        <h3>{text('Everyday')}</h3>
+        <IconOptions items={everyday[1]} {...options}/>
+      </section>}
       <IconPanel {...{editor,busy}} custom={category.icon?.choice==='custom'}/>
-      {!groups.length&&<p>{text('No matches. Try another name.')}</p>}
+      {!everyday&&!groups.length&&<p>{text('No matches. Try another name.')}</p>}
       {groups.map(([label,items])=><section key={label}>
         <h3>{text(label)}</h3>
         <IconOptions items={items} {...options}/>
       </section>)}</>;
+}
+
+function PanelButton({item,busy}:{item:ReturnType<typeof panelActions>[number];busy:boolean}){
+  const plate=!!(item.primary&&item.subtitle);
+  const body=plate?<>
+      <span aria-hidden="true" className="category-generate-sparkle">{'✦'}</span>
+      <span className="category-generate-copy"><strong>{item.label}</strong><small>{item.subtitle}</small></span>
+      <span aria-hidden="true" className="category-generate-chevron">{'›'}</span>
+    </>:item.label;
+  return <button type="button" disabled={busy||item.disabled}
+    className={item.primary?'icon-primary':undefined} onClick={item.run}>{body}</button>;
 }
 
 function IconPanel({editor,busy,custom=false}:{editor:IconGeneration;busy:boolean;custom?:boolean}){
@@ -146,8 +168,7 @@ function IconPanel({editor,busy,custom=false}:{editor:IconGeneration;busy:boolea
     </label>}
     {editor.stage==='review'&&<TechnicalDetails editor={editor}/>}
     {editor.stage==='result'&&<GeneratedResult {...{editor}}/>}
-    {panelActions(editor,text,custom).map(item=><button key={item.label} type="button" disabled={busy||item.disabled}
-      className={item.primary?'icon-primary':undefined} onClick={item.run}>{item.label}</button>)}
+    {panelActions(editor,text,custom).map(item=><PanelButton key={item.label} {...{item,busy}}/>)}
   </div>;
 }
 

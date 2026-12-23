@@ -2,11 +2,12 @@ import {expect,it,vi} from 'vitest';
 import {formatMoney} from '../src/domain/format';
 import {localeTags} from '../shared/i18n/locales';
 import {homeCopy} from '../shared/i18n/pulse-home';
+import {askCopy} from '../shared/i18n/ask';
 import {activityRows} from '../shared/activity-evidence';
-import {chartPresentation,comparisonFor,homePoints} from '../shared/pulse-home';
+import {chartPresentation,comparisonFor,highestDay,homePoints,laneTotals,readAhead} from '../shared/pulse-home';
 import {freshHome,type HomeState} from '../shared/pulse-navigation';
 import {chartSeries} from '../shared/spending-series';
-import {february,march,prior,purchase,report,today} from './fixtures/pulse-chart';
+import {february,march,mixed,prior,purchase,report,today,unconverted} from './fixtures/pulse-chart';
 
 const window={...march,to:'2026-05-02'};
 const current=chartSeries(report(window,today),window)!;
@@ -27,6 +28,52 @@ it('reuses both curves within a page and replaces them for a new grouping or rev
   const refreshed=chartPresentation(await compare([...today,purchase('late',100)]),state);
   expect(refreshed.day.amountMinor).toBe(20600);
   expect(refreshed.rows.map(row=>row.id)).toContain('late');
+});
+
+it('reads the previous period beside the current one only when the currency is already chosen',async()=>{
+  const read=vi.fn(async(scope:typeof march)=>scope.from===march.from?chartSeries(report(march,today),march):chartSeries(report(february,prior),february));
+  const next=readAhead(march,'month',read as never);
+  expect(read.mock.calls.map(([scope])=>[scope.from,scope.to])).toEqual([[february.from,february.to]]);
+  const ahead=await comparisonFor((await read(march))!,'month',next);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(ahead.comparison).toEqual((await comparisonFor((await read(march))!,'month',read as never)).comparison);
+  expect(ahead.comparison).not.toBeNull();
+  read.mockClear();
+  readAhead({...march,reportingCurrency:null},'month',read as never);
+  expect(read).not.toHaveBeenCalled();
+  const offline=readAhead(march,'month',async()=>{throw Error('offline');});
+  expect((await comparisonFor((await read(march))!,'month',offline))).toMatchObject({comparison:null,missed:true});
+  expect(ahead.missed).toBe(false);
+});
+
+it('keeps the total of every currency when one is chosen, and asks for none when amounts are converted',async()=>{
+  const all=chartSeries(report(unconverted,mixed),unconverted)!;
+  const read=vi.fn(async()=>all);
+  const chosen={...unconverted,filters:{category:null,currency:'CNY'}};
+  expect(await laneTotals(unconverted,Promise.resolve(all),read)).toEqual({CAD:19500,CNY:8800});
+  expect(read).not.toHaveBeenCalled();
+  expect(await laneTotals(chosen,Promise.resolve(null),read)).toEqual({CAD:19500,CNY:8800});
+  expect(read).toHaveBeenCalledWith({...chosen,filters:{category:null,currency:null}});
+  expect(await laneTotals(march,Promise.resolve(all),read)).toBeNull();
+  expect(await laneTotals(chosen,Promise.resolve(null),async()=>{throw Error('offline');})).toBeNull();
+});
+
+it('names the day with the highest net spending only when every payment has an amount',()=>{
+  const lane=(rows:typeof today)=>chartSeries(report(march,rows),march)!.lanes[0];
+  expect(highestDay(lane(today))).toEqual({date:'2026-03-08',amountMinor:20500});
+  expect(highestDay(lane([purchase('one',100)]))).toBeNull();
+  expect(highestDay({...lane(today),totalMinor:null})).toBeNull();
+});
+
+it('admits that a free question only got the total, but not for its own suggestion, a scenario or an AI reply',()=>{
+  const evidence={selection:march},answer={scenario:null,budget:null} as never;
+  for(const locale of localeTags){
+    const {limit,starters,t}=askCopy(locale);
+    expect(limit({question:'What is my largest category?',answer},evidence)).toBe(t('onlyTotals'));
+    expect(limit({question:starters(evidence)[0],answer},evidence)).toBe('');
+    expect(limit({question:'Without rail',answer:{scenario:'rail',budget:null} as never},evidence)).toBe('');
+    expect(limit({question:'What is my largest category?',answer,explanation:'Travel'},evidence)).toBe('');
+  }
 });
 
 it('reuses decimal formatters for chart labels without reusing custom options',()=>{

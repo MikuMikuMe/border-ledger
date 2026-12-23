@@ -3,8 +3,8 @@ import { IdentityResponse as Response, privateFetchSpy } from './helpers/web-ses
 
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import App from '../src/App';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import App, { preloadViews } from '../src/App';
 import { openPlaidLink } from '../src/plaid-link';
 import { demoAccounts, demoTransactions } from '../src/domain/demo-data';
 
@@ -38,6 +38,9 @@ function mockLunchFlowAccountApp(plaidRequests: string[]) {
     return new Response(JSON.stringify({ queued: [], accounts: 0 }));
   });
 }
+
+// Idle time preloads these screens in the app.
+beforeAll(async () => { await preloadViews(); });
 
 describe('account card options', () => {
   let container: HTMLDivElement | null = null;

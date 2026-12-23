@@ -1,6 +1,7 @@
 import {systemMessage} from '../../i18n/system-message';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useCallback,useContext,useMemo,useState} from 'react';
+import {PulseIcon} from '../../components/ui/PulseIcon';
 import {Alert,Pressable,ScrollView,Text,TextInput,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {categoryBranchSize,categoryDestination,categoryRows,categorySiblingMove,currentCategoryRow,visibleCategoryRows,type CategoryPlacement,type CategoryRow} from '../../../../src/domain/category-tree';
@@ -9,7 +10,7 @@ import {pulseText} from '../../components/ui/typography';
 import {categoryReview,organizerCopy,reviewedChange,type CategoryReview as Preview} from '../../../../shared/category-organizer';
 import {focusAccessibility} from './accessibilityFocus';
 import {RemovedCategories} from './RemovedCategories';
-import {CategoryOrganizer,type DragHighlight} from './CategoryOrganizer';
+import {CategoryOrganizer,GripLayoutContext,type DragHighlight,type GripBounds} from './CategoryOrganizer';
 import {CategoryServicesContext,type Category,type CategoryServices} from './categoryServices';
 import {Action,Copy,DetailModal} from './FinanceViews';
 
@@ -20,7 +21,7 @@ type CategoryTreeAction=TreeMutation|'create'|'restore';
 type MutateTree=(action:TreeMutation,body:ActionBody)=>Promise<void>;
 type RequestCategoryAction=(action:CategoryTreeAction,body:ActionBody|Record<string,unknown>)=>Promise<Record<string,unknown>>;
 type MutationContext={request:RequestCategoryAction;treeVersion?:string;setBusy(value:boolean):void;setMessage(value:string):void;onChanged():void;closeMenus():void;closeNewCategory?():void;reveal?(name?:string|null):void};
-type CleanupContext={setOperation(value?:string):void;service:CategoryServices;preview:Preview|null;onCleanup?:((cleanup:CategoryCleanup)=>Promise<boolean>|void);setBusy(value:boolean):void;setMessage(value:string):void;setPreview(value:Preview|null):void;setTarget(value:string):void;setSource(value:string):void;onChanged(from?:string,to?:string):void};
+type CleanupContext={service:CategoryServices;preview:Preview|null;onCleanup?:((cleanup:CategoryCleanup)=>Promise<boolean>|void);setBusy(value:boolean):void;setMessage(value:string):void;setPreview(value:Preview|null):void;setTarget(value:string):void;setSource(value:string):void;onChanged(from?:string,to?:string):void};
 type InspectContext={treeVersion?:string;service:CategoryServices;source:string;target:string;setBusy(value:boolean):void;setMessage(value:string):void;setPreview(value:Preview|null):void};
 type DropContext={rows:CategoryRow[];name:string;targetName:string|null;zone:CategoryPlacement;mutateTree:MutateTree;setHighlight(value:DragHighlight):void};
 
@@ -51,8 +52,8 @@ function removeCategory(t:ReturnType<typeof useMobileLanguage>['t'],rows:Categor
 }
 async function inspectCategory(context:InspectContext){context.setBusy(true);context.setMessage('');context.setPreview(null);try{context.setPreview(categoryReview(JSON.parse(await context.service.categoryAction('preview',JSON.stringify({from:context.source,to:context.target.trim(),treeVersion:context.treeVersion})))));}catch(error){context.setMessage(categoryError(error,'Could not preview changes. Check the names and try again.'));}finally{context.setBusy(false);}}
 async function applyCategoryCleanup(context:CleanupContext){const {preview}=context;if(!preview)return;context.setBusy(true);context.setMessage('');try{const {action,body}=reviewedChange(preview);
-  const result=JSON.parse(await context.service.categoryAction(action,JSON.stringify(body)));
-  context.setOperation(result.operationId);context.setPreview(null);context.setTarget('');context.setSource('');context.setMessage(await cleanupStatusMessage(context,preview));}catch(error){context.setPreview(null);context.setMessage(categoryError(error,'Categories changed or budgets conflict. Preview again.'));context.onChanged();}finally{context.setBusy(false);}}
+  await context.service.categoryAction(action,JSON.stringify(body));
+  context.setPreview(null);context.setTarget('');context.setSource('');context.setMessage(await cleanupStatusMessage(context,preview));}catch(error){context.setPreview(null);context.setMessage(categoryError(error,'Categories changed or budgets conflict. Preview again.'));context.onChanged();}finally{context.setBusy(false);}}
 async function dropCategory(context:DropContext){const destination=categoryDestination(context.rows,context.name,context.targetName,context.zone);if(destination)await context.mutateTree('move',{name:context.name,parent:destination.parent,before:destination.before});context.setHighlight(null);}
 function siblingActions(rows:CategoryRow[]){
  const previous=new Map<string|undefined,string>();
@@ -95,7 +96,7 @@ function MoveChoices({dark,name,rows,busy,onMove}:{dark:boolean;name:string;rows
 
 function ExpandBranch({dark,name,expanded,onToggle}:{dark:boolean;name:string;expanded:boolean;onToggle():void}){
  const {t}=useMobileLanguage();
- return <Pressable accessibilityRole="button" accessibilityLabel={(expanded?t('Collapse'):t('Expand'))+' '+name} accessibilityState={{expanded}} onPress={onToggle} style={{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center'}}><Text style={{color:palette(dark).accent,fontSize:24}}>{expanded?'⌄':'›'}</Text></Pressable>;
+ return <Pressable accessibilityRole="button" accessibilityLabel={expanded?t('Collapse {value1}',{value1:name}):t('Expand {value1}',{value1:name})} accessibilityState={{expanded}} onPress={onToggle} style={{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center'}}><Text style={{color:palette(dark).accent,fontSize:24}}>{expanded?'⌄':'›'}</Text></Pressable>;
 }
 type RowProps={parent?:Category;onMove():void;saveIcon(body:{categoryId:string;revision:number;key:string|null}):Promise<void>;dark:boolean;row:CategoryRow;expanded:boolean;filtering:boolean;highlight:DragHighlight;reorder:boolean;busy:boolean;focus:boolean;
  onFocused():void;onSelect():void;onToggle():void;onReorder(direction:'up'|'down'):void;canUp:boolean;canDown:boolean};
@@ -120,8 +121,17 @@ function applyRowReorder(event:ReorderActionEvent,canUp:boolean,canDown:boolean,
 function Grip({dark,name,busy,onMove}:{dark:boolean;name:string;busy:boolean;onMove():void}){
  const {t}=useMobileLanguage(),colors=palette(dark);
  const [focus,setFocus]=useState(false);
+ const onGripLayout=useContext(GripLayoutContext);
+ // Report this grip's rect (relative to the row wrapper, which registers the
+ // row frame in CategoryOrganizer) so drag activation can be gated to the
+ // grip only. x/y in the layout event is relative to the row wrapper View.
+ const reportLayout=(event:{nativeEvent:{layout:{x:number;y:number;width:number;height:number}}})=>{
+  const {x,y,width,height}=event.nativeEvent.layout;
+  const bounds:GripBounds={left:x,right:x+width,top:y,bottom:y+height};
+  onGripLayout?.(name,bounds);
+ };
  return <Pressable accessibilityRole="button" accessibilityLabel={t('Move {value1}',{value1:name})} accessibilityHint={t('Hold and drag to reorder')}
-  disabled={busy} onFocus={()=>setFocus(true)} onBlur={()=>setFocus(false)} onPress={onMove}
+  disabled={busy} onFocus={()=>setFocus(true)} onBlur={()=>setFocus(false)} onPress={onMove} onLayout={reportLayout}
   style={{width:48,height:48,alignItems:'center',justifyContent:'center',borderRadius:12,borderWidth:2,borderColor:focus?colors.accent:'transparent'}}>
   <View style={{width:12,flexWrap:'wrap',flexDirection:'row',gap:4}}>{Array.from({length:6},(_,i)=><View key={i} style={{width:4,height:4,borderRadius:2,backgroundColor:colors.boundary}}/>)}</View>
  </Pressable>;
@@ -142,7 +152,7 @@ function Row({dark,row,parent,saveIcon,onMove,expanded,filtering,highlight,reord
   <InsertionGap dark={dark} zone={zone}/>
   <View style={{flexDirection:'row',alignItems:'center',minHeight:68,borderWidth:2,borderRadius:12,borderColor:inside?colors.accent:'transparent',backgroundColor:inside?colors.selection:undefined}}>
    <CategoryIcon dark={dark} category={row.category} parent={parent} disabled={busy} save={saveIcon}/>
-   <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={t('Manage {value1}',{value1:name})} accessibilityHint={reorder?t('Hold and drag to reorder'):undefined} accessibilityActions={accessibilityActions} onAccessibilityAction={event=>applyRowReorder(event,canUp,canDown,onReorder)} disabled={busy} onPress={onSelect}
+   <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={t('Manage {value1}',{value1:name})} accessibilityHint={reorder?t('Hold the grip and drag to reorder'):undefined} accessibilityActions={accessibilityActions} onAccessibilityAction={event=>applyRowReorder(event,canUp,canDown,onReorder)} disabled={busy} onPress={onSelect}
     style={{minHeight:56,flex:1,paddingLeft:12+Math.min(row.depth,2)*18,paddingVertical:10,justifyContent:'center'}}>
     <Text style={{...pulseText.amount,color:colors.text}}>{name}</Text>
     {row.depth>0&&<Text style={{...pulseText.support,color:colors.muted}}>{row.path.slice(0,-1).join(' / ')}</Text>}
@@ -179,7 +189,7 @@ function CleanupPreview({dark,preview,busy,onApply}:{dark:boolean;preview:Previe
   {choice&&<CategoryTile dark={dark} category={choice}/>}
   {!!preview.aliases?.length&&<Copy dark={dark}>{copy('aliases')} · {preview.aliases.join(', ')}</Copy>}
   {!!preview.children?.length&&<Copy dark={dark}>{copy('children')} · {preview.children.map(child=>child.name).join(', ')}</Copy>}
-  <Copy dark={dark}>{preview.transactions} {translateUi("transactions ·")} {count} {translateUi("budget records will move from")} {preview.from} {translateUi("to")} {preview.to}.</Copy>
+  <Copy dark={dark}>{translateUi('Transactions: {transactions} · Budget entries: {budget}. They will move from {from} to {to}.',{transactions:preview.transactions,budget:count,from:preview.from,to:preview.to})}</Copy>
   {preview.conflicts.length?<Copy dark={dark} error>{translateUi("Budget conflicts:")} {preview.conflicts.join(', ')}{translateUi(". Resolve these before merging.")}</Copy>:<Action dark={dark} label={translateUi("Confirm changes")} disabled={busy} onPress={onApply}/>}
  </View>;
 }
@@ -220,8 +230,11 @@ type DirectoryProps={dark:boolean;busy:boolean;newRoot():void;dragEnabled:boolea
 function DirectoryTools({dark,busy,newRoot,dragEnabled}:DirectoryProps){
  const {t,language}=useMobileLanguage(),p=palette(dark);
  return <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,paddingBottom:12}}>
-   <Action dark={dark} variant="primary" label={t('New category')} text={organizerCopy(language)('add')} disabled={busy} onPress={newRoot}/>
-   {dragEnabled?<Text style={{...pulseText.support,color:p.muted,flexGrow:1,flexShrink:1,flexBasis:176}}>{organizerCopy(language)('grip')}</Text>:null}
+   <Text style={{...pulseText.support,color:p.muted,flexGrow:1,flexShrink:1,flexBasis:176}}>{dragEnabled?organizerCopy(language)('grip'):''}</Text>
+   <Pressable accessibilityRole="button" accessibilityLabel={t('New category')} accessibilityState={{disabled:busy}} disabled={busy} onPress={newRoot} android_ripple={{color:p.ripple}}
+    style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:18,borderRadius:24,overflow:'hidden',backgroundColor:p.selection,opacity:busy?.6:1}}>
+    <PulseIcon name="add" size={20} color={p.accent}/><Text style={{...pulseText.amount,color:p.accent}}>{organizerCopy(language)('add').replace(/^\+ /,'')}</Text>
+   </Pressable>
   </View>;
 }
 function nextSurvivingCategory(visible:CategoryRow[],name?:string){
@@ -288,13 +301,12 @@ function useMoveFocus({rows,visible,closeMenus,setSearch,setExpanded}:MoveFocus)
  return {searchRef,focus:focus??'',setFocus,rememberMove};
 }
 
-export function CategoryManager({dark,categories,treeVersion,onChanged,onCleanup}:{dark:boolean;categories:Category[];treeVersion?:string;onChanged(from?:string,to?:string):void;onCleanup?(cleanup:CategoryCleanup):Promise<boolean>|void}){
+export function CategoryManager({dark,categories,treeVersion,undoMergeId:operation,onChanged,onCleanup}:{dark:boolean;categories:Category[];treeVersion?:string;undoMergeId?:string;onChanged(from?:string,to?:string):void;onCleanup?(cleanup:CategoryCleanup):Promise<boolean>|void}){
   const {t:translateUi}=useMobileLanguage();
 
  const service=useContext(CategoryServicesContext),rows=useMemo(()=>categoryRows(categories),[categories]);
  const [expanded,setExpanded]=useState<Set<string>>(()=>new Set()),[source,setSource]=useState(''),[target,setTarget]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[menu,setMenu]=useState<string|null>(null),[moveSource,setMoveSource]=useState<string|null>(null),[newParent,setNewParent]=useState<string|null|undefined>(undefined),[highlight,setHighlight]=useState<DragHighlight>(null);
  const [search,setSearch]=useState('');
- const [operation,setOperation]=useState<string>();
  const saveIcon:RowProps['saveIcon']=async body=>{await service.categoryAction('icon',JSON.stringify(body));onChanged();};
  const reviewUndo=async()=>{
   setBusy(true);setMessage('');
@@ -327,7 +339,7 @@ export function CategoryManager({dark,categories,treeVersion,onChanged,onCleanup
   return mutateTree(action,body);
  });
  const inspect=useCallback(()=>inspectCategory({service,source,target,treeVersion,setBusy,setMessage,setPreview}),[service,source,target,treeVersion]);
- const apply=useCallback(()=>applyCategoryCleanup({service,setOperation,preview,onCleanup,setBusy,setMessage,setPreview,setTarget,setSource,onChanged}),[onChanged,onCleanup,preview,service]);
+ const apply=useCallback(()=>applyCategoryCleanup({service,preview,onCleanup,setBusy,setMessage,setPreview,setTarget,setSource,onChanged}),[onChanged,onCleanup,preview,service]);
  const restore=useCallback((name:string)=>restoreCategory({request,treeVersion,setBusy,setMessage,onChanged,closeMenus},name),[closeMenus,onChanged,request,treeVersion]);
  const select=(name:string)=>{setSource(name);setTarget(name);setPreview(null);setMenu(null);setMessage('');};
  const handleDrop=useCallback((name:string,targetName:string|null,zone:CategoryPlacement)=>dropCategory({rows,name,targetName,zone,mutateTree,setHighlight}),[mutateTree,rows]);

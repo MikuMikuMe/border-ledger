@@ -19,10 +19,10 @@ export function ToolSection({dark,title,children}: {dark:boolean;title:string;ch
  return <View style={{paddingTop:16,borderTopWidth:1,borderColor:palette(dark).border,gap:12}}><Copy dark={dark} heading>{title}</Copy>{children}</View>;
 }
 export function ToolLabel({dark,children}:{dark:boolean;children:React.ReactNode}){
- return <Text style={{fontFamily:'DMSans',fontSize:14,lineHeight:21,color:palette(dark).muted}}>{children}</Text>;
+ return <Text style={{fontFamily:'Manrope-500',fontSize:14,lineHeight:21,color:palette(dark).muted}}>{children}</Text>;
 }
 
 export function Check({dark,label,checked,onPress,disabled=false}:{dark:boolean;label:string;checked:boolean;onPress():void;disabled?:boolean}){
  const colors=palette(dark);
- return <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{checked,disabled}} disabled={disabled} onPress={onPress} android_ripple={{color:colors.ripple}} style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:10,opacity:disabled?0.6:1}}><View accessibilityElementsHidden importantForAccessibility="no" style={{width:22,height:22,borderWidth:2,borderRadius:4,borderColor:colors.accent,backgroundColor:checked?colors.accent:'transparent',alignItems:'center',justifyContent:'center'}}>{checked?<View style={{width:11,height:6,borderLeftWidth:2,borderBottomWidth:2,borderColor:colors.onAccent,transform:[{rotate:'-45deg'}],marginTop:-2}}/>:null}</View><Text style={{color:colors.text,fontFamily:'DMSans',fontSize:15,flexShrink:1}}>{label}</Text></Pressable>;
+ return <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{checked,disabled}} disabled={disabled} onPress={onPress} android_ripple={{color:colors.ripple}} style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:10,opacity:disabled?0.6:1}}><View accessibilityElementsHidden importantForAccessibility="no" style={{width:22,height:22,borderWidth:2,borderRadius:4,borderColor:colors.accent,backgroundColor:checked?colors.accent:'transparent',alignItems:'center',justifyContent:'center'}}>{checked?<View style={{width:11,height:6,borderLeftWidth:2,borderBottomWidth:2,borderColor:colors.onAccent,transform:[{rotate:'-45deg'}],marginTop:-2}}/>:null}</View><Text style={{color:colors.text,fontFamily:'Manrope-500',fontSize:15,flexShrink:1}}>{label}</Text></Pressable>;
 }

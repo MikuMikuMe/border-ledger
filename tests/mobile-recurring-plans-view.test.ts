@@ -30,8 +30,8 @@ describe('Android recurring plans',()=>{
     const previous={...latest,providerTransactionId:'previous',amountMinor:'-1200',date:'2026-09-16'};
     const text=renderText(RecurringDetailView,{...detail,history:[latest,previous]});
     expect(text).toContain('+CAD 3.00');
-    expect(text).toContain('2026-09-16');
-    expect(text).toContain('2026-10-16');
+    expect(text).toContain('Sep 16, 2026');
+    expect(text).toContain('Oct 16, 2026');
     expect(text).toContain('Tax');
   });
   it('keeps the sign attached to the next payment after separating the ISO code',()=>{
@@ -54,12 +54,14 @@ describe('Android recurring plans',()=>{
 
   it('keeps a matched posting in history while leading with the next unfilled date',()=>{
     const plan={id:'p',currency:'CAD',merchant:'Transit',direction:'expense',amountMinor:'1500',frequency:'monthly',enabled:true};
-    const occurrences=[{planId:'p',date:'2026-10-10',status:'matched'},{planId:'p',date:'2026-11-10',status:'expected'}];
+    const occurrences=[{planId:'p',date:'2026-10-10',status:'matched',candidateDetails:[{id:'t',merchant:'Transit',date:'2026-10-10',amountMinor:'-1500',currency:'CAD',status:'confirmed'}]},{planId:'p',date:'2026-11-10',status:'expected'}];
     let tree:any;
     act(()=>{tree=create(React.createElement(PlanView,{dark:true,today:'2026-10-10',plans:[plan],occurrences,busy:false}));});
     const output=JSON.stringify(tree.toJSON());
     expect(output).toContain('Matched');
-    expect(output.indexOf('2026-11-10')).toBeLessThan(output.indexOf('2026-10-10'));
+    expect(output).toMatch(/15\.00"/);
+    expect(output).not.toMatch(/· "\]/);
+    expect(output.indexOf('Nov 10, 2026')).toBeLessThan(output.indexOf('Oct 10, 2026'));
   });
 
   it('shows the source currency and uncertainty without calling it missed',()=>{

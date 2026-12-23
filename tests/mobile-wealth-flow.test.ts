@@ -279,7 +279,7 @@ describe('Android Wealth typed write flow', () => {
     choose({ label: 'Dismiss Choose an Activity record' });
     expect(tree.root.findByProps({ accessibilityLabel: 'Amount (for example 125.00)' }).props.value).toBe('125.00');
     choose({ label: 'Choose a confirmed Activity record' });
-    choose({ label: '2026-11-01 · Brokerage transfer · Everyday chequing · CAD 125.00' });
+    choose({ label: 'Nov 1, 2026 · Brokerage transfer · Everyday chequing · +CAD\u00a0125.00' });
     expect(tree.root.findByProps({ accessibilityLabel: 'Choose a confirmed Activity record' }).props.accessibilityValue.text).toContain('Brokerage transfer');
     choose({ label: 'Save event' });
     expect(startWrite).toHaveBeenCalledWith({ operationId: 'op-event', action: 'event', body: expect.any(String) });
@@ -298,7 +298,7 @@ describe('Android Wealth typed write flow', () => {
     const { tree, choose, fill } = renderEditor({ data, initialAction: 'correction', onAction: makeActionHandler({ startWrite, operationId: 'op-correction' }) });
     choose({ label: 'Choose an existing event' });
     fill({ label: 'Search existing events', value: 'Existing' });
-    choose({ label: '2026-10-01 · Existing contribution' });
+    choose({ label: 'Oct 1, 2026 · Existing contribution' });
     choose({ label: 'Use Maple brokerage' });
     choose({ label: 'contribution' });
     fill({ label: 'Event date (YYYY-MM-DD)', value: '2026-10-01' });
@@ -320,13 +320,13 @@ describe('Android Wealth typed write flow', () => {
     };
     const { tree, choose, fill } = renderEditor({ data, initialAction: 'correction', onAction: makeActionHandler({ startWrite, operationId: 'op-correction-replacement' }) });
     choose({ label: 'Choose an existing event' });
-    choose({ label: '2026-10-01 · Existing contribution' });
+    choose({ label: 'Oct 1, 2026 · Existing contribution' });
     choose({ label: 'Use Maple brokerage' });
     choose({ label: 'contribution' });
     fill({ label: 'Event date (YYYY-MM-DD)', value: '2026-10-02' });
     fill({ label: 'Amount (for example 125.00)', value: '125.00' });
     choose({ label: 'Choose a confirmed Activity record' });
-    choose({ label: '2026-10-02 · Corrected transfer · Everyday chequing · CAD 125.00' });
+    choose({ label: 'Oct 2, 2026 · Corrected transfer · Everyday chequing · +CAD\u00a0125.00' });
     choose({ label: 'Save correction' });
     expect(JSON.parse(startWrite.mock.calls[0][0].body).replacement).toMatchObject({ linkedBankSourceId: 'tx-new' });
   });

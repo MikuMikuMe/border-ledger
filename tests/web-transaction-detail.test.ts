@@ -29,7 +29,7 @@ describe('web transaction detail',()=>{
   expect(el.textContent).toContain('Refund');
   expect(el.textContent).toContain('Transfer');
   expect(el.textContent).not.toContain('Confirmed');
-  expect(el.textContent).toContain('+12.34 CAD');
+  expect(el.textContent).toContain('+CAD\u00a012.34');
   act(()=>root.unmount());
  });
  it('provides full edits, original comparison and deletion in saved Activity',async()=>{
@@ -56,6 +56,98 @@ describe('web transaction detail',()=>{
   expect(disclosure.textContent).not.toContain('Legacy classification');
   expect(el.textContent).toContain('Food');
   act(()=>root.unmount());
+ });
+ it.each([
+  ['Edit transaction','Cancel'],['Edit transaction','Escape'],['Delete transaction','Cancel'],
+ ])('returns focus to %s after %s without writing or carrying focus into another payment',async(action,dismiss)=>{
+  const {ActivityPayment}=await import('../src/components/ActivityPayment');
+  const origin=document.createElement('button'),el=document.createElement('div'),root=createRoot(el);
+  document.body.append(origin,el);origin.focus();
+  const api=vi.fn(async(_path:string)=>categories),onChanged=vi.fn(),onClose=vi.fn(()=>root.render(null));
+  const show=(id:string)=>root.render(createElement(ActivityPayment,{key:id,transaction:{...transaction,id,editRevision:0},
+    accounts:[],api:api as never,onChanged,onClose}));
+  const button=(name:string)=>[...el.querySelectorAll('button')].find(item=>item.textContent===name)!;
+  const click=(name:string)=>{const control=button(name);control.focus();control.click();};
+  try{
+   await act(async()=>show('tx'));
+   await act(async()=>click(action));
+   act(()=>{
+    if(dismiss==='Cancel')click('Cancel');
+    else el.querySelector('dialog')!.dispatchEvent(new Event('cancel',{bubbles:true,cancelable:true}));
+   });
+   expect(document.activeElement).toBe(button(action));
+   expect(onClose).not.toHaveBeenCalled();
+   act(()=>click('Close'));
+   expect(onClose).toHaveBeenCalledOnce();
+   expect(document.activeElement).toBe(origin);
+   await act(async()=>show('other'));
+   expect(document.activeElement).not.toBe(button(action));
+   expect(onChanged).not.toHaveBeenCalled();
+   expect(api.mock.calls.every(([path])=>path==='/api/categories')).toBe(true);
+  }finally{act(()=>root.unmount());}
+ });
+ it.each(['Cancel','Escape'])('asks before %s drops an unsaved edit and keeps every line of a note',async dismiss=>{
+  const {ActivityPayment}=await import('../src/components/ActivityPayment');
+  const el=document.createElement('div'),root=createRoot(el);
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  await act(async()=>root.render(createElement(ActivityPayment,{accounts:[],transaction:{...transaction,note:'first\nsecond',editRevision:0},api:vi.fn(async()=>categories) as never,onClose:vi.fn(),onChanged:vi.fn()})));
+  const press=(name:string)=>act(()=>[...el.querySelectorAll('button')].find(item=>item.textContent===name)!.click());
+  const leave=()=>dismiss==='Cancel'?press('Cancel'):act(()=>{el.querySelector('dialog')!.dispatchEvent(new Event('cancel',{bubbles:true,cancelable:true}));});
+  try{
+   press('Edit transaction');
+   const note=el.querySelector('textarea')!;
+   expect(note.value).toBe('first\nsecond');
+   act(()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(note,'first\nthird');note.dispatchEvent(new Event('input',{bubbles:true}));});
+   leave();
+   expect(confirm).toHaveBeenCalledOnce();
+   expect(el.querySelector('textarea')!.value).toBe('first\nthird');
+   confirm.mockReturnValue(true);
+   leave();
+   expect(el.querySelector('form')).toBeNull();
+   press('Edit transaction');leave();
+   expect(confirm).toHaveBeenCalledTimes(2);
+  }finally{confirm.mockRestore();act(()=>root.unmount());}
+ });
+ it('asks before browser Back drops an unsaved edit, stays when declined, and never asks after a save',async()=>{
+  const {ActivityPayment}=await import('../src/components/ActivityPayment');
+  const {useWorkspaceNavigation}=await import('../src/workspace-navigation');
+  const {ledgerSession}=await import('../src/domain/api');
+  const snapshot=ledgerSession.snapshot();
+  const session=vi.spyOn(ledgerSession,'snapshot').mockReturnValue({...snapshot,identity:{userId:'u',ledgerId:'l'} as never});
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  const el=document.createElement('div'),root=createRoot(el);document.body.append(el);
+  const api=vi.fn(async(path:string)=>path==='/api/categories'?categories:{});
+  function Workspace(){
+   const {entry,navigate,closePayment}=useWorkspaceNavigation();
+   return createElement('div',null,createElement('button',{onClick:()=>navigate('transactions',{paymentId:'tx'})},'Open payment'),
+    entry.evidence?.paymentId&&createElement(ActivityPayment,{accounts:[{id:transaction.accountId,name:'A',institution:'B',currency:'CAD',currencies:['CAD']}] as never,transaction:{...transaction,editRevision:0,annotationRevision:0},api:api as never,onClose:closePayment,onChanged:async()=>{}}));
+  }
+  const press=(name:string)=>act(async()=>[...el.querySelectorAll('button')].find(item=>item.textContent===name)!.click());
+  const moved=(go:()=>void)=>act(async()=>{const pop=new Promise(resolve=>window.addEventListener('popstate',resolve,{once:true}));go();await pop;});
+  const edit=async()=>{
+   await press('Open payment');await press('Edit transaction');
+   const note=el.querySelector('textarea')!;
+   act(()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(note,'typed');note.dispatchEvent(new Event('input',{bubbles:true}));});
+  };
+  try{
+   history.replaceState(null,'','/app?view=transactions');
+   await act(async()=>root.render(createElement(Workspace)));
+   await edit();
+   const {key}=history.state;
+   await moved(()=>history.back());
+   expect(confirm).toHaveBeenCalledOnce();
+   expect(el.querySelector('textarea')?.value).toBe('typed');
+   expect(history.state.key).toBe(key);
+   confirm.mockReturnValue(true);
+   await moved(()=>history.back());
+   expect(confirm).toHaveBeenCalledTimes(2);
+   expect(el.querySelector('form')).toBeNull();
+   await edit();
+   await moved(()=>{el.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
+   expect(api.mock.calls.some(([path])=>path==='/api/transactions/by-id/edit')).toBe(true);
+   expect(el.querySelector('form')).toBeNull();
+   expect(confirm).toHaveBeenCalledTimes(2);
+  }finally{act(()=>root.unmount());el.remove();confirm.mockRestore();session.mockRestore();history.replaceState(null,'','/');}
  });
  it('keeps the Activity editor visible until its save settles',async()=>{
   const {ActivityPayment}=await import('../src/components/ActivityPayment');
@@ -86,7 +178,7 @@ describe('web transaction detail',()=>{
   const props={accounts:[],transactions,api:api as never,onExport:vi.fn(),onChanged:vi.fn(),openPayment:vi.fn(),closePayment:vi.fn()};
   const show=(ownerId:string,key:string)=>act(async()=>root.render(createElement(ActivityOutlet,{...props,key,entry:{evidence:{paymentId:'rail',selection:{...march,ownerId}}}})));
   await show('owner-a','first');
-  expect(el.querySelector('dialog')?.textContent).toContain('-180.00 CAD');
+  expect(el.querySelector('dialog')?.textContent).toContain('−CAD\u00a0180.00');
   row.override_revision=3;
   await show('owner-a','stale');
   expect(el.querySelector('dialog')).toBeNull();
@@ -119,6 +211,7 @@ describe('web transaction detail',()=>{
   const api=vi.fn(async(path:string)=>path==='/api/categories'?categories:path.endsWith('/preview')?{from:'Food',to:'Dining',transactions:1,budget:{},conflicts:[],version:'a'.repeat(64)}:{ok:true});
   const onChanged=vi.fn(async()=>{}),el=document.createElement('div');document.body.append(el);const root=createRoot(el);
   await act(async()=>root.render(createElement(TransactionDetail,{transaction,api:api as never,onChanged,onClose:()=>{}})));
+  act(()=>el.querySelector<HTMLElement>('.category-picker-manage summary')!.click());
   const source=el.querySelector('.category-merge-panel select') as HTMLSelectElement;act(()=>{source.value='Food';source.dispatchEvent(new Event('change',{bubbles:true}));});
   const input=el.querySelector('.category-merge-panel input') as HTMLInputElement;act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Dining');input.dispatchEvent(new Event('input',{bubbles:true}));});
   await act(async()=>{[...el.querySelectorAll('button')].find(x=>x.textContent==='Preview changes')!.click();});

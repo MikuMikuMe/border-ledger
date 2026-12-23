@@ -20,7 +20,7 @@ const styles=StyleSheet.create({section:{marginTop:16,gap:12},choice:{minHeight:
 
 const outcomeMessages:Record<string,string>={
   canceled:'Connection canceled. No account was added.',
-  failed:'Bank authorization failed. Refresh the native operation status before trying again.',
+  failed:'Bank sign-in did not finish. Check its status before you try again.',
   reconciliation_required:'The bank connection is being reconciled. Keep this app open or return later; do not start another connection yet.',
   unsupported:'Bank authorization is unavailable on this device.',
 };

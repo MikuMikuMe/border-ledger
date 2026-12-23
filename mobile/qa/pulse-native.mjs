@@ -37,10 +37,31 @@ function pickerRow(nodes, query, ime) {
   return nodes.find(node => node.class === 'android.widget.RadioButton');
 }
 
-function routeRow(nodes, route) {
+export const financialTotal = /^(?:CAD \d{1,3}(?:,\d{3})*\.\d{2}|\d{1,3}(?:,\d{3})*\.\d{2} CAD)$/;
+
+function spendingResult(nodes) {
+  const period = nodes.find(node => node.class === 'android.widget.Button' && node['content-desc'].startsWith('Choose spending period, '));
+  selectableLabel(period);
+  const total = nodes.find(node => node.class === 'android.widget.TextView' && financialTotal.test(node['content-desc']));
+  const label = total?.['content-desc'];
+  assert(total?.enabled === 'true' && total.text.replaceAll('\u200b', '') === label, 'Missing displayed total');
+  const chart = nodes.find(node => node.class === 'android.widget.SeekBar' && node['content-desc'].startsWith('Spending, Through '));
+  assert(chart?.enabled === 'true' && chart['content-desc'].includes(' · '+label+', '), 'Chart total mismatch');
+  return label.replace(/^([\d,.]+) CAD$/, 'CAD $1');
+}
+
+function serviceLabel(label, route) {
+  if(route === 'activity')return label.replace(/^(Open activity: Bakery r\d+ · )[-−](\d+\.\d{2}) CAD(?= · |$)/, '$1CAD $2');
+  if(route === 'recurring')return label.replace(/^(Open recurring: Monthly r\d+ · )(\d+\.\d{2}) CAD(?= · |$)/, '$1CAD $2');
+  return label;
+}
+
+function routeLabel(nodes, route) {
   assert(Object.hasOwn(title,route), 'Unknown result route');
+  if(route === 'spending' && nodes.some(node => /^Spending · .+/.test(node.text)))return spendingResult(nodes);
   assert(nodes.some(node => title[route].test(node.text) && node.class !== 'android.widget.Button'), 'Wrong route');
-  return nodes.find(node => node.class === 'android.widget.Button' && buttons[route].test(node['content-desc']));
+  const row = nodes.find(node => node.class === 'android.widget.Button' && buttons[route].test(node['content-desc']));
+  return serviceLabel(selectableLabel(row), route);
 }
 
 function selectableLabel(row) {
@@ -49,15 +70,13 @@ function selectableLabel(row) {
 }
 
 export function currentResult(options) {
-  const row = routeRow(visibleNodes(options),options.route);
-  return selectableLabel(row).split(' · ').slice(0,2).join(' · ');
+  return routeLabel(visibleNodes(options),options.route).split(' · ').slice(0,2).join(' · ');
 }
 
 export function assertNativeResult(options) {
   const {route, expected, query = '', ime} = options;
   const nodes = visibleNodes(options);
-  const row = route === 'picker' ? pickerRow(nodes,query,ime) : routeRow(nodes,route);
-  const label = selectableLabel(row);
+  const label = route === 'picker' ? selectableLabel(pickerRow(nodes,query,ime)) : routeLabel(nodes,route);
   const detail = ['activity','recurring'].includes(route) && label.startsWith(expected + ' · ');
   assert(label === expected || detail, 'Wrong first result');
   return expected;

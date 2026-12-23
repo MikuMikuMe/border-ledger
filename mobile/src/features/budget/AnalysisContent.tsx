@@ -10,13 +10,13 @@ import {useRouteRefresh} from '../../components/ui/RouteRefresh';
 import {AnalysisContext} from './AnalysisContext';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Alert,Switch,TextInput,View} from 'react-native';
+import {Alert,Switch,View} from 'react-native';
 import {DateField} from '../../components/ui/DatePicker';
 import {AnalysisSettingsView,type AnalysisConfiguration,type AnalysisPreferences,type AnalysisSettings,type Provider} from './AnalysisSettingsView';
 import {AnalysisResult,SpendingChanges} from './AnalysisReport';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
 import NativeAnalysis from '../../native/specs/NativeAnalysis';
-import {palette} from '../../components/ui/palette';
+import {askCopy} from '../../../../shared/i18n/ask';
 import {MerchantAlignment} from './MerchantAlignment';
 const endpoints={openai:'https://api.openai.com/v1/chat/completions',anthropic:'https://api.anthropic.com/v1/messages',deepseek:'https://api.deepseek.com/chat/completions'};
 const scopeLabels={ledger:'Full ledger',budget:'Budget'} as const;
@@ -26,7 +26,7 @@ function monthEnd(month:string) {
 }
 export type SpendingAnalysisScope={from:string;to:string;widerScope?:boolean};
 export type CategoryEvidence={from:string;to:string;category:string};
-type ContextProps={ask?:(config:AnalysisConfiguration|undefined,detailsAllowed:boolean)=>React.ReactNode;scoped?:boolean;scope?:SpendingAnalysisScope;onCategoryActivity?:(evidence:CategoryEvidence)=>void};
+type ContextProps={ask?:(config:AnalysisConfiguration|undefined,detailsAllowed:boolean,period?:SpendingAnalysisScope)=>React.ReactNode;scoped?:boolean;scope?:SpendingAnalysisScope;onCategoryActivity?:(evidence:CategoryEvidence)=>void};
 
 function validAnalysisPeriod({from,to}:SpendingAnalysisScope) {
   return validDateRange(from,to) && Date.parse(to)-Date.parse(from)<=366*86400000;
@@ -119,71 +119,6 @@ function MerchantSharing({dark,enabled,onChange}:{dark:boolean;enabled:boolean;o
   </View>;
 }
 
-type ChatMessage={role:'user'|'assistant';content:string};
-function conversation({analysis,history,question}:{analysis:string;history:ChatMessage[];question:string}):ChatMessage[]{
-  const messages:ChatMessage[]=[{role:'user',content:question}];
-  // Reserve room for the selection and headers inside the native 16 KiB request cap.
-  const context:ChatMessage[]=[{role:'assistant',content:analysis},...history];
-  for(const item of context.slice(-6).reverse()){
-    const turn={role:item.role,content:item.content.slice(0,1200)};
-    if(encodeURIComponent(JSON.stringify([turn,...messages])).replace(/%../g,'x').length>14500)break;
-    messages.unshift(turn);
-  }
-  return messages;
-}
-async function askAnalysisChat({call,request,messages,message,emptyReply}:{call:AnalysisCall;request:Preview & AnalysisRun;messages:ChatMessage[];message:string;emptyReply:string}) {
-  requireBudgetPreview(request.mode,request);
-  const reply=await call<{analysis:string}>('chat',{
-    provider:request.provider,from:request.from,to:request.to,detail:request.detail,mode:request.mode,
-    comparePreviousMonth:Boolean(request.comparison),usePreferredCurrency:true,reportingCurrency:request.reportingCurrency,
-    merchantPatterns:request.merchantPatterns,budgetRevision:request.budgetRevision,configurationRevision:request.configurationRevision,confirmed:true,consentMode:'provider',
-    messages:conversation({analysis:request.analysis,history:messages,question:message}),
-  });
-  if(!reply?.analysis)throw new Error(emptyReply);
-  return reply.analysis;
-}
-async function runAnalysisChat({call,request,history,message,emptyReply,fallbackReply,isMounted,onAnswer,onFailure,onSettled}:{call:AnalysisCall;request:Preview & AnalysisRun;history:ChatMessage[];message:string;emptyReply:string;fallbackReply:string;isMounted:()=>boolean;onAnswer:(answer:string)=>void;onFailure:(message:string)=>void;onSettled:()=>void}) {
-  try {
-    const answer=await askAnalysisChat({call,request,messages:history,message,emptyReply});
-    if(!isMounted())return;
-    onAnswer(answer);
-  } catch(error) {
-    if(!isMounted())return;
-    onFailure(error instanceof Error?error.message:fallbackReply);
-  } finally {if(isMounted())onSettled();}
-}
-function AnalysisChat({dark,call,request,onError}:{dark:boolean;call:AnalysisCall;request:Preview & AnalysisRun;onError(message:string):void}) {
-  const {t:translateUi}=useMobileLanguage();
-  const [draft,setDraft]=useState('');
-  const [messages,setMessages]=useState<ChatMessage[]>([]);
-  const [busy,setBusy]=useState(false);
-  const mountedRef=useRef(true);
-  useEffect(()=>{mountedRef.current=true;return ()=>{mountedRef.current=false;};},[]);
-  const send=async()=>{
-    const message=draft.trim();
-    if(!message||busy)return;
-    const history=messages;
-    setDraft('');
-    setBusy(true);
-    onError('');
-    await runAnalysisChat({call,request,history,message,emptyReply:translateUi('The AI reply was empty.'),fallbackReply:translateUi('The conversation could not be completed.'),isMounted:()=>mountedRef.current,onAnswer:answer=>{
-      const nextMessages:ChatMessage[]=[...history,{role:'user',content:message},{role:'assistant',content:answer}];
-      setMessages(nextMessages.slice(-12));
-      onError('');
-    },onFailure:errorMessage=>{
-      setDraft(message);
-      onError(errorMessage);
-    },onSettled:()=>setBusy(false)});
-  };
-  return <View style={{gap:10}} accessibilityLabel={translateUi('Ask about this spending')}>
-    <Copy dark={dark} heading>{translateUi('Ask about this spending')}</Copy>
-    <Copy dark={dark}>{translateUi('Ask a follow-up about the period, categories or merchants. Each question is sent only when you tap Ask.')}</Copy>
-    {messages.map((item,index)=><View key={`${item.role}-${index}`} accessibilityLabel={`${item.role==='user'?translateUi('You: '):translateUi('AI: ')}${item.content}`}><Copy dark={dark}>{item.role==='user'?translateUi('You: '):translateUi('AI: ')}{item.content}</Copy></View>)}
-    <TextInput accessibilityLabel={translateUi('Question about this spending')} value={draft} maxLength={2000} editable={!busy} multiline onChangeText={setDraft} placeholder={translateUi('Ask a question')} placeholderTextColor={palette(dark).muted} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:10,borderColor:palette(dark).inputBorder,color:palette(dark).text,fontFamily:'DMSans',fontSize:16}}/>
-    <Action dark={dark} label={busy?translateUi('Asking…'):translateUi('Ask')} variant="primary" disabled={busy||!draft.trim()} onPress={()=>void send()}/>
-  </View>;
-}
-
 type SettingsRefs={
   setSettings:(value:AnalysisSettings|null|undefined)=>void;
   setDetail:(value:boolean)=>void;
@@ -216,14 +151,14 @@ function isVerifiedResult({result,configuration,settings}:{result:(Preview & Ana
     configuration.provider===result.provider && (!result.detail || settings?.detailedTransactions));
 }
 
-function VerifiedAnalysisView({dark,result,categoryLink,error,call,onError,onReset,scrollToTop}:{dark:boolean;result:Preview & AnalysisRun;categoryLink?:(category:string)=>void;error:string;call:AnalysisCall;onError:(message:string)=>void;onReset:()=>void;scrollToTop:()=>void}){
+function VerifiedAnalysisView({dark,result,categoryLink,error,ask,onError,onReset,scrollToTop}:{dark:boolean;result:Preview & AnalysisRun;categoryLink?:(category:string)=>void;error:string;ask?:React.ReactNode;onError:(message:string)=>void;onReset:()=>void;scrollToTop:()=>void}){
   const {t:translateUi}=useMobileLanguage();
   return <View style={{gap:20}}>
     <SpendingChanges dark={dark} preview={result} onCategory={categoryLink}/>
     <AnalysisContext dark={dark} preview={result}/>
     <AnalysisResult dark={dark} answer={result.analysis}/>
     <AnalysisError dark={dark} message={error}/>
-    <AnalysisChat dark={dark} call={call} request={result} onError={onError}/>
+    {ask}
     <Action dark={dark} label={translateUi("New analysis")} variant="primary" onPress={()=>{onReset();onError('');scrollToTop();}}/>
   </View>;
 }
@@ -253,7 +188,7 @@ function AnalysisControls({dark,configuration,call,mode,setMode,from,setFrom,to,
   return <>
     <MerchantAlignment dark={dark} configuration={configuration} call={call} onChanged={reset}/>
     <Copy dark={dark}>{translateUi("Analysis:")} {translateUi(scopeLabels[mode])}</Copy>
-    <Action dark={dark} label={translateUi("Switch to ")+translateUi(scopeLabels[alternateScope[mode]]).toLocaleLowerCase(localeState.language)} onPress={()=>{setMode(alternateScope[mode]);reset();}}/>
+    <Action dark={dark} label={translateUi("Switch to {value1}", {value1: translateUi(scopeLabels[alternateScope[mode]]).toLocaleLowerCase(localeState.language)})} onPress={()=>{setMode(alternateScope[mode]);reset();}}/>
     <DateField dark={dark} label={translateUi("From (YYYY-MM-DD)")} title={translateUi("Choose analysis start date")} value={from} onChange={value=>{setFrom(value);reset();}}/>
     <DateField dark={dark} label={translateUi("To (YYYY-MM-DD)")} title={translateUi("Choose analysis end date")} value={to} onChange={value=>{setTo(value);reset();}}/>
     <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
@@ -264,13 +199,12 @@ function AnalysisControls({dark,configuration,call,mode,setMode,from,setFrom,to,
   </>;
 }
 
-function ProviderSettingsAction({dark,scoped,needsProvider,busy,rememberSettings,onOpen}:{dark:boolean;scoped?:boolean;needsProvider:boolean;busy:boolean;rememberSettings:ReturnType<typeof useAccessibilityReturnFocus>['remember'];onOpen:()=>void}){
+function ProviderSettingsAction({dark,needsProvider,busy,rememberSettings,onOpen}:{dark:boolean;needsProvider:boolean;busy:boolean;rememberSettings:ReturnType<typeof useAccessibilityReturnFocus>['remember'];onOpen:()=>void}){
   const {t:translateUi}=useMobileLanguage();
-  const variant=scoped?'disclosure':needsProvider?'primary':undefined;
   return <Action dark={dark}
     label={needsProvider?translateUi("Set up an AI provider"):translateUi("Show provider and privacy settings")}
     text={needsProvider?translateUi("Set up an AI provider"):translateUi("Provider and privacy settings")}
-    variant={variant} onActivate={rememberSettings} disabled={busy} onPress={onOpen}/>;
+    variant="disclosure" onActivate={rememberSettings} disabled={busy} onPress={onOpen}/>;
 }
 
 function AnalysisProgress({dark,busy,expanded}:{dark:boolean;busy:boolean;expanded:boolean}){
@@ -294,11 +228,10 @@ function ProviderSettingsModal({dark,expanded,busy,error,settings,provider,endpo
   </DetailModal>;
 }
 
-function AnalysisSetupHeader({dark,resolved,ask,scoped,scope,valid,selection,configuration,detailedTransactions,call,categoryLink}:{dark:boolean;resolved:AnalysisSettings|null|undefined;ask:ContextProps['ask'];scoped?:boolean;scope:ContextProps['scope'];valid:boolean;selection:Selection;configuration?:AnalysisConfiguration;detailedTransactions?:boolean;call:AnalysisCall;categoryLink?:(category:string)=>void}){
+function AnalysisSetupHeader({dark,resolved,ask,configuration,detailedTransactions}:{dark:boolean;resolved:AnalysisSettings|null|undefined;ask:ContextProps['ask'];configuration?:AnalysisConfiguration;detailedTransactions?:boolean}){
   const {t:translateUi}=useMobileLanguage();
   return <>
     {resolved===undefined?<Copy dark={dark}>{translateUi('Loading analysis…')}</Copy>:ask?.(configuration,Boolean(detailedTransactions))}
-    {!scoped&&<AnalysisSummary dark={dark} scope={scope} valid={valid} selection={selection} configuration={configuration} call={call} categoryLink={categoryLink}/>}
   </>;
 }
 
@@ -308,18 +241,29 @@ function RunAnalysisAction({dark,show,busy,valid,onPress}:{dark:boolean;show:boo
   return <Action dark={dark} label={translateUi("Run analysis")} variant="primary" disabled={busy||!valid} onPress={()=>valid&&onPress()}/>;
 }
 
+function MonthlyAnalysis({dark,open,onToggle,children}:{dark:boolean;open:boolean;onToggle():void;children:React.ReactNode}){
+  const {language}=useMobileLanguage();
+  return <>
+    <Action dark={dark} variant="disclosure" label={askCopy(language).t('monthly')} expanded={open} onPress={onToggle}/>
+    {open&&<View style={{gap:12,paddingBottom:12}}>{children}</View>}
+  </>;
+}
+
 function AnalysisSetupBody({dark,resolved,ask,scoped,scope,valid,selection,configuration,settings,needsProvider,busy,error,expanded,rememberSettings,call,categoryLink,mode,setMode,from,setFrom,to,setTo,detail,shareMerchants,updatePreferences,reset,onRun,onOpenSettings,settingsModal}:{dark:boolean;resolved:AnalysisSettings|null|undefined;ask:ContextProps['ask'];scoped?:boolean;scope:ContextProps['scope'];valid:boolean;selection:Selection;configuration?:AnalysisConfiguration;settings:AnalysisSettings|null;needsProvider:boolean;busy:boolean;error:string;expanded:boolean;rememberSettings:ReturnType<typeof useAccessibilityReturnFocus>['remember'];call:AnalysisCall;categoryLink?:(category:string)=>void;mode:'budget'|'ledger';setMode:(mode:'budget'|'ledger')=>void;from:string;setFrom:(value:string)=>void;to:string;setTo:(value:string)=>void;detail:boolean;shareMerchants:boolean;updatePreferences:(next:Partial<AnalysisPreferences>)=>void;reset:()=>void;onRun:(configuration:AnalysisConfiguration)=>void;onOpenSettings:()=>void;settingsModal:React.ReactNode}){
   const showOptions=!scoped&&Boolean(configuration);
-  return <View style={{gap:12,marginTop:20}}>
-    <AnalysisSetupHeader dark={dark} resolved={resolved} ask={ask} scoped={scoped} scope={scope} valid={valid} selection={selection}
-      configuration={configuration} detailedTransactions={settings?.detailedTransactions} call={call} categoryLink={categoryLink}/>
+  const [open,setOpen]=useState(false);
+  return <View style={{gap:8}}>
+    <AnalysisSetupHeader dark={dark} resolved={resolved} ask={ask} configuration={configuration} detailedTransactions={settings?.detailedTransactions}/>
     <AnalysisError dark={dark} message={error}/>
+    {!scoped&&<MonthlyAnalysis dark={dark} open={open} onToggle={()=>setOpen(!open)}>
+    <AnalysisSummary dark={dark} scope={scope} valid={valid} selection={selection} configuration={configuration} call={call} categoryLink={categoryLink}/>
     <RunAnalysisAction dark={dark} show={showOptions} busy={busy} valid={valid} onPress={()=>configuration&&onRun(configuration)}/>
-    <ProviderSettingsAction dark={dark} scoped={scoped} needsProvider={needsProvider} busy={busy} rememberSettings={rememberSettings} onOpen={onOpenSettings}/>
-    {settingsModal}
     {showOptions&&configuration&&<AnalysisControls dark={dark} configuration={configuration} call={call} mode={mode} setMode={setMode}
       from={from} setFrom={setFrom} to={to} setTo={setTo} detail={detail} detailedTransactions={settings?.detailedTransactions}
       shareMerchants={shareMerchants} updatePreferences={updatePreferences} reset={reset}/>}
+    </MonthlyAnalysis>}
+    <ProviderSettingsAction dark={dark} needsProvider={needsProvider} busy={busy} rememberSettings={rememberSettings} onOpen={onOpenSettings}/>
+    {settingsModal}
     <AnalysisProgress dark={dark} busy={busy} expanded={expanded}/>
   </View>;
 }
@@ -502,7 +446,7 @@ export function AnalysisContent({dark,ask,scoped,month,through=monthEnd(month),s
   const categoryLink=resolveCategoryLink(mode,onCategoryActivity,from,to);
   const verifiedResult=isVerifiedResult({result,configuration,settings});
   useVerifiedReset(settings,result,verifiedResult,reset);
-  if(verifiedResult&&result) return <VerifiedAnalysisView dark={dark} result={result} categoryLink={categoryLink} error={error} call={call} onError={setError} onReset={reset} scrollToTop={scrollToTop}/>;
+  if(verifiedResult&&result) return <VerifiedAnalysisView dark={dark} result={result} categoryLink={categoryLink} error={error} ask={ask?.(configuration,Boolean(settings?.detailedTransactions),{from:result.from,to:result.to})} onError={setError} onReset={reset} scrollToTop={scrollToTop}/>;
   const settingsModal=<ProviderSettingsModal dark={dark} expanded={expanded} busy={busy} error={error} settings={settings} provider={provider} endpoint={endpoint} model={model} credential={credential}
     onClose={()=>setExpanded(busy)} onProvider={selectProvider} onModel={setModel} onCredential={setCredential} onSave={save}
     onRemove={selected=>void action(removeProvider(call,selected,reset,refresh))}

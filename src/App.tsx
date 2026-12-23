@@ -6,18 +6,12 @@ import { LanguagePicker } from './i18n/LanguagePicker';
 import { useWebLanguage } from './i18n/web-language';
 import {useDismissible} from './components/useDismissible';
 import { ActivityRecords, reviewCountLabel } from './components/TransactionRecords';
-import { activityCopy } from '../shared/activity-copy';
-import { ChevronDown } from 'lucide-react';
-import { PulseSheet } from './components/PulseControls';
-import { TransactionFacts } from './components/TransactionDetail';
-import { demoAccounts } from './domain/demo-data';
-import './components/transaction-records.css';
-import './components/pulse-controls.css';
-import { ImportsView } from './components/ImportsView';
-import {AnalysisPanel} from './components/AnalysisPanel';
-import {BudgetView} from './components/BudgetView';
+// Lazy screens keep their styles here so the cascade order does not depend on load order.
+import './components/statement-import.css';
+import './components/ask-ledger.css';
+import './components/budget-progress.css';
 import { PrivateSession, useLedgerApi } from './components/PrivateSession';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -31,6 +25,8 @@ import {
   UserRound,
   ListFilter,
   Menu,
+  MessageCircle,
+  ChevronDown,
   Repeat2,
   RefreshCw,
   ShieldCheck,
@@ -38,7 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { calculateSpending } from './domain/ledger';
-import { demoTransactions } from './domain/demo-data';
+import { demoAccounts, demoTransactions } from './domain/demo-data';
 import { LandingCurrencyExplorer } from './CurrencyExplorer';
 
 import { LedgerApiError } from './domain/api';
@@ -49,28 +45,56 @@ import { openPlaidLink, type PlaidInstitutionMetadata } from './plaid-link';
 import { getReportWindows, type ReportingTimezone, type WeekStartsOn } from './domain/reporting';
 import type { ReportWindow, Transaction } from './domain/types';
 import { type CurrencyCode } from './domain/currencies';
-import RecurringView from './components/RecurringView';
-import { WealthView } from './components/wealth/WealthView';
+import './components/recurring.css';
 import './wealth.css';
 import './overview-conversion.css';
-import MobileAuthorizationPage from './MobileAuthorizationPage';
+import './accounts.css';
+import './components/pulse-preferences.css';
 import { ManualTransactions } from './components/ManualTransactions';
 import { readTheme, setTheme, type Theme } from './theme';
 import { mapApiPreferences, type AppAccount, type ReportingPreferences } from './workspace-records';
-import {RouteRefresh, useWorkspaceData} from './workspace-refresh';
+import {RouteRefresh, usePullToRefresh, useWorkspaceData} from './workspace-refresh';
 
 import type {CurrencyTotals} from './workspace-report-chart';
-import {AccountsView,type PendingPlaidConnection} from './AccountsView';
+import type {PendingPlaidConnection,ReportingField} from './AccountsView';
+import {lazyView} from './lazy-view';
 import {HomeOutlet} from './HomeOutlet';
 import {ActivityOutlet} from './ActivityOutlet';
-import {useWorkspaceNavigation,type View} from './workspace-navigation';
+import {restoreWorkspace,useWorkspaceNavigation,type View} from './workspace-navigation';
 import {ledgerSession} from './domain/api';
 import type {HomeNavigation} from '../shared/pulse-navigation';
+import {activityCopy} from '../shared/activity-copy';
+import {PulseSheet} from './components/PulseControls';
+import {TransactionFacts} from './components/TransactionDetail';
 import './shell.css';
 
 export { TransactionTable } from './components/TransactionTable';
 export { mapApiReport, reportRequestPath } from './workspace-report';
 
+
+const ImportsView=lazyView(async()=>(await import('./components/ImportsView')).ImportsView);
+const AnalysisPanel=lazyView(async()=>(await import('./components/AnalysisPanel')).AnalysisPanel);
+const BudgetView=lazyView(async()=>(await import('./components/BudgetView')).BudgetView);
+const RecurringView=lazyView(async()=>(await import('./components/RecurringView')).default);
+const WealthView=lazyView(async()=>(await import('./components/wealth/WealthView')).WealthView);
+const AccountsView=lazyView(async()=>(await import('./AccountsView')).AccountsView);
+const MobileAuthorizationPage=lazyView(async()=>(await import('./MobileAuthorizationPage')).default);
+const workspaceViews=[BudgetView,RecurringView,AccountsView,ImportsView,AnalysisPanel,WealthView];
+
+export function preloadViews(){
+  return Promise.all(workspaceViews.map(view=>view.preload()));
+}
+
+function usePreloadedViews(ready:boolean){
+  useEffect(()=>{
+    if(!ready)return;
+    // Safari has no requestIdleCallback.
+    const idle=window.requestIdleCallback??((run:()=>void)=>window.setTimeout(run,200));
+    const cancel=window.cancelIdleCallback??window.clearTimeout;
+    const id=idle(()=>{void preloadViews().catch(()=>{});});
+    return ()=>cancel(id);
+  },[ready]);
+}
 
 type UtilityPanel = 'notifications' | 'profile' | null;
 type AppRoute = 'landing' | 'workspace' | 'mobile-authorization';
@@ -82,7 +106,7 @@ const landingWindows = [
 
 const navItems = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'analysis', label: 'AI analysis', icon: BarChart3 },
+  { id: 'analysis', label: 'Ask your ledger', icon: MessageCircle },
   { id: 'budget', label: 'Budget', icon: WalletCards },
   { id: 'recurring', label: 'Recurring payments', icon: Repeat2 },
   { id: 'wealth', label: 'Wealth', icon: BarChart3 },
@@ -104,13 +128,13 @@ function syncLabel(accounts: AppAccount[], t: WebTranslator) {
     .map((account) => account.lastSyncedAt ? new Date(account.lastSyncedAt).valueOf() : 0)
     .filter((value) => value > 0)
     .sort((left, right) => right - left)[0];
-  if (!latest) return t('Not synced yet');
+  if (!latest) return t('Bank not synced yet');
   const minutes = Math.max(0, Math.floor((Date.now() - latest) / 60000));
-  if (minutes < 1) return t('Updated just now');
-  if (minutes === 1) return t('Updated 1 min ago');
-  if (minutes < 60) return t('Updated {count} min ago', {count: minutes});
+  if (minutes < 1) return t('Bank synced just now');
+  if (minutes === 1) return t('Bank synced 1 min ago');
+  if (minutes < 60) return t('Bank synced {count} min ago', {count: minutes});
   const hours = Math.floor(minutes / 60);
-  return t(hours === 1 ? 'Updated {count} hour ago' : 'Updated {count} hours ago', {count: hours});
+  return t(hours === 1 ? 'Bank synced {count} hour ago' : 'Bank synced {count} hours ago', {count: hours});
 }
 
 function connectionErrorMessage(error: unknown) {
@@ -128,12 +152,42 @@ interface AppProps {
   authorizationState?: string | null;
 }
 
+type ImportResult = { accepted: number; duplicates: number; needsReview: number };
+
+function checkImportResult({accepted,duplicates,needsReview}: ImportResult, sent: number) {
+  if (![accepted,duplicates,needsReview].every(count=>Number.isSafeInteger(count)&&count>=0)) throw new Error();
+  if (accepted+duplicates!==sent) throw new Error();
+}
+
+function importedNotice(result: ImportResult): Notice {
+  return { render: (t, language) => [
+    translatePlural(language, {one: '{count} row saved', other: '{count} rows saved'}, result.accepted),
+    translatePlural(language, {one: '{count} replay skipped', other: '{count} replays skipped'}, result.duplicates),
+    result.needsReview > 0 ? t('{count} need review', {count: result.needsReview}) : null,
+  ].filter(Boolean).join('; ') + '.' };
+}
+
+// Only a lost or failed reply leaves the outcome unknown. A refusal says what to change.
+function importFailureNotice(error: unknown): Notice {
+  const refused = error instanceof LedgerApiError && error.status >= 400 && error.status < 500;
+  return refused ? connectionErrorMessage(error) : {render:(_,locale)=>fileCopy(locale,'unconfirmed')};
+}
+
 function App({ initialRoute = 'workspace', authorizationRequestId = null, authorizationState = null }: AppProps) {
   if (initialRoute === 'landing') return <LandingPage />;
   if (initialRoute === 'mobile-authorization') {
     return <MobileAuthorizationPage requestId={authorizationRequestId} state={authorizationState} />;
   }
   return <PrivateSession><WorkspaceApp /></PrivateSession>;
+}
+
+type RefreshProps = Pick<ReturnType<typeof useWorkspaceData>, 'busy'|'subscribe'>;
+function WorkspaceRefresh({busy,subscribe,command}:RefreshProps & {command?:{label:string;title:string;run:()=>void}}) {
+  const pending=useSyncExternalStore(subscribe,busy,busy);
+  const icon=<RefreshCw size={20} aria-hidden="true" className={pending?'is-spinning':undefined}/>;
+  if(!command)return icon;
+  return <button type="button" className="icon-button workspace-refresh" aria-label={command.label} title={command.title}
+    aria-busy={pending} aria-disabled={pending} onClick={command.run}>{icon}</button>;
 }
 
 function WorkspaceApp() {
@@ -155,7 +209,15 @@ function WorkspaceApp() {
   const [preferredCurrency, setPreferredCurrency] = useState<CurrencyCode | null>(null);
   const [preferencesRevision, setPreferencesRevision] = useState(0);
   const [preferencesBusy, setPreferencesBusy] = useState(false);
-  const {accounts,transactions,noticeCount,workspaceStatus,refreshWorkspace,route,busy,failed}=useWorkspaceData(ledgerApi);
+  const [reportingFailure, setReportingFailure] = useState<{field: ReportingField; detail: string | null} | null>(null);
+  const {accounts,transactions,noticeCount,workspaceStatus,refreshWorkspace,route,busy,subscribe,failed,failure}=useWorkspaceData(ledgerApi);
+  const pageContentRef=useRef<HTMLDivElement>(null);
+  usePreloadedViews(workspaceStatus==='ready');
+  const onViewLoaded=()=>{
+    const focused=document.activeElement;
+    if(focused===document.body||focused===pageContentRef.current)restoreWorkspace(entry);
+  };
+  const pullDistance=usePullToRefresh(pageContentRef,()=>refreshWorkspace(false,true),busy);
   const statement=useStatementDraft(accounts,home.identity);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const mobileNavTrigger=useRef<HTMLButtonElement>(null);
@@ -163,6 +225,11 @@ function WorkspaceApp() {
   const closeMobileNav=()=>{restoreTrigger.current=true;setMobileNavOpen(false);};
   const [utilityPanel, setUtilityPanel] = useState<UtilityPanel>(null);
   const {container:utilityRef,dismiss:dismissUtility} = useDismissible(utilityPanel,()=>setUtilityPanel(null));
+  useEffect(() => {
+    if (utilityPanel && document.activeElement === mobileNavTrigger.current) {
+      utilityRef.current?.querySelector<HTMLButtonElement>('.utility-panel button')?.focus();
+    }
+  }, [utilityPanel, utilityRef]);
   useLayoutEffect(() => {
     setMobileNavOpen(false);
     setUtilityPanel(null);
@@ -213,11 +280,13 @@ function WorkspaceApp() {
   }, []);
 
   const updateReportingPreferences = async (next: {
+    field: ReportingField;
     reportingTimezone: ReportingTimezone;
     weekStartsOn: WeekStartsOn;
     preferredCurrency: CurrencyCode | null;
   }) => {
     setPreferencesBusy(true);
+    setReportingFailure(null);
     try {
       const saved = mapApiPreferences(await ledgerApi<unknown>('/api/preferences', {
         method: 'PATCH',
@@ -231,7 +300,7 @@ function WorkspaceApp() {
       if (!saved) throw new Error('The reporting preferences response was incomplete.');
       applyReportingPreferences(saved);
     } catch (error) {
-      setActionNotice(connectionErrorMessage(error));
+      setReportingFailure({field: next.field, detail: error instanceof LedgerApiError ? connectionErrorMessage(error) : null});
       try {
         const refreshed = mapApiPreferences(await ledgerApi<unknown>('/api/preferences'));
         if (refreshed) {
@@ -313,7 +382,7 @@ function WorkspaceApp() {
           setPendingPlaidConnection(null);
           if (error) {
             setPlaidNoticeError(true);
-            setPlaidNotice('Plaid Link closed before the connection was completed.');
+            setPlaidNotice(error.display_message ?? 'Plaid Link closed before the connection was completed.');
           }
         },
       });
@@ -400,7 +469,7 @@ function WorkspaceApp() {
   };
 
   const ledgerExport=useLedgerExport(ledgerApi,count=>{
-    setActionNotice({render:(t,locale)=>count===null?fileCopy(locale,'exportError'):t('CSV export prepared for {count} ledger records.',{count})});
+    setActionNotice({render:(_,locale)=>count===null?fileCopy(locale,'exportError'):translatePlural(locale, {one:'CSV export prepared for {count} ledger record.', other:'CSV export prepared for {count} ledger records.'},count)});
   });
 
   const reviewTransactions = transactions.filter((transaction) => transaction.status === 'needs_review');
@@ -408,7 +477,7 @@ function WorkspaceApp() {
 
   const handleImport = async ({transactions:imported,destination,filename,fileSha256,operationId}:StatementPreview):Promise<boolean> => {
     try {
-      const result = await ledgerApi<{ accepted: number; duplicates: number; needsReview: number }>('/api/imports/commit', {
+      const result = await ledgerApi<ImportResult>('/api/imports/commit', {
         method: 'POST',
         body: JSON.stringify({
           accountId: destination.id,
@@ -418,21 +487,32 @@ function WorkspaceApp() {
           transactions: imported,
         }),
       });
-      const counts=[result.accepted,result.duplicates,result.needsReview];
-      if (!counts.every(count=>Number.isSafeInteger(count)&&count>=0)) throw new Error();
-      if (result.accepted+result.duplicates!==imported.length) throw new Error();
+      checkImportResult(result, imported.length);
       await refreshWorkspace();
-      setImportNotice({ render: (t, language) => [
-        translatePlural(language, {one: '{count} row saved', other: '{count} rows saved'}, result.accepted),
-        translatePlural(language, {one: '{count} replay skipped', other: '{count} replays skipped'}, result.duplicates),
-        result.needsReview > 0 ? t('{count} need review', {count: result.needsReview}) : null,
-      ].filter(Boolean).join('; ') + '.' });
+      setImportNotice(importedNotice(result));
       return true;
-    } catch {
-      setImportNotice({render:(_,locale)=>fileCopy(locale,'unconfirmed')});
+    } catch (error) {
+      setImportNotice(importFailureNotice(error));
       return false;
     }
   };
+
+  const pulse = activeView === 'overview';
+  const inDrawer = pulse && mobileNavOpen;
+  function toggleUtility(panel: NonNullable<UtilityPanel>) {
+    if (inDrawer) closeMobileNav();
+    setUtilityPanel(current => current === panel ? null : panel);
+  }
+  const utilities = (
+    <div className="shell-utilities">
+      <WorkspaceRefresh busy={busy} subscribe={subscribe} command={{
+        label:t('Refresh')+' · '+t(navItems.find(item=>item.id===activeView)?.label??'Overview'),
+        title:t('Refresh'),run:()=>{if(inDrawer)closeMobileNav();void refreshWorkspace(false,true);},
+      }}/>
+      <button type="button" className="icon-button" onClick={() => toggleUtility("notifications")} aria-label={t("Notifications")} aria-expanded={utilityPanel === 'notifications'} aria-controls="notifications-panel"><Bell size={18} />{reviewCount > 0 ? <span className="notification-dot" /> : null}</button>
+      <button type="button" className="avatar" onClick={() => toggleUtility("profile")} aria-label={t("Open profile menu")} aria-expanded={utilityPanel === 'profile'} aria-controls="profile-panel"><UserRound size={20} aria-hidden="true"/></button>
+    </div>
+  );
 
   return (
     <div className="app-shell">
@@ -461,6 +541,7 @@ function WorkspaceApp() {
             </button>
           ))}
         </nav>
+        {inDrawer && utilities}
       </aside>
 
       {mobileNavOpen ? (
@@ -468,17 +549,14 @@ function WorkspaceApp() {
       ) : null}
 
       <main className="main-column" inert={mobileNavOpen}>
-        <div ref={utilityRef}><header className="topbar">
-          <button type="button" className="icon-button mobile-menu" ref={mobileNavTrigger} onClick={() => setMobileNavOpen(true)} aria-label={t("Open navigation")} aria-expanded={mobileNavOpen} aria-controls="mobile-navigation"><Menu size={21} /></button>
+        <div ref={utilityRef}><header className={pulse ? "topbar pulse-topbar" : "topbar"}>
+          <button type="button" className="icon-button mobile-menu" ref={mobileNavTrigger} onClick={() => setMobileNavOpen(true)} aria-label={t("Open navigation")} aria-expanded={mobileNavOpen} aria-controls="mobile-navigation">
+            {pulse ? <><PulseMark/><span className="brand-name">{t("Border Ledger")}</span><ChevronDown size={16} aria-hidden="true"/>{reviewCount > 0 && <span className="notification-dot"/>}</> : <Menu size={21} />}
+          </button>
           <div className="breadcrumb"><PulseMark/><strong>{t(navItems.find((item) => item.id === activeView)?.label ?? 'Overview')}</strong></div>
           <div className="topbar-actions">
             <span className="sync-label"><span className="live-dot" /> {syncLabel(accounts, t)}</span>
-            <button type="button" className="icon-button workspace-refresh" aria-label={t('Refresh')+' · '+t(navItems.find(item=>item.id===activeView)?.label??'Overview')} title={t('Refresh')}
-              aria-busy={busy} aria-disabled={busy} onClick={()=>void refreshWorkspace(false,true)}>
-              <RefreshCw size={20} aria-hidden="true" className={busy?'is-spinning':undefined}/>
-            </button>
-            <button type="button" className="icon-button" onClick={() => setUtilityPanel((current) => current === 'notifications' ? null : 'notifications')} aria-label={t("Notifications")} aria-expanded={utilityPanel === 'notifications'} aria-controls="notifications-panel"><Bell size={18} />{reviewCount > 0 ? <span className="notification-dot" /> : null}</button>
-            <button type="button" className="avatar" onClick={() => setUtilityPanel((current) => current === 'profile' ? null : 'profile')} aria-label={t("Open profile menu")} aria-expanded={utilityPanel === 'profile'} aria-controls="profile-panel"><UserRound size={20} aria-hidden="true"/></button>
+            {!inDrawer && utilities}
             {(activeView === 'overview' || activeView === 'transactions') &&
               <div className="transaction-entry"><div className="section-heading" ref={setAddSlot}/></div>}
           </div>
@@ -508,27 +586,31 @@ function WorkspaceApp() {
         ) : null}
 
         </div>
-        {actionNotice ? <div className="notice-banner app-notice" role="status"><CircleHelp size={17} /><span>{noticeText(actionNotice, t, language)}</span><button type="button" className="icon-button" onClick={() => setActionNotice(null)} aria-label={t("Dismiss action notice")}><X size={16} /></button></div> : null}
+        {actionNotice ? <div className="notice-banner app-notice" role="status"><CircleHelp size={17} /><span>{noticeText(actionNotice, t, language)}</span><button type="button" className="icon-button" onClick={() => {setActionNotice(null);pageContentRef.current?.focus({preventScroll:true});}} aria-label={t("Dismiss action notice")}><X size={16} /></button></div> : null}
 
         {failed && (workspaceStatus==='ready'||activeView!=='overview') && <div className="notice-banner workspace-refresh-error" role="alert">
           {t('Refresh failed. Try again.')} <button type="button" className="text-button" onClick={()=>void refreshWorkspace(false,true)}>{t('Retry')}</button>
         </div>}
         <RouteRefresh.Provider value={route}>
-        <div className="page-content" id="workspace" tabIndex={-1}>
-          <ManualTransactions accounts={accounts} history={transactions} timeZone={reportingTimezone} api={ledgerApi} onChanged={()=>refreshWorkspace(true)} header={addSlot} activity={activeView === 'transactions'}/>
+        <div className={`page-content ${pullDistance>0?'is-pulling':''}`} id="workspace" tabIndex={-1} ref={pageContentRef}
+          style={pullDistance>0?{transform:`translateY(${pullDistance}px)`}:undefined}
+          aria-busy={pullDistance>0?true:undefined}>
+          {pullDistance>0 ? <div className="pull-to-refresh-indicator" aria-hidden="true" style={{height:pullDistance}}><WorkspaceRefresh busy={busy} subscribe={subscribe}/></div> : null}
+          <ManualTransactions loaded={workspaceStatus==='ready'} accounts={accounts} history={transactions} timeZone={reportingTimezone} api={ledgerApi} onChanged={()=>refreshWorkspace(true)} header={addSlot} activity={activeView === 'transactions'}/>
           <HomeOutlet home={home} ledgerApi={ledgerApi} reportingWindows={reportingWindows} monthWindow={monthWindow}
             preferredCurrency={preferredCurrency} reportingTimezone={reportingTimezone} transactions={transactions}
-            accounts={accounts} workspaceStatus={workspaceStatus} workspaceError={null}
+            accounts={accounts} workspaceStatus={workspaceStatus} workspaceError={failure instanceof LedgerApiError ? connectionErrorMessage(failure) : null}
             refreshWorkspace={refreshWorkspace} onNavigate={setActiveView}/>
-          {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>{t("AI analysis")}</h1></header><AnalysisPanel api={ledgerApi} identity={home.identity} evidence={entry.evidence} onEvidence={home.openActivity} reportingTimezone={reportingTimezone} preferredCurrency={preferredCurrency} accountIds={accounts.map(a=>a.id).sort()} period={entry.evidence?.selection} month={monthWindow.end.slice(0,7)} through={monthWindow.end}/></div> : null}
-          {activeView === 'budget' ? <BudgetView api={ledgerApi} entry={entry} home={{...home,visible:true}} accountIds={accounts.map(a=>a.id)} reportingTimezone={reportingTimezone} through={monthWindow.end} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /> : null}
-          {activeView === 'recurring' ? <RecurringView today={monthWindow.end} startDate={monthWindow.start} endDate={monthWindow.end} accounts={accounts} onOpenConnections={() => setActiveView('accounts')} /> : null}
-          {activeView === 'wealth' ? <WealthView api={ledgerApi} linkedAccounts={accounts} /> : null}
-          {activeView === 'transactions' ? <ActivityOutlet onAsk={home.ask} key={entry.key} entry={entry}
+          {activeView === 'analysis' ? <div className="budget-page"><header className="page-intro"><h1>{t("Ask your ledger")}</h1></header><AnalysisPanel onLoaded={onViewLoaded} api={ledgerApi} identity={home.identity} evidence={entry.evidence} visit={entry.visit} onEvidence={(scope,visit)=>{entry.visit=visit;home.openActivity(scope);}} reportingTimezone={reportingTimezone} preferredCurrency={preferredCurrency} accountIds={accounts.map(a=>a.id).sort()} period={entry.evidence?.selection} month={monthWindow.end.slice(0,7)} through={monthWindow.end}/></div> : null}
+          {activeView === 'budget' ? <BudgetView onLoaded={onViewLoaded} api={ledgerApi} entry={entry} home={{...home,visible:true}} accountIds={accounts.map(a=>a.id)} reportingTimezone={reportingTimezone} through={monthWindow.end} initialMonth={monthWindow.end.slice(0,7)} accounts={accounts.filter(account=>account.kind==='chequing'||account.kind==='savings').map(account=>({id:account.id,name:account.name,currency:account.currency}))} /> : null}
+          {activeView === 'recurring' ? <RecurringView onLoaded={onViewLoaded} today={monthWindow.end} startDate={monthWindow.start} endDate={monthWindow.end} accounts={accounts} onOpenConnections={() => setActiveView('accounts')} /> : null}
+          {activeView === 'wealth' ? <WealthView onLoaded={onViewLoaded} api={ledgerApi} linkedAccounts={accounts} /> : null}
+          {activeView === 'transactions' ? <ActivityOutlet status={workspaceStatus} onAsk={home.ask} key={entry.key} entry={entry}
             openPayment={paymentId=>setActiveView('transactions',{...entry.evidence,paymentId})}
             closePayment={closePayment} accounts={accounts} transactions={transactions} onExport={ledgerExport.save} cancelExport={ledgerExport.busy?ledgerExport.cancel:undefined} api={ledgerApi} onChanged={() => refreshWorkspace(true)} /> : null}
           {activeView === 'imports' ? (
             <ImportsView
+              onLoaded={onViewLoaded}
               statement={statement}
               accounts={accounts}
               reviewTransactions={reviewTransactions}
@@ -539,7 +621,7 @@ function WorkspaceApp() {
               onClearNotice={() => setImportNotice(null)}
             />
           ) : null}
-          {activeView === 'accounts' ? <AccountsView identity={home.identity} api={ledgerApi} accounts={accounts} connectionBusy={plaidBusy} connectionNotice={noticeText(plaidNotice, t, language)} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onWorkspaceRefresh={refreshWorkspace} /> : null}
+          {activeView === 'accounts' ? <AccountsView onLoaded={onViewLoaded} identity={home.identity} api={ledgerApi} accounts={accounts} connectionBusy={plaidBusy} connectionNotice={noticeText(plaidNotice, t, language)} connectionNoticeError={plaidNoticeError} pendingConnection={pendingPlaidConnection} reportingTimezone={reportingTimezone} weekStartsOn={weekStartsOn} preferredCurrency={preferredCurrency} preferencesBusy={preferencesBusy} reportingFailure={reportingFailure} onReportingPreferencesChange={(next) => { void updateReportingPreferences(next); }} onConnect={connectPlaid} onConfirmConnection={confirmPlaidConnection} onCancelConnection={cancelPlaidConnection} onSync={syncPlaid} onDisconnect={disconnectPlaid} onNavigate={setActiveView} onWorkspaceRefresh={refreshWorkspace} /> : null}
         </div>
         </RouteRefresh.Provider>
       </main>
@@ -567,7 +649,7 @@ function LandingPage() {
     <main className="landing-page">
       <header className="landing-header">
         <a className="landing-brand" href="/" aria-label={t("Border Ledger home")} aria-current="page">
-          <span className="landing-pocket-mask" aria-hidden="true" />
+          <PulseMark/>
           <span><strong>{t("Border Ledger")}</strong><small>{t("private spending desk")}</small></span>
         </a>
         <LanguagePicker />
@@ -672,12 +754,15 @@ function LandingLedgerSnapshot({
   reviewCount: number;
   onOpen: (transaction: Transaction) => void;
 }) {
-  const { formatMoney } = useWebFormats();
+  const { formatMoney, formatDate } = useWebFormats();
   const { t, language } = useWebLanguage();
   const [expanded, setExpanded] = useState(false);
   const statusLabel = includeProvisional ? 'Provisional included' : 'Confirmed only';
   const visible = expanded ? windowTransactions : windowTransactions.slice(0, 3);
   const hasMore = windowTransactions.length > 3;
+  // The sample is fixed, so "Today" needs its date beside it.
+  const { start, end } = selectedWindow;
+  const dates = [...new Set([start, end])].map(date => formatDate(date, { year: 'numeric' })).join(' – ');
 
   return (
     <section className="landing-snapshot" aria-label={t("Interactive ledger snapshot")}>
@@ -693,7 +778,7 @@ function LandingLedgerSnapshot({
         <div className="landing-currency-cell"><span>CAD</span><strong>{formatMoney(summary.CAD, 'CAD', { style: 'decimal' })}</strong></div>
         <div className="landing-currency-cell"><span>CNY</span><strong>{formatMoney(summary.CNY, 'CNY', { style: 'decimal' })}</strong></div>
       </div>
-      <p className="landing-snapshot-basis">{t(statusLabel)} · {t('Transfers excluded, refunds netted')}</p>
+      <p className="landing-snapshot-basis">{dates} · {t(statusLabel)} · {t('Transfers excluded, refunds netted')}</p>
       <div className="landing-snapshot-controls">
         <button type="button" className="landing-toggle" onClick={onToggleProvisional} aria-pressed={includeProvisional}><span className={`landing-toggle-track ${includeProvisional ? 'is-on' : ''}`} aria-hidden="true"><span /></span>{t("Include provisional alerts")}</button>
         <span>{reviewCountLabel(reviewCount, language)}</span>

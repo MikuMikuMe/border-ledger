@@ -16,6 +16,7 @@ import java.net.HttpURLConnection
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Instant
 
 /**
  * Production capture boundary. The owner session authorizes the explicit
@@ -89,12 +90,14 @@ class HttpWorkerCaptureApi(
 
     override suspend fun health(): CaptureApiHealth {
         if (ownerCredentials.currentBinding() == null) return CaptureApiHealth.OwnerSessionRequired
-        val hasCredential = try {
-            captureCredentials.current() != null
+        val credential = try {
+            captureCredentials.current()
         } catch (_: Exception) {
             return CaptureApiHealth.Unavailable
         }
-        if (!hasCredential) return CaptureApiHealth.NotPaired
+        // An expired permission can only be replaced, so setup starts again.
+        val usable = credential != null && runCatching { Instant.parse(credential.expiresAt).isAfter(Instant.now()) }.getOrDefault(false)
+        if (!usable) return CaptureApiHealth.NotPaired
         val boundary = com.lofuyu.borderledger.auth.CaptureWorkBoundary(captureCredentials, ownerCredentials::currentBinding)
         return boundary.run(CaptureApiHealth.Unavailable) { healthBound() }
     }

@@ -4,20 +4,21 @@ import {useMobileLanguage} from '../../i18n/mobile-language';
 import {BudgetName,BudgetProgress,CategoryProgress,BudgetInputs} from './BudgetProgress';
 import {pulseText} from '../../components/ui/typography';
 import React,{useState} from 'react';
-import {BudgetActivityRow,BudgetDisclosure,BudgetField,budgetSpokenMoney,useBudgetDisclosure,useBudgetDraft} from './BudgetControls';
+import {BudgetActivityRow,BudgetDisclosure,BudgetField,budgetMoney as money,budgetSpokenMoney,useBudgetDisclosure,useBudgetDraft} from './BudgetControls';
 import {RolloverEditor,currentRolloverPolicy,type RolloverRule} from './RolloverEditor';
 import type {BudgetMode,RolloverPolicy} from './budgetTracking';
 import {Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
-import {formatMoney} from '../finance/model';
+import {amountWithCode} from '../finance/model';
+import {EntryLine,LineValue} from '../finance/EntryLine';
+import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import {getCurrencyMeta,parseMoneyMinor} from '../../../../src/domain/currencies';
 
 export type Category={category:string;openingMinor:number|null;assignedMinor:number;activityMinor:number|null;availableMinor:number|null;targetMinor:number|null;suggestedMinor:number|null;suggestionBasis:'target'|'history'|null;missingTransactionIds:string[]};
 export type Balance={id:string;accountId?:string;name:string;source:'manual'|'lunchflow'|'unavailable'|'excluded';sourceCurrency:string;sourceMinor:number|null;amountMinor:number|null;rateDate:string|null;rate?:string|null;observedAt:string|null};
-export type BudgetData={mode?:'envelope';rolloverPolicies?:RolloverRule[];settings:{currency:string;revision?:number;preferredMode?:BudgetMode};summary:{month:string;cashMinor:number|null;unassignedMinor:number|null;categories:Category[]};balances:Balance[];activity:{id:string;date:string;category:string;sourceCurrency:string;sourceMinor:number;activityMinor:number|null;rateDate:string|null;rate:string|null}[];currentMonth:string;asOf:string;startMonth:string};
+export type BudgetData={mode?:'envelope';rolloverPolicies?:RolloverRule[];settings:{currency:string;revision?:number;preferredMode?:BudgetMode};summary:{month:string;cashMinor:number|null;unassignedMinor:number|null;futureReservedMinor?:number|null;categories:Category[]};balances:Balance[];activity:{id:string;date:string;merchant?:string;category:string;sourceCurrency:string;sourceMinor:number;activityMinor:number|null;rateDate:string|null;rate:string|null}[];currentMonth:string;asOf:string;startMonth:string};
 type Write=(action:string,build:(id:string)=>unknown)=>void;
-const money=(value:number|null,currency:string, locale?: string)=>value===null?'Unavailable':formatMoney(String(value),currency,'code', locale);
 function decimal(value:number,currency:string) {const digits=getCurrencyMeta(currency)?.minorUnitDigits??2,negative=value<0,n=BigInt(Math.abs(value)),scale=10n**BigInt(digits);return (negative?'-':'')+(digits?`${n/scale}.${(n%scale).toString().padStart(digits,'0')}`:n.toString());}
 function targetDecimal(value:number|null,currency:string) {return value===null?'':decimal(value,currency);}
 function AmountError({dark,show,label}:{dark:boolean;show:boolean;label:string}) {
@@ -78,12 +79,21 @@ function AddCategory({dark,currency,month,busy,onWrite}:{dark:boolean;currency:s
   const save=()=>{let assignedMinor:number;try{assignedMinor=parseMoneyMinor(amount.trim(),currency);}catch{setInvalid(true);return;}setInvalid(false);onWrite('allocations',()=>({month,category:category.trim(),assignedMinor}));};
   return <View style={{gap:6,marginVertical:12}}><Copy dark={dark} heading>{translateUi("Add a category assignment")}</Copy><BudgetField dark={dark} label={translateUi("Category")} value={category} onChange={setCategory}/><BudgetField dark={dark} numeric label={translateUi("Amount to assign")} value={amount} onChange={value=>{setAmount(value);setInvalid(false);}}/><AmountError dark={dark} show={invalid} label={translateUi("amount")}/><Action dark={dark} label={translateUi("Assign money")} disabled={busy} onPress={save}/></View>;
 }
+// One end of a move: a line like the Add form's, opening the categories the other end has not taken.
+function MoveEnd({dark,label,first,value,taken,categories,onChoose}:{dark:boolean;label:string;first?:boolean;value:string;taken:string;categories:Category[];onChoose(category:string):void}) {
+  const {t:translateUi}=useMobileLanguage();
+  const [open,setOpen]=useState(false);
+  const {trigger,remember}=useAccessibilityReturnFocus(open);
+  const shown=value||translateUi("Choose category");
+  return <><EntryLine first={first} dark={dark} label={label}><LineValue dark={dark} label={label} value={shown} text={shown} icon="down" expanded={open} actionRef={trigger} onPress={()=>{remember(trigger);setOpen(true);}}/></EntryLine>
+    {open&&<DetailModal dark={dark} title={label} onClose={()=>setOpen(false)} dismissOutside compactClose closeLabel="Close">{categories.filter(row=>row.category!==taken).map(row=><Action key={row.category} dark={dark} radio selected={value===row.category} label={row.category} onPress={()=>{onChoose(row.category);setOpen(false);}}/>)}</DetailModal>}</>;
+}
 function MoveMoney({dark,currency,month,categories,busy,onWrite}:{dark:boolean;currency:string;month:string;categories:Category[];busy:boolean;onWrite:Write}) {
   const {t:translateUi}=useMobileLanguage();
 
   const [from,setFrom]=useState(''),[to,setTo]=useState(''),[amount,setAmount]=useState(''),[invalid,setInvalid]=useState(false);
   const save=()=>{let amountMinor:number;try{amountMinor=parseMoneyMinor(amount.trim(),currency);}catch{setInvalid(true);return;}setInvalid(false);onWrite('transfers',id=>({id,month,from,to,amountMinor}));};
-  return <View style={{gap:6,marginVertical:12}}><Copy dark={dark} heading>{translateUi("Move money")}</Copy><Copy dark={dark}>{translateUi("Choose the category to move from and the category to receive it.")}</Copy>{categories.map(row=><View key={row.category}><Action dark={dark} label={translateUi("Move from {value1}", {value1: String(row.category)})} selected={from===row.category} onPress={()=>setFrom(row.category)}/><Action dark={dark} label={translateUi("Move to {value1}", {value1: String(row.category)})} selected={to===row.category} onPress={()=>setTo(row.category)}/></View>)}<BudgetField dark={dark} numeric label={translateUi("Amount to move")} value={amount} onChange={value=>{setAmount(value);setInvalid(false);}}/><AmountError dark={dark} show={invalid} label={translateUi("amount")}/><Action dark={dark} label={translateUi("Move money")} disabled={busy||!from||!to||from===to} onPress={save}/></View>;
+  return <View style={{gap:6,marginVertical:12}}><Copy dark={dark} heading>{translateUi("Move money")}</Copy><Copy dark={dark}>{translateUi("Choose the category to move from and the category to receive it.")}</Copy><View><MoveEnd first dark={dark} label={translateUi("From")} value={from} taken={to} categories={categories} onChoose={setFrom}/><MoveEnd dark={dark} label={translateUi("To")} value={to} taken={from} categories={categories} onChoose={setTo}/></View><BudgetField dark={dark} numeric label={translateUi("Amount to move")} value={amount} onChange={value=>{setAmount(value);setInvalid(false);}}/><AmountError dark={dark} show={invalid} label={translateUi("amount")}/><Action dark={dark} label={translateUi("Move money")} disabled={busy||!from||!to} onPress={save}/></View>;
 }
 function BalancePanel({dark,view,busy,onWrite}:{dark:boolean;view:BudgetData;busy:boolean;onWrite:Write}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
@@ -102,15 +112,16 @@ export function BudgetContent({dark,currency,view,busy,onWrite,onRollover,onPrev
   const {t:translateUi,language:locale}=useMobileLanguage();
 
   const colors=palette(dark);
-  const available=view.summary.unassignedMinor;
+  const available=view.summary.unassignedMinor,reserved=view.summary.futureReservedMinor??0;
   return <View style={{gap:16}}>
     <BudgetSearch dark={dark} rows={view.summary.categories} summary={<>
       <BudgetProgress dark={dark} view={view}/>
       <View accessibilityRole="summary" style={{gap:8,paddingVertical:12,borderBottomWidth:1,borderColor:colors.rule}}>
         <Text style={{...pulseText.support,color:colors.muted}}>{translateUi("Available to assign")}</Text>
-        <Text style={{...pulseText.section,color:colors.text}}>{available===null?translateUi("Unavailable"):formatMoney(String(available),currency,'code', locale)}</Text>
+        <Text style={{...pulseText.section,color:colors.text}}>{available===null?translateUi("Unavailable"):amountWithCode(String(available),currency,locale)}</Text>
         <Copy dark={dark}>{translateUi("Current cash:")} {money(view.summary.cashMinor,currency, locale)} {translateUi("· credit accounts excluded")}</Copy>
         <Text style={{...pulseText.support,color:colors.muted}}>{view.summary.month===view.currentMonth?translateUi("After category balances and future assignments."):translateUi("Current cash is not a historical balance.")}</Text>
+        {reserved>0&&<Text style={{...pulseText.support,color:colors.muted}}>{translateUi("Reserved for future months: {amount}",{amount:money(reserved,currency,locale)})}</Text>}
       </View>
       <Copy dark={dark} heading>{translateUi("Categories")}</Copy>
     </>}>

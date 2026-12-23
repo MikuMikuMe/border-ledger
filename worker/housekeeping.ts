@@ -14,7 +14,7 @@ import {LedgerAccessError} from './tenant-context';
 type Guard=ReturnType<typeof financialAuthorityPredicate>;
 type Command=Extract<HousekeepingRequest,{choice:ReviewChoice}>;
 const invalid=()=>analysisInputError('Invalid request body');
-const stale=()=>json({code:'preview_changed',message:'The server rejected this request. Refresh the data and review before trying again.'},409);
+const stale=()=>json({code:'preview_changed',message:'This change was not accepted. Refresh, check the details, then try again.'},409);
 const base={version:1,operation:'housekeeping'} as const;
 const success=(value:HousekeepingResponse)=>json({...base,...value});
 

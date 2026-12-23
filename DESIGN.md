@@ -58,7 +58,7 @@ The [icon contract](docs/design/ledger-intelligence.md#category-icons) covers ma
 
 ## Visual language
 
-A deep blue-green canvas, precise numerals, a mint trace and a quieter violet comparison give Pulse its identity. The light theme uses cool near-white surfaces and deep green ink. Use the compact interlocking Border Ledger mark at entry and on Pulse. Leave room around the money. Avoid promotional gradients, glass, excessive shadow, decorative badges and grids of interchangeable cards.
+A deep blue-green canvas, precise numerals, a mint trace and a quieter violet comparison give Pulse its identity. The light theme uses cool near-white surfaces and deep green ink. Use the Shift mark at entry and on Pulse: three rising lines whose blue, mint and white or green run along each line. Its small flat version is only for the browser tab. Leave room around the money. Outside the mark, avoid promotional gradients, glass, excessive shadow, decorative badges and grids of interchangeable cards.
 
 ### Color roles
 
@@ -120,7 +120,9 @@ Use sp-equivalent text on Android and rem on web. Respect font scaling. Move the
 
 Motion explains which object changed. Start press feedback immediately. Use 90–140 ms for selection, 160–220 ms for a view exchange and a short damped settle after release. A chart marker or dragged row follows the finger directly. Anchor the amount when switching views. Avoid replaying an entrance, counting up money or delaying input for refresh. A light haptic can mark a valid insertion change or completed save. Honor system settings and stop repeated ticks. Reduced motion removes travel, bounce and animated drawing.
 
-| Interaction | Phase 6 acceptance target | What to measure |
+Smoothness is part of the design. Every version keeps these limits, also when a task does not mention speed.
+
+| Interaction | Required in every version | What to measure |
 | --- | --- | --- |
 | Touch or key response | p95 ≤ 100 ms | Input to relevant visible response |
 | Warm cached tab or picker | p95 ≤ 200 ms | Input to correct, usable rows with focus ready |
@@ -129,6 +131,18 @@ Motion explains which object changed. Start press feedback immediately. Use 90�
 | Insight, icon or rate lookup | Local navigation, typing and draft entry remain independent of remote results | Slow, failed, cancelled, offline and out-of-order replies |
 
 At 60 Hz keep the prior p95 frame limit of 33.3 ms alongside the missed-deadline target. At 120 Hz judge against its own roughly 8.3 ms deadline. Never trade a slower tail for a better median without investigation. Follow the [measurement protocol](docs/design/phase-6-coverage.md#evidence-for-each-migration). The 100× ambition requires specific baselines and evidence before claiming gains or a limit.
+
+Measure on a real phone with the QA build: `node scripts/qa/pulse/smooth.mjs <adb serial>`. It fails when an action breaks a limit. An emulator misses deadlines of its own and cannot pass or fail a version. On 2026-12-22 a Pixel 10 Pro missed 0.0–1.3% of deadlines and a Galaxy S21 from 2021 missed 0.1–4.8%, both at 120 Hz with p95 below 15 ms. Compare with that, not only with the limit, and prefer the older phone. The web build stops by itself when the first load grows past the limit in `vite.config.ts`.
+
+What keeps it smooth:
+
+- Show the new screen first, then update what it replaced. `PageSlot` in `ShellNavigation.tsx` does this for the tabs.
+- Keep visited money pages mounted. Do not redraw a hidden page.
+- Render long lists in windows and give rows stable keys and sizes.
+- While a finger moves, change the views that exist. Do not add or remove views for each step.
+- Follow the finger with native or animated values, never with a React render for each move.
+- Keep the old content on screen during a refresh. Never wait for the network before showing a response to touch.
+- Load rarely used features and other languages on demand.
 
 ## Access, privacy and resilience
 

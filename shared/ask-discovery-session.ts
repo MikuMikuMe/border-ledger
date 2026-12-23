@@ -1,4 +1,5 @@
-import {discoveryResult,type DiscoveryResult,type DiscoveryScope} from './ask-discovery';
+import {originalLane} from './spending-series';
+import {discoveryResult,purchasePuzzle,type DiscoveryResult,type DiscoveryScope,type Puzzle} from './ask-discovery';
 import type {AskServices} from './ask-thread';
 import type {PulsePreferenceSession} from './pulse-preference-session';
 import type {DiscoveryMode,PulseMemory,PulseSettings} from './pulse-preferences';
@@ -46,6 +47,16 @@ function suppress(key:string,until:number){
 function hidden(key:string){
   return Object.hasOwn(activeDismissals(),key);
 }
+/** The saved choice about puzzles. On unless switched off: a puzzle is worked out on this device and sends nothing. */
+function savedMode(profile:PulseSettings){
+  const item=profile.memory.find(({value,expiresAt})=>value.type==='discoveries'&&expiresAt>now());
+  return {itemId:item?.itemId,expiresAt:item?.expiresAt,mode:item?.value.type==='discoveries'?item.value.mode:'question' as DiscoveryMode};
+}
+export const puzzlesOn=(profile:PulseSettings)=>['question','fact'].includes(savedMode(profile).mode);
+// Off lasts a year, the longest that a choice is kept.
+export function modeChange(profile:PulseSettings,mode:DiscoveryMode){
+  return {remember:{value:{type:'discoveries',mode},origin:'explicit',expiresAt:now()+(mode==='off'?365:90)*86400,itemId:savedMode(profile).itemId}} as const;
+}
 function changed(item:PulseMemory,result:DiscoveryResult){
   if(item.value.type!=='question'||!item.value.watch)return false;
   const {watch}=item.value;
@@ -58,6 +69,7 @@ function activeWatch(item:PulseMemory){
 export class AskDiscoveries {
   status?:Status;
   result?:DiscoveryResult;
+  puzzle?:Puzzle;
   revealed=false;
   updated=false;
   private active=true;
@@ -66,22 +78,17 @@ export class AskDiscoveries {
   constructor(private scope:DiscoveryScope,private profile:PulseSettings,private prefs:PulsePreferenceSession,
     private read:AskServices['read'],private render:()=>void,private signal:AbortSignal){}
 
-  private get setting(){
-    return this.profile.memory.find(item=>item.value.type==='discoveries'&&item.expiresAt>now());
-  }
-  get mode(){
-    const value=this.setting?.value;
-    return value?.type==='discoveries'?value.mode:'off';
-  }
+  get mode(){return savedMode(this.profile).mode;}
   get saved(){
     return this.profile.memory.find(item=>activeWatch(item)&&item.value.type==='question'&&item.value.watch?.startsWith(this.scope.key));
   }
+  get settings(){return this.profile;}
   get expiresAt(){return this.scope.expiresAt;}
   private get current(){return this.active&&!this.signal.aborted&&this.expiresAt>now();}
   get busy(){return this.status==='saving';}
 
   private hide(){
-    this.result=undefined;
+    this.result=this.puzzle=undefined;
     this.revealed=this.updated=false;
   }
   close(){
@@ -96,6 +103,15 @@ export class AskDiscoveries {
     this.hide();
     this.render();
   }
+  // One look is enough. The same puzzle does not come back today.
+  solve(){
+    const puzzle=this.puzzle;
+    if(!puzzle)return;
+    suppress(puzzle.key,now()+86400);
+    this.puzzle=undefined;
+    this.render();
+    return puzzle;
+  }
   reveal(){
     if(!this.current)return;
     this.revealed=!this.revealed;
@@ -103,7 +119,7 @@ export class AskDiscoveries {
   }
 
   private expire(){
-    const deadline=Math.min(this.expiresAt,this.setting?.expiresAt??Infinity,this.saved?.expiresAt??Infinity)*1000;
+    const deadline=Math.min(this.expiresAt,savedMode(this.profile).expiresAt??Infinity,this.saved?.expiresAt??Infinity)*1000;
     clearTimeout(this.timer);
     this.timer=setTimeout(()=>{
       if(Date.now()<deadline)return this.expire();
@@ -133,15 +149,23 @@ export class AskDiscoveries {
     if(this.saved)return this.saved.lastUsedAt===null;
     return this.mode!=='fewer'&&!this.profile.memory.some(activeWatch);
   }
+  private offerPuzzle(chart:Awaited<ReturnType<AskServices['read']>>){
+    if(!chart)return;
+    // Without a currency for totals, the puzzle uses the currency that Overview shows first.
+    const lane=chart.lanes.find(item=>item.currency===(originalLane(chart)??item.currency));
+    if(!lane||lane.totalMinor===null)return;
+    const puzzle=purchasePuzzle(lane.rows);
+    if(puzzle&&!hidden(puzzle.key))this.puzzle=puzzle;
+  }
   private async load(){
     this.hide();
     this.expire();
     if(!this.eligible())return;
     const chart=await this.read(this.scope.selection,this.signal);
     const result=discoveryResult(this.scope,chart);
-    if(!result||!this.eligible())return;
-    if(this.saved)return this.showUpdate(this.saved,result);
-    if(!result.purchase)return;
+    if(!this.eligible())return;
+    if(this.saved)return result&&this.showUpdate(this.saved,result);
+    if(!result?.purchase)return this.offerPuzzle(chart);
     this.result=result;
     this.revealed=this.mode==='fact';
   }
@@ -165,13 +189,10 @@ export class AskDiscoveries {
     }
     if(this.current)this.render();
   }
-  choose(mode:DiscoveryMode|'off'){
-    const itemId=this.setting?.itemId;
+  choose(mode:DiscoveryMode){
     if(mode===this.mode)return;
-    if(mode==='off')return itemId?this.change({itemId},'off'):undefined;
     if(hidden(this.scope.key))suppress(this.scope.key,0);
-    const remember={value:{type:'discoveries',mode},origin:'explicit',expiresAt:now()+90*86400,itemId} as const;
-    return this.change({remember},'saved',true);
+    return this.change(modeChange(this.profile,mode),mode==='off'?'off':'saved',mode!=='off');
   }
   save(){
     if(!this.revealed||!this.result)return;

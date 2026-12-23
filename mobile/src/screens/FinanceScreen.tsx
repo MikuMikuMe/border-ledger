@@ -1,14 +1,15 @@
 import {useMobileLanguage} from '../i18n/mobile-language';
 import {CategoryServicesContext} from '../features/finance/categoryServices';
 import React,{useEffect,useLayoutEffect,useMemo,useReducer,useRef,useState} from 'react';
-import {AppState,Text,View} from 'react-native';
+import {AppState,View} from 'react-native';
 import NativeLedger from '../native/specs/NativeLedger';
 import NativeRecurring from '../native/specs/NativeRecurring';
 import NativePreferences from '../native/specs/NativePreferences';
 import NativeReview from '../native/specs/NativeReview';
 import NativeSession from '../native/specs/NativeSession';
 import {FinanceController,type FinancePorts} from '../features/finance/FinanceController';
-import {Action,RecurringView,type AnalysisPeriod} from '../features/finance/FinanceViews';
+import {Action,Copy,RecurringView,type AnalysisPeriod} from '../features/finance/FinanceViews';
+import {systemMessage} from '../i18n/system-message';
 import {recurringCurrencies} from '../features/finance/model';
 import {PlanPanel} from '../features/finance/PlanPanel';
 import type {Transaction,Stream} from '../features/finance/contracts';
@@ -34,6 +35,26 @@ const ports:FinancePorts={
   queryOperation:operationId=>NativeSession.queryOperation({operationId}),
  },
 };
+const deviceStatuses:Record<string,string>={NeedsReview:'needs_review',Provisional:'provisional'};
+// Only the plain Activity list follows the device default. A chart, category or payment link keeps its own scope.
+function followDefaultStatus(controller:FinanceController){
+  let active=true,applied:string|null|undefined;
+  const statusOf=({filter}:{filter:string})=>deviceStatuses[filter]??null;
+  const subscription=NativePreferences.onChanged(display=>{
+    const status=statusOf(display);
+    if(status===applied)return;
+    applied=status;
+    void controller.filterActivity({...controller.activityFilters,status});
+  });
+  // An unreadable setting must show every payment, never hide some.
+  void NativePreferences.getSnapshot().then(statusOf,()=>null).then(status=>{
+    if(!active)return;
+    if(applied===undefined)applied=status;
+    if(applied)controller.activityFilters={...controller.activityFilters,status:applied};
+    return controller.start();
+  });
+  return ()=>{active=false;subscription.remove();};
+}
 type FinanceDestination='overview'|'activity'|'recurring';
 type FinanceControllerInstance=FinanceController;
 
@@ -71,9 +92,9 @@ function RecurringPanel({dark,controller,stream,setStream,onOpenRecurring}:{dark
   </>;
 }
 
-function FinanceDestination({home,evidence,dark,destination,controller,currencies,selected,stream,draft,setSelected,setStream,setDraft,onOpenRecurring,onOpenReview,onExplainPeriod,addRequest}:{home?:HomeNavigation;evidence?:EvidenceScope;dark:boolean;destination:FinanceDestination;controller:FinanceControllerInstance;currencies:string[];selected:Transaction|null;stream:Stream|null;draft:{category:string;note:string};setSelected(value:Transaction|null):void;setStream(value:Stream|null):void;setDraft(value:{category:string;note:string}):void;onOpenRecurring?(id:string):void;onOpenReview?():void;onExplainPeriod?(scope:AnalysisPeriod):void;addRequest:AddRequest|null}) {
+function FinanceDestination({home,evidence,dateLocked,dark,destination,controller,currencies,selected,stream,draft,setSelected,setStream,setDraft,onOpenRecurring,onOpenReview,onExplainPeriod,addRequest}:{home?:HomeNavigation;evidence?:EvidenceScope;dateLocked:boolean;dark:boolean;destination:FinanceDestination;controller:FinanceControllerInstance;currencies:string[];selected:Transaction|null;stream:Stream|null;draft:{category:string;note:string};setSelected(value:Transaction|null):void;setStream(value:Stream|null):void;setDraft(value:{category:string;note:string}):void;onOpenRecurring?(id:string):void;onOpenReview?():void;onExplainPeriod?(scope:AnalysisPeriod):void;addRequest:AddRequest|null}) {
   if(destination==='overview')return <><ManualTransactions owner={home?.identity} overview dark={dark} controller={controller} operationId={operationId} addRequest={addRequest}/><HomeOutlet home={home} dark={dark} controller={controller} currencies={currencies} onOpenReview={onOpenReview} onExplainPeriod={onExplainPeriod}/></>;
-  if(destination==='activity')return <ActivityOutlet identity={home?.identity??null} onAsk={home?.ask} evidence={evidence} dark={dark} controller={controller} selected={selected} draft={draft} setSelected={setSelected} setDraft={setDraft} addRequest={addRequest}/>;
+  if(destination==='activity')return <ActivityOutlet dateLocked={dateLocked} identity={home?.identity??null} onAsk={home?.ask} evidence={evidence} dark={dark} controller={controller} selected={selected} draft={draft} setSelected={setSelected} setDraft={setDraft} addRequest={addRequest}/>;
   return <RecurringPanel dark={dark} controller={controller} stream={stream} setStream={setStream} onOpenRecurring={onOpenRecurring}/>;
 }
 export function FinanceScreen({home,evidence,dark,destination,onOpenRecurring,onOpenReview,onExplainPeriod,analysisCategory,isFocused=true,addRequest=null}: {home?:HomeNavigation;evidence?:EvidenceScope;dark:boolean;destination:FinanceDestination;onOpenRecurring?(id:string):void;onOpenReview?():void;onExplainPeriod?(scope:AnalysisPeriod):void;analysisCategory?:{from:string;to:string;category:string};isFocused?:boolean;addRequest?:AddRequest|null}) {
@@ -96,18 +117,23 @@ export function FinanceScreen({home,evidence,dark,destination,onOpenRecurring,on
   },[controller,destination,analysisCategory]);
   useEffect(()=>{
     const scope=evidence?.selection;
-    controller.activityFilters=lastRoute.current.analysisCategory??(scope?{
+    const category=lastRoute.current.analysisCategory;
+    // A date without a report scope lists everything on it, not only counted spending.
+    const dated=evidence?.day?{from:evidence.day,to:evidence.throughDay??evidence.day}:undefined;
+    controller.activityFilters=category??(scope?{
       category:scope.filters.category,currency:scope.filters.currency,
-      from:evidence?.day??scope.from,to:evidence?.throughDay??evidence?.day??scope.to,
-    }:{});
-    void controller.start();
+      from:scope.from,to:scope.to,...dated,
+    }:dated??{});
+    const plainList=destination==='activity'&&!category&&!scope&&!dated&&!evidence?.paymentId;
+    const stopDefault=plainList?followDefaultStatus(controller):undefined;
+    if(!plainList)void controller.start();
     const resume=AppState.addEventListener('change',state=>{
       if(state!=='active')return;
       void controller.recover();
       controller.revalidate();
 
     });
-    return ()=>{resume.remove();controller.dispose();};
+    return ()=>{stopDefault?.();resume.remove();controller.dispose();};
   // The controller is scoped to this signed-in shell; the destination is handled below.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[controller]);
@@ -115,9 +141,11 @@ export function FinanceScreen({home,evidence,dark,destination,onOpenRecurring,on
   const locked=snapshot.phase==='locked';
   useEffect(()=>{if(locked){setSelected(null);setStream(null);setDraft({category:'',note:''});}},[locked]);
   const currencies=currencyOptions(controller);
+  // The view below reports its own failure. Say the same thing only once.
+  const shown={overview:controller.report,activity:controller.activity,recurring:controller.recurring}[destination].current().message;
   return <CategoryServicesContext.Provider value={NativeLedger}><View style={destination==='recurring'?undefined:{flex:1}}>
-    {snapshot.message?<Text accessibilityLiveRegion="polite" style={{color:dark?'#FFB4AB':'#A83F3F',fontSize:15}}>{snapshot.message}</Text>:null}
-    {snapshot.phase==='locked'?<Action dark={dark} label={translateUi('Retry')} onPress={()=>{void controller.reload();}}/>:<FinanceDestination home={home} evidence={evidence} dark={dark} destination={destination} controller={controller} currencies={currencies} selected={selected} stream={stream} draft={draft} setSelected={setSelected} setStream={setStream} setDraft={setDraft} onOpenRecurring={onOpenRecurring} onOpenReview={onOpenReview} onExplainPeriod={onExplainPeriod} addRequest={addRequest}/>}
-    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label={translateUi("Refresh submitted operation status")} onPress={()=>{void controller.recover();}}/>:null}
+    {snapshot.message&&(locked||shown!==snapshot.message)?<View accessibilityLiveRegion="polite" style={{paddingHorizontal:destination==='recurring'?0:20}}><Copy dark={dark} error>{systemMessage(translateUi,snapshot.message)}</Copy></View>:null}
+    {snapshot.phase==='locked'?<Action dark={dark} label={translateUi('Retry')} onPress={()=>{void controller.reload();}}/>:<FinanceDestination dateLocked={Boolean(analysisCategory)} home={home} evidence={evidence} dark={dark} destination={destination} controller={controller} currencies={currencies} selected={selected} stream={stream} draft={draft} setSelected={setSelected} setStream={setStream} setDraft={setDraft} onOpenRecurring={onOpenRecurring} onOpenReview={onOpenReview} onExplainPeriod={onExplainPeriod} addRequest={addRequest}/>}
+    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label={translateUi("Check if my last change was saved")} onPress={()=>{void controller.recover();}}/>:null}
   </View></CategoryServicesContext.Provider>;
 }

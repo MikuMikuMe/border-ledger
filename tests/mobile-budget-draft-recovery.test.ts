@@ -26,6 +26,16 @@ it('uses the route menu to refresh a healthy budget and shows an inline retry af
  expect(load).toHaveBeenCalledTimes(2);
  act(()=>tree.unmount());
 });
+it.each(['works','fails'])('reads the account list before the plan on refresh and still reads the plan when that %s',async result=>{
+ const steps:string[]=[];
+ stub.current={month:'2026-10',configured:true,loading:false,mutation:{blocked:false,status:'ready'},view:null,load:async()=>{steps.push('plan');}};
+ const refreshLedger=async()=>{await Promise.resolve();steps.push('accounts');if(result==='fails')throw Error('offline');};
+ let tree:any;act(()=>{tree=create(React.createElement(RouteRefreshFrame,{dark:false,header:(actions:unknown)=>actions},React.createElement(BudgetScreen,{dark:false,refreshLedger})));});
+ act(()=>tree.root.findByProps({accessibilityLabel:'More options'}).props.onPress());
+ await act(async()=>alert.mock.calls.at(-1)![2].find((option:any)=>option.text==='Refresh').onPress());
+ expect(steps).toEqual(['accounts','plan']);
+ act(()=>tree.unmount());
+});
 it('retains an open dirty forecast while refreshing a409 conflict and another revision',()=>{
  const view={mode:'tracking',settings:{currency:'CAD',revision:4},summary:{month:'2026-10',plannedIncomeMinor:0,plannedExpenseMinor:10000,plannedSavingsMinor:-10000,actualIncomeMinor:0,actualExpenseMinor:0,actualSavingsMinor:0,categories:[{direction:'expense',category:'Food',plannedMinor:10000,actualMinor:0,varianceMinor:10000,missingTransactionIds:[]}]},plans:[],activity:[],asOf:'now',currentMonth:'2026-10'};
  stub.current={month:'2026-10',draftMonth:'2026-10',mode:'tracking',configured:true,loading:false,previewLoading:false,mutation:{blocked:false,status:'ready'},view,write:()=>{},load:()=>{}};
@@ -75,5 +85,5 @@ it('keeps operation recovery available on the budget screen after closing an unc
  act(()=>{stub.current={...stub.current,mutation:{blocked:true,status:'reconciliation_required'}};tree.update(React.createElement(BudgetScreen,{dark:false,showAnalysis:false}));});
  act(()=>{tree.root.findByProps({accessibilityLabel:'Close preview'}).props.onPress();tree.update(React.createElement(BudgetScreen,{dark:false,showAnalysis:false}));});
  expect(tree.root.findAllByProps({accessibilityLabel:'Confirm rollover policy'})).toHaveLength(0);
- expect(tree.root.findByProps({accessibilityLabel:'Refresh submitted operation status'})).toBeTruthy();
+ expect(tree.root.findByProps({accessibilityLabel:'Check if my last change was saved'})).toBeTruthy();
 });

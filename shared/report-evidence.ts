@@ -54,3 +54,6 @@ export function canCompareReportScopes(current: ReportScope, previous: ReportSco
   const covered = current.coverage === 'complete' || current.coverage === 'original';
   return covered && sameSelection(current, previous);
 }
+
+/** One shop can be written in different case or spacing. */
+export const shopKey = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');

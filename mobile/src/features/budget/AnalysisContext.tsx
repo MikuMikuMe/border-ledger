@@ -48,8 +48,8 @@ export function AnalysisContext({dark,preview}:{dark:boolean;preview:AnalysisRep
 }
 
 const styles=StyleSheet.create({
-  caption:{fontFamily:'DMSans',fontSize:13,lineHeight:19},
-  title:{fontFamily:'DMSans',fontSize:15,lineHeight:21,fontWeight:'700'},
+  caption:{fontFamily:'Manrope-500',fontSize:13,lineHeight:19},
+  title:{fontFamily:'Manrope-700',fontSize:15,lineHeight:21},
   row:{gap:2,paddingTop:8,borderTopWidth:StyleSheet.hairlineWidth},
   merchantLine:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8},
   merchant:{flexShrink:1},

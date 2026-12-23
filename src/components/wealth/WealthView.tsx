@@ -109,7 +109,7 @@ export function WealthView({ api, linkedAccounts = [] }: { api: LedgerApi; linke
       <h1>{t("Wealth")}</h1>
       <div className="wealth-page-actions">
         <details className="wealth-period">
-          <summary><CalendarDays size={20} aria-hidden="true"/> {range.from || t('From')} – {range.to || t('To')}</summary>
+          <summary><CalendarDays size={20} aria-hidden="true"/> <span><span>{range.from || t('From')}</span> – <span>{range.to || t('To')}</span></span></summary>
           <div className="wealth-period-fields">
         <DateField className="wealth-date-field" label={t("From")} value={range.from} max={range.to} onValueChange={(from) => setRange((current) => ({ ...current, from }))} aria-label={t("Report start date")} />
         <DateField className="wealth-date-field" label={t("To")} value={range.to} min={range.from} onValueChange={(to) => setRange((current) => ({ ...current, to }))} aria-label={t("Report end date")} />
@@ -489,7 +489,9 @@ function cashFlowAmountLabel(formats: WebFormats, row: WealthCashFlowView): stri
   const amount = formats.formatWealthMoney(Math.abs(row.money.amountMinor), row.money.currency);
   const direction = cashFlowDirection(row);
   const sign = direction === 'inflow' ? '+' : direction === 'outflow' ? '−' : '';
-  return `${sign}${amount} ${row.money.currency}`;
+  if (!sign) return `${amount} ${row.money.currency}`;
+  // The same minor-unit scale as the other Wealth amounts, in the agreed sign, currency, amount order.
+  return `${sign}${row.money.currency}\u00a0${formats.formatWealthMoney(Math.abs(row.money.amountMinor), row.money.currency, { style: 'decimal', minimumFractionDigits: 2 })}`;
 }
 
 function cashFlowAccountLabel(t: WealthTranslate, row: WealthCashFlowView, snapshot: WealthPayload, linkedAccounts: readonly { id: string; name: string }[]): string {

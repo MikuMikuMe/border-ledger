@@ -8,7 +8,7 @@
 .statement-desk .account-select {font: var(--type-support); margin: 0; gap: .5rem; min-width: 0;}
 .statement-desk .account-select select {
   font: var(--type-body);
-  background: var(--surface);
+  background-color: var(--surface);
   border-radius: var(--shape-control);
   min-height: var(--shape-target);
   min-width: 0;

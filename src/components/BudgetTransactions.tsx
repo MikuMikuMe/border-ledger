@@ -21,13 +21,16 @@ export function monthlyActivity(view:PlanView){
   return index;
 }
 
+function countedDetail({merchant,category,kind}:BudgetActivity,t:ReturnType<typeof useWebLanguage>['t']){
+  return [merchant&&category,kind&&systemMessage(t,kind)].filter(Boolean).join(' · ');
+}
 function CountedTransaction({item,currency}:{item:BudgetActivity;currency:string}) {
   const { t, language } = useWebLanguage();
-  const { money } = useWebFormats();
+  const { formatOriginalAmount, unavailable } = useWebFormats();
   const conversion=item.rate
     ? <> {t('· Approx. rate')} {item.rate} · {t('Rate date')} {item.rateDate??t('unavailable')}</>
     : ' · '+homeCopy(language).text('gap');
- return <div className="budget-balance"><div><strong>{item.category} · {item.date}</strong><p>{item.kind && systemMessage(t,item.kind)}</p><p>{t("Original")} {money(item.sourceMinor,item.sourceCurrency)}{item.sourceCurrency!==currency&&conversion}</p></div><strong>{money(item.activityMinor,currency)}</strong></div>;
+ return <div className="budget-balance"><div><strong><bdi>{item.merchant||item.category}</bdi> · {item.date}</strong><p>{countedDetail(item,t)}</p><p>{t("Original")} {formatOriginalAmount(item.sourceMinor,item.sourceCurrency)}{item.sourceCurrency!==currency&&conversion}</p></div><strong>{item.activityMinor===null?unavailable:formatOriginalAmount(item.activityMinor,currency)}</strong></div>;
 }
 export function BudgetTransactions({activity,currency,tracking=false,category=false}:{activity:BudgetActivity[];currency:string;tracking?:boolean;category?:boolean}) {
   const { t } = useWebLanguage();

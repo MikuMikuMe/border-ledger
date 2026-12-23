@@ -63,6 +63,19 @@ class LedgerRepositoryTest {
         assertEquals(OwnerReadResult.NotSignedIn, repository.readOwnerReportEvidence(query))
     }
 
+    @Test
+    fun evidencePassesThroughAnOlderServersSummaryButNotAnUnownedOne() = runTest {
+        var payload = """{"report":{"currencyTotals":[]}}"""
+        val repository = repository(signedInOwner(), FakeOwnerReadCache(), object : OwnerLedgerApi {
+            override suspend fun readSnapshot() = error("summary read")
+            override suspend fun readReport(query: OwnerReportQuery) = payload.encodeToByteArray()
+        })
+        val query = OwnerReportQuery("2026-03-01", "2026-03-09")
+        assertEquals(OwnerReadResult.Ready(payload), repository.readOwnerReportEvidence(query))
+        payload = """{"report":{"currencyTotals":[],"rows":[{"id":"payment"}]}}"""
+        assertEquals(OwnerReadResult.Unavailable, repository.readOwnerReportEvidence(query))
+    }
+
     private fun signedInOwner(): FakeOwnerState {
         val identity = com.lofuyu.borderledger.auth.LedgerIdentity("owner", "personal")
         val binding = com.lofuyu.borderledger.auth.SessionBinding(identity, "test-session")

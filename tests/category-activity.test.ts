@@ -11,6 +11,23 @@ describe('category activity dates',()=>{it('filters by category and inclusive da
   await expect(readMobileTransactionPage(f.db,OWNER_LEDGER,new URLSearchParams({from:'2026-02-30'}))).rejects.toThrow();
  }finally{f.close();}
 });
+it('scopes exact account IDs to the owner before date and cursor paging',async()=>{
+ const f=createSqliteD1Fixture();try{
+  await seedTenants(f.db);
+  await f.db.prepare("INSERT INTO accounts(id,ledger_id,name,institution,currency,kind,status) SELECT 'sibling',ledger_id,name,institution,currency,kind,status FROM accounts WHERE id='owner-account'").run();
+  await f.db.prepare("INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint) SELECT 'z',ledger_id,'sibling',date,merchant,amount_minor,currency,category,kind,status,source,'other' FROM transactions WHERE id='owner-tx-1'").run();
+  const read=(accountId:string,cursor?:string)=>readMobileTransactionPage(f.db,OWNER_LEDGER,new URLSearchParams({accountId,category:'Food',from:'2026-10-24',to:'2026-10-24',limit:'1',...(cursor?{cursor}:{})}));
+  const first=await read('owner-account');
+  expect(first.items.map(row=>row.id)).toEqual(['owner-tx-2']);
+  const next=await read('owner-account',first.page.nextCursor!);
+  expect(next.items.map(row=>row.id)).toEqual(['owner-tx-1']);
+  expect(next.page.nextCursor).toBeNull();
+  expect((await read('second-account')).items).toEqual([]);
+  expect((await read('sibling')).items.map(row=>row.id)).toEqual(['z']);
+  await expect(readMobileTransactionPage(f.db,OWNER_LEDGER,new URLSearchParams('accountId=owner-account&accountId=sibling'))).rejects.toThrow();
+  for(const invalid of ['', ' ', 'a'.repeat(257),'abc\n'])await expect(read(invalid)).rejects.toThrow();
+ }finally{f.close();}
+});
 it('keeps the dated category feed broader than confirmed spending at a one-row page boundary',async()=>{
  const f=createSqliteD1Fixture();try{
   await seedTenants(f.db);

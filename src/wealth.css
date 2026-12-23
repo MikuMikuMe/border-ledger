@@ -179,7 +179,7 @@
 @media (max-width: 900px) { .wealth-import-mapping-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .wealth-page-intro, .wealth-toolbar { align-items: stretch; flex-direction: column; } .wealth-page-actions, .wealth-toolbar-actions { justify-content: flex-start; } .wealth-metric-grid { grid-template-columns: 1fr; } .wealth-metric-grid > div + div { border-top: 1px solid var(--rule); border-left: 0; } .wealth-view-options { align-items: flex-start; flex-direction: column; } .wealth-fx-context { width: 100%; text-align: left; } .wealth-panel, .wealth-form, .wealth-import-panel, .wealth-quote-panel { padding: 18px 16px; } .wealth-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wealth-drilldown-grid { grid-template-columns: 1fr; gap: 16px; } .wealth-history-bars { gap: 5px; overflow-x: auto; } .wealth-history-track { height: 158px; } .wealth-import-actions .outline-button, .wealth-file-button { flex: 1 1 180px; justify-content: center; } .wealth-state { margin: 18px 0; padding: 25px 18px; } }
 @media (max-width: 520px) { .wealth-import-mapping-grid { grid-template-columns: 1fr; } }
-@media (max-width: 420px) { .wealth-form-grid { grid-template-columns: 1fr; } .wealth-form-wide { grid-column: auto; } .wealth-holding-row { align-items: flex-start; flex-wrap: wrap; } .wealth-holding-row > span:nth-child(2) { justify-items: start; text-align: left; } .wealth-account-row { min-width: 0; align-items: flex-start; } .wealth-account-row-main { flex: 1 1 auto; } .wealth-account-row-value { flex: 0 1 48%; max-width: 48%; } .wealth-account-row-value small { white-space: normal; overflow-wrap: anywhere; } .wealth-account-row > svg { flex: 0 0 auto; margin-top: 4px; } .wealth-account-management-row { grid-template-columns: 1fr; gap: 0; } .wealth-account-edit { justify-self: start; margin-bottom: 8px; } .wealth-page-actions .outline-button, .wealth-toolbar-actions button { flex: 1 1 140px; justify-content: center; } }
+@media (max-width: 420px) { .wealth-form-grid { grid-template-columns: 1fr; } .wealth-form-wide { grid-column: auto; } .wealth-account-row, .wealth-holding-row { min-width: 0; align-items: start; } .wealth-account-management-row { grid-template-columns: 1fr; gap: 0; } .wealth-account-edit { justify-self: start; margin-bottom: 8px; } .wealth-page-actions .outline-button, .wealth-toolbar-actions button { flex: 1 1 140px; justify-content: center; } }
 @media (prefers-reduced-motion: reduce) { .wealth-page *, .wealth-page *::before, .wealth-page *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 
 .wealth-navigation, .wealth-axis, .wealth-observation { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
@@ -235,14 +235,30 @@
 .wealth-page .wealth-export, .wealth-page .wealth-refresh { min-width: 48px; }
 @media (max-width: 760px) {
   .wealth-page-intro { align-items: start; gap: 4px; }
-  .wealth-period { flex: 1; }
+  .wealth-period { flex: 1 1 13rem; }
+  .wealth-period summary > span > span { display: inline-block; }
   .wealth-page-actions { width: 100%; }
-  .wealth-page .wealth-subnav { display: grid; width: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); }
-  .wealth-page .wealth-subnav button { padding: 8px 2px; font-size: .875rem; }
+  .wealth-page .wealth-subnav { width: 100%; }
+  .wealth-page .wealth-subnav button { flex: 1 1 auto; padding: 8px 2px; font-size: .875rem; }
+  .wealth-net-worth-amounts > div:first-child dd:not(.wealth-valuation-gap) { font-size: clamp(1.375rem, 9vw, 2.5rem); }
   .wealth-page :is(.wealth-export,.wealth-refresh) span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path: inset(50%); }
   .wealth-page .wealth-toolbar-actions { justify-content: space-between; width: 100%; gap: 4px; }
   .wealth-page .wealth-toolbar-actions button { padding-inline: 8px; flex: 0 1 auto; }
-  .wealth-page .wealth-overview-subtotals { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .wealth-net-worth-amounts > div { grid-template-columns: repeat(auto-fit,minmax(min(100%,7rem),1fr)); }
   .wealth-overview-subtotals strong { font: var(--type-amount); }
   .wealth-history-panel { padding-top: 0; }
+}
+@media (max-width: 420px) {
+  .wealth-account-row, .wealth-holding-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 8px;
+  }
+  .wealth-page .wealth-account-row-value, .wealth-holding-row > span:nth-child(2) {
+    grid-column: 1 / -1;
+    max-width: 100%;
+    justify-items: start;
+    text-align: left;
+  }
+  .wealth-account-row > svg, .wealth-holding-row > svg { grid-area: 1 / 2; }
 }

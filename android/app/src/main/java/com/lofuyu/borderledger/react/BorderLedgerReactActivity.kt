@@ -8,6 +8,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 import com.lofuyu.borderledger.BorderLedgerApplication
@@ -62,6 +63,8 @@ abstract class BorderLedgerReactActivity : ReactActivity(), NativeServiceHost {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // RN rereads the text size for JS only on resume, and Quick Settings changes it without a pause.
+        (reactHost?.currentReactContext?.getNativeModule("DeviceInfo") as? LifecycleEventListener)?.onHostResume()
         applyPulseBars(services.container.themePreferences.mode.value)
     }
 

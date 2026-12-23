@@ -1,0 +1,73 @@
+// What Ask reads from the ledger for one question, without the conversation around it.
+import {beforeEach,expect,it} from 'vitest';
+import {usePulseFixture} from './helpers/pulse-preferences';
+import {OWNER_LEDGER} from './helpers/tenants';
+import {parseLooks,readIncome,runLooks} from '../worker/ask-tools';
+import {readBills} from '../worker/ask-context';
+import {createPlan} from '../worker/recurring-plans';
+
+const fixture=usePulseFixture(),today='2026-12-23';
+const day=(offset:number)=>new Date(Date.parse(today)+offset*86400000).toISOString().slice(0,10);
+const route=()=>({db:fixture.db,context:OWNER_LEDGER}) as never;
+const selection={timeZone:'America/Toronto',from:'2026-12-01',to:today,lens:'confirmed',reportingCurrency:'CAD',filters:{category:null,currency:null}};
+async function spending(item:object,transactionDetails:boolean){
+  const scope={ask:{selection,merchantSummary:true,transactionDetails},today,timeZone:'America/Toronto',currency:'CAD'} as never;
+  const [{found}]=await runLooks(route(),parseLooks([{what:'spending',...item}]),scope);
+  return found as {unavailable?:string;totalMinor:number;groups:{label:string}[];olderGroupsNotShown?:number;smallerGroupsNotShown?:number};
+}
+type Payment={date:string;amount:number;currency?:string;kind?:string;merchant?:string};
+async function pay(...payments:Payment[]){
+  await fixture.db.batch(payments.map(({date,amount,currency='CAD',kind='expense',merchant='Shop'},i)=>fixture.db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
+    VALUES (?1,'personal','owner-account',?2,?3,?4,?5,'Food',?6,'confirmed','manual',?1)`).bind('look-'+i,date,merchant,amount,currency,kind)));
+}
+async function detected(merchant:string,next:string,payments:[date:string,amount:number,kind:string][]){
+  const last=payments.at(-1)![1];
+  await fixture.db.batch([
+    fixture.db.prepare("INSERT INTO plaid_items(item_id,access_token_ciphertext,access_token_iv,institution_name) VALUES('bank','c','iv','Bank')"),
+    fixture.db.prepare(`INSERT INTO recurring_streams(id,ledger_id,item_id,stream_id,account_id,merchant_name,currency,source_status,source_frequency,frequency,is_outflow,predicted_next_date,last_amount_minor)
+      VALUES('stream','personal','bank','stream','owner-account',?,'CAD','MATURE','MONTHLY','MONTHLY',1,?,?)`).bind(merchant,next,-Math.abs(last)),
+    ...payments.map(([date,amount,kind])=>fixture.db.prepare(`INSERT INTO recurring_stream_transactions(ledger_id,recurring_stream_id,item_id,provider_transaction_id,account_id,date,amount_minor,currency,kind,is_outflow)
+      VALUES('personal','stream','bank',?1,'owner-account',?1,?2,'CAD',?3,1)`).bind(date,amount,kind)),
+  ]);
+}
+const rent=(amountMinor:number)=>createPlan(fixture.db,OWNER_LEDGER,'rent',{accountId:'owner-account',currency:'CAD',merchant:'Landlord',direction:'expense',amountMinor,frequency:'monthly',startDate:day(8),endDate:null});
+beforeEach(async()=>{
+  await fixture.db.prepare("DELETE FROM transactions WHERE ledger_id='personal'").run();
+  await fixture.db.prepare("INSERT OR IGNORE INTO account_currencies(ledger_id,account_id,currency) VALUES('personal','owner-account','USD')").run();
+});
+
+it('tells no single day by weekday while single payments are off',async()=>{
+  await pay({date:day(-3),amount:-12345},{date:day(-10),amount:-500});
+  expect((await spending({from:day(-6),by:'weekday'},false)).unavailable).toContain('single payments');
+  expect((await spending({from:day(-13),by:'weekday'},false)).groups).toHaveLength(1);
+  expect((await spending({from:day(-6),by:'weekday'},true)).totalMinor).toBe(12345);
+});
+
+it('keeps the newest days of a long list and says how many older ones are missing',async()=>{
+  await pay(...Array.from({length:60},(_,i)=>({date:day(-i),amount:-1000,merchant:'Shop '+i})));
+  const days=await spending({by:'day'},true),shops=await spending({by:'shop'},true);
+  expect(days.groups.at(-1)?.label).toBe(today);
+  expect(days).toMatchObject({totalMinor:60000,olderGroupsNotShown:20});
+  expect(shops).toMatchObject({totalMinor:60000,smallerGroupsNotShown:20});
+});
+
+it('says that pay arrived in another currency',async()=>{
+  await pay({date:'2026-12-15',amount:210000,currency:'USD',kind:'income'});
+  expect(await readIncome(route(),today,'CAD')).toEqual({received:[],alsoReceivedButNotCountedIn:['USD']});
+  expect(await readIncome(route(),today,'USD')).toMatchObject({received:[{month:'2026-12',totalMinor:210000}]});
+});
+
+it('tells a bill once when it is planned and also seen by the bank',async()=>{
+  await rent(90000);
+  await detected('LANDLORD',day(9),[['2026-10-31',-90000,'expense'],['2026-11-30',-90000,'expense']]);
+  expect(await readBills(route(),today,true)).toMatchObject({bills:[{name:'Landlord',date:day(8),amountMinor:90000}]});
+  expect(await readBills(route(),today,false)).toMatchObject({bills:[{name:undefined,amountMinor:90000}]});
+});
+
+it('keeps two bills from one shop with different amounts, and reads no price from a refund',async()=>{
+  await rent(20000);
+  await detected('Landlord',day(8),[['2026-10-01',-1200,'expense'],['2026-11-01',-1500,'expense'],['2026-11-05',500,'refund']]);
+  const {bills,changes}=await readBills(route(),today,true) as {bills:unknown[];changes:unknown[]};
+  expect(bills).toHaveLength(2);
+  expect(changes).toEqual([{name:'Landlord',currency:'CAD',beforeMinor:1200,nowMinor:1500}]);
+});

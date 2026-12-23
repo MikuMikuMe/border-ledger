@@ -20,7 +20,7 @@ const screen=vi.hoisted(()=>({width:360,fontScale:1}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   useWindowDimensions:()=>screen,NativeModules:{NativeReminders:local},Platform:{OS:'android',Version:36},
   PermissionsAndroid:{PERMISSIONS:{POST_NOTIFICATIONS:'android.permission.POST_NOTIFICATIONS'},RESULTS:{GRANTED:'granted'},request:local.request},
-  AppState:{addEventListener:()=>({remove(){}})},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',
+  AppState:{addEventListener:()=>({remove(){}})},Text:'Text',Image:'Image',Switch:'Switch',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',
   Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',RefreshControl:'RefreshControl',
   AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v},
 }));
@@ -50,6 +50,7 @@ async function chooseQuickLookOnWeb(){
   try{
     await webAct(async()=>root.render(createElement(PulsePreferences,{api,identity:owner,onAnalysis:vi.fn()})));
     await flush();
+    await webAct(async()=>document.querySelector<HTMLElement>('.preference-row')!.click());
     const option=[...document.querySelectorAll('label')].find(label=>label.textContent==='Quick look');
     expect(option).toBeDefined();
     await webAct(async()=>option!.click());
@@ -106,7 +107,12 @@ async function mount(){
   };
   const checked=(label:string)=>find(label)?.props.accessibilityState.checked;
   const text=()=>tree.root.findAll((n:any)=>n.type==='Text').map((n:any)=>n.children.join('')).join(' ');
-  return {press,checked,text,operations,find,async reconnect(){
+  const toggle=async(label:string,value:boolean)=>{
+    await act(async()=>tree.root.findByProps({accessibilityLabel:label}).props.onValueChange(value));
+    await flush();
+  };
+  const row=(label:string)=>tree.root.findByProps({accessibilityLabel:label}).props;
+  return {press,checked,text,toggle,row,operations,find,async reconnect(){
     await act(async()=>{online?.(false);online?.(true);});
     await flush();
   },fail(){failed=true;},async switchOwner(){
@@ -138,6 +144,7 @@ describe('Settings radio labels',()=>{
       expect(cell.flexBasis).toBeGreaterThanOrEqual(132*fontScale);
       expect(cell.maxWidth).toBe('100%');
     };
+    await view.press(text('defaultScreen'));
     visible(text('chart'),text('chart'));
     visible(text('quick_look'),text('quick_look'));
     const index=localeTags.indexOf(locale);
@@ -153,10 +160,10 @@ describe('Settings radio labels',()=>{
     for(const filter of [t('All'),t('Needs review'),t('Provisional')])visible(t('Device filter: {value1}',{value1:filter}),filter);
     await view.press(t('Appearance'));
     for(const mode of [t('System'),t('Light'),t('Dark')])visible(t('Appearance: {value1}',{value1:mode}),mode);
-    await view.press(t('Ledger reporting'));
+    await view.press(t('Currency and dates'));
     for(const day of [t('Sunday'),t('Monday')])visible(t('Week starts: {value1}',{value1:day}),day);
-    await view.press(t('Choose reporting currency'));
-    const currency=view.find(t('Reporting currency: {value1}',{value1:'JPY'}));
+    await view.press(t('Choose currency'));
+    const currency=view.find(t('Currency: {value1}',{value1:'JPY'}));
     expect(currency.findByType('Text').children.join('')).toEqual('JPY');
     expect(currency.findByType('Text').props.numberOfLines).toBeUndefined();
   });
@@ -167,10 +174,24 @@ describe('Pulse settings happy',()=>{
     await chooseQuickLookOnWeb();
     const {web}=db.clients();
     const view=await mount();
+    expect(view.row('Default screen').accessibilityValue).toEqual({text:'Quick look'});
+    await view.press('Default screen');
     expect(view.checked('Quick look')).toBe(true);
     await view.press('Chart');
     expect(view.checked('Chart')).toBe(true);
     expect(await web.read()).toMatchObject({defaultScreen:'chart',remindersDisabled:true});
+  });
+  it('switches purchase puzzles off and on, and keeps one saved choice',async()=>{
+    const {web}=db.clients();
+    const view=await mount();
+    const modes=async()=>(await web.read()).memory.map(item=>item.value);
+    expect(view.row('Purchase puzzles').value).toBe(true);
+    await view.toggle('Purchase puzzles',false);
+    expect(view.row('Purchase puzzles').value).toBe(false);
+    expect(await modes()).toEqual([{type:'discoveries',mode:'off'}]);
+    await view.toggle('Purchase puzzles',true);
+    expect(view.row('Purchase puzzles').value).toBe(true);
+    expect(await modes()).toEqual([{type:'discoveries',mode:'question'}]);
   });
   it('reviews provider choices separately and restores off',async()=>{
     await db.install();
@@ -221,6 +242,7 @@ describe('Pulse settings failure',()=>{
   it('keeps failed writes unconfirmed and permits a fresh read',async()=>{
     const view=await mount();
     view.fail();
+    await view.press('Default screen');
     await view.press('Quick look');
     expect(view.text()).toContain('Couldn’t confirm');
     expect(view.text()).not.toContain('Saved');
@@ -275,6 +297,7 @@ describe('Pulse settings failure',()=>{
     expect(view.text()).toContain('Weekly summaries');
     await view.press('Clear all');
     await view.switchOwner();
+    await view.press('Default screen');
     expect(view.text()).not.toContain('Weekly summaries');
     expect(view.text()).not.toContain('Confirm removal');
     expect(view.checked('Chart')).toBe(true);

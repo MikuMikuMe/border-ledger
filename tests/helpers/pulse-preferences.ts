@@ -23,11 +23,13 @@ export function usePulseFixture(){
   });
   afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks();fixture.close();});
 
-  async function request(client:string,body:unknown){
+  async function request(client:string,body:unknown,memory='2'){
     const web=client==='web';
     const identity=web?{web:'fixture-verified-owner'}:{token:tenants.tokens.get(client)??client};
     const env={...tenants.env,...VERIFIED_WEB_ENV,AI_CREDENTIAL_ENCRYPTION_KEY:'ab'.repeat(32)};
-    return callRoute(env,routeRequest((web?'/api':'/api/mobile/v1')+'/analysis/pulse',identity,'POST',body));
+    const call=routeRequest((web?'/api':'/api/mobile/v1')+'/analysis/pulse',identity,'POST',body);
+    if(memory)call.headers.set('X-Pulse-Memory',memory);
+    return callRoute(env,call);
   }
 
   async function install(){

@@ -32,6 +32,7 @@ const captureHealthCopy:Record<string,string>={
  ImportOnly:'Notification capture is unavailable for this source.',
  Paused:'Notification capture is paused.',
  NeedsRenewal:'Renew capture authorization to resume.',
+ SignInAgain:'Capture was not authorized. Sign out, then sign in again.',
  ApiUnavailable:'Capture is temporarily unavailable. Refresh to try again.',
  Error:'Capture could not be set up. Refresh to try again.',
 };
@@ -65,6 +66,7 @@ function QueueStatus({dark,health}:{dark:boolean;health:RuntimeHealth}){
 
 function summaryStatus(snapshot:CaptureSnapshot,health:RuntimeHealth|null,connected:boolean){
  if(snapshot.notificationAccess==='Missing')return 'NotificationAccessRequired';
+ if(snapshot.health==='SignInAgain')return snapshot.health;
  if(health?.pairingRenewalRequired||snapshot.apiHealth==='Revoked')return 'NeedsRenewal';
  if(snapshot.health==='Ready'&&!connected)return 'Paused';
  return snapshot.health;

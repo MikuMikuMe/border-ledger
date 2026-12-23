@@ -27,7 +27,7 @@ private const val CHANNEL = "private_reminder"
 private const val GENERATION = "generation"
 private const val NOTICE = 3701
 
-private class AndroidReminderDevice(private val context: Context, private val container: AppContainer) : ReminderDevice {
+internal class AndroidReminderDevice(private val context: Context, private val container: AppContainer) : ReminderDevice {
     private val notifications get() = context.getSystemService(NotificationManager::class.java)
     private val jobs get() = WorkManager.getInstance(context)
 
@@ -59,7 +59,7 @@ private class AndroidReminderDevice(private val context: Context, private val co
     }
 
     override fun post(notice: ReminderNotice) {
-        val channel = NotificationChannel(CHANNEL, notice.title, NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL, notice.channel, NotificationManager.IMPORTANCE_LOW)
         notifications.createNotificationChannel(channel)
         val intent = Intent(context, notice.destination).apply {
             action = Intent.ACTION_MAIN

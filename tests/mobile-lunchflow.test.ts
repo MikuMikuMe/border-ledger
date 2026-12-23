@@ -232,6 +232,35 @@ describe('mobile LunchFlow account view', () => {
     expect(text).not.toContain('LUNCHFLOW_API_KEY');
   });
 
+  it('names the Lunch Flow action in the account language', async () => {
+    const require = createRequire(new URL('../mobile/package.json', import.meta.url));
+    const React = require('react');
+    const { translatorFor } = await import('../shared/i18n');
+    const mobileLanguage = await import('../mobile/src/i18n/mobile-language');
+    const key = 'Select Lunch Flow account {value1}' as const;
+    expect(translatorFor('mobile', 'ja')(key, { value1: 'Everyday chequing' })).toBe('Lunch Flow 口座 Everyday chequing を選択');
+    expect(translatorFor('mobile', 'es')('Deselect Lunch Flow account {value1}', { value1: 'Everyday chequing' })).toBe('Desmarcar la cuenta Lunch Flow Everyday chequing');
+    const language = vi.spyOn(mobileLanguage, 'useMobileLanguage').mockReturnValue({ language: 'ja', status: 'idle', t: translatorFor('mobile', 'ja') });
+    try {
+      const { AccountsView } = await import('../mobile/src/features/details/DetailsViews');
+      const props = {
+        dark: false,
+        state: { phase: 'ready', data: { page: { accounts: [], nextCursor: null, limit: 50 }, connections: [], link, lunchFlow, lunchFlowConnection: connectionStatus }, message: null },
+        mutation: { blocked: false, status: 'ready' },
+        onRetry: () => {}, onLoadMore: () => {}, onConnect: () => {}, onCancelConnect: () => {}, onSelect: () => {}, onCancel: () => {}, onSync: () => {}, onDisconnect: () => {},
+        onLunchFlowSelection: () => {}, onLunchFlowSync: () => {},
+      };
+      const renderer = require('react-test-renderer');
+      let tree: any;
+      renderer.act(() => { tree = renderer.create(React.createElement(AccountsView, props)); });
+      const labels = tree.root.findAll((node: any) => typeof node.props?.accessibilityLabel === 'string').map((node: any) => node.props.accessibilityLabel);
+      expect(labels).toContain('Lunch Flow 口座 RBC Visa を選択');
+      expect(labels).not.toContain('Select Lunch Flow account RBC Visa');
+      expect(labels.some((label: string) => label.includes('Deselect'))).toBe(false);
+      renderer.act(() => tree.unmount());
+    } finally { language.mockRestore(); }
+  });
+
   it('disables LunchFlow controls while reconciliation is active', async () => {
     const require = createRequire(new URL('../mobile/package.json', import.meta.url));
     const React = require('react');

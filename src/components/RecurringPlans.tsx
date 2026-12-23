@@ -27,6 +27,9 @@ async function persistDraft({api,draft,editing,operationId}:{api:LedgerApi;draft
   operationId.current ??= crypto.randomUUID();
   return api('/api/recurring-plans',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operationId:operationId.current,plan})});
 }
+function readSchedule(api:LedgerApi,today:string) {
+  return Promise.all([api<{plans:RecurringPlan[];accountCurrencies?:{accountId:string;currency:string}[]}>('/api/recurring-plans'),api<{occurrences:PlanOccurrence[]}>(`/api/recurring-plans/occurrences?from=${offset(today,-30)}&to=${offset(today,30)}`)]);
+}
 function usePlanSchedule(api:LedgerApi,today:string) {
   const [plans,setPlans]=useState<RecurringPlan[]>([]),[occurrences,setOccurrences]=useState<PlanOccurrence[]>([]);
   const [accountCurrencies,setAccountCurrencies]=useState<{accountId:string;currency:string}[]>([]);
@@ -36,14 +39,21 @@ function usePlanSchedule(api:LedgerApi,today:string) {
   const revision=useRouteRevision(reading);
   const load=useCallback(async()=>{
     const request=++generation.current;
+    const isCurrent=()=>generation.current===request;
     setReading(true);
     try{
-      const [p,o]=await Promise.all([api<{plans:RecurringPlan[];accountCurrencies?:{accountId:string;currency:string}[]}>('/api/recurring-plans'),api<{occurrences:PlanOccurrence[]}>(`/api/recurring-plans/occurrences?from=${offset(today,-30)}&to=${offset(today,30)}`)]);
-      if(generation.current!==request)return;
+      const [p,o]=await readSchedule(api,today);
+      if(!isCurrent())return;
+      setError(current => current === errors.load || current === errors.refresh ? null : current);
       setPlans(p.plans);setAccountCurrencies(p.accountCurrencies??[]);setOccurrences(o.occurrences);
-    }finally{if(generation.current===request)setReading(false);}
+    }catch(error){
+      if(isCurrent())throw error;
+    }finally{if(isCurrent())setReading(false);}
   },[api,today]);
-  useEffect(()=>{let active=true;void load().then(()=>{if(active)setError(null);},()=>{if(active)setError(errors.load);});return()=>{active=false;generation.current++;};},[load,revision]);
+  useEffect(()=>{
+    void load().catch(()=>setError(errors.load));
+    return()=>{generation.current++;};
+  },[load,revision]);
   return {plans,occurrences,accountCurrencies,error,setError,load};
 }
 

@@ -47,7 +47,7 @@ export async function readEvidence({db,context}:Route,rowIds?:string[]) {
   const selected=rowIds?JSON.stringify(rowIds):null;
   const bindings=[ledgerId,selected,selected,ledgerId,ledgerId,ledgerId,ledgerId,ledgerId,userId,ledgerId];
   const raw=await db.prepare(snapshot).bind(...bindings).first<string>('evidence');
-  if(!raw) throw analysisInputError('The server rejected this request. Refresh the data and review before trying again.');
+  if(!raw) throw analysisInputError('This change was not accepted. Refresh, check the details, then try again.');
   const facts:Facts=JSON.parse(raw);
   if(facts.payments.length>4000) throw analysisInputError('Too many transactions for analysis');
   const tree=await listCategoryTree(db,context);
