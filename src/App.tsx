@@ -36,7 +36,6 @@ import {
 } from 'lucide-react';
 import { calculateSpending } from './domain/ledger';
 import { demoAccounts, demoTransactions } from './domain/demo-data';
-import { LandingCurrencyExplorer } from './CurrencyExplorer';
 
 import { LedgerApiError } from './domain/api';
 import { fileCopy } from '../shared/i18n/pulse-files';
@@ -80,6 +79,8 @@ const RecurringView=lazyView(async()=>(await import('./components/RecurringView'
 const WealthView=lazyView(async()=>(await import('./components/wealth/WealthView')).WealthView);
 const AccountsView=lazyView(async()=>(await import('./AccountsView')).AccountsView);
 const MobileAuthorizationPage=lazyView(async()=>(await import('./MobileAuthorizationPage')).default);
+// The public landing page loads this below the fold; keep it out of the workspace first load.
+const LandingCurrencyExplorer=lazyView(async()=>(await import('./CurrencyExplorer')).LandingCurrencyExplorer);
 const workspaceViews=[BudgetView,RecurringView,AccountsView,ImportsView,AnalysisPanel,WealthView];
 
 export function preloadViews(){
@@ -639,6 +640,7 @@ function landingTransactionsForWindow(window: ReportWindow) {
 }
 
 function LandingPage() {
+  useEffect(() => { void LandingCurrencyExplorer.preload(); }, []);
   const { t } = useWebLanguage();
   const [selectedWindow, setSelectedWindow] = useState<ReportWindow>(landingWindows[2]);
   const [includeProvisional, setIncludeProvisional] = useState(false);
