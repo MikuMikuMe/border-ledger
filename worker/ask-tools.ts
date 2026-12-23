@@ -115,21 +115,25 @@ function nextPay(days:readonly string[],today:string){
   const gap=gaps.length>1?gaps[Math.floor(gaps.length/2)]:null,next=gap&&gap>=6?addPlanDays(days.at(-1)!,Math.round(gap)):null;
   return next&&next>today?{nextPayProbably:next}:{};
 }
+// Every month and pay day, summed by the database, so more rows than one page still add up.
+async function incomeMonths({db,context}:Route,today:string,currency:string,from:string){
+  const where=`t.ledger_id=? AND t.kind='income' AND t.status='confirmed' AND t.currency=? AND t.date>=? AND t.date<=? AND ${notSupersededAlertTransactionPredicate('t')}`;
+  const [months,days]=await Promise.all([
+    db.prepare(`SELECT substr(t.date,1,7) AS month,SUM(ABS(t.amount_minor)) AS totalMinor FROM effective_transactions t WHERE ${where} GROUP BY month ORDER BY month`).bind(context.ledgerId,currency,from,today).all<{month:string;totalMinor:number}>(),
+    db.prepare(`SELECT DISTINCT t.date FROM effective_transactions t WHERE ${where} ORDER BY t.date`).bind(context.ledgerId,currency,from,today).all<{date:string}>(),
+  ]);
+  return {received:months.results,days:days.results.map(row=>row.date)};
+}
 export async function readIncome({db,context}:Route,today:string,currency:string){
   // Whole months only. A month cut in half would look like a smaller pay.
   const from=addPlanDays(today,-190).slice(0,7)+'-01';
-  const {results}=await db.prepare(`SELECT t.date,t.amount_minor AS amountMinor FROM effective_transactions t WHERE t.ledger_id=? AND t.kind='income' AND t.status='confirmed'
-    AND t.currency=? AND t.date>=? AND t.date<=? AND ${notSupersededAlertTransactionPredicate('t')} ORDER BY t.date DESC,t.id DESC LIMIT 400`).bind(context.ledgerId,currency,from,today).all<{date:string;amountMinor:number}>();
-  results.reverse();
   // Pay in another currency is not in these totals. Say so, or it reads as no income.
   const {results:others}=await db.prepare(`SELECT DISTINCT t.currency FROM effective_transactions t WHERE t.ledger_id=? AND t.kind='income' AND t.status='confirmed'
     AND t.currency<>? AND t.date>=? AND t.date<=? AND ${notSupersededAlertTransactionPredicate('t')} ORDER BY t.currency`).bind(context.ledgerId,currency,from,today).all<{currency:string}>();
   const elsewhere=others.length?{alsoReceivedButNotCountedIn:others.map(row=>row.currency)}:{};
-  if(!results.length)return {received:[],...elsewhere};
-  const months=[...new Set(results.map(row=>row.date.slice(0,7)))];
-  const days=[...new Set(results.map(row=>row.date))];
-  return {received:months.map(month=>({month,totalMinor:results.filter(row=>row.date.startsWith(month)).reduce((sum,row)=>sum+Math.abs(row.amountMinor),0)})),
-    lastPaid:days.at(-1),...nextPay(days,today),...elsewhere};
+  const {received,days}=await incomeMonths({db,context},today,currency,from);
+  if(!received.length)return {received:[],...elsewhere};
+  return {received,lastPaid:days.at(-1),...nextPay(days,today),...elsewhere};
 }
 function dayInZone(instant:string,timeZone:string){
   try{return reportingDateForInstant(instant,timeZone);}catch{return instant.slice(0,10);}

@@ -89,6 +89,11 @@ it('gives the usual month of a category the same count inside and outside that c
   expect(await usual('Travel')).toBe(20000);
 });
 
+it('adds up every income month even past 400 rows, and keeps the pay days',async()=>{
+  await pay(...Array.from({length:420},(_,i)=>({date:i<210?'2026-10-15':'2026-11-15',amount:100,kind:'income',category:'Salary'})));
+  expect(await readIncome(route(),today,'CAD')).toMatchObject({received:[{month:'2026-10',totalMinor:21000},{month:'2026-11',totalMinor:21000}],lastPaid:'2026-11-15'});
+});
+
 it('says that pay arrived in another currency',async()=>{
   await pay({date:'2026-12-15',amount:210000,currency:'USD',kind:'income'});
   expect(await readIncome(route(),today,'CAD')).toEqual({received:[],alsoReceivedButNotCountedIn:['USD']});
