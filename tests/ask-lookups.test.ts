@@ -3,7 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {usePulseFixture} from './helpers/pulse-preferences';
 import {OWNER_LEDGER} from './helpers/tenants';
 import {parseLooks,readIncome,runLooks} from '../worker/ask-tools';
-import {readBills} from '../worker/ask-context';
+import {askContext,readBills} from '../worker/ask-context';
 import {createPlan} from '../worker/recurring-plans';
 
 const fixture=usePulseFixture(),today='2026-12-23';
@@ -15,10 +15,11 @@ async function spending(item:object,transactionDetails:boolean){
   const [{found}]=await runLooks(route(),parseLooks([{what:'spending',...item}]),scope);
   return found as {unavailable?:string;totalMinor:number;payments:number;from:string;to:string;groups:{label:string}[];olderGroupsNotShown?:number;smallerGroupsNotShown?:number};
 }
-type Payment={date:string;amount:number;currency?:string;kind?:string;merchant?:string};
+type Payment={date:string;amount:number;currency?:string;kind?:string;merchant?:string;category?:string};
+let payCount=0;
 async function pay(...payments:Payment[]){
-  await fixture.db.batch(payments.map(({date,amount,currency='CAD',kind='expense',merchant='Shop'},i)=>fixture.db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
-    VALUES (?1,'personal','owner-account',?2,?3,?4,?5,'Food',?6,'confirmed','manual',?1)`).bind('look-'+i,date,merchant,amount,currency,kind)));
+  await fixture.db.batch(payments.map(({date,amount,currency='CAD',kind='expense',merchant='Shop',category='Food'})=>fixture.db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
+    VALUES (?1,'personal','owner-account',?2,?3,?4,?5,?6,?7,'confirmed','manual',?1)`).bind('look-'+(payCount++),date,merchant,amount,currency,category,kind)));
 }
 async function detected(merchant:string,next:string,payments:[date:string,amount:number,kind:string][]){
   const last=payments.at(-1)![1];
@@ -72,6 +73,20 @@ it('gives the bank balance day in the person’s time zone',async()=>{
   ]);
   const [{found}]=await runLooks(route(),parseLooks([{what:'cash'}]),{ask:{selection,merchantSummary:false,transactionDetails:false},today,timeZone:'America/Toronto',currency:'CAD'} as never);
   expect(found).toEqual({balances:[{currency:'CAD',amountMinor:12345,source:'their bank, seen 2026-12-23'}]});
+});
+
+it('gives the usual month of a category the same count inside and outside that category',async()=>{
+  vi.useFakeTimers({toFake:['Date'],now:new Date('2026-12-23T17:00:00Z')});
+  await pay(
+    {date:'2026-09-10',amount:-10000},{date:'2026-10-10',amount:-10000},{date:'2026-11-10',amount:-10000},
+    {date:'2026-10-12',amount:-30000,category:'Travel'},{date:'2026-11-12',amount:-30000,category:'Travel'},{date:'2026-12-12',amount:-5000,category:'Travel'},
+  );
+  const scope={from:'2026-12-01',to:today,timeZone:'America/Toronto',currency:'CAD'},profile={memory:[]} as never;
+  const ask=(category:string|null)=>({selection:{...selection,filters:{category,currency:null}},periodKey:'month',question:'q',merchantSummary:false,transactionDetails:false}) as never;
+  const usual=async(category:string|null)=>(await askContext(route(),ask(category),scope,profile) as {categories:{name:string;usualMonthMinor:number}[]})
+    .categories.find(row=>row.name==='Travel')!.usualMonthMinor;
+  expect(await usual(null)).toBe(20000);
+  expect(await usual('Travel')).toBe(20000);
 });
 
 it('says that pay arrived in another currency',async()=>{
