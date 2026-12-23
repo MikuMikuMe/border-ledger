@@ -445,11 +445,13 @@ describe('Ask remembers only what a person agreed to',()=>{
     expect(thread.turns[0].memory).toBe('declined');
     expect(await notes()).toEqual([]);
 
-    await ask(thread,'And now?');
-    await thread.keep(thread.turns[1],true);
-    expect(thread.turns[1].memory).toBe('saved');
+    expect((await ask(thread,'And now?'))?.remember).toBeNull();
+    const next=await visit();
+    await ask(next);
+    await next.keep(next.turns[0],true);
+    expect(next.turns[0].memory).toBe('saved');
     expect(await notes()).toEqual([{type:'note',text:note}]);
-    const again=await ask(thread,'And next month?');
+    const again=await ask(next,'And next month?');
     expect(facts(asked.at(-1)!).aboutThem).toEqual([note]);
     expect(again?.remember).toBeNull();
     const other=await visit();
@@ -583,7 +585,7 @@ describe('Ask after the last review',()=>{
     await card(thread);
     expect(facts(thread.review!.prompt).bills).toMatch(/could not be read/);
   });
-  it.each([['You have CAD 450 left.',['450']],['Il reste 1\u202f234,56 $.',['1234.56']],['Il reste 45,00 $.',[]],['Quedan 1.234,56 CAD.',['1234.56']],['In 2026 you paid 2 bills.',[]]])('reads the amounts in “%s”',(answer,unchecked)=>{
+  it.each([['You have CAD 450 left.',['450']],['Il reste 1\u202f234,56 $.',['1234.56']],['Il reste 45,00 $.',[]],['Quedan 1.234,56 CAD.',['1234.56']],['Quedan 1.234 CAD.',['1234']],['You have 45,000 CAD.',[]],['In 2026 you paid 2 bills.',[]]])('reads the amounts in “%s”',(answer,unchecked)=>{
     expect(askReply(JSON.stringify({answer}),'{"total":"45.00"}').unchecked).toEqual(unchecked);
   });
 });

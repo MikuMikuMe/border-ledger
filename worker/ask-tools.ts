@@ -116,7 +116,7 @@ function nextPay(days:readonly string[],today:string){
   return next&&next>today?{nextPayProbably:next}:{};
 }
 // Every month and pay day, summed by the database, so more rows than one page still add up.
-async function incomeMonths({db,context}:Route,today:string,currency:string,from:string){
+async function incomeMonths({db,context}:Pick<Route,'db'|'context'>,today:string,currency:string,from:string){
   const where=`t.ledger_id=? AND t.kind='income' AND t.status='confirmed' AND t.currency=? AND t.date>=? AND t.date<=? AND ${notSupersededAlertTransactionPredicate('t')}`;
   const [months,days]=await Promise.all([
     db.prepare(`SELECT substr(t.date,1,7) AS month,SUM(ABS(t.amount_minor)) AS totalMinor FROM effective_transactions t WHERE ${where} GROUP BY month ORDER BY month`).bind(context.ledgerId,currency,from,today).all<{month:string;totalMinor:number}>(),
