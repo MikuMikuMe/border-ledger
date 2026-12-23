@@ -328,12 +328,12 @@ it('keeps the report day and account scope through midnight, wider dates, clear 
   } finally { act(() => root.unmount()); snapshot.mockRestore(); }
 });
 
-const account = (id: string): AppAccount => ({
+const account = (id: AppAccount['id']): AppAccount => ({
   id, name: 'Everyday', institution: 'Bank', currency: 'CAD', kind: 'chequing',
   status: 'connected', provider: null, lastSyncedAt: null,
 });
 const accountField = () => document.querySelector<HTMLSelectElement>('.filter-selects select[aria-label="Account"]')!;
-function chooseAccount(id: string) {
+function chooseAccount(id: AppAccount['id']) {
   act(() => {
     const field = accountField();
     field.value = id;

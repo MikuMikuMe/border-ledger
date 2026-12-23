@@ -28,6 +28,17 @@ const button=(label:string)=>[...document.querySelectorAll('button')].find(item=
 const click=(label:string)=>act(async()=>button(label)!.click());
 const rows=()=>document.querySelectorAll('.activity-record');
 
+type Server={evidence:(path:string)=>Promise<unknown>;page:()=>Promise<unknown>;write:(init?:RequestInit)=>Promise<unknown>;written:()=>boolean};
+function fakeApi({evidence,page,write,written}:Server){
+  return async(path:string,init?:RequestInit)=>{
+    if(path==='/api/transactions?offset=500')return page();
+    if(path.startsWith('/api/reports/summary?'))return evidence(path);
+    if(path==='/api/transactions/deleted')return {items:written()?[]:[deleted]};
+    if(['/api/transactions/by-id/restore','/api/transactions/by-id/delete'].includes(path))return write(init);
+    if(path==='/api/categories')return {categories:[]};
+    throw Error(path);
+  };
+}
 async function setup(from='overview',scope:EvidenceScope={selection,day:original.date}, first?:Transaction[],initial:Transaction[]=[]){
   history.replaceState(null,'','/app?view='+from);
   const identity={userId:march.ownerId,ledgerId:march.ledgerId,session:'synthetic'};
@@ -38,14 +49,7 @@ async function setup(from='overview',scope:EvidenceScope={selection,day:original
   const write=vi.fn(async(_init?:RequestInit)=>({}));
   const record={...transaction,account_id:transaction.accountId,amount_minor:transaction.amountMinor,override_revision:2,annotation_revision:1};
   const page=vi.fn(async()=>({transactions:[record,{...record,id:'outside',date:march.to}]}));
-  const api=async(path:string,init?:RequestInit)=>{
-    if(path==='/api/transactions?offset=500')return page();
-    if(path.startsWith('/api/reports/summary?'))return evidence(path);
-    if(path==='/api/transactions/deleted')return {items:write.mock.calls.length?[]:[deleted]};
-    if(['/api/transactions/by-id/restore','/api/transactions/by-id/delete'].includes(path))return write(init);
-    if(path==='/api/categories')return {categories:[]};
-    throw Error(path);
-  };
+  const api=fakeApi({evidence,page,write,written:()=>write.mock.calls.length>0});
   const onAsk=vi.fn(),opened=vi.fn();
   function Workspace(){
     const {entry,navigate,closePayment}=useWorkspaceNavigation();

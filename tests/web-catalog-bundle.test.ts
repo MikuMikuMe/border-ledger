@@ -9,23 +9,24 @@ import web from '../shared/i18n/web';
 import {languageRows} from '../shared/i18n/language';
 import {reachableRows, webSource} from '../shared/i18n/web-bundle';
 
+function collect(value: unknown, found: Set<string>): void {
+  if (Array.isArray(value)) return value.forEach(item => collect(item, found));
+  if (!value || typeof value !== 'object') return;
+  const node = value as Record<string, unknown>;
+  if (node.type === 'Literal' && typeof node.value === 'string') found.add(node.value);
+  if (node.type === 'TemplateElement') found.add((node.value as {cooked: string}).cooked);
+  collect(Object.values(node), found);
+}
+
 // Reads literals with a parser, so a quoting or escaping gap in the build step fails here.
 function literals(folder: string): Set<string> {
   const found = new Set<string>();
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) return value.forEach(visit);
-    if (!value || typeof value !== 'object') return;
-    const node = value as Record<string, unknown>;
-    if (node.type === 'Literal' && typeof node.value === 'string') found.add(node.value);
-    if (node.type === 'TemplateElement') found.add((node.value as {cooked: string}).cooked);
-    Object.values(node).forEach(visit);
-  };
   for (const name of readdirSync(folder, {recursive: true, encoding: 'utf8'})) {
     const path = join(folder, name);
     if (!/\.tsx?$/.test(name) || /i18n[\\/](mobile|native)/.test(path)) continue;
     const {program, errors} = parseSync(path, readFileSync(path, 'utf8'));
     expect(errors, path).toEqual([]);
-    visit(program);
+    collect(program, found);
   }
   return found;
 }
