@@ -78,7 +78,7 @@ async function inspect(page,{check,output}){
   check('F02 cumulative includes CNY',await page.locator('.home-point span').first().innerText(),'Through Mar 2 · 116.72 CAD');
   check('F03 day only',await page.locator('.home-point span').last().innerText(),'Mar 2 only · 16.72 CAD');
   const row=page.locator('.home-evidence .home-payment');
-  check('original CNY visible',(await row.innerText()).includes('88.00 CNY'),true);
+  check('original CNY visible',/CNY\s88\.00/.test(await row.innerText()),true);
   await capture(page,output,'selected');
   await row.focus();
   await row.press('Enter');
@@ -102,7 +102,7 @@ async function inspect(page,{check,output}){
 async function compare(page,{check,output}){
   await page.locator('.home-reason > button').click();
   const groups=page.locator('.home-changed summary');
-  check('sum from the earlier total to this one',await page.locator('.change-sum').evaluateAll(rows=>rows.map(row=>[...row.children].map(part=>part.textContent).join(' '))),
+  check('sum from the earlier total to this one',await page.locator('.change-sum').evaluateAll(rows=>rows.map(row=>[...row.children].map(part=>part.textContent.replace(/\s+/g,' ').trim()).join(' '))),
     ['Feb 1–9 CAD 726.20','Union Rail difference +CAD 160.00','Taxi difference −CAD 50.00','Skin Care difference +CAD 30.00','Other changes −CAD 20.00','Mar 1–9 CAD 846.20']);
   check('contributing payments',await page.locator('.change-proof .home-payment strong').allTextContents(),['Union Rail','Union Rail']);
   await groups.first().click();
@@ -174,7 +174,7 @@ async function periods(page,{check,output}){
     }
   }
   await button(page,'See original amounts').click();
-  await page.locator('.home-lanes').getByText('CNY',{exact:true}).click();
+  await page.locator('.home-lanes').getByRole('button',{name:/^CNY · /}).click();
   check('original CNY after refund',await hero.innerText(),'78.00 CNY');
   await capture(page,output,'original');
   await button(page,'Convert to CAD').click();
@@ -189,7 +189,7 @@ async function happyPath(page,ctx,state){
   check('single header Add',await button(page,'Add transaction').count(),1);
   check('new owner starts on Chart',await page.getByRole('slider').count(),1);
   check('authoritative converted hero',await page.locator('.home-primary .pulse-hero').innerText(),'846.20 CAD');
-  check('equal elapsed change',await page.locator('.home-delta strong').innerText(),'+CAD 120.00');
+  check('equal elapsed change',await page.locator('.home-delta strong').innerText(),'+CAD\u00a0120.00');
   check('wide evidence pane',await page.evaluate(()=>document.querySelector('.home-evidence').offsetLeft>document.querySelector('.home-primary').offsetLeft),true);
   await capture(page,output,'desktop');
   await periods(page,ctx);
@@ -200,6 +200,7 @@ async function happyPath(page,ctx,state){
   await compare(page,ctx);
   check('only document owns narrow scroll',await page.evaluate(()=>document.body.scrollHeight>innerHeight&&document.documentElement.scrollWidth<=innerWidth),true);
   check('temporary mode does not write preferences',state.requests.filter(r=>r.path==='/api/analysis/pulse').length,1);
+  await page.locator('.home-changed header button').click();
   await page.locator('[data-focus=home-ask]').click();
   await page.waitForURL('**/app?view=analysis');
   check('Ask route avoids leaking selection',new URL(page.url()).search,'?view=analysis');

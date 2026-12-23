@@ -74,7 +74,7 @@ export async function withWebApp({server, origin, fixture, profile}, run, {singl
     const page = await browser.newPage({serviceWorkers: 'block', locale: 'en-CA', viewport: {width: 1440, height: 1080}});
     page.setDefaultTimeout(5000);
     await page.context().route('**/*', app);
-    await page.goto(origin + '/app', {waitUntil: 'domcontentloaded'});
+    await page.goto(origin + '/app', {waitUntil: 'domcontentloaded', timeout: 30000});
     try { return await run(page); } finally { await page.close(); }
   } finally {
     await browser?.close();
