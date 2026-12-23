@@ -106,7 +106,8 @@ export function guideCopy(locale:Locale){
   function carriedPart({remaining,planLeft,currency}:Guide){
     const carried=budgetSum([remaining,-planLeft]);
     // Money carried in made an overspend smaller, so it is no part of it.
-    if(!carried||remaining<0&&carried>0)return null;
+    const easedOverspend=remaining<0&&carried>0;
+    if(!carried||easedOverspend)return null;
     return {text:fill(text(planLeft<0?'carriedOver':'carriedPart'),{carried:money(carried,currency),planLeft:money(Math.abs(planLeft),currency)})};
   }
   function uncertaintyLines(guide:Guide){

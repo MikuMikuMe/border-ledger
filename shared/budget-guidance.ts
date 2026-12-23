@@ -77,10 +77,13 @@ function scenario(choices:Option[],key:string|undefined,remaining:number){
   return {chosen,after:budgetSum([remaining,chosen.kind==='reserve'?-chosen.amount:chosen.amount])};
 }
 
+function unique(keys:string[]){
+  return new Set(keys).size===keys.length;
+}
 function calendarFacts(context:BudgetContext,calendar:Calendar){
   const {plans,occurrences}=calendar;
   const keys=occurrences.map(row=>JSON.stringify([row.planId,row.date]));
-  if(new Set(keys).size!==keys.length||new Set(plans.map(p=>p.id)).size!==plans.length)throw Error('Ambiguous bill');
+  if(!unique(keys)||!unique(plans.map(p=>p.id)))throw Error('Ambiguous bill');
   const bills=commitments(context.period,plans,occurrences);
   const income=commitments(context.period,plans,occurrences,'income')[0];
   const uncertain=occurrences.some(row=>['pending','ambiguous','not_assessable','potentially_missing'].includes(row.status));
@@ -94,13 +97,18 @@ function recentActivity(rows:Rows,period:BudgetContext['period']){
   return recent.length?{from,to,amount:sum(recent)}:null;
 }
 
+async function readSources(context:BudgetContext,row:Row,source:GuideSource,from:string){
+  const query={...expenseScope(context,row.category),from,lens:'with_provisional' as const};
+  const [report,next,calendar]=await Promise.all([context.read(query),source.plan(),source.calendar()]);
+  if(!report||!matchesSelection(report.scope,query))throw Error('Unverified activity');
+  return {all:report.lanes[0].rows,next,calendar};
+}
+
 export async function readGuide(context:BudgetContext,row:Row,source:GuideSource,choice?:string){
   if(!canAsk(context))throw Error('Budget unavailable');
   const {period,view}=context,months=previousMonths(period.from);
-  const query={...expenseScope(context,row.category),from:months[0]+'-01',lens:'with_provisional' as const};
-  const [report,next,calendar]=await Promise.all([context.read(query),source.plan(),source.calendar()]);
-  if(!report||!matchesSelection(report.scope,query))throw Error('Unverified activity');
-  const all=report.lanes[0].rows,current=all.filter(item=>item.date>=period.from);
+  const {all,next,calendar}=await readSources(context,row,source,months[0]+'-01');
+  const current=all.filter(item=>item.date>=period.from);
   const confirmed=current.filter(item=>item.status==='confirmed');
   const plan=verifiedPlan(context,row.category,next,confirmed);
   const planLeft=budgetSum([plan.planned,-sum(confirmed)]);
