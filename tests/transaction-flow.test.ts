@@ -65,7 +65,7 @@ describe('Android transaction flow',()=>{
   expect(started).toEqual([status]);
   act(()=>tree.update(React.createElement(FinanceScreen,{dark:false,destination:'activity'})));
   const summary=tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text;
-  expect(summary).toBe(status?'1 active':'0 active');
+  expect(summary).toBe(status?'1 active filter':'0 active filters');
   act(()=>tree.unmount());expect(mocks.follow).toBeNull();
  });
  it('follows a changed default, ignores other display changes and shows everything when the setting cannot be read',async()=>{
