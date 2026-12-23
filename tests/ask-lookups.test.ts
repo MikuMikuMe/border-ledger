@@ -1,5 +1,5 @@
 // What Ask reads from the ledger for one question, without the conversation around it.
-import {beforeEach,expect,it} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {usePulseFixture} from './helpers/pulse-preferences';
 import {OWNER_LEDGER} from './helpers/tenants';
 import {parseLooks,readIncome,runLooks} from '../worker/ask-tools';
@@ -35,6 +35,7 @@ beforeEach(async()=>{
   await fixture.db.prepare("DELETE FROM transactions WHERE ledger_id='personal'").run();
   await fixture.db.prepare("INSERT OR IGNORE INTO account_currencies(ledger_id,account_id,currency) VALUES('personal','owner-account','USD')").run();
 });
+afterEach(()=>vi.useRealTimers());
 
 it('tells no single day by weekday while single payments are off',async()=>{
   await pay({date:day(-3),amount:-12345},{date:day(-10),amount:-500});
@@ -58,6 +59,19 @@ it('keeps the newest days of a long list and says how many older ones are missin
   expect(days.groups.at(-1)?.label).toBe(today);
   expect(days).toMatchObject({totalMinor:60000,olderGroupsNotShown:20});
   expect(shops).toMatchObject({totalMinor:60000,smallerGroupsNotShown:20});
+});
+
+it('gives the bank balance day in the person’s time zone',async()=>{
+  vi.useFakeTimers({toFake:['Date'],now:new Date('2026-12-24T01:00:00Z')});
+  await fixture.db.prepare("UPDATE accounts SET kind='chequing' WHERE id='owner-account'").run();
+  await fixture.db.batch([
+    fixture.db.prepare(`INSERT INTO lunchflow_accounts(provider_account_id,connection_id,account_id,ledger_id,name,institution,currency,kind,enabled,revision)
+      VALUES('cp','lunchflow-personal-owner','owner-account','personal','Cash','Bank','CAD','chequing',1,1)`),
+    fixture.db.prepare(`INSERT INTO lunchflow_account_balances(ledger_id,account_id,connection_id,connection_generation,provider_account_id,account_revision,currency,amount_minor,observed_at)
+      VALUES('personal','owner-account','lunchflow-personal-owner',1,'cp',1,'CAD',12345,'2026-12-24T00:30:00Z')`),
+  ]);
+  const [{found}]=await runLooks(route(),parseLooks([{what:'cash'}]),{ask:{selection,merchantSummary:false,transactionDetails:false},today,timeZone:'America/Toronto',currency:'CAD'} as never);
+  expect(found).toEqual({balances:[{currency:'CAD',amountMinor:12345,source:'their bank, seen 2026-12-23'}]});
 });
 
 it('says that pay arrived in another currency',async()=>{

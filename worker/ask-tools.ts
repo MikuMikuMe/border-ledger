@@ -1,3 +1,4 @@
+import {reportingDateForInstant} from '../src/domain/alert-lifecycle';
 import {addPlanDays} from '../src/domain/recurring-plans';
 import type {PulseQuestion} from '../shared/pulse-operations';
 import {shopKey,type ReportEvidenceRow} from '../shared/report-evidence';
@@ -130,11 +131,14 @@ export async function readIncome({db,context}:Route,today:string,currency:string
   return {received:months.map(month=>({month,totalMinor:results.filter(row=>row.date.startsWith(month)).reduce((sum,row)=>sum+Math.abs(row.amountMinor),0)})),
     lastPaid:days.at(-1),...nextPay(days,today),...elsewhere};
 }
-async function cash({db,context}:Route,now:Date){
+function dayInZone(instant:string,timeZone:string){
+  try{return reportingDateForInstant(instant,timeZone);}catch{return instant.slice(0,10);}
+}
+async function cash({db,context}:Route,now:Date,timeZone:string){
   const [manual,synced,accounts]=await Promise.all([listManualCash(db,context),readLunchFlowBalances(db,context),readCashAccounts(db,context)]);
   // Count each account once, and no credit card, exactly as the budget does.
   const balances=fundingInputs(accounts,manual,synced,now).flatMap(row=>row.sourceMinor===null||row.source==='excluded'?[]:[{currency:row.sourceCurrency,amountMinor:row.sourceMinor,
-    source:row.source==='manual'?'typed in by them, may be old':'their bank, seen '+row.observedAt!.slice(0,10)}]);
+    source:row.source==='manual'?'typed in by them, may be old':'their bank, seen '+dayInZone(row.observedAt!,timeZone)}]);
   return balances.length?{balances}:{unavailable:'No current cash balance is recorded.'};
 }
 
@@ -149,7 +153,7 @@ const readers:Record<Look['what'],(route:Route,look:Look,scope:LookScope)=>Promi
   spending,payments,
   income:(route,_look,{today,currency})=>readIncome(route,today,currency),
   bills:(route,_look,{today,ask})=>readBills(route,today,ask.merchantSummary),
-  cash:route=>cash(route,new Date()),
+  cash:(route,_look,{timeZone})=>cash(route,new Date(),timeZone),
   plan:async(route,{month},{today,ask})=>await readPlan(route,dayIn(month,today),ask.selection.filters.category)??{unavailable:'No plan is set for that month.'},
 };
 const wholeLedger=new Set<Look['what']>(['cash','income','bills']);
