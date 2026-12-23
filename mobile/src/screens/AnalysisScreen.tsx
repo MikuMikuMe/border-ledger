@@ -1,6 +1,6 @@
 import {useMobileLanguage} from '../i18n/mobile-language';
 import {AppState} from 'react-native';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {getReportWindows, type ReportingTimezone} from '../../../src/domain/reporting';
 import {AnalysisContent,type SpendingAnalysisScope,type CategoryEvidence} from '../features/budget/AnalysisContent';
 import {Copy} from '../features/finance/FinanceViews';
@@ -10,7 +10,7 @@ import type {EvidenceScope,HomeNavigation} from '../../../shared/pulse-navigatio
 import {defaultAsk,type AskDefaults} from '../../../shared/pulse-ask';
 import {askContext} from '../../../shared/ask-thread';
 import {AskLedger} from '../features/budget/AskLedger';
-import {askPeriods,wholePeriod,withPeriod,type ChosenPeriod} from '../../../shared/ask-periods';
+import {askPeriods,scopeKeeper,wholePeriod,withPeriod,type ChosenPeriod} from '../../../shared/ask-periods';
 
 type Props={dark:boolean;isFocused?:boolean;scrollToTop():void;scope?:SpendingAnalysisScope;onCategoryActivity?:(scope:CategoryEvidence)=>void;
   identity?:HomeNavigation['identity'];evidence?:EvidenceScope;onEvidence?:(scope:EvidenceScope)=>void};
@@ -86,10 +86,11 @@ export function AnalysisScreen(props:Props) {
   const visible=useForeground();
   const [chosen,setChosen]=useState<ChosenPeriod|null>(null);
   const {timezone,defaults}=useReporting(props);
+  const keep=useMemo(()=>scopeKeeper(),[identity?.userId,identity?.ledgerId]);
   if(!timezone) return <Copy dark={dark}>{translateUi("Loading analysis…")}</Copy>;
   const [today]=getReportWindows(new Date(),timezone);
   const active=isFocused&&visible;
-  const shownFor=(period?:Period)=>period?selectedScope({...props,scope:period},defaults,today.end):withPeriod(selectedScope(props,defaults,today.end),chosen);
+  const shownFor=(period?:Period)=>keep(period?selectedScope({...props,scope:period},defaults,today.end):withPeriod(selectedScope(props,defaults,today.end),chosen));
   return <AnalysisContent active={active} scoped={!wholePeriod(evidence)} key={JSON.stringify([identity,scope,evidence])}
     ask={(config,detailsAllowed,period)=>{
       const context=askContext(identity,shownFor(period),config,detailsAllowed);

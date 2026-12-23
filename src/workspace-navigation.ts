@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, useState} from 'react';
 import {freshHome, type EvidenceScope, type HomeState} from '../shared/pulse-navigation';
+import type {AskVisit} from '../shared/ask-periods';
 import type {Transaction} from './domain/types';
 import {ledgerSession} from './domain/api';
 
@@ -15,7 +16,7 @@ export type ActivityFilters = {
 export type PaymentChange = 'edit' | 'delete';
 export type PaymentNotice = 'deletedDone' | 'restoredDone';
 type Entry = {
-  key: string; view: View; home: HomeState; evidence?: EvidenceScope;
+  key: string; view: View; home: HomeState; evidence?: EvidenceScope; visit?: AskVisit;
   filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean; notice?: PaymentNotice;
 };
 

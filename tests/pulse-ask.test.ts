@@ -230,6 +230,22 @@ describe('Pulse Ask happy',()=>{
     expect(askSelection(identity,scope)).toEqual(march);
   });
 });
+it('brings back a question for the AI after a payment, although the ledger alone cannot place its words',async()=>{
+  const send:AskServices['send']=async(body,signal)=>body.operation==='confirm'?{version:1,operation:'confirm',analysis:'About 20 CAD.'}:reviewQuestion(body,signal);
+  const context={identity,evidence:{...selection},config,detailsAllowed:false};
+  const question='How much did I spend on coffee?';
+  const thread=new AskThread(context,{read,send},()=>{});
+  await thread.ask('What changed?');
+  thread.edit(question);
+  await thread.preview();
+  await thread.confirm();
+  thread.remember(thread.turns[1],'rail');
+  const back=new AskThread(context,{read,send},()=>{});
+  await back.open();
+  expect(back.status).toBeNull();
+  expect(back.turns.map(turn=>turn.question)).toEqual(['What changed?',question]);
+  expect(back.returned).toEqual({index:1,paymentId:'rail'});
+});
 describe('Pulse Ask web search',()=>{
   const words='Union Station opening hours';
   const spoken=(analysis:string,search:string|null)=>({version:1,operation:'confirm',analysis,reply:{answer:analysis,next:[],remember:null,unchecked:[],steps:[],search,sources:[]}}) as const;

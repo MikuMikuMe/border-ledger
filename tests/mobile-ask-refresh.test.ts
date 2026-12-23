@@ -157,6 +157,31 @@ it('retires a late shop answer on provider change and avoids another preference 
   }finally{act(()=>tree.unmount());}
 });
 
+it('keeps the conversation of a chosen period when a person returns from a payment',async()=>{
+  vi.useFakeTimers({toFake:['Date']});
+  vi.setSystemTime(new Date('2026-03-09T16:00:00Z'));
+  const identity={userId:march.ownerId,ledgerId:march.ledgerId},evidence={selection:march,periodKey:'month'},onEvidence=vi.fn();
+  ports.readReportEvidence.mockImplementation(async({startDate:from,endDate:to}:{startDate:string;endDate:string})=>
+    JSON.stringify({report:report({...march,from,to,revision:from},from===february.from?[purchase('cab',5000,{date:from})]:[])}));
+  const {tree,fields,press}=await mount();
+  const show=(isFocused:boolean)=>act(async()=>tree.update(React.createElement(RouteRefreshFrame,{dark:false,header:()=>null,scrollRef:React.createRef()},
+    React.createElement(AnalysisScreen,{dark:false,isFocused,identity,evidence,onEvidence,scrollToTop(){}}))));
+  const asked=()=>tree.root.findAll((node:{type:unknown;props:{accessibilityRole?:string;children?:unknown}})=>node.type==='Text'&&node.props.accessibilityRole==='header'&&node.props.children==='How much did I spend?');
+  try{
+    await show(true);
+    await press('Mar 1–9, 2026');
+    await press('Last month');
+    await press('How much did I spend?');
+    await press('Check the payments');
+    await act(async()=>tree.root.findAll((node:{type:unknown;props:{onPress?:unknown};findAllByProps(props:object):unknown[]})=>node.type==='Pressable'&&node.findAllByProps({children:'cab'}).length>0)[0].props.onPress());
+    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({paymentId:'cab'}));
+    await show(false);
+    expect(fields(question)).toHaveLength(0);
+    await show(true);
+    expect(asked()).toHaveLength(1);
+  }finally{act(()=>tree.unmount());vi.useRealTimers();}
+});
+
 it('renders the approved AI explanation alongside the local budget answer',async()=>{
   const identity={userId:'ux-user',ledgerId:'ux-ledger'};
   const selection={...march,ownerId:identity.userId,ledgerId:identity.ledgerId,filters:{category:'Travel',currency:null}};

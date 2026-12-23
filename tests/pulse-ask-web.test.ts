@@ -51,7 +51,7 @@ function mockApi(provider=false){
     return pulseReply(init);
   });
 }
-async function mount(api:LedgerApi,scopeEvidence:import('../shared/pulse-navigation').EvidenceScope={selection:march,periodKey:'month'}){
+async function mount(api:LedgerApi,scopeEvidence:import('../shared/pulse-navigation').EvidenceScope|undefined={selection:march,periodKey:'month'},more:Partial<Parameters<typeof AnalysisPanel>[0]>={}){
   const host=document.createElement('div');
   document.body.append(host);
   const root=createRoot(host);
@@ -59,7 +59,7 @@ async function mount(api:LedgerApi,scopeEvidence:import('../shared/pulse-navigat
   const scope={},setReading=vi.fn();
   const render=async(user:{userId:string;ledgerId:string}=identity,revision=0)=>act(async()=>root.render(
     createElement(RouteRefresh.Provider,{value:{scope,revision,setReading}},createElement(AnalysisPanel,{
-    api,identity:user,month:'2026-03',evidence:scopeEvidence,onEvidence:evidence,
+    api,identity:user,month:'2026-03',evidence:scopeEvidence,onEvidence:evidence,...more,
   }))));
   await render();
   const find=(label:string)=>[...host.querySelectorAll('button')].find(item=>item.textContent===label||item.getAttribute('aria-label')===label);
@@ -98,9 +98,34 @@ describe('Pulse Ask happy',()=>{
       expect(screen.host.querySelectorAll('textarea')).toHaveLength(1);
       const payment=screen.host.querySelector<HTMLButtonElement>('[data-payment="rail"]');
       act(()=>payment!.click());
-      expect(screen.evidence).toHaveBeenCalledWith(expect.objectContaining({selection:march,paymentId:'rail'}));
+      expect(screen.evidence).toHaveBeenCalledWith(expect.objectContaining({selection:march,paymentId:'rail'}),expect.anything());
       expect(api.mock.calls.some(([,init])=>String(init?.body).includes('confirm'))).toBe(false);
     }finally{screen.close();}
+  });
+  it('keeps the conversation and the chosen period when a person returns from a payment',async()=>{
+    vi.useFakeTimers({toFake:['Date']});
+    vi.setSystemTime(new Date('2026-03-09T16:00:00Z'));
+    const base=mockApi();
+    const api=async(path:string,init?:RequestInit)=>{
+      if(!path.startsWith('/api/reports/'))return base(path,init);
+      const query=new URL(path,'https://ledger.test').searchParams,from=query.get('from')!;
+      return report({...march,from,to:query.get('to')!,revision:from},from===february.from?prior:[]);
+    };
+    // Opened from the menu, so the page itself makes up the period.
+    const menu={evidence:undefined,through:march.to,accountIds:march.accountIds.slice(),reportingTimezone:march.timeZone,preferredCurrency:'CAD'};
+    const period=(host:HTMLElement)=>host.querySelector<HTMLSelectElement>('.ask-period select')!;
+    let screen=await mount(api as LedgerApi,undefined,menu);
+    try{
+      await act(async()=>{period(screen.host).value='lastMonth';period(screen.host).dispatchEvent(new Event('change',{bubbles:true}));});
+      await screen.click('How much did I spend?');
+      act(()=>screen.host.querySelector<HTMLButtonElement>('[data-payment="cab"]')!.click());
+      const [,visit]=screen.evidence.mock.calls[0];
+      screen.close();
+      screen=await mount(api as LedgerApi,undefined,{...menu,visit});
+      expect(period(screen.host).value).toBe('lastMonth');
+      expect(screen.host.querySelector('article .ask-question')?.textContent).toBe('How much did I spend?');
+      expect(document.activeElement?.getAttribute('data-payment')).toBe('cab');
+    }finally{screen.close();vi.useRealTimers();}
   });
   it('shows the payments behind a purchase puzzle, with the categories link after them',async()=>{
     vi.useFakeTimers({toFake:['Date']});

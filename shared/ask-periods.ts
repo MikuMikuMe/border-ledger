@@ -22,6 +22,20 @@ export function askPeriods(evidence:EvidenceScope|undefined,choose:(value:Chosen
     {key:'month',label:'lastMonth',from:last.slice(0,8)+'01',to:last}];
   return choices.map(({label,...item})=>({key:label,label,selected:selection.from===item.from&&selection.to===item.to,onSelect:()=>choose(item)}));
 }
+/** What Back needs to open Ask again as it was left. */
+export type AskVisit={evidence:EvidenceScope;chosen:ChosenPeriod|null};
+// Ask stores its return point under the scope object, so an equal scope must stay the same object.
+export function scopeKeeper(first?:EvidenceScope){
+  const kept=new Map<string,EvidenceScope>();
+  const keep=(scope?:EvidenceScope)=>{
+    if(!scope)return;
+    const key=JSON.stringify(scope);
+    if(!kept.has(key))kept.set(key,scope);
+    return kept.get(key);
+  };
+  keep(first);
+  return keep;
+}
 export function withPeriod(evidence:EvidenceScope|undefined,chosen:ChosenPeriod|null){
   if(!evidence?.selection||!chosen)return evidence;
   if(!wholePeriod(evidence))return evidence;

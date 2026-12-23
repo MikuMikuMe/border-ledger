@@ -1,5 +1,5 @@
 import {askCopy} from '../../shared/i18n/ask';
-import {askPeriods,withPeriod,type AskPeriod,type ChosenPeriod} from '../../shared/ask-periods';
+import {askPeriods,scopeKeeper,withPeriod,type AskPeriod,type AskVisit,type ChosenPeriod} from '../../shared/ask-periods';
 import {defaultAsk} from '../../shared/pulse-ask';
 import {askContext} from '../../shared/ask-thread';
 import {AskLedger} from './AskLedger';
@@ -155,7 +155,7 @@ function AnalysisResults({preview,answer,onNew}:{preview:Preview|null;answer:str
 
 type PanelProps={
   api:LedgerApi;month:string;through?:string;period?:{from:string;to:string};
-  identity?:HomeNavigation['identity'];evidence?:EvidenceScope;onEvidence?:(scope:EvidenceScope)=>void;
+  identity?:HomeNavigation['identity'];evidence?:EvidenceScope;visit?:AskVisit;onEvidence?:(scope:EvidenceScope,visit:AskVisit)=>void;
   reportingTimezone?:string;preferredCurrency?:string|null;accountIds?:string[];
 };
 function askScope({evidence,identity,accountIds,reportingTimezone,preferredCurrency}:PanelProps,from:string,to:string,pending:boolean){
@@ -163,6 +163,15 @@ function askScope({evidence,identity,accountIds,reportingTimezone,preferredCurre
   if(evidence?.selection)return evidence;
   if(!identity || !accountIds)return;
   if(reportingTimezone)return defaultAsk(identity,{accountIds,timeZone:reportingTimezone,currency:preferredCurrency??null},from,to);
+}
+
+function useAskScope(props:PanelProps,{start,end}:ReturnType<typeof periodBounds>,pending:boolean){
+  const {visit,onEvidence}=props;
+  const [chosen,setChosen]=useState<ChosenPeriod|null>(visit?.chosen??null);
+  const [keep]=useState(()=>scopeKeeper(visit?.evidence));
+  const scope=keep(withPeriod(askScope(props,start,end,pending),chosen));
+  const open=onEvidence&&scope&&((target:EvidenceScope)=>onEvidence(target,{evidence:scope,chosen}));
+  return {scope,setChosen,open};
 }
 
 function AnalysisIntro(){
@@ -184,7 +193,7 @@ function periodBounds(month:string,period?:PanelProps['period'],through=monthEnd
 }
 
 function AnalysisSetupBody({context,onEvidence,api,periods}:{periods?:AskPeriod[];
-  context:ReturnType<typeof askContext>;onEvidence?:PanelProps['onEvidence'];api:LedgerApi;
+  context:ReturnType<typeof askContext>;onEvidence?:(scope:EvidenceScope)=>void;api:LedgerApi;
 }){
   return <>
     {context&&<AskLedger key={JSON.stringify([context.identity,context.evidence])} api={api} context={context} onEvidence={onEvidence} periods={periods}/>}
@@ -192,7 +201,7 @@ function AnalysisSetupBody({context,onEvidence,api,periods}:{periods?:AskPeriod[
 }
 
 export function AnalysisPanel(props:PanelProps) {
-  const {api,month,through,period,identity,evidence,onEvidence}=props;
+  const {api,month,through,period,identity,evidence}=props;
   const { t, language } = useWebLanguage();
   const confirmProvider:ConfirmProvider = provider => window.confirm(`${t('Allow AI analysis?')}\n\n${providerSharingNotice(provider, language)}`);
   const {start,end}=periodBounds(month,period,through);
@@ -203,7 +212,7 @@ export function AnalysisPanel(props:PanelProps) {
   const [from,setFrom]=useState(start),[to,setTo]=useState(end);
   const [shareMerchants,setShareMerchants]=useState(false);
   const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger');
-  const [chosen,setChosen]=useState<ChosenPeriod|null>(null);
+  const {scope,setChosen,open}=useAskScope(props,{start,end},pending);
   const busy=operation!==null;
   const {configurations,configuration,canRun,detailsAllowed,sharingDisabled}=providerControls(settings,provider,busy);
   useEffect(()=>{setFrom(start);setTo(end);invalidate();},[start,end,invalidate]);
@@ -212,11 +221,10 @@ export function AnalysisPanel(props:PanelProps) {
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const newAnalysis=()=>{setShareMerchants(false);invalidate();};
   if(answer)return <AnalysisResults preview={preview} answer={answer} onNew={newAnalysis}/>;
-  const scope=withPeriod(askScope(props,start,end,pending),chosen);
   const context=askContext(identity,scope,configuration,detailsAllowed);
   const hasSelection=Boolean(evidence?.selection);
   return <section className="budget-section analysis-setup">
-    <AnalysisSetupBody context={context} onEvidence={onEvidence} api={api} periods={askPeriods(scope,setChosen)}/>
+    <AnalysisSetupBody context={context} onEvidence={open} api={api} periods={askPeriods(scope,setChosen)}/>
     <AnalysisError message={settingsError(error,unavailable)}/>
     <AnalysisSettings provider={provider} setProvider={next=>{setProvider(next);invalidate();}} configurations={configurations}
       busy={busy} detailsAllowed={detailsAllowed} sharingDisabled={sharingDisabled} sharing={sharing}

@@ -104,7 +104,7 @@ function scopeKey(answer:AskAnswer){
   return JSON.stringify([answer.scope,answer.comparison?.previousScope]);
 }
 
-type ReturnPoint={draft:string;scope:string;turns:{question:string;omit?:string}[];index:number;paymentId:string};
+type ReturnPoint={draft:string;scope:string;turns:{question:string;omit?:string;ai:boolean}[];index:number;paymentId:string};
 // The route object lives only in the authorized shell. Recalculate instead of caching answers or approvals.
 const returns=new WeakMap<EvidenceScope,ReturnPoint>();
 
@@ -128,7 +128,7 @@ export class AskThread {
   remember(turn:Turn,paymentId:string){
     returns.set(this.context.evidence,{
       draft:this.draft,scope:scopeKey(turn.answer),index:this.turns.indexOf(turn),paymentId,
-      turns:this.turns.map(({question,answer})=>({question,omit:answer.scenario??undefined})),
+      turns:this.turns.map(({question,answer,explanation})=>({question,omit:answer.scenario??undefined,ai:Boolean(explanation)})),
     });
   }
   private async restore(point:ReturnPoint){
@@ -136,7 +136,8 @@ export class AskThread {
     await this.run('reading',async signal=>{
       const facts=await askFacts(identity,evidence,this.services.read,{signal,budget:this.services.budget});
       if(signal.aborted)return;
-      const turns=point.turns.map(({question,omit})=>({question,answer:askAnswer(facts,question,omit)}));
+      // The ledger alone may not know what a question for the AI meant.
+      const turns=point.turns.map(({question,omit,ai})=>({question,answer:askAnswer(facts,question,omit,!ai)}));
       if(scopeKey(turns[0].answer)!==point.scope)throw Error('scope');
       this.turns=turns;
       this.returned={index:point.index,paymentId:point.paymentId};
