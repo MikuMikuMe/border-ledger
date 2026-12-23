@@ -36,7 +36,7 @@ function useQuickCreate(api:LedgerApi,name:string,onChange:(name:string)=>void,s
 export function useCategoryPicker(api:LedgerApi,value:string,onChange:(value:string)=>void,onCleanup?:()=>void) {
  const [search,setSearch]=useState('');
  const source=useCategorySnapshot(api);
- const {snapshot,error,setError,load}=source;
+ const {snapshot,loading,error,setError,load}=source;
  const rows=useMemo(()=>categoryRows(snapshot?.categories??[]),[snapshot]);
  const matches=useMemo(()=>searchRows(rows,search),[rows,search]);
  const selectedRow=rows.find(row=>row.category.name===value);
@@ -53,5 +53,5 @@ export function useCategoryPicker(api:LedgerApi,value:string,onChange:(value:str
   }
   return load(false);
  };
- return {snapshot,error,load,search,setSearch,busy,matches,selectedRow,selectedArchived,createName,exists,create,choose,accept,managerChanged};
+ return {snapshot,loading,error,load,search,setSearch,busy,matches,selectedRow,selectedArchived,createName,exists,create,choose,accept,managerChanged};
 }

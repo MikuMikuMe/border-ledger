@@ -193,14 +193,17 @@ function CategoryResults({menu,busy,suggested}:{menu:Menu;busy:boolean;suggested
   </>;
 }
 
-function CategoryErrorNotice({error,onRetry}:{error:Picker['error'];onRetry():void}){
+function CategoryLoadNotice({picker:{snapshot,loading,error},onRetry}:{picker:Picker;onRetry():void}){
   const {t}=useWebLanguage();
+  // A list from before stays usable, so only a person who asked for a new one needs to know that it loads.
+  const [asked,setAsked]=useState(false);
+  if(loading&&(asked||!snapshot))return <p role="status">{t('Loading categories…')}</p>;
   if(!error)return null;
-  return <div role="alert">{systemMessage(t,error)} <button type="button" className="quiet-button" onClick={onRetry}>{t('Retry')}</button></div>;
+  return <div role="alert">{systemMessage(t,error)} <button type="button" className="quiet-button" onClick={()=>{setAsked(true);onRetry();}}>{t('Retry')}</button></div>;
 }
 
 export function DraftCategory({api,value,picker,disabled,merchant,amountLabel,suggested}:Props){
-  const {snapshot,busy,error,selectedRow,load}=picker;
+  const {snapshot,busy,selectedRow,load}=picker;
   const menu=useCategoryInput(picker,value);
   return <div className="category-picker draft-category">
     <SearchField menu={menu} busy={busy} disabled={disabled}/>
@@ -208,6 +211,6 @@ export function DraftCategory({api,value,picker,disabled,merchant,amountLabel,su
       merchant={merchant} amountLabel={amountLabel} disabled={disabled} parent={snapshot?.categories.find(c=>c.name===selectedRow.category.parent)}
       save={async body=>{await api('/api/categories/icon',{method:'POST',body:JSON.stringify(body)});await load(false);}}/>}
     <CategoryResults menu={menu} busy={busy} suggested={suggested}/>
-    <CategoryErrorNotice error={error} onRetry={()=>void load()}/>
+    <CategoryLoadNotice picker={picker} onRetry={()=>{menu.input.current?.focus();void load();}}/>
   </div>;
 }

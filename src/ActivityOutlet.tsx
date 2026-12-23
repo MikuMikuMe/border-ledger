@@ -25,6 +25,7 @@ import type {CurrencyCode} from './domain/currencies';
 import type {AppAccount} from './workspace-records';
 import {orderedCurrencies} from './workspace-report-chart';
 import {restoreWorkspace,type ActivityFilters,type DeletedPayment,type PaymentChange,type PaymentNotice} from './workspace-navigation';
+import {focusPage} from './workspace-refresh';
 
 type Filters = ActivityFilters & {visible?: number};
 type More={base:Transaction[];items:Transaction[];complete:boolean};
@@ -205,7 +206,7 @@ export function ActivityOutlet(props:Props){
   if(scope==='failed')return <div className="transactions-page">
     <h1 className="compact-page-title">{t('Transactions')}</h1>
     <p role="alert">{text('notLoaded')}</p>
-    <button type="button" className="outline-button" onClick={()=>void refresh?.()}>{t('Retry')}</button>
+    <button type="button" className="outline-button" onClick={()=>{focusPage();void refresh?.();}}>{t('Retry')}</button>
   </div>;
   if(scope==='loading'&&!refresh)return <p role="status">{text('loading')}</p>;
   return <ActivityPage {...props} scope={scope} refreshScope={refresh}/>;
@@ -230,14 +231,17 @@ async function undoDelete(args:{payment:DeletedPayment;api:LedgerApi;onChanged:(
   clear(undefined);
   try{
     await api('/api/transactions/by-id/restore',{method:'POST',body:JSON.stringify({transactionId:payment.id,expectedRevision:payment.revision,requestId:crypto.randomUUID()})});
-    await onChanged();showNotice('restoredDone');await refreshScope?.();
-  }catch{showNotice('undoFailed');}
+  }catch{showNotice('undoFailed');return;}
+  showNotice('restoredDone');
+  // The payment is back. A failed refresh has its own message with Retry.
+  await onChanged().catch(()=>undefined);
+  await refreshScope?.().catch(()=>undefined);
 }
 
 function PageNotice({notice,deletedPayment,onUndo}:{notice?:PaymentNotice;deletedPayment?:DeletedPayment;onUndo?:(payment:DeletedPayment)=>void}){
   const {language}=useWebLanguage(),text=activityCopy(language);
   const showUndo=notice==='deletedDone'&&deletedPayment&&onUndo;
-  return <div role="status" className={notice?'notice-banner activity-sticky-notice':'activity-notice'}>{notice?<><span>{text(notice)}</span>{showUndo&&<button type="button" className="text-button" onClick={()=>onUndo(deletedPayment)}>{text('undo')}</button>}</>:null}</div>;
+  return <div role="status" className={notice?'notice-banner activity-sticky-notice':'activity-notice'}>{notice?<><span>{text(notice)}</span>{showUndo&&<button type="button" className="text-button" onClick={()=>{focusPage();onUndo(deletedPayment);}}>{text('undo')}</button>}</>:null}</div>;
 }
 
 function ActivityDialogs({notice,deleted,api,onChanged,onRestored,closeDeleted,selectedTransaction,accounts,closePayment,ask}:{

@@ -25,6 +25,7 @@ import type { LedgerApi } from '../domain/api';
 import { LedgerApiError, ledgerSession } from '../domain/api';
 
 import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
+import {focusPage} from '../workspace-refresh';
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
@@ -518,7 +519,7 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     {!open&&uncertain&&<Unresolved entry={entry} message={message} busy={busy} onRetry={()=>void send()}/>}
     {!open&&!uncertain&&(message||undo)&&<div className="draft-result">
       <ManualMessage message={failure?draftCopy(language,'check'):message}/>
-      {undo&&!failure?.conflict&&<button type="button" className="text-button draft-undo" disabled={busy} onClick={()=>void remove()}>{draftCopy(language,'undo')}</button>}
+      {undo&&!failure?.conflict&&<button type="button" className="text-button draft-undo" disabled={busy} onClick={()=>{focusPage();void remove();}}>{draftCopy(language,'undo')}</button>}
     </div>}
     {open&&<EntrySheet onClose={dismiss}>
       <EntryForm key={entry.requestId} timeZone={timeZone} history={history} api={api} accounts={accounts} entry={entry} setEntry={editEntry} busy={busy} scanBusy={scanBusy} uncertain={uncertain} message={message} onSubmit={submit} onCancel={dismiss} onCategoryCleanup={cleanup} needsCurrencyConfirmation={currencyNeedsConfirmation(confirmedCurrency,entry.currency)} onConfirmCurrency={()=>setConfirmedCurrency(entry.currency)}>

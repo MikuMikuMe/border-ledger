@@ -469,6 +469,25 @@ describe('Pulse Add',()=>{
       expect(writes).toHaveLength(2);
     }finally{dispose();}
   });
+  it('shows that categories load again after Retry and keeps the cursor in their field',async()=>{
+    let answer:(value:unknown)=>void=()=>{},reads=0;
+    const api:LedgerApi=async <T>(path:string)=>{
+      if(path!=='/api/categories')return (path.includes('/manual-matches')?{matches:[]}:null) as T;
+      if(!reads++)throw new Error('offline');
+      return await new Promise<unknown>(resolve=>{answer=resolve;}) as T;
+    };
+    const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+    const button=(name:string)=>[...host.querySelectorAll('button')].find(node=>node.textContent===name);
+    try{
+      await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'a',name:'Chequing',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
+      await act(async()=>button('Add transaction')!.click());
+      await act(async()=>button('Retry')!.click());
+      expect(host.querySelector('.draft-category [role=status]')?.textContent).toBe('Loading categories…');
+      expect(document.activeElement).toBe(host.querySelector('.draft-category [role=combobox]'));
+      await act(async()=>answer({categories:[{name:'Food',archived:false}]}));
+      expect(host.querySelector('.draft-category [role=status]')).toBeNull();
+    }finally{act(()=>root.unmount());host.remove();}
+  });
   it('ignores an Undo failure arriving after a newer edit',async()=>{
     let reject!:(error:Error)=>void;
     const pending=new Promise<never>((_,fail)=>{reject=fail;});
@@ -550,7 +569,9 @@ describe('Pulse Add',()=>{
       change(field('Account'),'b');change(field('Currency'),'USD');
       await act(async()=>{submit();submit();});
       expect(writes).toHaveLength(1);
+      const page=document.body.appendChild(document.createElement('div'));page.id='workspace';page.tabIndex=-1;
       await act(async()=>button('Undo').click());
+      expect(document.activeElement).toBe(page);page.remove();
       expect(writes[1]).toMatchObject({path:'/api/transactions/by-id/delete',body:{transactionId:'new-payment',expectedRevision:0}});
       await act(async()=>button('Add transaction').click());
       expect([field('Account').value,field('Currency').value]).toEqual(['b','USD']);

@@ -53,7 +53,7 @@ import './components/pulse-preferences.css';
 import { ManualTransactions } from './components/ManualTransactions';
 import { readTheme, setTheme, type Theme } from './theme';
 import { mapApiPreferences, type AppAccount, type ReportingPreferences } from './workspace-records';
-import {RouteRefresh, usePullToRefresh, useWorkspaceData} from './workspace-refresh';
+import {focusPage, RouteRefresh, usePullToRefresh, useWorkspaceData} from './workspace-refresh';
 
 import type {CurrencyTotals} from './workspace-report-chart';
 import type {PendingPlaidConnection,ReportingField} from './AccountsView';
@@ -589,7 +589,7 @@ function WorkspaceApp() {
         {actionNotice ? <div className="notice-banner app-notice" role="status"><CircleHelp size={17} /><span>{noticeText(actionNotice, t, language)}</span><button type="button" className="icon-button" onClick={() => {setActionNotice(null);pageContentRef.current?.focus({preventScroll:true});}} aria-label={t("Dismiss action notice")}><X size={16} /></button></div> : null}
 
         {failed && (workspaceStatus==='ready'||activeView!=='overview') && <div className="notice-banner workspace-refresh-error" role="alert">
-          {t('Refresh failed. Try again.')} <button type="button" className="text-button" onClick={()=>void refreshWorkspace(false,true)}>{t('Retry')}</button>
+          {t('Refresh failed. Try again.')} <button type="button" className="text-button" onClick={()=>{focusPage();void refreshWorkspace(false,true);}}>{t('Retry')}</button>
         </div>}
         <RouteRefresh.Provider value={route}>
         <div className={`page-content ${pullDistance>0?'is-pulling':''}`} id="workspace" tabIndex={-1} ref={pageContentRef}

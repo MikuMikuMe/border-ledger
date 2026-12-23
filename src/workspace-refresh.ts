@@ -20,6 +20,9 @@ export function useRouteSnapshot<T>(cache: RouteSnapshot<T>, api: LedgerApi, que
   return [current?.query === query ? current.value : null, publish, current?.value] as const;
 }
 
+// A button that goes away when pressed would drop the keyboard focus to the top of the page.
+export const focusPage = () => document.getElementById('workspace')?.focus({preventScroll: true});
+
 // A manual check also reloads the active page's own reads without remounting its editors.
 export function useRouteRevision(reading = false) {
   const route = useContext(RouteRefresh);
