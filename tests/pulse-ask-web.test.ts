@@ -398,6 +398,8 @@ describe('Pulse Ask failure',()=>{
       expect(screen.host.textContent).toContain('Reviewed payload');
       expect(screen.host.textContent).toContain(config.endpoint);
       await screen.click('Send once');
+      expect(screen.host.querySelector('textarea')?.value).toBe('');
+      expect(screen.host.querySelector('.ask-question')?.textContent).toBe('Explain this change');
       await screen.click('Stop');
       await act(async()=>finish({version:1,operation:'confirm',analysis:'Late result'}));
       expect(screen.host.textContent).not.toContain('Late result');

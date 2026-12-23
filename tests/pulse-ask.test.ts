@@ -246,9 +246,49 @@ it('brings back a question for the AI after a payment, although the ledger alone
   expect(back.turns.map(turn=>turn.question)).toEqual(['What changed?',question]);
   expect(back.returned).toEqual({index:1,paymentId:'rail'});
 });
+describe('Pulse Ask field',()=>{
+  // The reply to an approved question, held until the test lets it go.
+  async function approved(){
+    let answer!:(error?:unknown)=>void;
+    const held=new Promise<void>((resolve,reject)=>{answer=error=>error?reject(error):resolve();});
+    const send:AskServices['send']=async(body,signal)=>{
+      if(body.operation!=='confirm')return reviewQuestion(body,signal);
+      await held;
+      return {version:1,operation:'confirm',analysis:'Rail rose.'};
+    };
+    const thread=new AskThread({identity,evidence:selection,config,detailsAllowed:false},{read,send},()=>{});
+    thread.edit('Why the increase?');
+    await thread.preview();
+    expect([thread.draft,thread.outgoing]).toEqual(['Why the increase?','']);
+    const done=thread.confirm();
+    expect([thread.draft,thread.outgoing]).toEqual(['','Why the increase?']);
+    return {thread,done,answer};
+  }
+  it('is empty once an approved question is sent, and stays empty with the answer',async()=>{
+    const {thread,done,answer}=await approved();
+    answer();
+    await done;
+    expect([thread.draft,thread.outgoing,thread.turns[0].question]).toEqual(['','','Why the increase?']);
+  });
+  it.each(['a failure','Stop','leaving'])('gets the question back after %s',async how=>{
+    const {thread,done,answer}=await approved();
+    if(how==='Stop')thread.stop();
+    if(how==='leaving')thread.close();
+    answer(Error('offline'));
+    await done;
+    expect([thread.draft,thread.outgoing,thread.turns]).toEqual(['Why the increase?','',[]]);
+  });
+  it('keeps the next question, and leaves the failed one in view',async()=>{
+    const {thread,done,answer}=await approved();
+    thread.edit('And next month?');
+    answer(Error('offline'));
+    await done;
+    expect([thread.draft,thread.outgoing]).toEqual(['And next month?','Why the increase?']);
+  });
+});
 describe('Pulse Ask web search',()=>{
   const words='Union Station opening hours';
-  const spoken=(analysis:string,search:string|null)=>({version:1,operation:'confirm',analysis,reply:{answer:analysis,next:[],remember:null,unchecked:[],steps:[],search,sources:[]}}) as const;
+  const spoken=(analysis:string,search:string|null):Awaited<ReturnType<AskServices['send']>>=>({version:1,operation:'confirm',analysis,reply:{answer:analysis,next:[],remember:null,unchecked:[],steps:[],search,sources:[]}});
   // The first question brings the offer. What happens to the search itself differs for each test.
   async function offered(searching:(operation:string)=>unknown){
     const send:AskServices['send']=async(body,signal)=>{

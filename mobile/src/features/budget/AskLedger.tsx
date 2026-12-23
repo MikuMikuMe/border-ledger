@@ -1,9 +1,10 @@
-import React,{useLayoutEffect,useReducer,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useReducer,useRef,useState} from 'react';
 import {Linking,Pressable,Text,TextInput,useWindowDimensions,View} from 'react-native';
 import {AskThread,type AskContext,type Turn} from '../../../../shared/ask-thread';
 import {providerNames} from '../../../../shared/pulse-settings-editor';
 import {answerPayments} from '../../../../shared/pulse-ask';
 import {evidenceAmount} from '../../../../shared/spending-series';
+import {hideKeyboard} from '../../components/ui/DetailModal';
 import {PulseSwitch} from '../../components/ui/PulseControls';
 import type {EvidenceScope} from '../../../../shared/pulse-navigation';
 import {askCopy} from '../../../../shared/i18n/ask';
@@ -383,7 +384,7 @@ function useThread(context:AskContext){
   useLayoutEffect(()=>{
     if(draft.current)thread.edit(draft.current);
     void thread.open();
-    return ()=>{draft.current=thread.draft;thread.close();};
+    return ()=>{thread.close();draft.current=thread.draft;};
   },[thread]);
   return {thread,approvalScope};
 }
@@ -501,20 +502,34 @@ function useNewest(thread:AskThread){
   return {newest,onLayout};
 }
 
+// Make room for the review or the answer, but not while the next question is being typed.
+function useKeyboardAway(thread:AskThread){
+  const newest=thread.outgoing||thread.review||thread.turns.at(-1);
+  const typing=Boolean(thread.draft)&&!thread.review;
+  useEffect(()=>{if(newest&&!typing)hideKeyboard();},[newest]);
+}
+
+function OutgoingQuestion({dark,thread}:{dark:boolean;thread:AskThread}){
+  return thread.outgoing?<Bubble dark={dark} question={thread.outgoing}/>:null;
+}
+
+function isTalking({turns,review,outgoing}:AskThread){return turns.length>0||Boolean(review||outgoing);}
+
 export function AskLedger({dark,context,onEvidence,periods,children}:Props){
   const {thread,approvalScope}=useThread(context);
   const composer=<Composer dark={dark} thread={thread}/>;
   const pinned=useRouteFooter(composer);
   const {newest,onLayout}=useNewest(thread);
-  const talking=thread.turns.length>0||Boolean(thread.review);
+  useKeyboardAway(thread);
   return <View style={{gap:20}}>
     <ScopeRow dark={dark} thread={thread} periods={periods}/>
     <View onLayout={onLayout} style={{gap:28}}>
-      {!talking&&<Welcome dark={dark} thread={thread}/>}
+      {!isTalking(thread)&&<Welcome dark={dark} thread={thread}/>}
       {thread.turns.map((turn,index)=><View key={index+turn.question} ref={!thread.review&&index===thread.turns.length-1?newest:undefined} collapsable={false}>
         <Answer turn={turn} thread={thread} dark={dark} onEvidence={onEvidence}/>
       </View>)}
       {thread.review&&<View ref={newest} collapsable={false}><ReviewCard dark={dark} thread={thread}/></View>}
+      <OutgoingQuestion dark={dark} thread={thread}/>
       <AskDiscovery dark={dark} model={thread.discoveries}/>
       {thread.turns.length>0&&<PuzzleCard dark={dark} thread={thread}/>}
     </View>

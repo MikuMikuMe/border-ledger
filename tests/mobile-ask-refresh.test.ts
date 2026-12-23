@@ -7,10 +7,11 @@ import {chartSeries} from '../shared/spending-series';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');
 const {create,act}=require('react-test-renderer');
+const dismiss=vi.hoisted(()=>vi.fn());
 const ports=vi.hoisted(()=>({execute:vi.fn(),executePulse:vi.fn(),readReportEvidence:vi.fn(),readModeView:vi.fn(),readReporting:async()=>({reportingTimezone:'America/Toronto'})}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   TurboModuleRegistry:{getEnforcing:()=>ports},findNodeHandle:()=>null,AppState:{currentState:'active',addEventListener:()=>({remove(){}})},
-  Keyboard:{addListener:()=>({remove(){}}),metrics:()=>null},Dimensions:{get:()=>({height:768})},
+  Keyboard:{addListener:()=>({remove(){}}),metrics:()=>null,dismiss},Dimensions:{get:()=>({height:768})},
   NativeModules:{},Platform:{OS:'android'},Image:'Image',Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',
   ScrollView:'ScrollView',KeyboardAvoidingView:'KeyboardAvoidingView',Linking:{openURL:vi.fn()},RefreshControl:'RefreshControl',StyleSheet:{create:(v:unknown)=>v},useWindowDimensions:()=>({width:390,fontScale:1}),
 }));
@@ -209,6 +210,33 @@ it('renders the approved AI explanation alongside the local budget answer',async
     for(const label of ['Why?','Hours, example.org'])expect(control(label).style.minHeight).toBe(48);
     await press('Check the numbers');
     expect(text()).toContain('You have 150.00 CAD left in your plan.');
+  }finally{act(()=>tree.unmount());}
+});
+
+it('closes the keyboard for the review and the answer, and empties the field only once the question is sent',async()=>{
+  const identity={userId:'ux-user',ledgerId:'ux-ledger'};
+  ports.readReportEvidence.mockResolvedValue(JSON.stringify({report:report({...march,ownerId:identity.userId,ledgerId:identity.ledgerId},[purchase('rail',35000)])}));
+  const {tree,control,type,press}=await mount();
+  try{
+    type(question,'Is this normal for me?');
+    dismiss.mockClear();
+    ports.executePulse.mockImplementationOnce(async(body:string)=>JSON.stringify({version:1,operation:'preview',...identity,
+      proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300},
+      disclosure:{...JSON.parse(body).change,endpoint:'https://example.org',model:'sample',configurationRevision:'r1',prompt:reviewed({question:'Is this normal for me?'})}}));
+    await press('Send question');
+    expect(control(question).value).toBe('Is this normal for me?');
+    expect(dismiss).toHaveBeenCalledOnce();
+    let fail!:(error:unknown)=>void;
+    ports.executePulse.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject;}));
+    await press('Send once');
+    expect(control(question).value).toBe('');
+    expect(dismiss).toHaveBeenCalledTimes(2);
+    await act(async()=>fail(Error('offline')));
+    expect(control(question).value).toBe('Is this normal for me?');
+    type(question,'How much did I spend?');
+    await press('Send question');
+    expect(control(question).value).toBe('');
+    expect(dismiss).toHaveBeenCalledTimes(3);
   }finally{act(()=>tree.unmount());}
 });
 

@@ -220,7 +220,7 @@ function useThread(api:LedgerApi,context:AskContext){
     return ()=>{
       window.removeEventListener('focus',recheck);
       document.removeEventListener('visibilitychange',recheck);
-      draft.current=thread.draft;thread.close();
+      thread.close();draft.current=thread.draft;
     };
   },[thread]);
   return {thread,approvalScope};
@@ -377,13 +377,14 @@ function Composer({thread}:{thread:AskThread}){
 export function AskLedger({api,context,onEvidence,periods,children}:Props){
   const {t}=useAskCopy();
   const {thread,approvalScope}=useThread(api,context);
-  const {review,turns}=thread;
+  const {review,outgoing,turns}=thread;
   return <section className="pulse-ask" aria-label={t('title')}>
     <ScopeRow thread={thread} periods={periods}/>
     <div className="ask-story">
-      {!turns.length&&!review&&<Welcome thread={thread}/>}
+      {!turns.length&&!review&&!outgoing&&<Welcome thread={thread}/>}
       {turns.map((turn,index)=><Answer key={index+turn.question} turn={turn} thread={thread} onEvidence={onEvidence}/>)}
       {review&&<RequestReview thread={thread} review={review}/>}
+      {outgoing&&<article><h3 className="ask-question">{outgoing}</h3></article>}
       <AskDiscovery model={thread.discoveries}/>
       {turns.length>0&&<PuzzleCard thread={thread}/>}
     </div>

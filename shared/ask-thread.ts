@@ -26,6 +26,14 @@ function providerNotice(error:unknown):ProviderNotice|null{
   if(error.status===422)return 'providerAuth';
   return error.status===429?'providerLimit':'provider';
 }
+const ownReasons=['scope','budget','coverage','merchant','unanswered'] as const;
+function failureStatus(error:unknown,waiting:boolean):AskStatus{
+  const known=ownReasons.find(code=>error instanceof Error&&code===error.message);
+  if(known)return known;
+  if(!waiting)return 'failed';
+  if(notSent(error))return 'notSent';
+  return providerNotice(error)?'provider':'unknown';
+}
 const disabled={merchantSummary:false,transactionDetails:false};
 
 export function askContext(identity:AskIdentity|null|undefined,evidence:EvidenceScope|undefined,config:Provider|undefined,detailsAllowed:boolean):AskContext|null{
@@ -112,6 +120,8 @@ export class AskThread {
   discoveries?:AskDiscoveries;
   returned?:Pick<ReturnPoint,'index'|'paymentId'>;
   draft='';
+  /** The approved question that is on its way. It has left the field, and comes back when there is no answer. */
+  outgoing='';
   turns:Turn[]=[];
   review:Review|null=null;
   saved=disabled;
@@ -127,7 +137,7 @@ export class AskThread {
   get sharingLocked(){return this.busy||Boolean(this.sharingReview);}
   remember(turn:Turn,paymentId:string){
     returns.set(this.context.evidence,{
-      draft:this.draft,scope:scopeKey(turn.answer),index:this.turns.indexOf(turn),paymentId,
+      draft:this.draft||this.outgoing,scope:scopeKey(turn.answer),index:this.turns.indexOf(turn),paymentId,
       turns:this.turns.map(({question,answer,explanation})=>({question,omit:answer.scenario??undefined,ai:Boolean(explanation)})),
     });
   }
@@ -246,6 +256,13 @@ export class AskThread {
     this.pending=undefined;
     this.review=null;
     this.sharingReview=undefined;
+    this.giveBack();
+  }
+  // Never over a next question that was typed meanwhile. The unanswered one then stays above the field.
+  private giveBack(){
+    if(!this.outgoing||this.draft)return;
+    this.draft=this.outgoing;
+    this.outgoing='';
   }
   edit(value:string){
     returns.delete(this.context.evidence);
@@ -277,27 +294,24 @@ export class AskThread {
     this.status=waiting?'stopped':null;
     this.review=null;
     this.sharingReview=undefined;
+    this.giveBack();
     this.render();
   }
   private failed(error:unknown){
-    const waiting=this.status==='waiting',reason=error instanceof Error?error.message:'';
+    this.status=failureStatus(error,this.status==='waiting');
     this.review=null;
     this.sharingReview=undefined;
-    this.notice=null;
-    if(reason==='scope'){
+    this.notice=this.status==='provider'?providerNotice(error):null;
+    this.giveBack();
+    if(this.status==='scope'){
       this.turns=[];
       this.discoveries?.close();
       this.discoveries=undefined;
     }
-    const known=(['scope','budget','coverage','merchant','unanswered'] as const).find(code=>code===reason);
-    if(known){this.status=known;return;}
-    if(waiting&&notSent(error)){this.status='notSent';return;}
-    const notice=waiting?providerNotice(error):null;
-    if(notice){this.notice=notice;this.status='provider';return;}
-    this.status=waiting?'unknown':'failed';
   }
-  private async run(status:'reading'|'waiting',work:(signal:AbortSignal)=>Promise<void>){
+  private async run(status:'reading'|'waiting',work:(signal:AbortSignal)=>Promise<void>,outgoing=''){
     if(this.busy)return;
+    this.outgoing=outgoing;
     const controller=this.pending=new AbortController();
     this.status=status;
     this.render();
@@ -324,6 +338,7 @@ export class AskThread {
     returns.delete(this.context.evidence);
     this.turns=[...this.turns,turn].slice(-12);
     if(this.draft===draft)this.draft='';
+    this.outgoing='';
     this.shareBudget=false;
     this.status='done';
   }
@@ -448,6 +463,7 @@ export class AskThread {
     const review=this.review;
     if(!review || this.busy)return;
     this.review=null;
+    this.draft='';
     this.shareBudget=false;
     const {change,answer}=review;
     const {question,merchantSummary,transactionDetails}=change.ask!;
@@ -458,7 +474,7 @@ export class AskThread {
       const spoken=checkedAnalysis(reply);
       const fresh=await this.facts(signal,question,undefined,false);
       if(scopeKey(answer)!==scopeKey(fresh))throw Error('scope');
-      if(!signal.aborted)this.publish({question,answer:fresh,...spoken,shared},question);
-    });
+      if(!signal.aborted)this.publish({question,answer:fresh,...spoken,shared},'');
+    },question);
   }
 }
