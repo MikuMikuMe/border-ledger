@@ -188,7 +188,7 @@ function AnalysisControls({dark,configuration,call,mode,setMode,from,setFrom,to,
   return <>
     <MerchantAlignment dark={dark} configuration={configuration} call={call} onChanged={reset}/>
     <Copy dark={dark}>{translateUi("Analysis:")} {translateUi(scopeLabels[mode])}</Copy>
-    <Action dark={dark} label={translateUi("Switch to ")+translateUi(scopeLabels[alternateScope[mode]]).toLocaleLowerCase(localeState.language)} onPress={()=>{setMode(alternateScope[mode]);reset();}}/>
+    <Action dark={dark} label={translateUi("Switch to {value1}", {value1: translateUi(scopeLabels[alternateScope[mode]]).toLocaleLowerCase(localeState.language)})} onPress={()=>{setMode(alternateScope[mode]);reset();}}/>
     <DateField dark={dark} label={translateUi("From (YYYY-MM-DD)")} title={translateUi("Choose analysis start date")} value={from} onChange={value=>{setFrom(value);reset();}}/>
     <DateField dark={dark} label={translateUi("To (YYYY-MM-DD)")} title={translateUi("Choose analysis end date")} value={to} onChange={value=>{setTo(value);reset();}}/>
     <View style={{flexDirection:'row',alignItems:'center',gap:12}}>

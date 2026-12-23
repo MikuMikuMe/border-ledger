@@ -124,6 +124,7 @@ export default {
   "Show provider and privacy settings": ["Show provider and privacy settings", "显示提供者和隐私设置", "顯示提供者和隱私設定", "プロバイダーとプライバシー設定を表示", "Afficher les paramètres du fournisseur et de la confidentialité", "Mostrar el proveedor y la configuración de privacidad"],
   "Some exchange rates are unavailable.": ["Some exchange rates are unavailable.", "某些汇率是没有的。", "某些匯率是沒有的。", "一部の両替レートは利用できません。", "Certains taux de change ne sont pas disponibles.", "Algunos tipos de cambio no están disponibles."],
   "Switch to ": ["Switch to ", "切换到 ", "切換到 ", "切り替え先：", "Passez à ", "Cambiar a "],
+  "Switch to {value1}": ["Switch to {value1}", "切换到{value1}", "切換到{value1}", "切り替え先：{value1}", "Passez à {value1}", "Cambiar a {value1}"],
   "Target": ["Target", "目标", "目標", "ターゲット", "Objectif", "Meta"],
   "Target for {value1}": ["Target for {value1}", "{value1} 的目标", "{value1} 的目標", "{value1}の目標", "Objectif pour {value1}", "Objetivo para {value1}"],
   "The change was rejected. Check the details and try again.": ["The change was rejected. Check the details and try again.", "更改被拒绝。请检查细节并再次尝试。", "更改被拒絕。請檢查細節並再次嘗試。", "変更は拒否されました。詳細を確認し、もう一度お試しください。", "Le changement a été rejeté. Vérifiez les détails et essayez à nouveau.", "El cambio fue rechazado. Revisa los detalles e inténtalo de nuevo."],

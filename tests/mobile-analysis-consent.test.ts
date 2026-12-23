@@ -32,7 +32,7 @@ async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unkno
     .map((node:{props:{accessibilityLabel:string}})=>node.props.accessibilityLabel);
   const focus=(active:boolean)=>act(async()=>{tree.update(element(active));});
   // The monthly analysis starts folded under the conversation, on first opening and after a result.
-  const monthly=()=>act(async()=>{if(labels().includes(fold))control(fold).props.onPress();});
+  const monthly=()=>act(async()=>{const opening=labels().find(label=>label===fold||label.includes('月次'));if(opening)control(opening).props.onPress();});
   if(unfold)await monthly();
   return {control,enter,press,text,labels,focus,monthly,unmount:()=>act(()=>tree.unmount())};
 }
@@ -119,6 +119,19 @@ it.each([undefined,null,-1,1.5,'2'])('rejects an incompatible Budget preview rev
   }finally{screen.unmount();}
 });
 
+it('switches scope in one sentence in Japanese and Spanish',async()=>{
+ const {translatorFor}=await import('../shared/i18n');
+ expect(translatorFor('mobile','ja')('Switch to {value1}',{value1:'予算'})).toBe('切り替え先：予算');
+ expect(translatorFor('mobile','es')('Switch to {value1}',{value1:'presupuesto'})).toBe('Cambiar a presupuesto');
+ const language=await import('../mobile/src/i18n/mobile-language');
+ const locale=vi.spyOn(language,'useMobileLanguage').mockReturnValue({language:'ja',status:'idle',t:translatorFor('mobile','ja')});
+ try{
+  const screen=await renderAnalysis(async()=>JSON.stringify(initialSettings));
+  expect(screen.labels()).toContain('切り替え先：予算');
+  expect(screen.labels()).not.toContain('Switch to budget');
+  screen.unmount();
+}finally{locale.mockRestore();}
+});
 it('keeps the reviewed Android budget revision on run',async()=>{
   const budget={...preview,mode:'budget',budgetRevision:42};
   const execute=vi.fn<AnalysisExecute>(async action=>{
