@@ -77,6 +77,10 @@ function ProbeMotion({reduced,children}){
   return <ReducedMotionContext.Provider value={reduced||system}>{children}</ReducedMotionContext.Provider>;
 }
 
+const isDark=(mode,scheme)=>mode==='System'?scheme==='dark':mode==='Dark';
+const seedOwner=seed=>seed==='conditions-second'?secondOwner:homeOwner;
+const showsAbout=state=>state?.routes[state.index]?.name==='About';
+
 export default function JourneyHost() {
   const scheme=useColorScheme();
   const [session,setSession]=useState(null);
@@ -88,15 +92,15 @@ export default function JourneyHost() {
   useEffect(()=>{
     NativeSession.getSnapshot().then(value=>{if(value.state==='signed_out')setSession(value);}).catch(()=>{});
   },[]);
-  const dark=display.appearanceMode==='System'?scheme==='dark':display.appearanceMode==='Dark';
+  const dark=isDark(display.appearanceMode,scheme);
   if(!session)return <Text>Waiting for signed-out probe</Text>;
   return <SafeAreaProvider><MobileLanguageProvider key={locale} bridge={bridge} epoch={null} active>
     <StatusBar barStyle={statusBarStyle(seed?'shell':'login',dark)}/><AppUpdateCenter dark={dark} active sensitive={!seed} about={about}>
       {seed?.startsWith('conditions')&&<ConditionsBar seed={seed} onSeed={setSeed}/>}
       <ProbeMotion reduced={display.reducedMotion}>
-      <NavigationContainer theme={dark?DarkTheme:DefaultTheme} onStateChange={state=>setAbout(state?.routes[state.index]?.name==='About')}>
+      <NavigationContainer theme={dark?DarkTheme:DefaultTheme} onStateChange={state=>setAbout(showsAbout(state))}>
         <Stack.Navigator>
-          {seed?<Stack.Screen name="Shell" options={{headerShown:false}}>{({navigation})=><AppShellScreen key={seed} identity={seed==='conditions-second'?secondOwner:homeOwner} dark={dark} initialDestination="overview" onAbout={()=>navigation.navigate('About')} onSignOut={async()=>setSeed(null)}/>}</Stack.Screen>:<>
+          {seed?<Stack.Screen name="Shell" options={{headerShown:false}}>{({navigation})=><AppShellScreen key={seed} identity={seedOwner(seed)} dark={dark} initialDestination="overview" onAbout={()=>navigation.navigate('About')} onSignOut={async()=>setSeed(null)}/>}</Stack.Screen>:<>
             <Stack.Screen name="Seed" options={{headerShown:false}}>{({navigation})=><SeedChooser navigation={navigation} onSeed={setSeed} onLocale={setLocale} locale={locale}/>}</Stack.Screen>
             <Stack.Screen name="Login" options={{headerShown:false}}>{({navigation})=><LoginScreen session={session} display={display} active onAppearance={async mode=>setDisplay(current=>({...current,appearanceMode:mode}))} onAbout={()=>navigation.navigate('About')} onSignIn={async()=>navigation.navigate('Seed')}/>}</Stack.Screen>
           </>}

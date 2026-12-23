@@ -220,26 +220,33 @@ export const Recurring={onChanged:subscription,readPage:recurringPort('readPage'
 
 // A reviewed question can be sent once, and only exactly as reviewed.
 let reviewedAsk;
-function askProbe({version,operation,change,proof}){
-  if(operation==='preview'){
-    const issued={previewHash:'a'.repeat(64),nonce:createProbeIdentifier(),expiresAt:Math.floor(Date.now()/1000)+300};
-    reviewedAsk=JSON.stringify([change,issued]);
-    return JSON.stringify({version,operation,userId:owner.userId,ledgerId:owner.ledgerId,proof:issued,disclosure:{...change,
-      endpoint:'https://example.org',model:'sample-model',configurationRevision:'synthetic-revision',prompt:'Synthetic rules\n'+JSON.stringify({question:change.ask?.question,months:[],shops:[],plan:{},bills:[],aboutThem:[]})}});
-  }
+function askPreview({version,operation,change}){
+  const issued={previewHash:'a'.repeat(64),nonce:createProbeIdentifier(),expiresAt:Math.floor(Date.now()/1000)+300};
+  reviewedAsk=JSON.stringify([change,issued]);
+  return JSON.stringify({version,operation,userId:owner.userId,ledgerId:owner.ledgerId,proof:issued,disclosure:{...change,
+    endpoint:'https://example.org',model:'sample-model',configurationRevision:'synthetic-revision',prompt:'Synthetic rules\n'+JSON.stringify({question:change.ask?.question,months:[],shops:[],plan:{},bills:[],aboutThem:[]})}});
+}
+// A made-up reply in the shape of a real one. It shows how the page treats an answer, not how good an AI is.
+function askReply({web}){
+  const answer='You have CAD 150.00 left in this month’s entertainment plan. Your CAD 20.00 cinema pass is due Dec 28, so setting that aside leaves CAD 130.00.';
+  return {answer,next:['How am I doing on dining?','What bills are coming up?'],remember:'You are saving for a trip to Japan in spring.',unchecked:[],steps:[{what:'spending',about:'Dining'},{what:'cash'},{what:'bills'}],search:web?null:'cinema ticket price Toronto',sources:web?[{title:'Ticket prices',url:'https://example.org/prices'}]:[]};
+}
+function askProbe(request){
+  const {version,operation,change,proof}=request;
+  if(operation==='preview')return askPreview(request);
   const reviewed=reviewedAsk;
   reviewedAsk=undefined;
   if(operation!=='confirm'||JSON.stringify([change,proof])!==reviewed)throw Error('Review needed');
   if(conditions.provider==='refuses')throw Object.assign(Error('Provider refused'),{code:'provider_authentication'});
-  // A made-up reply in the shape of a real one. It shows how the page treats an answer, not how good an AI is.
-  const answer='You have CAD 150.00 left in this month’s entertainment plan. Your CAD 20.00 cinema pass is due Dec 28, so setting that aside leaves CAD 130.00.';
-  return JSON.stringify({version,operation,analysis:answer,reply:{answer,next:['How am I doing on dining?','What bills are coming up?'],remember:'You are saving for a trip to Japan in spring.',unchecked:[],steps:[{what:'spending',about:'Dining'},{what:'cash'},{what:'bills'}],search:change.ask.web?null:'cinema ticket price Toronto',sources:change.ask.web?[{title:'Ticket prices',url:'https://example.org/prices'}]:[]}});
+  const reply=askReply(change.ask);
+  return JSON.stringify({version,operation,analysis:reply.answer,reply});
 }
+const comparesHousekeeping=request=>request.operation==='housekeeping'&&seed.id.startsWith('comparison-');
 function executePulse(body){
   const request=JSON.parse(body);
   if(request.change?.kind==='text')return Promise.resolve(body).then(()=>askProbe(request));
   if(publicProbe&&request.change?.tool==='web_search')return publicProbe(body);
-  if(request.operation==='housekeeping'&&seed.id.startsWith('comparison-'))return housekeepingProbe(request,seed);
+  if(comparesHousekeeping(request))return housekeepingProbe(request,seed);
   return (categories?.executePulse??settingsPulse)(body);
 }
 export const Analysis={execute:(action,body)=>receiptProbe(action,body,probeAnalysis),executePulse};
