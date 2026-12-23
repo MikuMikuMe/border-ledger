@@ -54,9 +54,11 @@ function moneyFormatter({code: currency, minorUnitDigits: digits}: CurrencyMeta,
 export function formatMoney(amountMinor: number, currency: CurrencyCode, options?: Intl.NumberFormatOptions, registryOrLocale?: CurrencyRegistry | string) {
   const registry = typeof registryOrLocale === 'string' ? undefined : registryOrLocale;
   const meta = getCurrencyMeta(currency, registry);
-  if (!meta || !Number.isSafeInteger(amountMinor)) throw new RangeError('Invalid currency or amount.');
+  // An amount from outside the registry still shows as plain text; one odd value must not blank the page.
+  if (!meta || !Number.isSafeInteger(amountMinor)) return `${currency} ${amountMinor}`;
   const tag = typeof registryOrLocale === 'string' ? registryOrLocale : currency === 'CAD' ? 'en-CA' : 'zh-CN';
-  const formatter = moneyFormatter(meta, tag, options);
+  let formatter: Intl.NumberFormat;
+  try { formatter = moneyFormatter(meta, tag, options); } catch { return `${currency} ${exactDecimal(amountMinor, meta)}`; }
   return formatDecimal(formatter, exactDecimal(amountMinor, meta));
 }
 
@@ -67,6 +69,7 @@ export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode
 /** “−CAD 30.00”: the sign, the currency, the amount. */
 export function formatSigned(amountMinor: number, currency: CurrencyCode, locale?: string) {
   const sign = amountMinor > 0 ? '+' : amountMinor < 0 ? '−' : '';
+  if (!getCurrencyMeta(currency) || !Number.isSafeInteger(amountMinor)) return `${sign}${currency} ${amountMinor === 0 ? 0 : Math.abs(amountMinor)}`;
   return `${sign}${currency}\u00a0${formatMoney(Math.abs(amountMinor), currency, { style: 'decimal' }, locale)}`;
 }
 
@@ -76,7 +79,13 @@ function dateCacheKey(locale: string, options?: Intl.DateTimeFormatOptions) {
   return singleOption(options, 'year') ? locale + ':year' : null;
 }
 
+function validDate(date: string) {
+  return typeof date === 'string' && !Number.isNaN(new Date(`${date}T12:00:00Z`).valueOf());
+}
+
 export function formatDate(date: string, options?: Intl.DateTimeFormatOptions, locale = 'en-CA') {
+  // A missing or half-typed date shows as written, never as a thrown range error.
+  if (!validDate(date)) return typeof date === 'string' ? date : '';
   const key = dateCacheKey(locale, options);
   let entry = key === null ? undefined : dateFormats.get(key);
   if (!entry) {

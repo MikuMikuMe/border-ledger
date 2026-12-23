@@ -124,7 +124,8 @@ function formatExactMoney(money:MoneyStyle&{value:string}){
 }
 export function formatMoney(value:string,currency:string,currencyDisplay:'symbol'|'code'='symbol', locale?: string):string {
   const meta=currencyByCode.get(currency);
-  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay,locale}):`${currency} ${value}`;
+  // Odd text from outside, such as a decimal where whole minor units are expected, is shown as it is.
+  return meta&&/^-?\d+$/.test(value)?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay,locale}):`${currency} ${value}`;
 }
 export function formatReportAmount(amount:string,currency:string, locale?: string) {
   return formatMoney(amount,currency,'code', locale).replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
@@ -136,6 +137,7 @@ export function amountWithCode(value:string,currency:string,locale?:string){
 }
 /** The agreed signed form, as formatSigned writes it, from exact minor-unit text. */
 export function signedAmount(value:string,currency:string,locale?:string){
+  if(!/^-?\d+$/.test(value))return `${currency} ${value}`;
   const minor=BigInt(value),sign=minor>0n?'+':minor<0n?'−':'';
   return sign+currency+'\u00a0'+formatReportAmount(String(minor<0n?-minor:minor),currency,locale);
 }
@@ -144,7 +146,7 @@ export function monthLabel(month:string,locale?:string){
   return Number.isNaN(date.getTime())?month:new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:'UTC'}).format(date);
 }
 export function dayLabel(value:string,locale?:string){
-  return shortDate(value.slice(0,10),locale)??value;
+  return typeof value==='string'?shortDate(value.slice(0,10),locale)??value:String(value??'');
 }
 
 /** The server names a rhythm in capitals: MONTHLY reads as Monthly. */

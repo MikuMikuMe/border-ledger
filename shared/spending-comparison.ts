@@ -34,6 +34,9 @@ function periodMonths(start:Date,end:Date) {
 
 export function analysisPeriodLabel(from:string,to:string,locale:Locale='en') {
   const start=new Date(from+'T00:00:00Z'), end=new Date(to+'T00:00:00Z');
+  // A missing or unreadable date shows as given; one odd period must not blank the page.
+  if(Number.isNaN(start.valueOf()))return from||'';
+  if(Number.isNaN(end.valueOf()))return to||'';
   const {sameMonth,fullMonth}=periodMonths(start,end);
   if (locale === 'en' && sameMonth) return englishMonthLabel(start,end,fullMonth);
   const formatter = new Intl.DateTimeFormat(locale === 'en' ? 'en-CA' : locale, {

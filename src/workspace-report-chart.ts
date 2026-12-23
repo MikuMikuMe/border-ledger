@@ -97,7 +97,10 @@ export function chartDataForRange(range: ChartRange, report: OverviewReport, inc
 }
 
 function chartDate(value: string, locale: string, options: Intl.DateTimeFormatOptions) {
-  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...options }).format(new Date(`${value}T12:00:00Z`));
+  const date = new Date(`${value}T12:00:00Z`);
+  // A bank row with a missing or odd date shows as it is; it must not stop the chart drawing.
+  if (Number.isNaN(date.valueOf())) return value;
+  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...options }).format(date);
 }
 
 export function chartEntryLabel(day: string, range: ChartRange, language: Locale) {
