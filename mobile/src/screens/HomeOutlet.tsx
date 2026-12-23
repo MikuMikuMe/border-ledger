@@ -4,7 +4,7 @@ import {useMobileLanguage} from '../i18n/mobile-language';
 import type {FinanceController} from '../features/finance/FinanceController';
 import type {Lens,Report} from '../features/finance/contracts';
 import {focusAccessibility,useAccessibilityReturnFocus,type FocusTarget} from '../features/finance/accessibilityFocus';
-import {Action,OverviewView,ReportPeriodPicker,Status,type AnalysisPeriod} from '../features/finance/FinanceViews';
+import {Action,OverviewView,ReportPeriodPicker,Status,reloading,type AnalysisPeriod} from '../features/finance/FinanceViews';
 import {CategorySpending} from '../features/finance/CategorySpending';
 import {ReportDetails} from '../features/finance/ReportDetails';
 import {errorState,reportView} from '../features/finance/model';
@@ -252,7 +252,7 @@ function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{re
   const data=current?.data,quick=quickLook(home,data);
   return <>
     <Controls {...context} report={report} scope={scope}/>
-    {state.phase!=='ready'&&<Status dark={dark} state={state} label={t('report')} onRetry={reload}/>}
+    {state.phase!=='ready'&&!reloading(state)&&<Status dark={dark} state={state} label={t('report')} onRetry={reload}/>}
     <ReportContent {...context} current={current} ready={state.phase==='ready'} awaitingDefault={awaitingDefault}/>
     {showsFilters(quick,controller.lens)&&<Filters {...context} report={report}/>}
     {!quick&&scope&&<HomeCategories {...context} scope={scope} data={data}/>}

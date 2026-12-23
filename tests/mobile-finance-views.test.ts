@@ -466,11 +466,28 @@ describe('native financial view fixtures and accessibility',()=>{
     act(()=>tree.root.findByProps({accessibilityLabel:'Dismiss Activity filters'}).props.onPress());
     expect(labels()).not.toContain('Currency: CNY');
   });
-  it.each(['loading','offline','error','locked'])('renders %s with a labeled retry and live status',phase=>{
-    const tree=render(ActivityView,{...actions,dark:false,state:{phase,data:null,message:phase==='loading'?null:'Recoverable fixture status'},filters:{},selected:null});
-    expect(text(tree)).toContain(phase==='loading'?'Loading':'Recoverable fixture status');
+  const retries=(tree:any)=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Refresh Activity');
+  const words=(tree:any)=>tree.root.findAllByType('Text').map((n:any)=>n.children.join('')).join(' | ');
+  const spinners=(tree:any)=>tree.root.findAll((n:any)=>n.type==='ActivityIndicator');
+  it('shows only a circle on the first load, with its name for a screen reader',()=>{
+    const tree=render(ActivityView,{...actions,dark:false,state:{phase:'loading',data:null,message:null},filters:{},selected:null});
+    expect(spinners(tree).map((n:any)=>[n.props.accessibilityLabel,n.props.accessibilityLiveRegion])).toEqual([['Loading Activity','polite']]);
+    expect(words(tree)).not.toContain('Loading');expect(retries(tree)).toHaveLength(0);
+  });
+  it('keeps the list still while it reloads after a save or a delete',()=>{
+    const data={items:[transaction],nextCursor:null,limit:50},view={...actions,dark:false,filters:{},selected:null};
+    const tree=render(ActivityView,{...view,state:ready(data)}),before=words(tree);
+    act(()=>tree.update(React.createElement(ActivityView,{...view,state:{phase:'loading',data,message:null}})));
+    expect(before).toContain(transaction.merchant);expect(words(tree)).toBe(before);expect(spinners(tree)).toHaveLength(0);expect(retries(tree)).toHaveLength(0);
+    expect(tree.root.findAll((n:any)=>n.props.refreshing===true&&n.props.onRefresh).length).toBeGreaterThan(0);
+    act(()=>tree.update(React.createElement(ActivityView,{...view,state:{phase:'offline',data,message:'Recoverable fixture status'}})));
+    expect(text(tree)).toContain('Recoverable fixture status');expect(retries(tree)).toHaveLength(1);
+  });
+  it.each(['offline','error','locked'])('renders %s with a labeled retry and live status',phase=>{
+    const tree=render(ActivityView,{...actions,dark:false,state:{phase,data:null,message:'Recoverable fixture status'},filters:{},selected:null});
+    expect(text(tree)).toContain('Recoverable fixture status');
     expect(tree.root.findAll((n:any)=>n.props.accessibilityLiveRegion==='polite').length).toBeGreaterThan(0);
-    expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel==='Refresh Activity').length).toBe(1);
+    expect(retries(tree)).toHaveLength(1);
   });
   it('shows a compact reporting-timezone date and one source currency per Activity row',()=>{
     const occurredAt='2026-10-17T02:05:01.234Z';
