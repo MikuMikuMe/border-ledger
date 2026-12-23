@@ -177,7 +177,7 @@ function CommitModal({dark,controller,snapshot,canUse,confirm,setConfirm,operati
   const {t:translateUi}=useMobileLanguage();
 
  if(!confirm||!snapshot)return null;
- return <DetailModal dark={dark} title={translateUi("Confirm selected import rows")} onClose={()=>setConfirm(false)}><Copy dark={dark} heading>{controller.previewAccount()?.displayName}</Copy><Copy dark={dark}>{translateUi("Add")} {snapshot.selectedRowCount} {translateUi("selected")} {translateUi(snapshot.selectedRowCount===1?'row':'rows')} {translateUi("to your ledger?")}</Copy><Action dark={dark} label={translateUi("Confirm import commit")} variant="primary" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId(),snapshot);}}/><Action dark={dark} label={translateUi("Back to import review")} onPress={()=>setConfirm(false)}/></DetailModal>;
+ return <DetailModal dark={dark} title={translateUi("Confirm selected import rows")} onClose={()=>setConfirm(false)}><Copy dark={dark} heading>{controller.previewAccount()?.displayName}</Copy><Copy dark={dark}>{snapshot.selectedRowCount===1?translateUi("Add {value1} selected row to your ledger?", {value1: String(snapshot.selectedRowCount)}):translateUi("Add {value1} selected rows to your ledger?", {value1: String(snapshot.selectedRowCount)})}</Copy><Action dark={dark} label={translateUi("Confirm import commit")} variant="primary" disabled={!canUse||!canCommit(snapshot)} onPress={()=>{setConfirm(false);void controller.commitImport(operationId(),snapshot);}}/><Action dark={dark} label={translateUi("Back to import review")} onPress={()=>setConfirm(false)}/></DetailModal>;
 }
 
 function usePreviewExpiry(snapshot:FileSnapshot|null){

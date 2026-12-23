@@ -131,6 +131,8 @@ export default {
   "currency and dates": ["currency and dates","币种和日期","幣別與日期","通貨と日付","la devise et les dates","la moneda y las fechas"],
   "selected": ["selected", "选中", "選中", "選択済み", "sélectionné", "seleccionado"],
   "to your ledger?": ["to your ledger?", "到你的账本上?", "到你的帳本上?", "帳簿に?", "à votre registre ?", "¿A tu libro de contabilidad?"],
+  "Add {value1} selected rows to your ledger?": ["Add {value1} selected rows to your ledger?", "将选中的 {value1} 行添加到你的账本中吗？", "將選中的 {value1} 列加入你的帳本嗎？", "選択した {value1} 行を帳簿に追加しますか？", "Ajouter les {value1} lignes sélectionnées à votre registre ?", "¿Añadir las {value1} filas seleccionadas a tu libro de contabilidad?"],
+  "Add {value1} selected row to your ledger?": ["Add {value1} selected row to your ledger?", "将选中的 {value1} 行添加到你的账本中吗？", "將選中的 {value1} 列加入你的帳本嗎？", "選択した {value1} 行を帳簿に追加しますか？", "Ajouter la ligne sélectionnée {value1} à votre registre ?", "¿Añadir la fila seleccionada {value1} a tu libro de contabilidad?"],
   "{value1} duplicate {value2}": ["{value1} duplicate {value2}", "{value1}：重复项 {value2}", "{value1}：重複項目 {value2}", "{value1}：重複 {value2}", "{value1} doublon {value2}", "{value1} duplicado {value2}"],
   "· API:": ["· API:", "· API：", "· API：", "・API:", "· API:", "· API:"],
   "· Account": ["· Account", "· 账户", "· 帳戶", "・アカウント", "· Compte", "· Cuenta"],

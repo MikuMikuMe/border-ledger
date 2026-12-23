@@ -168,6 +168,19 @@ describe('remaining native screen accessibility',()=>{
  });
 });
 
+it('asks in one sentence in Japanese and Spanish',async()=>{
+  const {translatorFor}=await import('../shared/i18n');
+  const mobileLanguage=await import('../mobile/src/i18n/mobile-language');
+  const sentence=(locale:'ja'|'es')=>translatorFor('mobile',locale)(locale==='ja'?'Add {value1} selected row to your ledger?':'Add {value1} selected rows to your ledger?', {value1:'1'});
+  expect(sentence('ja')).toBe('選択した 1 行を帳簿に追加しますか？');
+  expect(sentence('es')).toBe('¿Añadir las 1 filas seleccionadas a tu libro de contabilidad?');
+  const language=vi.spyOn(mobileLanguage,'useMobileLanguage').mockReturnValue({language:'ja',status:'idle',t:translatorFor('mobile','ja')});
+  onTestFinished(()=>language.mockRestore());
+  const {tree}=await render(FilesView);
+  await press(tree,'選択した1行の確定内容を確認');
+  expect(text(tree)).toContain('選択した 1 行を帳簿に追加しますか？');
+  expect(text(tree)).not.toContain('1 selected');
+});
 it('keeps settings and file transfer entry points stable for the tools router',async()=>{
   const settingsPath='../mobile/src/features/tools/SettingsView';
   const filesPath='../mobile/src/features/tools/FilesView';
