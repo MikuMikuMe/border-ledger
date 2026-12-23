@@ -53,6 +53,20 @@ describe('Android Wealth views', () => {
     act(() => tree.unmount());
   });
 
+  it('shows the newest valuation date only after the new column widths have had two frames to mount', () => {
+    const frames: (() => void)[] = [], scrollToEnd = vi.fn();
+    vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frames.push(frame));
+    let tree: any;
+    const history = [{ date: '2026-11-01', totals: { CAD: 5000 }, complete: true }];
+    act(() => { tree = create(React.createElement(WealthOverview, { dark: true, data: { ...data, history }, onAction: vi.fn() }), { createNodeMock: () => ({ scrollToEnd }) }); });
+    act(() => tree.root.findByType('ScrollView').props.onContentSizeChange(900, 160));
+    frames.shift()!();
+    expect(scrollToEnd).not.toHaveBeenCalled();
+    frames.shift()!();
+    expect(scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    act(() => tree.unmount());
+    vi.unstubAllGlobals();
+  });
   it('keeps a long history compact and reveals all dated observations on demand', () => {
     const history = Array.from({length: 15}, (_, index) => ({
       date: '2026-10-' + String(index + 1).padStart(2, '0'), totals: {CAD: 12000 + index}, complete: true,

@@ -175,9 +175,11 @@ function ValuationDates({dark,currency,history,date,select}:SeriesProps & {date:
   const step=viewport/columns;
   const y = observationHeights(history,currency);
   const axisDay = React.useMemo(()=>new Intl.DateTimeFormat(language,{month:'short',day:'numeric',timeZone:'UTC'}),[language]);
+  // Android runs a scroll command ahead of the layout still waiting to be mounted, so wait two frames.
+  const showNewest=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>strip.current?.scrollToEnd({animated:false})));
   return <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{minHeight:160}}
     onLayout={event=>setViewport(event.nativeEvent.layout.width)} snapToInterval={step}
-    onContentSizeChange={()=>strip.current?.scrollToEnd({animated:false})}>
+    onContentSizeChange={showNewest}>
     {viewport > 0 && history.map((item,index)=>{
       const top=y[index],next=y[index+1],active=item.date===date;
       const amount=item.totals[currency];
