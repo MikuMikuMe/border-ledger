@@ -707,3 +707,6 @@ code, kbd, samp { font-family: var(--font-mono); }
 /* Settings, Import and Budget use the app's arrow, as Add does. */
 .settings-row select, .account-select select, .budget-page select { appearance: none; padding-inline-end: 32px; background-image: var(--select-chevron); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }
 @media (forced-colors: active) { .settings-row select, .account-select select, .budget-page select { appearance: auto; } }
+.page-fallback { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 24px 0; color: var(--ink); }
+.page-fallback p { margin: 0; font-size: .875rem; }
+.page-fallback .outline-button { min-height: var(--shape-target); }

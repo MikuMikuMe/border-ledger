@@ -137,9 +137,11 @@ describe('detail view fixtures and accessibility',()=>{
   it.each(['loading','offline','error','locked'])('renders recoverable %s without enabling Review actions',phase=>{
     const onRetry=vi.fn();
     const tree=render(ReviewView,{...actions,onRetry,dark:false,state:{phase,data:null,message:phase==='loading'?null:'Recoverable fixture status'},selected:null,mutation});
-    expect(json(tree)).toContain(phase==='loading'?'Loading Review':'Recoverable fixture status');
     const refresh=button(tree,'Refresh Review');
-    expect(refresh.props.disabled).toBe(phase==='loading');
+    if(phase==='loading'){
+      expect(tree.root.findByType('ActivityIndicator').props.accessibilityLabel).toBe('Loading Review');
+      expect(refresh).toBeUndefined();
+    }else expect(json(tree)).toContain('Recoverable fixture status');
     if(phase!=='loading'){
       act(()=>refresh.props.onPress());
       expect(onRetry).toHaveBeenCalledOnce();

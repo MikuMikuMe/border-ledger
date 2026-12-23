@@ -18,10 +18,15 @@ function englishMonthLabel(start:Date,end:Date,fullMonth:boolean) {
   return month+' '+days+', '+year;
 }
 
+// Chinese and Japanese ranges come out as numbers only, so join the written dates as Overview does.
+const joinsDates=(locale:Locale)=>locale === 'ja' || locale.startsWith('zh');
+function joinedDates(formatter:Intl.DateTimeFormat,start:Date,end:Date,locale:Locale) {
+  if (!periodMonths(start,end).sameMonth) return formatter.format(start) + ' – ' + formatter.format(end);
+  return formatter.format(start) + (locale === 'ja' ? '～' : '至') + end.getUTCDate() + '日';
+}
+
 function dateRangeLabel(formatter:Intl.DateTimeFormat,start:Date,end:Date,locale:Locale) {
-  // Chinese and Japanese ranges come out as numbers only, so join the written dates as Overview does.
-  if (locale === 'ja' || locale.startsWith('zh')) return formatter.format(start) + (periodMonths(start,end).sameMonth
-    ? (locale === 'ja' ? '～' : '至') + end.getUTCDate() + '日' : ' – ' + formatter.format(end));
+  if (joinsDates(locale)) return joinedDates(formatter,start,end,locale);
   if ('formatRange' in formatter && typeof formatter.formatRange === 'function') return formatter.formatRange(start, end);
   return formatter.format(start) + ' – ' + formatter.format(end);
 }
@@ -32,8 +37,15 @@ function periodMonths(start:Date,end:Date) {
   return {sameMonth,fullMonth};
 }
 
+// A missing or unreadable date shows as given; one odd period must not blank the page.
+function unreadableDay(days:readonly string[]){
+  return days.find(day=>Number.isNaN(Date.parse(day+'T00:00:00Z')));
+}
+
 export function analysisPeriodLabel(from:string,to:string,locale:Locale='en') {
   const start=new Date(from+'T00:00:00Z'), end=new Date(to+'T00:00:00Z');
+  const odd=unreadableDay([from,to]);
+  if(odd!==undefined)return odd;
   const {sameMonth,fullMonth}=periodMonths(start,end);
   if (locale === 'en' && sameMonth) return englishMonthLabel(start,end,fullMonth);
   const formatter = new Intl.DateTimeFormat(locale === 'en' ? 'en-CA' : locale, {

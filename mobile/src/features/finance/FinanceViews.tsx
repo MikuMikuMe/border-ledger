@@ -115,15 +115,18 @@ export function FilterDisclosure({dark,label,summary,children,modal=false,chips}
   </View>;
 }
 
+/** New data is on its way and the old data is still on screen. The first load has nothing on screen yet. */
+export const reloading=({phase,data}:LoadState<unknown>)=>phase==='loading'&&data!==null;
 export function Status({dark,state,onRetry,label,showReadyRefresh=true}:Theme&{state:LoadState<unknown>;onRetry():void;label:string;showReadyRefresh?:boolean}) {
   const {t:translateUi}=useMobileLanguage();
 
   const refresh = translateUi("Refresh {value1}", {value1: label});
   if(state.phase==='ready'&&!state.message)return showReadyRefresh?<Pressable accessibilityRole="button" accessibilityLabel={refresh} accessibilityState={{disabled:false}} disabled={false} onPress={onRetry} android_ripple={{color:palette(dark).ripple}} style={styles.quietRefresh}><Text key={refresh} style={[styles.disclosureLabel,{color:palette(dark).accent}]}>{refresh}</Text></Pressable>:null;
+  // While it loads there is nothing to press and nothing to read. The button comes with a failure.
+  if(state.phase==='loading')return <ActivityIndicator accessibilityLiveRegion="polite" accessibilityLabel={translateUi("Loading {value1}", {value1: String(label)})} color={palette(dark).accent} style={styles.status}/>;
   return <View style={styles.status} accessibilityLiveRegion="polite" accessibilityRole={state.message?'alert':undefined}>
-    {state.phase==='loading'?<><ActivityIndicator accessibilityLabel={translateUi("Loading {value1}", {value1: String(label)})} color={palette(dark).accent}/><Copy dark={dark}>{translateUi("Loading")} {label}…</Copy></>:null}
     {state.message?<Copy dark={dark} error>{systemMessage(translateUi,state.message)}</Copy>:null}
-    <Action dark={dark} label={refresh} onPress={onRetry} disabled={state.phase==='loading'}/>
+    <Action dark={dark} label={refresh} onPress={onRetry}/>
   </View>;
 }
 function SpendingAmounts({dark,values,onOpen}:Theme&{onOpen(ref:FocusTarget):void;values:{currency:string;amount:string}[]}) {
@@ -704,8 +707,9 @@ export function ActivityView({dateLocked,accounts=[],icons=new Map(),comparison,
   const visibleRows=React.useMemo(()=>filterActivity(state.data?.items??[],filters),[state.data,filters]);
   const {remember:rememberOpener}=useAccessibilityReturnFocus(Boolean(selected));
   const status=<Status dark={dark} state={state} onRetry={onRetry} label={translateUi("Activity")}/>;
-  const ready=state.phase==='ready'&&!state.message;
-  const header=<ActivityFilters accounts={accounts} dateLocked={dateLocked} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} actions={actions} status={ready?null:status} onRetry={onRetry}/>;
+  // Payments that are already there stay as they are during a reload. The circle at the top of the list says enough.
+  const quiet=state.phase==='ready'&&!state.message||reloading(state);
+  const header=<ActivityFilters accounts={accounts} dateLocked={dateLocked} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} actions={actions} status={quiet?null:status} onRetry={onRetry}/>;
   return <View style={{flex:1}}>
     <ActivityResults icons={icons} dark={dark} state={state} rows={visibleRows} timeZone={timeZone} onLoadMore={onLoadMore} onOpen={onOpen} onActivate={rememberOpener} header={header} refreshing={refreshing} onRefresh={onRetry}/>
     {selected?<ActivityDetail comparison={comparison} dark={dark} selected={selected} timeZone={timeZone} evidence={evidenceById?.get(selected.id)} reportingCurrency={reportingCurrency} draft={draft} mutation={mutation} onDraft={onDraft} onSave={onSave} onClose={onClose} onCategoryCleanup={onCategoryCleanup} onEdit={onEdit} onDelete={onDelete}/>:null}

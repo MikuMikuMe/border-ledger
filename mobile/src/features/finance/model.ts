@@ -122,9 +122,14 @@ function formatExactMoney(money:MoneyStyle&{value:string}){
   }
   return result;
 }
+// Without the number of decimals 12345 could be 123.45 or 12345. A dash is honest, a wrong amount is not.
+const unknownAmount=({currency}:MinorAmount)=>currency+'\u00a0—';
+function decimalsOf({raw,currency}:MinorAmount):number|null{
+  return /^-?\d+$/.test(raw)?currencyByCode.get(currency)?.minorUnitDigits??null:null;
+}
 export function formatMoney(value:string,currency:string,currencyDisplay:'symbol'|'code'='symbol', locale?: string):string {
-  const meta=currencyByCode.get(currency);
-  return meta?formatExactMoney({value,currency,digits:meta.minorUnitDigits,currencyDisplay,locale}):`${currency} ${value}`;
+  const amount={raw:value,currency},digits=decimalsOf(amount);
+  return digits===null?unknownAmount(amount):formatExactMoney({value,currency,digits,currencyDisplay,locale});
 }
 export function formatReportAmount(amount:string,currency:string, locale?: string) {
   return formatMoney(amount,currency,'code', locale).replace(currency,'').trim().replace(/^([-−])\s+/,'$1');
@@ -136,6 +141,8 @@ export function amountWithCode(value:string,currency:string,locale?:string){
 }
 /** The agreed signed form, as formatSigned writes it, from exact minor-unit text. */
 export function signedAmount(value:string,currency:string,locale?:string){
+  const amount={raw:value,currency};
+  if(decimalsOf(amount)===null)return unknownAmount(amount);
   const minor=BigInt(value),sign=minor>0n?'+':minor<0n?'−':'';
   return sign+currency+'\u00a0'+formatReportAmount(String(minor<0n?-minor:minor),currency,locale);
 }
@@ -144,7 +151,7 @@ export function monthLabel(month:string,locale?:string){
   return Number.isNaN(date.getTime())?month:new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:'UTC'}).format(date);
 }
 export function dayLabel(value:string,locale?:string){
-  return shortDate(value.slice(0,10),locale)??value;
+  return typeof value==='string'?shortDate(value.slice(0,10),locale)??value:String(value??'');
 }
 
 /** The server names a rhythm in capitals: MONTHLY reads as Monthly. */
