@@ -30,7 +30,10 @@ function summaryAmounts(summary:Summary, {t,language}:ReturnType<typeof useMobil
   });
   const amounts=(values:Summary['monthlyByCurrency'])=>values.filter(row=>BigInt(row.amountMinor)!==0n)
     .map(row=>signedAmount(row.amountMinor,row.currency,language));
-  return {estimates,amounts};
+  // A cost is not money coming in, so it carries no plus.
+  const costs=(values:Summary['monthlyByCurrency'])=>values.filter(row=>BigInt(row.amountMinor)!==0n)
+    .map(row=>formatMoney(row.amountMinor,row.currency,'code',language));
+  return {estimates,amounts,costs};
 }
 
 function RecurringMoneySummary({dark,summary}:Theme&{summary:Summary}) {
@@ -39,12 +42,12 @@ function RecurringMoneySummary({dark,summary}:Theme&{summary:Summary}) {
   const p=palette(dark);
   if(['waiting','unavailable'].includes(summary.state))return null;
   if(!summary.checkedAt&&summary.state==='error')return null;
-  const {estimates,amounts}=summaryAmounts(summary,language);
+  const {estimates,amounts,costs}=summaryAmounts(summary,language);
   const groups=[
     {label:t('Expected monthly'),lines:estimates(summary.monthlyByCurrency)},
     {label:t('Expected yearly'),lines:estimates(summary.yearlyByCurrency)},
     {label:t('Subscriptions'),lines:amounts(summary.subscriptionByCurrency)},
-    {label:t('Actual posted cost'),lines:amounts(summary.actualCostByCurrency)},
+    {label:t('Actual posted cost'),lines:costs(summary.actualCostByCurrency)},
   ];
   return <View>{groups.map(group=><View key={group.label} style={[styles.moneySummaryRow,{borderColor:p.rule}]}>
     <Text accessibilityRole="header" style={[pulseText.body,{color:p.muted}]}>{group.label}</Text>
