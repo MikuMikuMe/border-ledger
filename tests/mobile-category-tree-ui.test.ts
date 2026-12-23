@@ -98,6 +98,25 @@ it('tracks the current grip across row movement, collapse and child-first layout
   }finally{act(()=>tree.unmount());}
 });
 describe('mobile category tree manager',()=>{
+  it('names the expand action in Japanese and Spanish',async()=>{
+    const {translatorFor}=await import('../shared/i18n');
+    expect(translatorFor('mobile','ja')('Expand {value1}',{value1:'Food'})).toBe('Food を展開する');
+    expect(translatorFor('mobile','es')('Collapse {value1}',{value1:'Food'})).toBe('Contraer Food');
+    const language=await import('../mobile/src/i18n/mobile-language');
+    const locale=vi.spyOn(language,'useMobileLanguage').mockReturnValue({language:'ja',status:'idle',t:translatorFor('mobile','ja')});
+    try{
+      let tree:any;
+      await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:api},React.createElement(CategoryManager,{
+        dark:false,categories:[
+          {name:'Food',archived:false,parent:null,position:0},
+          {name:'Restaurants',archived:false,parent:'Food',position:0},
+        ],treeVersion:'tree-1',onChanged:vi.fn(),
+      })));});
+      expect(tree.root.findByProps({accessibilityLabel:'Food を展開する'})).toBeTruthy();
+      expect(tree.root.findAllByProps({accessibilityLabel:'Expand Food'})).toHaveLength(0);
+      act(()=>tree.unmount());
+    }finally{locale.mockRestore();}
+  });
   it('renders indented expandable rows and creates a subcategory with the tree version',async()=>{
     let tree:any;
     await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:api},React.createElement(CategoryManager,{

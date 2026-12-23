@@ -182,6 +182,8 @@ export default {
   "Excluded entries without rates in": ["Excluded entries without rates in", "已排除缺少汇率的记录，币种：", "已排除缺少匯率的記錄，幣別：", "レートがないため除外した通貨：", "Écritures exclues faute de taux de change en", "Se excluyeron asientos sin tipo de cambio en"],
   "Excluded from spending": ["Excluded from spending", "不计入支出", "不計入支出", "支出から除外", "Exclus des dépenses", "Excluido del gasto"],
   "Expand": ["Expand", "展开", "展開", "展開する", "Déplier", "Expandir"],
+  "Expand {value1}": ["Expand {value1}", "展开{value1}", "展開{value1}", "{value1} を展開する", "Déplier {value1}", "Expandir {value1}"],
+  "Collapse {value1}": ["Collapse {value1}", "收起{value1}", "收合{value1}", "{value1} を折りたたむ", "Replier {value1}", "Contraer {value1}"],
   "Expected": ["Expected", "预计", "預計", "予定", "Prévu", "Previsto"],
   "Expected monthly": ["Expected monthly", "预期每月", "預期每月", "毎月の予想", "Mensuel prévu", "Se prevé mensualmente"],
   "Expected yearly": ["Expected yearly", "预期每年", "預期每年", "年間の予定額", "Prévisions annuelles", "Se espera anualmente"],

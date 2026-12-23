@@ -96,7 +96,7 @@ function MoveChoices({dark,name,rows,busy,onMove}:{dark:boolean;name:string;rows
 
 function ExpandBranch({dark,name,expanded,onToggle}:{dark:boolean;name:string;expanded:boolean;onToggle():void}){
  const {t}=useMobileLanguage();
- return <Pressable accessibilityRole="button" accessibilityLabel={(expanded?t('Collapse'):t('Expand'))+' '+name} accessibilityState={{expanded}} onPress={onToggle} style={{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center'}}><Text style={{color:palette(dark).accent,fontSize:24}}>{expanded?'⌄':'›'}</Text></Pressable>;
+ return <Pressable accessibilityRole="button" accessibilityLabel={expanded?t('Collapse {value1}',{value1:name}):t('Expand {value1}',{value1:name})} accessibilityState={{expanded}} onPress={onToggle} style={{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center'}}><Text style={{color:palette(dark).accent,fontSize:24}}>{expanded?'⌄':'›'}</Text></Pressable>;
 }
 type RowProps={parent?:Category;onMove():void;saveIcon(body:{categoryId:string;revision:number;key:string|null}):Promise<void>;dark:boolean;row:CategoryRow;expanded:boolean;filtering:boolean;highlight:DragHighlight;reorder:boolean;busy:boolean;focus:boolean;
  onFocused():void;onSelect():void;onToggle():void;onReorder(direction:'up'|'down'):void;canUp:boolean;canDown:boolean};
