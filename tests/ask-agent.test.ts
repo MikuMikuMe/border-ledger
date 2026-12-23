@@ -1,4 +1,5 @@
 // The look-up loop behind Ask: the real page logic and the real routes, with an imitation provider.
+import {converse} from '../worker/ask-agent';
 import {askReply} from '../worker/ask-reply';
 import {fundingInputs,readCashAccounts} from '../worker/budget-funding';
 import {askCopy} from '../shared/i18n/ask';
@@ -262,6 +263,17 @@ describe('Ask stays inside what was allowed',()=>{
     expect(thread.turns).toEqual([]);
     expect(thread.status).toBe('unknown');
     expect(asked).toHaveLength(1);
+  });
+  it('sends nothing more when permission is withdrawn during a look-up',async()=>{
+    let permitted=true;
+    const db={prepare(sql:string){permitted=false;return fixture.db.prepare(sql);}};
+    const text={kind:'text',provider:'openai',from:month.start,to:month.end,endpoint:'https://api.openai.com/v1/chat/completions',model:'fixture',configurationRevision:'r1',prompt:'Pulse prompt',
+      ask:{selection:whole,periodKey:'month',question,lookups:true,merchantSummary:false,transactionDetails:false}};
+    replies=[look({what:'income'}),says('Private answer')];
+    const reply=await converse({db,context:OWNER_LEDGER,env:{origin:'https://app.example'}} as never,text as never,'synthetic-key',async()=>permitted);
+    expect(permitted).toBe(false);
+    expect(asked).toEqual(['Pulse prompt']);
+    expect(reply).toBeNull();
   });
   it('withholds the answer when the ledger changed meanwhile',async()=>{
     const change=()=>fixture.db.prepare("UPDATE transactions SET amount_minor=-4600 WHERE id='now'").run();

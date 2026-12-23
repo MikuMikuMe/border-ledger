@@ -36,6 +36,8 @@ export async function converse(route:Route,text:Disclosure,credential:string,all
     if(!await allowed())return null;
   }
   for(let round=0;;round++){
+    // Permission can be withdrawn while a look-up runs. The next request would carry what it found.
+    if(round&&!await allowed())return null;
     const left=end-Date.now();
     const raw=await requestAiAnalysis({provider,endpoint,model,prompt,credential,json:true,timeoutMs:Math.max(5000,Math.min(30000,left)),appOrigin:route.env.origin},fetcher);
     const looks=ask.lookups?wantedLooks(raw):[];
