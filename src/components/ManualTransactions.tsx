@@ -432,18 +432,14 @@ function Unresolved({entry,message,busy,onRetry}:{entry:Entry;message:string;bus
     <button type="button" className="text-button draft-undo" disabled={busy} onClick={onRetry}>{busy?t('Saving…'):t('Retry same entry')}</button>
   </div>;
 }
-function shouldRefocusTrigger(state:{open:boolean;wasOpen:boolean;disabled:boolean;trigger:HTMLButtonElement|null}){
-  if(state.disabled)return false;
-  if(state.open)return false;
-  if(!state.trigger)return false;
-  return state.wasOpen;
-}
 function useEntryTrigger(open:boolean,disabled:boolean) {
   const addButton=useRef<HTMLButtonElement>(null),wasOpen=useRef(false);
   useEffect(()=>{
-    const trigger=addButton.current;
-    if(trigger&&shouldRefocusTrigger({open,wasOpen:wasOpen.current,disabled,trigger}))focusElement(addButton.current!);
-    if(!disabled)wasOpen.current=open;
+    if(disabled)return;
+    const closing=wasOpen.current&&!open;
+    wasOpen.current=open;
+    if(!closing)return;
+    if(addButton.current)focusElement(addButton.current);
   },[open,disabled]);
   return addButton;
 }
