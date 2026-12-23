@@ -26,6 +26,7 @@ import { LedgerApiError, ledgerSession } from '../domain/api';
 
 import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
 import {focusPage} from '../workspace-refresh';
+import {accountOptions} from '../../shared/activity-accounts';
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
@@ -55,7 +56,8 @@ async function readMatches(api:LedgerApi) {
   return all;
 }
 
-function accountName(accounts:Account[],id:string) { const account=accounts.find(item=>item.id===id); return account?`${account.institution} · ${account.name}`:null; }
+// Two accounts with one name get the same numbers here as in the Transactions filter.
+function accountName(accounts:Account[],id:string) { return accountOptions(accounts).find(option=>option.id===id)?.label??null; }
 
 function MatchList({accounts,matches,busy,onDecide}:{accounts:Account[];matches:Match[];busy:boolean;onDecide(match:Match,decision:'confirmed'|'dismissed'):void}) {
   const { formatDate, formatOriginalAmount } = useWebFormats();
@@ -140,7 +142,7 @@ function AccountField({accounts,selected,setEntry}:{accounts:Account[];selected?
     <span aria-hidden="true">{accountName(accounts,selected?.id??'')??t('Account unavailable')}<ChevronDown size={20}/></span>
     <select aria-label={t('Account')} required value={selected?.id??''} onChange={event=>selectAccount(event.target.value)}>
         {!selected&&<option value="">{t('Account unavailable')}</option>}
-        {accounts.map(account=><option key={account.id} value={account.id}>{account.institution} · {account.name}</option>)}
+        {accounts.map(account=><option key={account.id} value={account.id}>{accountName(accounts,account.id)}</option>)}
     </select>
   </span></label>;
 }

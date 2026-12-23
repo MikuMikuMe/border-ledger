@@ -559,6 +559,19 @@ describe('Pulse Add',()=>{
       expect(writes).toHaveLength(1);
     }finally{dispose();}
   });
+  it('tells two accounts with the same name apart',async()=>{
+    const {field,change,submit,render,button,writes,dispose}=await draft();
+    try{
+      await render([bank,card,{...card,id:'twin'}]);
+      const account=field('Account') as unknown as HTMLSelectElement;
+      expect([...account.options].map(option=>option.textContent)).toEqual(['Bank · Chequing','1 · Bank · Card','2 · Bank · Card']);
+      change(field('Account'),'twin');
+      expect(account.closest('label')!.textContent).toContain('2 · Bank · Card');
+      change(field('Amount'),'30');change(field('Merchant'),'Sephora');act(()=>button('Food').click());
+      await act(async()=>{submit();});
+      expect(writes[0].body).toMatchObject({accountId:'twin'});
+    }finally{dispose();}
+  });
   it('blocks a removed account, coalesces submissions and undoes only the returned payment at revision zero',async()=>{
     const {host,field,button,change,submit,render,writes,dispose}=await draft();
     try{

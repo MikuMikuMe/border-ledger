@@ -22,6 +22,7 @@ import {CurrencyPicker} from './CurrencyPicker';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
 import {CategoryPicker,useCategoryList} from './CategoryPicker';
 import type {MutationState,Snapshot,Transaction} from './contracts';
+import {accountOptions} from '../../../../shared/activity-accounts';
 
 export type ManualDraft={accountId:string;date:string;merchant:string;amount:string;currency:string;kind:string;direction:string;category:string;note:string};
 type Account=Snapshot['accounts'][number];
@@ -107,9 +108,13 @@ function MerchantLine({dark,draft,mutation,update,history}:FormFields){
  return <><EntryLine first dark={dark} label={t('Merchant')}><LineInput dark={dark} label={t('Merchant')} placeholder={t('Shop or person')} disabled={mutation.blocked} value={draft.merchant} onChange={value=>update('merchant',value)}/></EntryLine>
   {matches.length>0&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:8,paddingVertical:8}}>{matches.map(name=><Action key={name} dark={dark} label={name} disabled={mutation.blocked} onPress={()=>update('merchant',name)}/>)}</View>}</>;
 }
-function AccountLine({dark,selected,disabled,onStep}:{dark:boolean;selected?:Account;disabled:boolean;onStep(step:Step):void}){
+// Two accounts with one name get the same numbers here as in the Activity filter.
+function accountName(accounts:Account[],id:string){
+ return accountOptions(accounts.map(({id,institution,displayName})=>({id,institution,name:displayName}))).find(option=>option.id===id)?.label;
+}
+function AccountLine({dark,accounts,selected,disabled,onStep}:{dark:boolean;accounts:Account[];selected?:Account;disabled:boolean;onStep(step:Step):void}){
  const {t}=useMobileLanguage();
- const account=selected?[selected.institution,selected.displayName].filter(Boolean).join(' · '):t('Account unavailable');
+ const account=(selected&&accountName(accounts,selected.id))??t('Account unavailable');
  return <EntryLine dark={dark} label={t('Account')}><LineValue dark={dark} label={t('Account')} value={account} text={account} icon="down" disabled={disabled} onPress={()=>onStep('account')}/></EntryLine>;
 }
 function DetailsFields({dark,draft,mutation,update,error,expanded,toggle}:FormFields&{expanded:boolean;toggle():void}){
@@ -124,7 +129,7 @@ function AccountChoices({dark,accounts,draft,mutation,onDraft,onDone}:Pick<Manua
   if(account.id!==draft.accountId)onDraft({...draft,accountId:account.id,currency:account.currencies.includes(draft.currency)?draft.currency:account.currencies[0]??''});
   onDone();
  };
- return <>{accounts.map(account=><Action key={account.id} dark={dark} radio selected={account.id===draft.accountId} disabled={mutation.blocked} label={[account.institution,account.displayName,...account.currencies].filter(Boolean).join(' · ')} onPress={()=>choose(account)}/>)}</>;
+ return <>{accounts.map(account=><Action key={account.id} dark={dark} radio selected={account.id===draft.accountId} disabled={mutation.blocked} label={[accountName(accounts,account.id),...account.currencies].filter(Boolean).join(' · ')} onPress={()=>choose(account)}/>)}</>;
 }
 function entryTitle(step:Step,preparing:boolean,mode:'add'|'edit',language:ReturnType<typeof useMobileLanguage>){
  if(step==='description')return purchaseCopy(language.language)('open');
@@ -233,7 +238,7 @@ export function ManualEntryForm(props:ManualEntryFormProps) {
  return <DetailModal inWindow={mode==='add'} dark={dark} title={title} fullScreen compactClose closeLabel={step==='draft'?t('Close'):t('Back')} onClose={close} footer={showDraft&&<SavePurchase {...{props,form,retired}}/>} childStep={categoryStep} keepVisible={form.amount.keepVisible}>
   {showDraft?<><DuplicateReview {...{props,form,retired}}/><AmountFields {...fields} timeZone={props.timeZone} onStep={next}/>
    <ReceiptCurrency dark={dark} currency={draft.currency} currencyConfirmed={props.currencyConfirmed} onConfirmCurrency={props.onConfirmCurrency}/>
-   <MerchantLine {...fields}/><CategoryPicker {...categoryProps} open={false}/><AccountLine dark={dark} selected={selected} disabled={mutation.blocked} onStep={next}/><DetailsFields {...fields} expanded={form.details} toggle={form.toggleDetails}/><EntryHelpers {...{dark,mutation}} scanBusy={props.scanBusy} onScan={props.onScan} onStep={next}/><DraftStatus {...{dark,mutation,recovery}} onRetry={props.onRetry}/></>:null}
+   <MerchantLine {...fields}/><CategoryPicker {...categoryProps} open={false}/><AccountLine accounts={accounts} dark={dark} selected={selected} disabled={mutation.blocked} onStep={next}/><DetailsFields {...fields} expanded={form.details} toggle={form.toggleDetails}/><EntryHelpers {...{dark,mutation}} scanBusy={props.scanBusy} onScan={props.onScan} onStep={next}/><DraftStatus {...{dark,mutation,recovery}} onRetry={props.onRetry}/></>:null}
   <DescriptionStep {...{props,form,selected}} categories={list.categories}/>
   <IdentityStep {...{props,form}}/>
   <View style={{display:step==='draft'?'flex':'none'}}>{receipt}</View>
