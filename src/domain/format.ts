@@ -51,11 +51,14 @@ function moneyFormatter({code: currency, minorUnitDigits: digits}: CurrencyMeta,
   return formatter;
 }
 
+/** What stands in place of an amount that cannot be written correctly. */
+function unknownAmount(currency: CurrencyCode) { return `${currency}\u00a0—`; }
+
 export function formatMoney(amountMinor: number, currency: CurrencyCode, options?: Intl.NumberFormatOptions, registryOrLocale?: CurrencyRegistry | string) {
   const registry = typeof registryOrLocale === 'string' ? undefined : registryOrLocale;
   const meta = getCurrencyMeta(currency, registry);
-  // An amount from outside the registry still shows as plain text; one odd value must not blank the page.
-  if (!meta || !Number.isSafeInteger(amountMinor)) return `${currency} ${amountMinor}`;
+  // Without the number of decimals 12345 could be 123.45 or 12345. A dash is honest, a wrong amount is not.
+  if (!meta || !Number.isSafeInteger(amountMinor)) return unknownAmount(currency);
   const tag = typeof registryOrLocale === 'string' ? registryOrLocale : currency === 'CAD' ? 'en-CA' : 'zh-CN';
   let formatter: Intl.NumberFormat;
   try { formatter = moneyFormatter(meta, tag, options); } catch { return `${currency} ${exactDecimal(amountMinor, meta)}`; }
@@ -68,8 +71,8 @@ export function formatOriginalAmount(amountMinor: number, currency: CurrencyCode
 
 /** “−CAD 30.00”: the sign, the currency, the amount. */
 export function formatSigned(amountMinor: number, currency: CurrencyCode, locale?: string) {
+  if (!getCurrencyMeta(currency) || !Number.isSafeInteger(amountMinor)) return unknownAmount(currency);
   const sign = amountMinor > 0 ? '+' : amountMinor < 0 ? '−' : '';
-  if (!getCurrencyMeta(currency) || !Number.isSafeInteger(amountMinor)) return `${sign}${currency} ${amountMinor === 0 ? 0 : Math.abs(amountMinor)}`;
   return `${sign}${currency}\u00a0${formatMoney(Math.abs(amountMinor), currency, { style: 'decimal' }, locale)}`;
 }
 

@@ -12,11 +12,11 @@ let tree:any;
 afterEach(()=>{if(tree)act(()=>tree.unmount());tree=undefined;});
 
 describe('mobile amount and date fallbacks',()=>{
-  it('shows a non-whole amount and a missing date as written',()=>{
-    expect(formatMoney('12.5','CAD','code','en')).toBe('CAD 12.5');
-    expect(amountWithCode('12.5','CAD','en')).toBe('12.5\u00a0CAD');
-    expect(signedAmount('12.5','CAD','en')).toBe('CAD 12.5');
-    expect(formatMoney('1234','XYZ','code','en')).toBe('XYZ 1234');
+  it('shows a dash instead of a wrong amount, and a missing date as written',()=>{
+    expect(formatMoney('12.5','CAD','code','en')).toBe('CAD\u00a0—');
+    expect(amountWithCode('12.5','CAD','en')).toBe('—\u00a0CAD');
+    expect(signedAmount('12.5','CAD','en')).toBe('CAD\u00a0—');
+    expect(formatMoney('1234','XYZ','code','en')).toBe('XYZ\u00a0—');
     expect(dayLabel(null as never,'en')).toBe('');
     expect(dayLabel('not-a-date','en')).toBe('not-a-date');
   });
@@ -26,6 +26,6 @@ describe('mobile amount and date fallbacks',()=>{
     act(()=>{tree=create(React.createElement(PlanView,{dark:false,busy:false,today:'bad',plans:[plan],occurrences,onRefresh:vi.fn(),onAdd:vi.fn(),onEdit:vi.fn(),onToggle:vi.fn()}));});
     const text=tree.root.findAllByType('Text').map((node:any)=>node.children.join('')).join(' ');
     expect(text).toContain('Shop');
-    expect(text).toContain('XYZ 12.5');
+    expect(text).toContain('XYZ\u00a0—');
   });
 });

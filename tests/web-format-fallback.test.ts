@@ -14,12 +14,13 @@ let host:HTMLDivElement|null=null,root:ReturnType<typeof createRoot>|null=null,c
 afterEach(()=>{if(root)act(()=>root?.unmount());root=null;host?.remove();host=null;close?.();});
 
 describe('format fallbacks',()=>{
-  it('shows an unlisted currency and an unreadable date as written',()=>{
-    expect(formatMoney(1234,'ZZZ')).toBe('ZZZ 1234');
+  it('shows a dash instead of a wrong amount, and an unreadable date as written',()=>{
+    expect(formatMoney(1234,'ZZZ')).toBe('ZZZ\u00a0—');
+    expect(formatMoney(12.5,'CAD')).toBe('CAD\u00a0—');
     expect(formatMoney(1234,'CAD',{style:'decimal',minimumFractionDigits:5,maximumFractionDigits:1})).toBe('CAD 12.34');
     expect(formatDate('')).toBe('');
     expect(formatDate('not-a-date')).toBe('not-a-date');
-    expect(formatSigned(1234,'ZZZ')).toBe('+ZZZ 1234');
+    expect(formatSigned(-1234,'ZZZ')).toBe('ZZZ\u00a0—');
     expect(analysisPeriodLabel('','2026-01-01')).toBe('');
     expect(analysisPeriodLabel('2026-01-01','bad')).toBe('bad');
   });
@@ -38,5 +39,6 @@ describe('format fallbacks',()=>{
     await act(async()=>{button?.click();});
     expect(view.node.textContent).toContain('Household cash flow');
     expect(view.node.textContent).toContain('ZZZ');
+    expect(view.node.textContent).not.toContain('4200');
   });
 });
