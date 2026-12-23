@@ -78,7 +78,7 @@ function AmountFields({timeZone,amountRef,onAmountLayout,dark,draft,mutation,upd
  const trigger=useRef<React.ComponentRef<typeof View>>(null),{remember}=useAccessibilityReturnFocus(choosing);
  const issue=fieldError(error,'Enter an amount'),day=draftDay(language,draft.date,timeZone);
  return <View style={{gap:8,paddingBottom:12}}>
-  <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={t('Choose date')} accessibilityValue={{text:draft.date}} accessibilityState={{disabled:mutation.blocked,expanded:choosing}} disabled={mutation.blocked}
+  <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={day===t('Choose date')?day:day+', '+t('Choose date')} accessibilityState={{disabled:mutation.blocked,expanded:choosing}} disabled={mutation.blocked}
    onPress={()=>{remember(trigger);setChoosing(true);}} android_ripple={{color:colors.ripple}} style={{alignSelf:'center',minHeight:48,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:12}}>
    <PulseIcon name="calendar" size={18} color={colors.muted}/><Text style={[pulseText.amount,{color:colors.text}]}>{day}</Text><PulseIcon name="down" size={16} color={colors.muted}/>
   </Pressable>
@@ -87,7 +87,7 @@ function AmountFields({timeZone,amountRef,onAmountLayout,dark,draft,mutation,upd
    keyboardType="decimal-pad" placeholder={Number(0).toFixed(getCurrencyMeta(draft.currency)?.minorUnitDigits)} placeholderTextColor={colors.accent+'99'} selectionColor={colors.accent} onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}
    numberOfLines={1} style={[pulseText.hero,{lineHeight:undefined,minHeight:84,textAlign:'center',color:colors.accent,borderWidth:2,borderRadius:12,borderColor:issue?colors.error:focused?colors.boundary:'transparent',paddingVertical:4}]}/>
   {issue&&<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{systemMessage(t,issue)}</Copy></View>}
-  <Pressable accessibilityRole="button" accessibilityLabel={t('Currency')} accessibilityValue={{text:draft.currency}} accessibilityState={{disabled:mutation.blocked}} disabled={mutation.blocked} onPress={()=>onStep('currency')} android_ripple={{color:colors.ripple}}
+  <Pressable accessibilityRole="button" accessibilityLabel={draft.currency+', '+t('Currency')} accessibilityState={{disabled:mutation.blocked}} disabled={mutation.blocked} onPress={()=>onStep('currency')} android_ripple={{color:colors.ripple}}
    style={{alignSelf:'center',minHeight:48,minWidth:80,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,paddingHorizontal:16,borderRadius:20,overflow:'hidden',backgroundColor:colors.selection}}>
    <Text style={[pulseText.amount,{color:colors.accent}]}>{draft.currency}</Text><PulseIcon name="down" size={16} color={colors.accent}/>
   </Pressable>

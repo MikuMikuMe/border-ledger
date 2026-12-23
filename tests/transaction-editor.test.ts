@@ -17,7 +17,7 @@ describe('transaction editor',()=>{
   let tree:any;await act(async()=>{tree=create(React.createElement(TransactionEditor,{dark:false,transaction,controller,operationId:()=> 'operation_12345678',onClose:vi.fn(),onCategoryCleanup:async()=>true}));});
   act(()=>tree.root.findByProps({accessibilityLabel:'Account'}).props.onPress());
   act(()=>tree.root.findByProps({accessibilityLabel:'Bank · CAD'}).props.onPress());
-  act(()=>tree.root.findByProps({accessibilityLabel:'Currency'}).props.onPress());
+  act(()=>tree.root.findByProps({accessibilityLabel:'USD, Currency'}).props.onPress());
   expect(tree.root.findByProps({accessibilityLabel:'USD'}).props.accessibilityState.checked).toBe(true);
   act(()=>tree.unmount());
  });

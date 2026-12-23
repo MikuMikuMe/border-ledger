@@ -209,7 +209,7 @@ function NextQuestions({dark,thread,questions}:{dark:boolean;thread:AskThread;qu
   const colors=palette(dark);
   return <>{questions.map(question=><Pressable key={question} accessibilityRole="button" accessibilityLabel={question} disabled={thread.sharingLocked}
     onPress={()=>void thread.follow(question)} android_ripple={{color:colors.ripple}}
-    style={{minHeight:44,flexDirection:'row',alignItems:'center',gap:8,alignSelf:'flex-start',paddingVertical:10,paddingHorizontal:16,borderWidth:1,borderColor:colors.boundary,borderRadius:22,overflow:'hidden'}}>
+    style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:8,alignSelf:'flex-start',paddingVertical:10,paddingHorizontal:16,borderWidth:1,borderColor:colors.boundary,borderRadius:24,overflow:'hidden'}}>
     <Text style={[pulseText.support,{color:colors.accent,fontFamily:pulseText.amount.fontFamily,flexShrink:1}]}>{question}</Text>
   </Pressable>)}</>;
 }
@@ -219,7 +219,7 @@ function Sources({dark,sources}:{dark:boolean;sources:{title:string;url:string}[
   const colors=palette(dark);
   return <View><Text style={[pulseText.support,{color:colors.muted}]}>{t('sources')}</Text>
     {sources.map(item=><Pressable key={item.url} accessibilityRole="link" accessibilityLabel={item.title+', '+new URL(item.url).hostname} onPress={()=>void Linking.openURL(item.url)}
-      android_ripple={{color:colors.ripple}} style={{minHeight:44,justifyContent:'center'}}><Text style={[pulseText.support,{color:colors.accent}]}>{item.title} · {new URL(item.url).hostname}</Text></Pressable>)}
+      android_ripple={{color:colors.ripple}} style={{minHeight:48,justifyContent:'center'}}><Text style={[pulseText.support,{color:colors.accent}]}>{item.title} · {new URL(item.url).hostname}</Text></Pressable>)}
   </View>;
 }
 

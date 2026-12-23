@@ -249,11 +249,11 @@ describe('manual transaction account states',()=>{
     native.scan.mockResolvedValueOnce('SHOP\n2026-11-20\nTOTAL EUR 12.50');
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
-    expect(field('Currency').props.accessibilityValue.text).toBe('CNY');
+    expect(field('CNY, Currency')).toBeTruthy();
     expect(field('Yes, this receipt is in CNY')).toBeTruthy();
-    act(()=>field('Currency').props.onPress());act(()=>field('More currencies').props.onPress());
+    act(()=>field('CNY, Currency').props.onPress());act(()=>field('More currencies').props.onPress());
     act(()=>field('Search currencies').props.onChangeText('EUR'));act(()=>field('EUR').props.onPress());
-    expect(field('Currency').props.accessibilityValue.text).toBe('EUR');
+    expect(field('EUR, Currency')).toBeTruthy();
     act(()=>field('Yes, this receipt is in EUR').props.onPress());
     expect(tree.root.findAllByProps({accessibilityLabel:'Yes, this receipt is in EUR'})).toHaveLength(0);
     expect(native.write).not.toHaveBeenCalled();act(()=>tree.unmount());
@@ -292,7 +292,7 @@ describe('manual transaction account states',()=>{
     const {tree,open}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     let complete!:(value:string)=>void;native.scan.mockImplementationOnce(()=>new Promise<string>(resolve=>{complete=resolve;}));
     act(()=>tree.root.findByProps({accessibilityLabel:'Scan again'}).props.onPress());
-    act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='Choose date').props.onPress());
+    act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.endsWith(', Choose date')).props.onPress());
     const calendar={accessibilityLabel:'Dismiss Choose date'};
     expect(tree.root.findAllByProps(calendar)).toHaveLength(1);
     await act(async()=>{open('manual');});

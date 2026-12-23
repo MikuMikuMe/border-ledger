@@ -161,7 +161,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const draft={accountId:'account',date:'2026-10-01',merchant:'Coffee',amount:'1.00',currency:'CAD',kind:'expense',direction:'out',category:'Food',note:''};
     const onDraft=vi.fn(),onSave=vi.fn();
     const tree=render(ManualEntryForm,{dark:true,accounts:[],draft,onDraft,mutation:{blocked:false,status:'ready'},onSave,onClose:()=>{}});
-    act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='Choose date').props.onPress());
+    act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.endsWith(', Choose date')).props.onPress());
     press(tree,'Choose year');
     act(()=>tree.root.findByProps({accessibilityLabel:'Calendar year'}).props.onChangeText('2024'));
     press(tree,'Go to year');
@@ -204,7 +204,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const draft={accountId:'account',date:'2026-11-07',merchant:'Coffee',amount:'1.00',currency:'CAD',kind:'expense',direction:'out',category:'Food',note:''};
     const account={id:'account',displayName:'Bank',institution:'Bank',instrument:null,currencies:['CAD'],lastSuccessfulSyncAt:null};
     const tree=render(ManualEntryForm,{dark:false,accounts:[account],draft,onDraft:()=>{},mutation:{blocked:false,status:'ready'},onSave:()=>{},onClose:()=>{}});
-    press(tree,'Currency');
+    press(tree,'CAD, Currency');
     const choice=tree.root.findByProps({accessibilityLabel:'CAD'}),more=tree.root.findByProps({accessibilityLabel:'More currencies'});
     expect(choice.props.accessibilityRole).toBe('radio');expect(choice.findByProps({testID:'selection-indicator'})).toBeTruthy();
     expect(more.props.accessibilityRole).toBe('button');expect(more.props.accessibilityState.expanded).toBe(false);expect(more.props.style.borderWidth).toBe(0);
@@ -372,14 +372,14 @@ describe('native financial view fixtures and accessibility',()=>{
     const account={id:'account',displayName:'BOC',institution:'Bank',instrument:null,currencies:['CNY'],lastSuccessfulSyncAt:null};
     const props=()=>({dark:false,accounts:[account],draft,onDraft:(value:typeof draft)=>{draft=value;},mutation:{blocked:false,status:'ready'},onSave:()=>{},onClose:()=>{}});
     const tree=render(ManualEntryForm,props());
-    act(()=>tree.root.findByProps({accessibilityLabel:'Currency'}).props.onPress());
+    act(()=>tree.root.findByProps({accessibilityLabel:'CNY, Currency'}).props.onPress());
     expect(tree.root.findByProps({accessibilityLabel:'USD'})).toBeTruthy();
     act(()=>tree.root.findByProps({accessibilityLabel:'More currencies'}).props.onPress());
     act(()=>tree.root.findByProps({accessibilityLabel:'Search currencies'}).props.onChangeText('euro'));
     act(()=>tree.root.findByProps({accessibilityLabel:'EUR'}).props.onPress());
     expect(draft.currency).toBe('EUR');
     act(()=>tree.update(React.createElement(ManualEntryForm,props())));
-    act(()=>tree.root.findByProps({accessibilityLabel:'Currency'}).props.onPress());
+    act(()=>tree.root.findByProps({accessibilityLabel:'EUR, Currency'}).props.onPress());
     expect(tree.root.findByProps({accessibilityLabel:'EUR'}).props.accessibilityState.selected).toBe(true);
   });
   it('keeps the selection on picker cancellation and defaults when changing accounts',()=>{
@@ -387,7 +387,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const accounts=[{id:'boc',displayName:'BOC',institution:'Bank',instrument:null,currencies:['CNY'],lastSuccessfulSyncAt:null},{id:'rbc',displayName:'RBC',institution:'Bank',instrument:null,currencies:['CAD'],lastSuccessfulSyncAt:null}];
     const save=vi.fn(),props=()=>({dark:false,accounts,draft,onDraft:(value:typeof draft)=>{draft=value;},mutation:{blocked:false,status:'ready'},onSave:save,onClose:()=>{}});
     const tree=render(ManualEntryForm,props());
-    act(()=>tree.root.findByProps({accessibilityLabel:'Currency'}).props.onPress());
+    act(()=>tree.root.findByProps({accessibilityLabel:'CNY, Currency'}).props.onPress());
     act(()=>tree.root.findByProps({accessibilityLabel:'More currencies'}).props.onPress());
     act(()=>tree.root.findByProps({accessibilityLabel:'Hide currencies'}).props.onPress());
     expect(draft.currency).toBe('CNY');

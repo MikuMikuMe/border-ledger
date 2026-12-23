@@ -176,10 +176,12 @@ it('renders the approved AI explanation alongside the local budget answer',async
       disclosure:{...JSON.parse(body).change,endpoint:'https://example.org',model:'sample',configurationRevision:'r1',prompt:reviewed({question:'Can I afford another trip?',budget:JSON.parse(body).change.ask.budgetAmounts})}}));
     await press('Send question');
     expect(tree.root.findAllByType('Text').flatMap((node:{children:unknown[]})=>node.children).join(' ')).toMatch(/Goes to OpenAI: .*your budget/);
-    ports.executePulse.mockResolvedValueOnce(JSON.stringify({version:1,operation:'confirm',analysis:'Reviewed budget explanation'}));
+    ports.executePulse.mockResolvedValueOnce(JSON.stringify({version:1,operation:'confirm',analysis:'Reviewed budget explanation',reply:{answer:'Reviewed budget explanation',next:['Why?'],remember:null,unchecked:[],steps:[],search:null,sources:[{url:'https://example.org/a',title:'Hours'}]}}));
     await press('Send once');
     const text=()=>tree.root.findAllByType('Text').flatMap((node:{children:unknown[]})=>node.children);
     expect(text()).toContain('Reviewed budget explanation');
+    // Follow-up chips and source links keep the 48 dp target.
+    for(const label of ['Why?','Hours, example.org'])expect(control(label).style.minHeight).toBe(48);
     await press('Check the numbers');
     expect(text()).toContain('You have 150.00 CAD left in your plan.');
   }finally{act(()=>tree.unmount());}
