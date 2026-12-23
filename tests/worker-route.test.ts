@@ -10,6 +10,28 @@ function responseJson(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 }
 
+type TestDb = ReturnType<typeof createSqliteD1Fixture>['db'];
+async function storedBank(db: TestDb) {
+  const state = await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first<{ lifecycle: string }>();
+  return { kept: await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first() !== null, lifecycle: state?.lifecycle };
+}
+function disconnectBank(db: TestDb) {
+  return worker.fetch(new Request('https://pf.example.com/api/plaid/disconnect', {
+    method: 'POST',
+    headers: { ...VERIFIED_WEB_HEADERS, origin: 'https://pf.example.com', 'content-type': 'application/json' },
+    body: JSON.stringify({ itemId: 'item-1' }),
+  }), {
+    DB: db,
+    ASSETS: { fetch: vi.fn() },
+    ...VERIFIED_WEB_ENV,
+    LEDGER_APP_ORIGIN: 'https://pf.example.com',
+    PLAID_CLIENT_ID: 'client-id',
+    PLAID_SECRET: 'secret',
+    PLAID_ENV: 'sandbox',
+    PLAID_ENCRYPTION_KEY: encryptionKey,
+  } as never);
+}
+
 describe('Worker route boundaries', () => {
   it('does not let the raw Worker hostname use the API key as an alternate API origin', async () => {
     const prepare = vi.fn(() => ({ bind: () => ({ all: async () => ({ results: [] }) }) }));
@@ -51,47 +73,29 @@ describe('Worker route boundaries', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = input instanceof Request ? input.url : String(input);
       if (url.endsWith('/item/remove')) {
-        expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).not.toBeNull();
-        expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnecting'});
+        expect(await storedBank(db)).toEqual({kept:true,lifecycle:'disconnecting'});
         return responseJson(body,status);
       }
       return responseJson({});
     });
 
-    const disconnect = () => worker.fetch(new Request('https://pf.example.com/api/plaid/disconnect', {
-      method: 'POST',
-      headers: { ...VERIFIED_WEB_HEADERS, origin: 'https://pf.example.com', 'content-type': 'application/json' },
-      body: JSON.stringify({ itemId: 'item-1' }),
-    }), {
-      DB: db,
-      ASSETS: { fetch: vi.fn() },
-      ...VERIFIED_WEB_ENV,
-      LEDGER_APP_ORIGIN: 'https://pf.example.com',
-      PLAID_CLIENT_ID: 'client-id',
-      PLAID_SECRET: 'secret',
-      PLAID_ENV: 'sandbox',
-      PLAID_ENCRYPTION_KEY: encryptionKey,
-    } as never);
-
+    const disconnect = () => disconnectBank(db);
     try {
       const response = await disconnect();
       expect(fetchMock).toHaveBeenCalledTimes(1);
       if (!confirmed) {
         expect(response.status).toBe(502);
         expect(await response.json()).toMatchObject({ disconnected:false, code:'provider_revoke_failed' });
-        expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).not.toBeNull();
-        expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnecting'});
+        expect(await storedBank(db)).toEqual({kept:true,lifecycle:'disconnecting'});
         // The stored credential still works for another try, also when the lost answer had removed the Item.
         [status,body]=[400,{error_type:'ITEM_ERROR',error_code:'ITEM_NOT_FOUND'}];
         expect(await (await disconnect()).json()).toEqual({disconnected:true,itemId:'item-1'});
-        expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).toBeNull();
-        expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnected'});
+        expect(await storedBank(db)).toEqual({kept:false,lifecycle:'disconnected'});
         return;
       }
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ disconnected: true, itemId: 'item-1' });
-      expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).toBeNull();
-      expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnected'});
+      expect(await storedBank(db)).toEqual({kept:false,lifecycle:'disconnected'});
       expect((await disconnect()).status).toBe(404);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     } finally {
