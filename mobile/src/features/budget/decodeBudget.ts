@@ -40,7 +40,10 @@ function balance(value:unknown) {
   if(row.rate!==undefined && row.rate!==null) text(row.rate);
 }
 function transaction(value:unknown) {
-  const row=record(value);text(row.id);text(row.date);text(row.category);currency(row.sourceCurrency);
+  const row=record(value);
+  // An older server sends no shop name.
+  if(!['undefined','string'].includes(typeof row.merchant)) invalid();
+  text(row.id);text(row.date);text(row.category);currency(row.sourceCurrency);
   amount(row.sourceMinor);amount(row.activityMinor,true);
   if(row.rateDate!==null) text(row.rateDate);
   if(row.rate!==null) text(row.rate);

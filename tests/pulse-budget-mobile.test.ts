@@ -64,6 +64,17 @@ describe('Pulse Budget happy',()=>{
       expect(editor()).toContain('Saved');
     }finally{act(()=>tree.unmount());}
   });
+  it.each([['Corner Market','Corner Market','Mar 8, 2026 · Travel','Corner Market, Travel, Mar 8, 2026, '],[undefined,'Travel','Mar 8, 2026','Travel, Mar 8, 2026, ']])('titles a counted payment with its shop %s',async(merchant,title,detail,spoken)=>{
+    const {BudgetActivityRow}=await import('../mobile/src/features/budget/BudgetControls');
+    let tree:any;
+    await act(async()=>{tree=create(React.createElement(BudgetActivityRow,{...activity[0],merchant,dark:false,currency:'CAD'}));});
+    try{
+      const lines=tree.root.findAllByType('Text').map((node:any)=>node.children.join(''));
+      expect(lines[0]).toBe(title);
+      expect(lines).toContain(detail);
+      expect(tree.root.findByProps({accessible:true}).props.accessibilityLabel.startsWith(spoken)).toBe(true);
+    }finally{act(()=>tree.unmount());}
+  });
   it('names a missing rate once in both visible and spoken activity',async()=>{
     const {BudgetActivityRow}=await import('../mobile/src/features/budget/BudgetControls');
     let tree:any;

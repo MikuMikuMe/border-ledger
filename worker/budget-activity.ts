@@ -5,6 +5,7 @@ import type {LedgerContext} from './tenant-context';
 import {notSupersededAlertTransactionPredicate,warmFxSnapshot} from './ledger-reports';
 import {isFxProviderError,isSupportedFxDate,type ValidatedFxRates} from './fx-rates';
 import {getCurrencyMeta} from '../src/domain/currencies';
+import {applyMerchantAliases,readMerchantAliases} from './merchant-aliases';
 
 interface ActivityQuery {from:string;to:string;currency:string}
 interface ActivityDependencies {fetcher?:typeof fetch;now?:()=>Date}
@@ -35,13 +36,15 @@ async function activityRates(db:D1Database,rows:TransactionRow[],currency:string
 async function readActivityRows(db:D1Database,context:LedgerContext,query:ActivityQuery,options:{dependencies:ActivityDependencies;includeIncome:boolean}) {
   const {dependencies,includeIncome}=options;
   validateQuery(query);
-  const result=await db.prepare(`SELECT t.id,t.date,t.category,t.currency,t.amount_minor,t.kind,COALESCE(t.fx_lock_date,t.date) AS lock_date
+  const result=await db.prepare(`SELECT t.id,t.date,t.merchant,t.category,t.currency,t.amount_minor,t.kind,COALESCE(t.fx_lock_date,t.date) AS lock_date
     FROM effective_transactions t WHERE t.ledger_id=? AND t.date>=? AND t.date<=? AND t.status='confirmed'
     AND t.kind IN ('expense','refund','fee'${includeIncome?",'income'":""}) AND ${notSupersededAlertTransactionPredicate('t')} ORDER BY t.date,t.id LIMIT 10001`)
     .bind(context.ledgerId,query.from,query.to).all<TransactionRow>();
   if (result.results.length>10000) throw new RangeError('Too many budget transactions');
-  const rates=await activityRates(db,result.results,query.currency,dependencies);
-  return result.results.map(row=>({...describeActivity(row,query.currency,rates),kind:row.kind}));
+  if (!result.results.length) return [];
+  const rows=applyMerchantAliases(result.results,await readMerchantAliases(db,context));
+  const rates=await activityRates(db,rows,query.currency,dependencies);
+  return rows.map(row=>({...describeActivity(row,query.currency,rates),kind:row.kind}));
 }
 
 export async function readBudgetActivity(db:D1Database,context:LedgerContext,query:ActivityQuery,dependencies:ActivityDependencies={}):Promise<BudgetActivity[]> {

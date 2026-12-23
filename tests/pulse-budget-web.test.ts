@@ -163,6 +163,14 @@ describe('Pulse Budget happy',()=>{
       expect(ui.home.ask).toHaveBeenCalledWith(scope,{periodKey:'month',budgetMode:'envelope',budgetRevision:7});
     }finally{ui.close();}
   });
+  it('names the shop of each counted payment, or the category from an older server',async()=>{
+    const named=(id:string,merchant?:string)=>({...activity[0],id,merchant});
+    const ui=await renderBudget({...view,activity:[named('rail','Night Train'),named('bus','City Bus'),named('old')]});
+    try{
+      const rows=[...ui.row.querySelectorAll('.budget-balance')].map(row=>[row.querySelector('strong')?.textContent,row.querySelector('p')?.textContent]);
+      expect(rows).toEqual([['Night Train · 2026-03-08','Travel'],['City Bus · 2026-03-08','Travel'],['Travel · 2026-03-08','']]);
+    }finally{ui.close();}
+  });
   it('shows expense progress and matching transactions without treating income as expense',async()=>{
     const data={...view,mode:'tracking',settings:{...settings,preferredMode:'tracking'},plans:[],activity:[{...activity[0],kind:'expense'},{...activity[0],kind:'income',date:'2026-03-07',id:'pay'}],
       summary:{month:'2026-03',plannedIncomeMinor:80000,plannedExpenseMinor:50000,actualIncomeMinor:35000,actualExpenseMinor:35000,plannedSavingsMinor:30000,actualSavingsMinor:0,
