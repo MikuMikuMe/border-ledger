@@ -13,7 +13,7 @@ const selection={timeZone:'America/Toronto',from:'2026-12-01',to:today,lens:'con
 async function spending(item:object,transactionDetails:boolean){
   const scope={ask:{selection,merchantSummary:true,transactionDetails},today,timeZone:'America/Toronto',currency:'CAD'} as never;
   const [{found}]=await runLooks(route(),parseLooks([{what:'spending',...item}]),scope);
-  return found as {unavailable?:string;totalMinor:number;groups:{label:string}[];olderGroupsNotShown?:number;smallerGroupsNotShown?:number};
+  return found as {unavailable?:string;totalMinor:number;payments:number;from:string;to:string;groups:{label:string}[];olderGroupsNotShown?:number;smallerGroupsNotShown?:number};
 }
 type Payment={date:string;amount:number;currency?:string;kind?:string;merchant?:string};
 async function pay(...payments:Payment[]){
@@ -41,6 +41,15 @@ it('tells no single day by weekday while single payments are off',async()=>{
   expect((await spending({from:day(-6),by:'weekday'},false)).unavailable).toContain('single payments');
   expect((await spending({from:day(-13),by:'weekday'},false)).groups).toHaveLength(1);
   expect((await spending({from:day(-6),by:'weekday'},true)).totalMinor).toBe(12345);
+});
+
+it('reads whole months and weeks while single payments are off, never after today',async()=>{
+  await pay({date:'2026-11-30',amount:-12345},{date:'2026-12-02',amount:-500});
+  expect(await spending({from:'2026-11-30',to:'2026-12-06',by:'month'},false)).toMatchObject({from:'2026-11-01',to:today,totalMinor:12845,payments:2});
+  expect(await spending({from:'2026-12-02',to:'2026-12-06',by:'week'},false)).toMatchObject({from:'2026-11-30',to:'2026-12-06',totalMinor:12845});
+  expect(await spending({from:'2026-12-15',to:'2026-12-20',by:'month'},false)).toMatchObject({from:'2026-12-01',to:today});
+  expect(await spending({from:'2026-12-15',by:'week'},false)).toMatchObject({from:'2026-12-14',to:today});
+  expect(await spending({from:'2026-12-02',to:'2026-12-06',by:'month'},true)).toMatchObject({from:'2026-12-02',to:'2026-12-06'});
 });
 
 it('keeps the newest days of a long list and says how many older ones are missing',async()=>{

@@ -37,9 +37,11 @@ function range({from,to}:Look,today:string){
 }
 const amountOf=(row:ReportEvidenceRow)=>row.convertedMinorUnits??row.spendingMinorUnits;
 function weekday(date:string){return new Date(date+'T00:00:00Z').getUTCDay();}
+function weekStart(date:string){return addPlanDays(date,-((weekday(date)+6)%7));}
+function monthEnd(month:string){return addPlanDays(addPlanDays(month+'-28',4).slice(0,7)+'-01',-1);}
 const labels:Record<Grouping,(row:ReportEvidenceRow)=>string>={
   month:row=>row.date.slice(0,7),
-  week:row=>'week of '+addPlanDays(row.date,-((weekday(row.date)+6)%7)),
+  week:row=>'week of '+weekStart(row.date),
   day:row=>row.date,
   weekday:row=>weekdays[weekday(row.date)],
   category:row=>row.category,
@@ -62,6 +64,14 @@ const noShops={unavailable:'They have not allowed shop names. They can switch it
 function showsSingles({from,to}:{from:string;to:string},by?:string){
   return by==='day'||addPlanDays(from,by==='weekday'?13:6)>to;
 }
+// A month or week group cut at an end could hold only one day. Read the whole group instead, never after today.
+function groupStart(date:string,by:Grouping){return by==='week'?weekStart(date):date.slice(0,7)+'-01';}
+function groupEnd(date:string,by:Grouping){return by==='week'?addPlanDays(weekStart(date),6):monthEnd(date.slice(0,7));}
+function wholeGroups({from,to}:{from:string;to:string},by:Grouping|undefined,today:string){
+  if(by&&by!=='month'&&by!=='week')return {from,to};
+  const kind=by??'month',end=[groupEnd(to,kind),today].sort()[0],limit=addPlanDays(end,-400);
+  return {from:[groupStart(from,kind),limit].sort()[1],to:end};
+}
 const largestFirst=new Set<Grouping>(['shop','category','weekday']);
 function grouped(rows:readonly ReportEvidenceRow[],by:Grouping){
   const groups=new Map<string,{label:string;totalMinor:number;payments:number}>();
@@ -77,11 +87,17 @@ function shownGroups(rows:readonly ReportEvidenceRow[],by:Grouping){
   if(left<=0)return {groups:all};
   return largestFirst.has(by)?{groups:all.slice(0,40),smallerGroupsNotShown:left}:{groups:all.slice(-40),olderGroupsNotShown:left};
 }
+function periodFor(look:Look,{ask,today}:LookScope){
+  const raw=range(look,today),single=!ask.transactionDetails;
+  const period=single?wholeGroups(raw,look.by,today):raw;
+  return single&&showsSingles(period,look.by)?null:period;
+}
 async function spending(route:Route,look:Look,scope:LookScope){
   const named=look.by==='shop'||look.shop;
   if(named&&!scope.ask.merchantSummary)return noShops;
-  if(!scope.ask.transactionDetails&&showsSingles(range(look,scope.today),look.by))return noSingles;
-  const {period,rows,missing}=await matching(route,look,scope);
+  const period=periodFor(look,scope);
+  if(!period)return noSingles;
+  const {rows,missing}=await matching(route,{...look,from:period.from,to:period.to},scope);
   return {...period,totalMinor:rows.reduce((sum,row)=>sum+amountOf(row),0),payments:rows.length,...shownGroups(rows,look.by??'month'),...(missing?{paymentsWithoutRate:missing}:{})};
 }
 async function payments(route:Route,look:Look,scope:LookScope){
