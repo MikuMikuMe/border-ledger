@@ -73,6 +73,10 @@ const words={
 type Period={from:string;to:string};
 const dayNumber=(day:string)=>Number(day.slice(8));
 
+function severalYears(...days:string[]){
+  return new Set(days.map(day=>day.slice(0,4))).size>1;
+}
+
 function sameMonth(locale:Locale,from:string,to:string,withYear:boolean){
   const label=(day:string)=>formatDate(day,withYear?{year:'numeric'}:undefined,locale);
   if(locale==='fr'||locale==='es')return dayNumber(from)+'–'+label(to);
@@ -82,8 +86,7 @@ function sameMonth(locale:Locale,from:string,to:string,withYear:boolean){
 
 function compactDates(locale:Locale,scope?:Period){
   return (from:string,to:string)=>{
-    const year=from.slice(0,4);
-    const showYear=year!==to.slice(0,4)||!!scope&&(!scope.from.startsWith(year)||!scope.to.startsWith(year));
+    const showYear=severalYears(from,to,...(scope?[scope.from,scope.to]:[]));
     const label=(day:string)=>formatDate(day,showYear?{year:'numeric'}:undefined,locale);
     if(from===to)return label(from);
     if(from.slice(0,7)!==to.slice(0,7))return label(from)+' – '+label(to);
@@ -94,8 +97,8 @@ function compactDates(locale:Locale,scope?:Period){
 function chartDates(locale:Locale,scope?:Period){
   const shortDate=(day:string)=>formatDate(day,undefined,locale);
   const dated=(day:string)=>formatDate(day,{year:'numeric'},locale);
-  const date=scope&&scope.from.slice(0,4)!==scope.to.slice(0,4)?dated:shortDate;
-  const period=(from:string,to:string)=>from.slice(0,4)!==to.slice(0,4)
+  const date=scope&&severalYears(scope.from,scope.to)?dated:shortDate;
+  const period=(from:string,to:string)=>severalYears(from,to)
     ?dated(from)+' – '+dated(to):from===to?date(from):date(from)+' – '+date(to);
   const monthYear=(day:string)=>formatDate(day,{year:'numeric',day:undefined},locale);
   const compactPeriod=compactDates(locale,scope);
