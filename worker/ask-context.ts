@@ -141,17 +141,25 @@ async function wholeLedgerFacts(route:Route,today:string,currency:string,named:b
   return {bills,income};
 }
 
+function moneyFacts(whole?:Awaited<ReturnType<typeof wholeLedgerFacts>>){
+  if(!whole)return;
+  const due=billFacts(whole.bills);
+  return {...due,income:knownIncome(whole.income,due?.income)};
+}
+// Only a question that a plan could answer hears that there is none.
+function noPlan(relevant:boolean){return relevant?'none set':undefined;}
+function moreLooks(offered:boolean){return offered?['cash balances','income','bills']:undefined;}
+
 export async function askContext(route:Route,ask:PulseQuestion,scope:Scope,profile:PulseSettings){
   const {currency}=scope,{category}=ask.selection.filters,{narrow,wide}=breadth(ask);
   const today=getReportWindows(new Date(),scope.timeZone as ReportingTimezone)[0].end;
   const known=await knownRows(route,ask,scope,today),current=askedRows(ask,known.rows,scope);
   const [plan,whole]=await Promise.all([readPlan(route,today,category),wide?wholeLedgerFacts(route,today,currency,ask.merchantSummary):undefined]);
-  const due=billFacts(whole?.bills);
   return filled({
     today,currency,ratesMissing:known.missing,
     months:narrow?undefined:monthTotals(known),
     ...groupFacts(ask,current,known),
-    plan:plan??(category||wide?'none set':undefined),canAlsoLookUp:ask.lookups&&wide?['cash balances','income','bills']:undefined,...due,income:knownIncome(whole?.income,due?.income),
+    plan:plan??noPlan(wide||Boolean(category)),canAlsoLookUp:moreLooks(wide&&Boolean(ask.lookups)),...moneyFacts(whole),
     aboutThem:remembered(profile),
   }) as Record<string,unknown>;
 }

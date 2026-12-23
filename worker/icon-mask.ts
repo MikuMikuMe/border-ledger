@@ -46,8 +46,8 @@ function validateInk({ink,edges}:InkStats){
   if(ink<160||ink>930)invalid();
   if(edges>220||edges<40)invalid();
 }
-const inked=(mask:Uint8Array,i:number)=>mask[i]>=128;
-const longerSide=({left,top,right,bottom}:Box)=>Math.max(right-left,bottom-top)+1;
+function inked(mask:Uint8Array,i:number){return mask[i]>=128;}
+function longerSide({left,top,right,bottom}:Box){return Math.max(right-left,bottom-top)+1;}
 function shape(mask:Uint8Array,side:number){
   const box={left:side,top:side,right:-1,bottom:-1};
   let ink=0,edges=0;

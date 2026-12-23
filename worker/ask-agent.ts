@@ -24,6 +24,7 @@ function begin(route:Route,text:Disclosure,credential:string){
   return {route,text,credential,fetcher,end,done,seen,scope:{ask,today,timeZone,currency},searches:searchesWeb(text.provider,text.endpoint),prompt:text.prompt};
 }
 type Talk=ReturnType<typeof begin>;
+type Allowed=()=>Promise<boolean>;
 
 function add(talk:Talk,found:unknown){talk.prompt+='\n'+JSON.stringify(found);}
 
@@ -58,22 +59,31 @@ async function lookUp(talk:Talk,looks:Look[],lastRound:boolean){
   if(lastRound||end-Date.now()<15000)talk.prompt+='\nThat was the last look-up. Answer now.';
 }
 
+// Permission can be withdrawn while a search or a look-up runs. The next request would carry what it found.
+async function searchAllowed(talk:Talk,allowed:Allowed){
+  const {web}=talk.scope.ask;
+  if(!web||!talk.searches)return true;
+  await searchFirst(talk,web);
+  return allowed();
+}
+
+async function lookUpAllowed(talk:Talk,looks:Look[],{allowed,last}:{allowed:Allowed;last:boolean}){
+  if(!await allowed())return false;
+  await lookUp(talk,looks,last);
+  return allowed();
+}
+
+function wanted({scope:{ask}}:Talk,raw:string){return ask.lookups?wantedLooks(raw):[];}
+
 // The AI reads, looks something up, reads again, and answers. Every step stays inside what this person approved.
-export async function converse(route:Route,text:Disclosure,credential:string,allowed:()=>Promise<boolean>):Promise<AskReply|null>{
-  const talk=begin(route,text,credential),{ask}=talk.scope;
-  if(ask.web&&talk.searches){
-    await searchFirst(talk,ask.web);
-    if(!await allowed())return null;
-  }
+export async function converse(route:Route,text:Disclosure,credential:string,allowed:Allowed):Promise<AskReply|null>{
+  const talk=begin(route,text,credential);
+  if(!await searchAllowed(talk,allowed))return null;
   for(let round=0;round<=rounds;round++){
-    const raw=await request(talk);
-    const looks=ask.lookups?wantedLooks(raw):[];
+    const raw=await request(talk),looks=wanted(talk,raw);
     if(!looks.length)return finish(talk,raw);
     if(round===rounds)break;
-    if(!await allowed())return null;
-    await lookUp(talk,looks,round===rounds-1);
-    // Permission can be withdrawn while a look-up runs. The next request would carry what it found.
-    if(!await allowed())return null;
+    if(!await lookUpAllowed(talk,looks,{allowed,last:round===rounds-1}))return null;
   }
   // It asked for more than it may have. A question with no answer is better than an invented one.
   throw Error('The AI did not reach an answer.');

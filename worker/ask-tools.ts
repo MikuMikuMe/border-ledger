@@ -19,8 +19,9 @@ const weekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Sat
 
 function name(value:unknown){return typeof value==='string'&&value.trim()&&value.length<=120?value.trim():undefined;}
 function monthOf(value:unknown){return typeof value==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value)?{month:value}:{};}
+function record(value:unknown){return value&&typeof value==='object'?value as Record<string,unknown>:{};}
 function parseLook(item:unknown):Look[]{
-  const value=item&&typeof item==='object'?item as Record<string,unknown>:{},what=kinds.find(kind=>kind===value.what);
+  const value=record(item),what=kinds.find(kind=>kind===value.what);
   if(!what)return [];
   const {from,to}=value;
   return [{what,...(validDate(from)?{from}:{}),...(validDate(to)?{to}:{}),by:groupings.find(kind=>kind===value.by),category:name(value.category),shop:name(value.shop),...monthOf(value.month)}];
@@ -35,7 +36,7 @@ function range({from,to}:Look,today:string){
   return {from:first<limit?limit:first,to:end};
 }
 const amountOf=(row:ReportEvidenceRow)=>row.convertedMinorUnits??row.spendingMinorUnits;
-const weekday=(date:string)=>new Date(date+'T00:00:00Z').getUTCDay();
+function weekday(date:string){return new Date(date+'T00:00:00Z').getUTCDay();}
 const labels:Record<Grouping,(row:ReportEvidenceRow)=>string>={
   month:row=>row.date.slice(0,7),
   week:row=>'week of '+addPlanDays(row.date,-((weekday(row.date)+6)%7)),
@@ -44,7 +45,7 @@ const labels:Record<Grouping,(row:ReportEvidenceRow)=>string>={
   category:row=>row.category,
   shop:row=>row.merchant,
 };
-const sameName=(value:string,wanted?:string|null)=>!wanted||shopKey(value)===shopKey(wanted);
+function sameName(value:string,wanted?:string|null){return !wanted||shopKey(value)===shopKey(wanted);}
 
 async function matching(route:Route,look:Look,{ask,today,timeZone,currency}:LookScope){
   const period=range(look,today),{filters,reportingCurrency}=ask.selection;
@@ -85,6 +86,12 @@ async function payments(route:Route,look:Look,scope:LookScope){
   return {...period,payments:listed.map(row=>({date:row.date,category:row.category,...(scope.ask.merchantSummary?{shop:row.merchant}:{}),amountMinor:amountOf(row)}))};
 }
 
+// The usual gap between pay days says when the next pay will probably come.
+function nextPay(days:readonly string[],today:string){
+  const gaps=days.slice(1).map((day,i)=>(Date.parse(day)-Date.parse(days[i]))/86400000).sort((a,b)=>a-b);
+  const gap=gaps.length>1?gaps[Math.floor(gaps.length/2)]:null,next=gap&&gap>=6?addPlanDays(days.at(-1)!,Math.round(gap)):null;
+  return next&&next>today?{nextPayProbably:next}:{};
+}
 export async function readIncome({db,context}:Route,today:string,currency:string){
   // Whole months only. A month cut in half would look like a smaller pay.
   const from=addPlanDays(today,-190).slice(0,7)+'-01';
@@ -93,10 +100,9 @@ export async function readIncome({db,context}:Route,today:string,currency:string
   results.reverse();
   if(!results.length)return {received:[]};
   const months=[...new Set(results.map(row=>row.date.slice(0,7)))];
-  const days=[...new Set(results.map(row=>row.date))],gaps=days.slice(1).map((day,i)=>(Date.parse(day)-Date.parse(days[i]))/86400000).sort((a,b)=>a-b);
-  const gap=gaps.length>1?gaps[Math.floor(gaps.length/2)]:null,next=gap&&gap>=6?addPlanDays(days.at(-1)!,Math.round(gap)):null;
+  const days=[...new Set(results.map(row=>row.date))];
   return {received:months.map(month=>({month,totalMinor:results.filter(row=>row.date.startsWith(month)).reduce((sum,row)=>sum+Math.abs(row.amountMinor),0)})),
-    lastPaid:days.at(-1),...(next&&next>today?{nextPayProbably:next}:{})};
+    lastPaid:days.at(-1),...nextPay(days,today)};
 }
 async function cash({db,context}:Route,now:Date){
   const [manual,synced,accounts]=await Promise.all([listManualCash(db,context),readLunchFlowBalances(db,context),readCashAccounts(db,context)]);

@@ -265,13 +265,13 @@ describe('Ask stays inside what was allowed',()=>{
     expect(asked).toHaveLength(1);
   });
   it('sends nothing more when permission is withdrawn during a look-up',async()=>{
-    let permitted=true;
-    const db={prepare(sql:string){permitted=false;return fixture.db.prepare(sql);}};
+    const read=vi.spyOn(fixture.db,'prepare');
     const text={kind:'text',provider:'openai',from:month.start,to:month.end,endpoint:'https://api.openai.com/v1/chat/completions',model:'fixture',configurationRevision:'r1',prompt:'Pulse prompt',
       ask:{selection:whole,periodKey:'month',question,lookups:true,merchantSummary:false,transactionDetails:false}};
     replies=[look({what:'income'}),says('Private answer')];
-    const reply=await converse({db,context:OWNER_LEDGER,env:{origin:'https://app.example'}} as never,text as never,'synthetic-key',async()=>permitted);
-    expect(permitted).toBe(false);
+    const reply=await converse({db:fixture.db,context:OWNER_LEDGER,env:{origin:'https://app.example'}} as never,text as never,'synthetic-key',async()=>!read.mock.calls.length);
+    expect(read).toHaveBeenCalled();
+    read.mockRestore();
     expect(asked).toEqual(['Pulse prompt']);
     expect(reply).toBeNull();
   });
