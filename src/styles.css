@@ -94,9 +94,9 @@ h2 { margin-bottom: 0; font: var(--type-section); letter-spacing: -.015em; }
 .transaction-entry .section-heading { align-items: center; gap: 10px; }
 .transaction-entry .section-heading > button { min-height: 44px; flex: 0 0 auto; }
 .filter-search { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); color: var(--muted); }
-.filter-search input { min-width: 0; width: 100%; min-height: 42px; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: .875rem; }
+.filter-search input { min-width: 0; width: 100%; min-height: var(--shape-target); padding: 0; border: 0; background: transparent; color: var(--ink); font-size: .875rem; }
 .filter-search input::placeholder { color: var(--muted); }
-.clear-search { display: grid; min-width: 32px; min-height: 32px; place-items: center; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.clear-search { display: grid; min-width: var(--shape-target); min-height: var(--shape-target); margin-inline-end: -12px; place-items: center; padding: 0; border: 0; background: transparent; color: var(--muted); }
 .transaction-tools { margin: 8px 0 12px; }
 .transaction-tools summary { width: fit-content; min-height: 40px; padding: 12px 2px; color: var(--cad); font-size: .875rem; cursor: pointer; }
 .transaction-tools summary:focus-visible { outline: 3px solid var(--cad); outline-offset: 2px; }

@@ -24,6 +24,15 @@ describe('Android budget content',()=>{
   act(()=>tree.root.findByProps({accessibilityLabel:'Save assignment for Food'}).props.onPress());
   expect(JSON.stringify(tree.root.findByType('Modal').findAllByType('Text').map((n:any)=>n.children))).toContain('Enter a valid assignment.');
  });
+ it('says how much cash is kept for future months, and nothing when it is none or unknown',()=>{
+  const shown=(futureReservedMinor?:number|null)=>{
+   const view={settings:{currency:'CAD'},summary:{month:'2026-10',cashMinor:100000,unassignedMinor:81500,futureReservedMinor,categories:[]},balances:[],activity:[],currentMonth:'2026-10',asOf:'now',startMonth:'2026-10'};
+   let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view,busy:false,onWrite:vi.fn()}));});
+   const output=JSON.stringify(tree.toJSON());act(()=>tree.unmount());return output;
+  };
+  expect(shown(1000)).toMatch(/Reserved for future months: [^"]*10\.00/);
+  for(const none of [0,null,undefined])expect(shown(none)).not.toContain('Reserved for future months');
+ });
  it('keeps invalid new assignments next to their amount field',()=>{
   const write=vi.fn(),view={settings:{currency:'CAD'},summary:{month:'2026-10',cashMinor:0,unassignedMinor:0,categories:[]},balances:[],activity:[],currentMonth:'2026-10',asOf:'now',startMonth:'2026-10'};
   let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view,busy:false,onWrite:write}));});

@@ -67,6 +67,7 @@ export function decodeBudgetView(value:string):BudgetData|TrackingData {
   if(root.mode!==undefined&&root.mode!=='envelope') invalid();
   text(root.startMonth);
   amount(summary.cashMinor,true);amount(summary.unassignedMinor,true);
+  if(summary.futureReservedMinor!==undefined) amount(summary.futureReservedMinor,true);
   list(summary.categories).forEach(category);list(root.balances).forEach(balance);list(root.activity).forEach(transaction);
   return root as unknown as BudgetData;
 }

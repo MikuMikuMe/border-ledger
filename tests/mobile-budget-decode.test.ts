@@ -10,6 +10,11 @@ describe('Android budget response validation',()=>{
   expect(decode({...row,merchant:'Corner Market'})).toEqual([{...row,merchant:'Corner Market'}]);
   for(const merchant of [null,7,{}])expect(()=>decode({...row,merchant})).toThrow();
  });
+ it('opens with or without the amount kept for future months and rejects a broken one',()=>{
+  const decode=(futureReservedMinor?:unknown)=>()=>decodeBudgetView(JSON.stringify({...valid,summary:{...valid.summary,futureReservedMinor}}));
+  for(const value of [undefined,null,0,5000])expect(decode(value)).not.toThrow();
+  for(const value of ['5000',1.5])expect(decode(value)).toThrow();
+ });
  it('rejects invalid money, categories and balances instead of rendering them',()=>{
   expect(()=>decodeBudgetView(JSON.stringify({...valid,summary:{...valid.summary,cashMinor:1.2}}))).toThrow();
   expect(()=>decodeBudgetView(JSON.stringify({...valid,summary:{...valid.summary,categories:[{category:'Food'}]}}))).toThrow();
