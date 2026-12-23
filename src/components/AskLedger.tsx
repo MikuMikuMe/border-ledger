@@ -126,8 +126,8 @@ function MemoryCard({turn,thread}:Omit<AnswerProps,'onEvidence'>){
     <small>{t('remember')}</small><strong>{text}</strong>
     {turn.memory==='failed'&&<p role="alert">{t('rememberFailed')}</p>}
     <div className="ask-actions">
-      <button type="button" disabled={turn.memory==='saving'} onClick={()=>void thread.keep(turn,true)}>{t('rememberYes')}</button>
-      <button type="button" disabled={turn.memory==='saving'} onClick={()=>void thread.keep(turn,false)}>{t('rememberNo')}</button>
+      <button type="button" disabled={thread.busy||turn.memory==='saving'} onClick={()=>void thread.keep(turn,true)}>{t('rememberYes')}</button>
+      <button type="button" disabled={thread.busy||turn.memory==='saving'} onClick={()=>void thread.keep(turn,false)}>{t('rememberNo')}</button>
     </div>
   </div>;
 }

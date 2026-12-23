@@ -77,8 +77,9 @@ function Axis({dark,series,width,active,copy,graph,fontScale}:{
   </View>;
 }
 
-function Dot({x,y,radius,color,opacity=1}:{x:number;y:number;radius:number;color:string;opacity?:number}){
-  return <View style={{position:'absolute',left:-radius,top:-radius,width:2*radius,height:2*radius,borderRadius:radius,backgroundColor:color,opacity,transform:[{translateX:x},{translateY:y}]}}/>;
+// A see-through colour, not a see-through view. The view would need its own layer in every frame.
+function Dot({x,y,radius,color}:{x:number;y:number;radius:number;color:string}){
+  return <View style={{position:'absolute',left:-radius,top:-radius,width:2*radius,height:2*radius,borderRadius:radius,backgroundColor:color,transform:[{translateX:x},{translateY:y}]}}/>;
 }
 
 function Marker({graph,points,active,dark,height}:{
@@ -92,8 +93,8 @@ function Marker({graph,points,active,dark,height}:{
   }
   const x=graph.x(active),y=graph.y(value);
   return <>
-    <View style={{position:'absolute',left:-.5,top:0,width:1,height:Math.max(0,height-8-y),opacity:.4,backgroundColor:p.accent,transform:[{translateX:x},{translateY:y}]}}/>
-    <Dot x={x} y={y} radius={12} color={p.accent} opacity={.15}/>
+    <View style={{position:'absolute',left:-.5,top:0,width:1,height:Math.max(0,height-8-y),backgroundColor:p.accent+'66',transform:[{translateX:x},{translateY:y}]}}/>
+    <Dot x={x} y={y} radius={12} color={p.accent+'26'}/>
     <Dot x={x} y={y} radius={7} color={p.accent}/>
     <Dot x={x} y={y} radius={4} color={p.canvas}/>
   </>;

@@ -397,6 +397,21 @@ describe('Ask checks what the AI said',()=>{
 describe('Ask remembers only what a person agreed to',()=>{
   const note='You want short answers.';
   const notes=async()=>(await fixture.clients().web.read()).memory.filter(item=>item.value.type==='note').map(item=>item.value);
+  it('waits with saving a note while an answer is on its way, so that answer is not lost',async()=>{
+    replies=[says('Yes.',{remember:note})];
+    const thread=await visit();
+    await ask(thread);
+    let release!:(value:unknown)=>void;
+    replies=[()=>new Promise(resolve=>{release=resolve;})];
+    const second=ask(thread,'And now?');
+    await vi.waitFor(()=>expect(asked).toHaveLength(2));
+    await thread.keep(thread.turns[0],true);
+    expect(await notes()).toEqual([]);
+    release(says('Fine.'));
+    expect((await second)?.answer).toBe('Fine.');
+    await thread.keep(thread.turns[0],true);
+    expect(await notes()).toHaveLength(1);
+  });
   it('saves a note only after yes, sends it with the next question and does not offer it again',async()=>{
     replies=[says('Yes.',{remember:note})];
     const thread=await visit();

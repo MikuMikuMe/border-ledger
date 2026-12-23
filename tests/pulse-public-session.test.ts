@@ -19,8 +19,12 @@ function reply(body:PulseRequest):PulseBridgeResponse{
   }
   return {version:1,operation:'confirm',result:{tool:'web_search',...base,accountAccess:'verified',evidence:{...shop,founded:1976,url:origin,checkedAt:Date.now()}}};
 }
-function setup(){
-  const send=vi.fn(async(body:PulseRequest)=>reply(body));
+function setup(officialUrl?:string){
+  const send=vi.fn(async(body:PulseRequest)=>{
+    const answer=reply(body);
+    if(officialUrl&&'disclosure' in answer&&body.operation==='preview')Object.assign(answer.disclosure,{officialUrl,prompt:publicPrompt(body.change as never,officialUrl)});
+    return answer;
+  });
   const session=new PublicShopSession(send,vi.fn(),owner);
   session.edit(shop);
   return {send,session};
@@ -112,4 +116,9 @@ it('rejects stale configuration and clears results after a change',async()=>{
   await session.submit();
   expect(session.result).toBeUndefined();
   session.dispose();
+});
+it('accepts a preview whose text names the shop’s own page',async()=>{
+  const {session}=setup(origin);
+  await session.submit();
+  expect(session.review?.plan).toMatchObject({officialUrl:origin,prompt:expect.stringContaining(origin)});
 });

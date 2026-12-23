@@ -168,15 +168,17 @@ function useScrollRestore(scrollRef:React.RefObject<React.ComponentRef<typeof Sc
   const identityKey=homeIdentityKey(home);
   const restoredFor=useRef<string|null>(null);
   const contentHeight=useRef(0);
+  // The place saved before this Home opened. A position from the present scroll would stop the fling that made it.
+  const saved=useRef(0);
   const dataRef=useRef(data);
   dataRef.current=data;
-  if(restoredFor.current!==identityKey){restoredFor.current=identityKey;restored.current=false;contentHeight.current=0;}
+  if(restoredFor.current!==identityKey){restoredFor.current=identityKey;saved.current=home.state.scroll;restored.current=saved.current<=0;contentHeight.current=0;}
   const attempt=React.useCallback((height:number)=>{
-    const y=home.state.scroll;
-    if(!identityKey||restored.current||!dataRef.current||y<=0||height<y)return;
+    const y=saved.current;
+    if(!identityKey||restored.current||!dataRef.current||height<y)return;
     restored.current=true;
     scrollRef.current?.scrollTo({y,animated:false});
-  },[home.state.scroll,identityKey,scrollRef]);
+  },[identityKey,scrollRef]);
   // Secondary trigger: content was already measured before data arrived.
   // The primary trigger is onContentSizeChange, once the height can reach y.
   React.useLayoutEffect(()=>{attempt(contentHeight.current);},[attempt,data]);

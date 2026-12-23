@@ -240,8 +240,8 @@ function Memory({dark,turn,thread}:Omit<ResultProps,'onEvidence'>){
     <Text style={[pulseText.amount,{color:colors.ink}]}>{text}</Text>
     {turn.memory==='failed'&&<Text accessibilityLiveRegion="polite" style={[pulseText.support,{color:colors.error}]}>{t('rememberFailed')}</Text>}
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:20}}>
-      <Action dark={dark} disabled={turn.memory==='saving'} label={t('rememberYes')} onPress={()=>void thread.keep(turn,true)}/>
-      <Action dark={dark} disabled={turn.memory==='saving'} label={t('rememberNo')} onPress={()=>void thread.keep(turn,false)}/>
+      <Action dark={dark} disabled={thread.busy||turn.memory==='saving'} label={t('rememberYes')} onPress={()=>void thread.keep(turn,true)}/>
+      <Action dark={dark} disabled={thread.busy||turn.memory==='saving'} label={t('rememberNo')} onPress={()=>void thread.keep(turn,false)}/>
     </View>
   </View>;
 }

@@ -206,6 +206,17 @@ describe('Saved mode and scroll restore',()=>{
     }finally{act(()=>tree.unmount());}
   });
 
+  it('never jumps to a place the person just scrolled to',async()=>{
+    const {tree,render,scrollTo,home}=await mountRefresh({state:{defaultApplied:true}});
+    try{
+      const reach=()=>act(()=>tree.root.findByType('ScrollView').props.onContentSizeChange(390,1000));
+      reach();
+      home.state.scroll=320;
+      await render();
+      reach();
+      expect(scrollTo).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
   it('restores a saved scroll offset once after content reaches it',async()=>{
     const {tree,render,scrollTo,home}=await mountRefresh({state:{scroll:240,defaultApplied:true,mode:'quick_look'}});
     try{

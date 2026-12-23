@@ -384,7 +384,8 @@ export class AskThread {
   // The card shows the exact sentence. Saving it is that person's decision, one sentence at a time.
   async keep(turn:Turn,yes:boolean){
     const text=turn.reply?.remember,prefs=this.prefs;
-    if(!text)return;
+    // Saving changes the settings, and the server drops an answer when they change while it is on its way.
+    if(!text||this.busy)return;
     if(turn.memory==='saving'||turn.memory==='saved')return;
     if(!yes||!prefs){turn.memory=yes?'failed':'declined';this.render();return;}
     turn.memory='saving';
