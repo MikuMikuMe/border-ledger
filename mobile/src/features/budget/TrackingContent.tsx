@@ -19,7 +19,7 @@ function TrackingRow({dark,row,view,busy,onWrite,status}:{dark:boolean;row:Track
  const [error,setError]=useState(false);
  const activity=expanded?trackingActivity(view,row):[];
  const c=view.settings.currency,variance=row.direction==='expense'?translateUi('Remaining'):translateUi('Difference');
- const spokenValue=`${translateUi('Planned')} ${budgetSpokenMoney(row.plannedMinor,c)}. ${translateUi('Actual')} ${budgetSpokenMoney(row.actualMinor,c)}. ${variance} ${budgetSpokenMoney(row.varianceMinor,c)}.`;
+ const spokenValue=`${translateUi('Planned')} ${budgetSpokenMoney(row.plannedMinor,c,translateUi)}. ${translateUi('Actual')} ${budgetSpokenMoney(row.actualMinor,c,translateUi)}. ${variance} ${budgetSpokenMoney(row.varianceMinor,c,translateUi)}.`;
  return <View style={{borderTopWidth:1,borderColor:palette(dark).border,paddingVertical:4}}>
   <BudgetDisclosure dark={dark} label={translateUi("Edit {value1} {value2}", {value1: String(row.direction), value2: String(row.category)})} spokenValue={spokenValue} expanded={expanded} onActivate={remember} onPress={()=>setExpanded(!expanded)}><BudgetName dark={dark} name={row.category}/><Copy dark={dark}>{variance} {budgetMoney(row.varianceMinor,c, locale)}</Copy><Copy dark={dark}>{translateUi("Planned")} {budgetMoney(row.plannedMinor,c, locale)} {translateUi("· Actual")} {budgetMoney(row.actualMinor,c, locale)}</Copy></BudgetDisclosure>
   {row.missingTransactionIds.length?<Copy dark={dark} error>{translateUi("Actual amount unavailable: some exchange rates are missing.")}</Copy>:null}

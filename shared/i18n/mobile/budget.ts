@@ -95,6 +95,8 @@ export default {
   "Not set": ["Not set", "未设置", "未設定", "設定なし", "Non défini", "Sin definir"],
   "Official endpoint:": ["Official endpoint:", "官方端点：", "官方端點：", "公式のエンドポイント:", "Point de terminaison officiel :", "Punto de conexión oficial:"],
   "Opening": ["Opening", "期初余额", "期初餘額", "期首残高", "Solde initial", "Saldo inicial"],
+  "Minus {value1} {value2}": ["Minus {value1} {value2}", "负 {value1} {value2}", "負 {value1} {value2}", "マイナス {value1} {value2}", "Moins {value1} {value2}", "Menos {value1} {value2}"],
+  "Plus {value1} {value2}": ["Plus {value1} {value2}", "正 {value1} {value2}", "正 {value1} {value2}", "プラス {value1} {value2}", "Plus {value1} {value2}", "Más {value1} {value2}"],
   "Original": ["Original", "原始金额", "原始金額", "元の金額", "Montant d’origine", "Importe original"],
   "Outgoing month for {value1}": ["Outgoing month for {value1}", "{value1} 的结转月份", "{value1} 的結轉月份", "{value1} の繰越元の月", "Mois de départ pour {value1}", "Mes de origen para {value1}"],
   "Override {value1}": ["Override {value1}", "覆盖{value1}", "覆蓋{value1}", "{value1}を上書き", "Remplacer {value1}", "Reemplazar {value1}"],
