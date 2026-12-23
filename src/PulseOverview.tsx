@@ -117,20 +117,28 @@ function Recent(props:Rows&{series:Series}){
   </>;
 }
 
+function MissingPayments({pending,many,open,copy,scope,home}:Pick<Series,'pending'>&{many:boolean;open:boolean;copy:HomeCopy;scope:Scope;home:HomeNavigation}){
+  const {text,signed}=copy;
+  if(many&&!open)return null;
+  return <>
+    {pending.slice(0,5).map(row=><button key={row.id} onClick={()=>home.openActivity({selection:scope,paymentId:row.id})}>
+      {row.merchant} · {signed(amountForPayment(row),row.currency)}{many?'':' · '+text('gap')}</button>)}
+    {open&&pending.length>5&&<button onClick={()=>home.openActivity({selection:scope})}>{text('all')}</button>}
+  </>;
+}
+
 function MissingRatesAlert({series,copy,scope,home,target,refresh}:{
   series:Series;copy:HomeCopy;scope:Scope;home:HomeNavigation;target:string|null;refresh():void;
 }){
   const {lane,pending}=series;
-  const {text,signed}=copy;
+  const {text}=copy;
   const [open,setOpen]=useState(false),many=pending.length>2;
   if(lane.totalMinor!==null)return null;
   const title=text(lane.coveredMinor===null?'unavailable':'partial');
   return <div className="home-missing" role="alert">
     <strong>{title}</strong>
     {many&&<button aria-expanded={open} onClick={()=>setOpen(!open)}>{text('gap')} · {pending.length} <ChevronRight size={16} aria-hidden="true"/></button>}
-    {(!many||open)&&pending.slice(0,5).map(row=><button key={row.id} onClick={()=>home.openActivity({selection:scope,paymentId:row.id})}>
-      {row.merchant} · {signed(amountForPayment(row),row.currency)}{many?'':' · '+text('gap')}</button>)}
-    {open&&pending.length>5&&<button onClick={()=>home.openActivity({selection:scope})}>{text('all')}</button>}
+    <MissingPayments pending={pending} many={many} open={open} copy={copy} scope={scope} home={home}/>
     <div>
       {target&&<button onClick={()=>home.update({original:true,currency:pending[0]?.currency})}>{text('original')}</button>}
       <button onClick={refresh}>{text('retry')}</button>

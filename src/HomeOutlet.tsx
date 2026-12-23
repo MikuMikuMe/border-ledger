@@ -234,6 +234,10 @@ function HomeError({workspaceStatus,workspaceError,retry}:Pick<Props,'workspaceS
   return <div role="alert">{text('error')} {workspaceStatus==='error'&&workspaceError&&systemMessage(t,workspaceError)} <button onClick={retry}>{text('retry')}</button></div>;
 }
 
+function hasPayments(data?:HomeData|null){
+  return !!data?.current.lanes[0]?.rows.length;
+}
+
 function HomeBody(props:Props&{explanation:boolean;explain(open:boolean):void;currencies:string[];window:ReportWindow;report?:Report|null;retry():void;awaitingDefault?:boolean}){
   const {home,report,window,retry}=props;
   const {text}=homeCopy(useWebLanguage().language);
@@ -242,7 +246,7 @@ function HomeBody(props:Props&{explanation:boolean;explain(open:boolean):void;cu
     <span className="shell-sr">{text('loading')}</span>
     <HomeSkeleton/></div>;
   if(!report.data)return <SummaryOnly {...props} window={window} report={report}/>;
-  if(!props.accounts.length&&!report.data.current.lanes[0]?.rows.length)return <FirstUse onNavigate={props.onNavigate}/>;
+  if(!props.accounts.length&&!hasPayments(report.data))return <FirstUse onNavigate={props.onNavigate}/>;
   return <PulseOverview home={home} totals={report.totals} data={report.data} api={props.ledgerApi} refresh={retry}
     currencies={props.currencies}
     explanation={props.explanation} explain={props.explain} target={props.preferredCurrency}/>;
@@ -300,16 +304,20 @@ function useExplanation(home:HomeNavigation){
 
 // Quick look answers one question. The chart keeps every detail and filter.
 function quickLook({state}:HomeNavigation,data?:HomeData|null){
-  return state.mode==='quick_look'&&!!data?.current.lanes[0]?.rows.length;
+  return state.mode==='quick_look'&&hasPayments(data);
 }
 function hasFilter({currency,includeProvisional,original}:HomeNavigation['state']){
   return !!currency||includeProvisional||!!original;
 }
-// What stands beside the overview. An explanation or a finished visit stands alone.
+// An explanation or a finished visit stands alone.
+function standsAlone({state}:HomeNavigation,data:HomeData|null|undefined,explanation:boolean){
+  return state.done||explanation&&!!data?.comparison;
+}
+// What stands beside the overview.
 // A filter changes the total, so Quick look must say that one is on.
 function homeParts(home:HomeNavigation,data:HomeData|null|undefined,explanation:boolean,settledMode:boolean){
   const {state}=home;
-  const alone=state.done||explanation&&!!data?.comparison;
+  const alone=standsAlone(home,data,explanation);
   const quick=quickLook(home,data);
   return {scope:data?.current.scope,tools:!alone,options:!alone&&(!quick||hasFilter(state)),details:!alone&&!quick,awaitingDefault:!state.defaultApplied&&!settledMode};
 }
