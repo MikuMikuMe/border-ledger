@@ -28,6 +28,13 @@ const kotlinFiles = (directory: string): string[] => readdirSync(directory, { wi
 });
 
 describe('Android React Native production surface', () => {
+  it('lets the page colour show behind the Android navigation buttons', () => {
+    const appearance = read('android/app/src/main/java/com/lofuyu/borderledger/ui/theme/PulseAppearance.kt');
+    expect(appearance).toContain('window.isNavigationBarContrastEnforced = false');
+    expect(appearance).toContain('isAppearanceLightNavigationBars = !dark');
+    expect(androidTheme).toContain('<item name="android:navigationBarColor">@android:color/transparent</item>');
+  });
+
   it('applies keyboard resize mode to the actual production launcher activity', () => {
     const launcherTag = manifest.match(/<activity\b(?=[^>]*android:name="\.MainActivity")[^>]*>/s)?.[0] ?? '';
     expect(launcherTag).toContain('android:windowSoftInputMode="adjustResize"');
