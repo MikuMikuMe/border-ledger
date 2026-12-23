@@ -71,7 +71,7 @@ export default {
   "Link candidate": ["Link candidate", "关联候选项", "連結候選項目", "リンク候補", "Lien candidat", "Enlace candidato"],
   "Load more Review": ["Load more Review", "加载更多待审核项", "載入更多待審核項目", "より多くのレビューをロードする", "Charger plus d’éléments à examiner", "Cargar más revisiones"],
   "Load more accounts": ["Load more accounts", "加载更多账户", "載入更多帳戶", "より多くの口座をロードする", "Charger plus de comptes", "Cargar más cuentas"],
-  "Load more history": ["Load more history", "装入更多历史", "裝入更多歷史", "より多くの履歴をロードする", "Charger plus d'historique", "Cargar más historia"],
+  "Load more history": ["Load more history", "加载更多历史", "載入更多歷史", "より多くの履歴をロードする", "Charger plus d'historique", "Cargar más historia"],
   "Lunch Flow could not complete the action. Check connection status, then choose the action again.": ["Lunch Flow could not complete the action. Check connection status, then choose the action again.", "Lunch Flow 无法完成动作。请检查连接状态, 然后再次选择动作。", "Lunch Flow 無法完成動作。請檢查連線狀態, 然後再次選擇動作。", "Lunch Flowは操作を完了できませんでした。接続状況を確認してから、もう一度操作を選択してください。", "Lunch Flow n'a pas pu terminer l'action. Vérifiez l'état de la connexion, puis choisissez l'action à nouveau.", "Lunch Flow no pudo completar la acción. Comprueba el estado de la conexión y vuelve a elegir la acción."],
   "Lunch Flow currency {value1}": ["Lunch Flow currency {value1}", "Lunch Flow货币 {value1}", "Lunch Flow貨幣 {value1}", "Lunch Flow 通貨 {value1}", "Lunch Flow monnaie {value1}", "Lunch Flow moneda {value1}"],
   "Lunch Flow kind {value1}": ["Lunch Flow kind {value1}", "Lunch Flow 类型 {value1}", "Lunch Flow 類型 {value1}", "Lunch Flow 種類 {value1}", "Type Lunch Flow {value1}", "Tipo de Lunch Flow {value1}"],
