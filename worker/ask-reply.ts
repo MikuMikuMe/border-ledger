@@ -37,10 +37,10 @@ const broken=/^\s*(?:`|\{|\[)|"(?:answer|look|next)"/;
 function nextQuestions(value:unknown){
   return Array.isArray(value)?value.map(item=>text(item,120)).filter(Boolean).slice(0,3):[];
 }
-export function askReply(raw:string,prompt:string,done:Pick<AskReply,'steps'|'sources'>={steps:[],sources:[]}):AskReply{
+export function askReply(raw:string,prompt:string,done:Pick<AskReply,'steps'|'sources'>={steps:[],sources:[]},typed=''):AskReply{
   // Broken JSON is not an answer.
   const data:Record<string,unknown>=parsed(raw)??(broken.test(raw)?{}:{answer:raw}),answer=text(data.answer,4000);
   if(!answer)throw Error('Provider returned no readable answer');
   const known=note(data.remember);
-  return {answer,next:nextQuestions(data.next),remember:known&&words(prompt).includes(words(known))?null:known,unchecked:unknownAmounts(answer,prompt),search:publicSearch(data.search),...done};
+  return {answer,next:nextQuestions(data.next),remember:known&&words(prompt).includes(words(known))?null:known,unchecked:unknownAmounts(answer,prompt,typed),search:publicSearch(data.search),...done};
 }

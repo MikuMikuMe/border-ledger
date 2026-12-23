@@ -26,15 +26,22 @@ function plainNumber(value:string){
   const [,whole,cents='']=/^(.*?)(?:[.,](\d{1,2}))?$/.exec(value)!;
   return whole.replace(/\D/g,'').replace(/^0+(?=\d)/,'')+(cents&&cents!=='00'?'.'+cents:'');
 }
-// An amount counts as known when it was sent, or is the sum or difference of two that were sent.
-export function unknownAmounts(answer:string,prompt:string){
-  const said=[...answer.matchAll(amounts)].flatMap(([,before,number,after])=>{
+function numbers(text:string){
+  return [...text.matchAll(amounts)].map(([,before,number,after])=>{
     const value=plainNumber(number);
-    return before||after||/[.,]\d\d$/.test(number)||Number(value)>=1000&&!/^20\d\d$/.test(value)?[value]:[];
+    return {value,money:Boolean(before||after)||/[.,]\d\d$/.test(number)||Number(value)>=1000&&!/^20\d\d$/.test(value)};
   });
+}
+const cents=(value:string)=>Math.round(Math.abs(Number(value))*100);
+// An amount counts as known when it was sent or typed, or is the sum or difference of two such amounts.
+// A typed number that may be a count, such as "3 days", only counts as itself.
+export function unknownAmounts(answer:string,prompt:string,typed=''){
+  const amountsIn=(text:string)=>numbers(text).filter(({money})=>money).map(({value})=>value);
+  const said=amountsIn(answer);
   if(!said.length)return [];
-  const sent=[...new Set([...prompt.matchAll(/"-?\d+(?:\.\d+)?"/g)].map(match=>Math.round(Math.abs(Number(match[0].slice(1,-1)))*100)))];
-  const near=new Set(sent);
+  const given=[...prompt.matchAll(/"-?\d+(?:\.\d+)?"/g)].map(match=>match[0].slice(1,-1));
+  const sent=[...new Set([...given,...amountsIn(typed)].map(cents))];
+  const near=new Set([...sent,...numbers(typed).map(({value})=>cents(value))]);
   for(const a of sent)for(const b of sent){near.add(a+b);near.add(Math.abs(a-b));}
-  return [...new Set(said)].filter(value=>!near.has(Math.round(Number(value)*100)));
+  return [...new Set(said)].filter(value=>!near.has(cents(value)));
 }

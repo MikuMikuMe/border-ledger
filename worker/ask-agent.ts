@@ -1,5 +1,5 @@
 import {getReportWindows,type ReportingTimezone} from '../src/domain/reporting';
-import type {AskReply,AskStep,PulseText} from '../shared/pulse-operations';
+import type {AskReply,AskStep,PulseQuestion,PulseText} from '../shared/pulse-operations';
 import {readableAmounts} from './ai-amounts';
 import type {Route} from './ai-http-common';
 import {requestAiAnalysis} from './ai-provider';
@@ -43,8 +43,11 @@ function request({route,text:{provider,endpoint,model},credential,fetcher,end,pr
   return requestAiAnalysis({provider,endpoint,model,prompt,credential,json:true,timeoutMs:Math.max(5000,Math.min(30000,left)),appOrigin:route.env.origin},fetcher);
 }
 
+// Only the person's own words. An amount that the AI gave earlier may have been wrong.
+function typed({question,history=[]}:PulseQuestion){return [question,...history.map(turn=>turn.question)].join('\n');}
+
 async function finish({route,prompt,done,seen,scope,searches}:Talk,raw:string){
-  const answer=askReply(raw,prompt,done),reply=searches?answer:{...answer,search:null};
+  const answer=askReply(raw,prompt,done,typed(scope.ask)),reply=searches?answer:{...answer,search:null};
   // An answer about records that changed meanwhile would be wrong.
   const now=await Promise.all(seen.map(item=>runLooks(route,item.looks,scope)));
   return now.every((found,index)=>JSON.stringify(found)===seen[index].found)?reply:null;

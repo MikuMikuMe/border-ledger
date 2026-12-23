@@ -391,6 +391,15 @@ describe('Ask checks what the AI said',()=>{
     replies=[look({what:'spending',category:'Food',from:longAgo}),says('It was 77.77 CAD.')];
     expect((await ask(await visit()))?.unchecked).toEqual([]);
   });
+  it('knows an amount that the person typed, but not one that the AI made up earlier',async()=>{
+    const thread=await visit();
+    replies=[says('Yes, 200 CAD still fits, 155.00 CAD more than Food. Not 321 CAD.')];
+    expect((await ask(thread,'Can I spend 200 CAD on shoes in 3 days?'))?.unchecked).toEqual(['321']);
+    replies=[says('200 CAD is fine, 321 CAD is not, and 48.00 CAD is new.')];
+    expect((await ask(thread,'And 250 next week?'))?.unchecked).toEqual(['321','48']);
+    replies=[says('250 CAD fits.')];
+    expect((await ask(thread,'Is 250 too much?'))?.unchecked).toEqual([]);
+  });
   it('does not claim to have looked at something that was refused',async()=>{
     replies=[look({what:'payments'},{what:'spending'}),says('Yes.')];
     expect((await ask(await visit()))?.steps.map(step=>step.what)).toEqual(['spending']);
