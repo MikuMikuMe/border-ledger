@@ -220,7 +220,7 @@ function useNotice(entry:Props['entry']){
 
 function PageNotice({notice}:{notice?:PaymentNotice}){
   const {language}=useWebLanguage(),text=activityCopy(language);
-  return <p role="status" className="activity-notice">{notice&&text(notice)}</p>;
+  return notice?<div className="notice-banner activity-sticky-notice" role="status"><span>{text(notice)}</span></div>:<p role="status" className="activity-notice">{null}</p>;
 }
 
 function ActivityDialogs({notice,deleted,api,onChanged,onRestored,closeDeleted,selectedTransaction,accounts,closePayment,ask}:{

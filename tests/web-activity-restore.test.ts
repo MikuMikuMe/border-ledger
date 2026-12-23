@@ -210,7 +210,7 @@ it('retains ordinary unscoped restore without reading chart evidence',async()=>{
 
 it('confirms a restore, then replaces it with the confirmation of a delete',async()=>{
   await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
-  const notices=()=>[...document.querySelectorAll('.activity-notice')].map(node=>node.textContent).filter(Boolean);
+  const notices=()=>[...document.querySelectorAll('.activity-notice,.activity-sticky-notice')].map(node=>node.textContent).filter(Boolean);
   await click('Restore');
   expect(notices()).toContain('Transaction restored.');
   await click('Close');
@@ -220,4 +220,8 @@ it('confirms a restore, then replaces it with the confirmation of a delete',asyn
   const back=new Promise<void>(resolve=>window.addEventListener('popstate',()=>resolve(),{once:true}));
   await act(async()=>{button('Delete')!.click();await back;});
   expect(notices()).toEqual(['Transaction deleted.']);
+  const banner=document.querySelector('.activity-sticky-notice');
+  expect(banner?.tagName).toBe('DIV');
+  expect(banner?.getAttribute('role')).toBe('status');
+  expect(banner?.classList.contains('notice-banner')).toBe(true);
 });
