@@ -66,7 +66,7 @@ describe('manual transaction account states',()=>{
       expect(focus).toHaveBeenCalledOnce();
       act(()=>field('Amount').props.onChangeText('8.91'));
       back();
-      expect(native.alert.mock.lastCall?.[0]).toBe('Discard transaction?');
+      expect(native.alert.mock.lastCall?.slice(0,2)).toEqual(['Discard transaction?','Your unsaved changes will be lost.']);
       act(()=>native.alert.mock.lastCall?.[2][1].onPress());
       expect(tree.root.findAllByProps({accessibilityLabel:'Amount'})).toHaveLength(0);
       expect(hiddenNavigation()).toBe(false);
@@ -535,6 +535,7 @@ it.each([true,false])('keeps an unresolved save in sight after closing and never
     native.operations=[{operationId:'op',kind:'manual_create',status:'reconciliation_required'}];
     await act(async()=>field('Save transaction').props.onPress());
     act(()=>field('Close').props.onPress());
+    expect(native.alert.mock.lastCall?.slice(0,2)).toEqual(['Close','This payment is kept. You can send it again.']);
     act(()=>native.alert.mock.lastCall?.[2][1].onPress());
     expect(shown('Amount')).toBe(false);
     expect(shown('Retry submitted manual change')).toBe(true);

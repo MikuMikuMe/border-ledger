@@ -35,9 +35,11 @@ function validateDraft(draft:ManualDraft) {
   return '';
 }
 function fieldError(error:string,prefix:string) { return error.startsWith(prefix)?error:undefined; }
-function closeManualDraft(translateUi:ReturnType<typeof useMobileLanguage>['t'],draft:ManualDraft,initial:ManualDraft,mutation:MutationState,onClose:()=>void){
+function closeManualDraft(translateUi:ReturnType<typeof useMobileLanguage>['t'],{draft,mutation,onClose,onRetry}:ManualEntryFormProps,initial:ManualDraft){
   if(mutation.status==='saving')return;
   const changed=(Object.keys(initial) as (keyof ManualDraft)[]).some(key=>draft[key]!==initial[key]);
+  // A submitted save stays on the phone, so closing then loses nothing.
+  if(changed&&onRetry){Alert.alert(translateUi('Close'),translateUi('This payment is kept. You can send it again.'),[{text:translateUi('Cancel'),style:'cancel'},{text:translateUi('Close'),onPress:onClose}]);return;}
   if(changed){Alert.alert(translateUi('Discard transaction?'), mutation.blocked?translateUi('Your unsaved changes will be lost. Check the operation status before trying again.'):translateUi('Your unsaved changes will be lost.'),[{text:translateUi('Keep editing'),style:'cancel'},{text:translateUi('Discard'),style:'destructive',onPress:onClose}]);return;}
   onClose();
 }
@@ -160,7 +162,7 @@ function useAmountFocus({mode,amountRef}:ManualEntryFormProps){
  return {input,onAmountLayout};
 }
 function useEntryForm(props:ManualEntryFormProps){
- const {draft,mutation,onClose,onDraft,onSave}=props;
+ const {draft,mutation,onDraft,onSave}=props;
  const {input,onAmountLayout}=useAmountFocus(props);
  const {t}=useMobileLanguage();
  const [error,setError]=useState(''),[details,setDetails]=useState(false),[step,setStep]=useState<Step>('draft');
@@ -169,7 +171,7 @@ function useEntryForm(props:ManualEntryFormProps){
  const match=described?duplicateReview(props.history??[],draft,5000):undefined;
  const pending=match&&match.key!==acknowledged?match:undefined;
  const back=()=>setStep('draft');
- const close=entryClose(step,back,()=>closeManualDraft(t,draft,initial.current,mutation,onClose));
+ const close=entryClose(step,back,()=>closeManualDraft(t,props,initial.current));
  const update=(key:keyof ManualDraft,value:string)=>{setError('');onDraft({...draft,[key]:value});};
  const apply=(purchase:Purchase)=>{
   setError('');setDescribed(true);acknowledge('');onDraft({...draft,...purchase});back();
