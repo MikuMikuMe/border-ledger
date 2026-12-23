@@ -77,25 +77,36 @@ function sameBill(a:Due,b:Due){
   return shopKey(a.shop)===shopKey(b.shop)&&a.currency===b.currency&&a.amountMinor===b.amountMinor&&a.direction===b.direction
     &&addPlanDays(a.date,-7)<=b.date&&b.date<=addPlanDays(a.date,7);
 }
+type Occurrences=Awaited<ReturnType<typeof readPlanOccurrences>>;
+type Recurring=Awaited<ReturnType<typeof readRecurringSummary>>;
+function plannedDues(plans:Awaited<ReturnType<typeof listPlans>>,occurrences:Occurrences):Due[]{
+  return occurrences.filter(row=>row.status==='expected').flatMap(row=>{
+    const plan=plans.find(item=>item.id===row.planId&&item.enabled);
+    return plan?[{shop:plan.merchant,date:row.date,currency:plan.currency,amountMinor:plan.amountMinor,direction:plan.direction}]:[];
+  });
+}
+function detectedDues({upcoming}:Recurring):Due[]{
+  return upcoming.filter(item=>item.nextExpectedAmountMinor!==null)
+    .map(item=>({shop:item.merchantName??'',date:item.predictedNextDate!,currency:item.currency,amountMinor:Math.abs(item.nextExpectedAmountMinor!),direction:'expense'}));
+}
+// A refund is not a new price.
+const paidKinds=new Set<string|undefined>([undefined,'expense','fee']);
+function priceChanges({latestPaymentChanges}:Recurring){
+  return latestPaymentChanges.slice(0,8).map(item=>{
+    const paid=item.memberships.filter(row=>row.status!=='pending'&&row.currency===item.currency&&paidKinds.has(row.kind)).sort((a,b)=>a.date.localeCompare(b.date)).slice(-2);
+    return {name:item.merchantName,currency:item.currency,beforeMinor:Math.abs(paid[0]?.amountMinor??0),nowMinor:Math.abs(paid[1]?.amountMinor??0)};
+  });
+}
 export async function readBills({db,context}:Route,today:string,named:boolean){
   try{
     const to=addPlanDays(today,35);
     const [plans,occurrences,summary]=await Promise.all([listPlans(db,context),readPlanOccurrences(db,context,{from:today,to,today}),
       readRecurringSummary(db,context,{startDate:today,endDate:to,today})]);
-    const told=({shop,direction,...row}:Due)=>({name:named&&shop?shop:undefined,...row});
-    const planned:Due[]=occurrences.filter(row=>row.status==='expected').flatMap(row=>{
-      const plan=plans.find(item=>item.id===row.planId&&item.enabled);
-      return plan?[{shop:plan.merchant??'',date:row.date,currency:plan.currency,amountMinor:plan.amountMinor,direction:plan.direction}]:[];
-    });
-    const seen:Due[]=summary.upcoming.filter(item=>item.nextExpectedAmountMinor!==null)
-      .map(item=>({shop:item.merchantName??'',date:item.predictedNextDate!,currency:item.currency,amountMinor:Math.abs(item.nextExpectedAmountMinor!),direction:'expense'}));
-    const changes=named?summary.latestPaymentChanges.map(item=>{
-      // A refund is not a new price.
-      const paid=item.memberships.filter(row=>row.status!=='pending'&&row.currency===item.currency&&(!row.kind||row.kind==='expense'||row.kind==='fee')).sort((a,b)=>a.date.localeCompare(b.date)).slice(-2);
-      return {name:item.merchantName,currency:item.currency,beforeMinor:Math.abs(paid[0]?.amountMinor??0),nowMinor:Math.abs(paid[1]?.amountMinor??0)};
-    }):[];
-    const all=[...planned,...seen.filter(item=>!planned.some(plan=>sameBill(plan,item)))].sort((a,b)=>a.date.localeCompare(b.date));
-    return {bills:all.filter(row=>row.direction==='expense').slice(0,15).map(told),income:all.filter(row=>row.direction==='income').slice(0,3).map(told),changes:changes.slice(0,8)};
+    const planned=plannedDues(plans,occurrences),seen=detectedDues(summary).filter(item=>!planned.some(plan=>sameBill(plan,item)));
+    const all=[...planned,...seen].sort((a,b)=>a.date.localeCompare(b.date));
+    const told=(direction:string,count:number)=>all.filter(row=>row.direction===direction).slice(0,count)
+      .map(({shop,date,currency,amountMinor})=>({name:named&&shop?shop:undefined,date,currency,amountMinor}));
+    return {bills:told('expense',15),income:told('income',3),changes:named?priceChanges(summary):[]};
     // Say so. An empty list would read as “no bills”.
   }catch{return unread;}
 }
