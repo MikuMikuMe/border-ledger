@@ -4,6 +4,8 @@ import type {CatalogRow} from './i18n';
 const labels={
   clearFilters:['Clear filters','清除筛选条件','清除篩選條件','絞り込みを解除','Effacer les filtres','Borrar filtros'],
   removedOn:['Deleted','删除于','刪除於','削除日','Supprimé le','Eliminado el'],
+  deletedDone:['Transaction deleted.','交易已删除。','交易已刪除。','取引を削除しました。','Opération supprimée.','Transacción eliminada.'],
+  restoredDone:['Transaction restored.','交易已恢复。','交易已還原。','取引を復元しました。','Opération restaurée.','Transacción restaurada.'],
   loading:['Loading…','加载中…','載入中…','読み込み中…','Chargement…','Cargando…'],
   original:['Original transaction','原始交易','原始交易','元の取引','Opération d’origine','Transacción original'],
   current:['Current transaction','当前交易','目前交易','現在の取引','Opération actuelle','Transacción actual'],

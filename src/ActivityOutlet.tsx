@@ -24,7 +24,7 @@ import type {Transaction} from './domain/types';
 import type {CurrencyCode} from './domain/currencies';
 import type {AppAccount} from './workspace-records';
 import {orderedCurrencies} from './workspace-report-chart';
-import {restoreWorkspace,type ActivityFilters,type PaymentChange} from './workspace-navigation';
+import {restoreWorkspace,type ActivityFilters,type PaymentChange,type PaymentNotice} from './workspace-navigation';
 
 type Filters = ActivityFilters & {visible?: number};
 type More={base:Transaction[];items:Transaction[];complete:boolean};
@@ -32,7 +32,7 @@ type Props = {
   status?:'loading'|'ready'|'error';
   onAsk?:HomeNavigation['ask'];
   accounts:AppAccount[]; transactions:Transaction[]; onExport(filter?:ExportFilter):void; cancelExport?():void; api:LedgerApi; onChanged():Promise<void>;
-  entry:{fromOverview?:boolean;refreshActivity?:boolean;filters?:Filters&{more?:More}; evidence?:EvidenceScope; focus?:string; scroll?:number};
+  entry:{fromOverview?:boolean;refreshActivity?:boolean;filters?:Filters&{more?:More}; evidence?:EvidenceScope; focus?:string; scroll?:number; notice?:PaymentNotice};
   openPayment(id:string):void; closePayment(change?:PaymentChange):void;
 };
 
@@ -211,12 +211,24 @@ export function ActivityOutlet(props:Props){
   return <ActivityPage {...props} scope={scope} refreshScope={refresh}/>;
 }
 
-function ActivityDialogs({deleted,api,onChanged,onRestored,closeDeleted,selectedTransaction,accounts,closePayment,ask}:{
-  deleted:boolean;api:LedgerApi;onChanged():Promise<void>;onRestored():Promise<void>;closeDeleted():void;
+// The entry hands the message over once, so a later visit does not repeat it.
+function useNotice(entry:Props['entry']){
+  const state=useState<PaymentNotice|undefined>(entry.notice);
+  useEffect(()=>{entry.notice=undefined;},[entry]);
+  return state;
+}
+
+function PageNotice({notice}:{notice?:PaymentNotice}){
+  const {language}=useWebLanguage(),text=activityCopy(language);
+  return <p role="status" className="activity-notice">{notice&&text(notice)}</p>;
+}
+
+function ActivityDialogs({notice,deleted,api,onChanged,onRestored,closeDeleted,selectedTransaction,accounts,closePayment,ask}:{
+  notice?:PaymentNotice;deleted:boolean;api:LedgerApi;onChanged():Promise<void>;onRestored():Promise<void>;closeDeleted():void;
   selectedTransaction:Transaction|null|undefined;accounts:AppAccount[];closePayment(change?:PaymentChange):void;ask?:()=>void;
 }){
   return <>
-    {deleted&&<DeletedPayments api={api} onChanged={onRestored} onClose={closeDeleted}/>}
+    {deleted&&<DeletedPayments notice={notice} api={api} onChanged={onRestored} onClose={closeDeleted}/>}
     {selectedTransaction&&<PaymentDialog key={selectedTransaction.id} transaction={selectedTransaction}
       accounts={accounts} api={api} onChanged={onChanged} onClose={closePayment} onAsk={ask}/>}
   </>;
@@ -299,6 +311,7 @@ function PageRecords({status='ready',...records}:Pick<Props,'status'>&ComponentP
 function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onExport,cancelExport,api,onChanged,entry,openPayment,closePayment}:Props&{scope:ActivityRows;refreshScope?:()=>Promise<void>}) {
   const {t,language}=useWebLanguage(),text=activityCopy(language);
   const [deleted,setDeleted]=useState(false);
+  const [notice,showNotice]=useNotice(entry);
   const icons=useCategoryIcons(api);
   const pages=usePages(api,transactions,entry.filters?.more);
   const scoped=useMemo(()=>pages.rows.filter(row=>matchesPayment(row,scope)),[pages.rows,scope]);
@@ -317,11 +330,12 @@ function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onE
         filtered={()=>onExport(list=>select(list.filter(row=>matchesPayment(row,scope))))}
         hasScope={scope instanceof Map}
         ask={paymentId?undefined:ask} showDeleted={()=>setDeleted(true)}/>
+      <PageNotice notice={notice}/>
       {selectedTransaction===null&&<p role="alert">{text('stale')}</p>}
       <PageRecords status={status} hasMore={pages.hasMore} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen}/>
       <ActivityFooter failed={pages.failed && canLoad} unavailableText={text('pageFailed')} canLoad={canLoad} busy={pages.busy} moreText={text('more')} onLoad={()=>void pages.load()}/>
     </section>
-    <ActivityDialogs deleted={deleted} api={api} onChanged={onChanged} onRestored={async()=>{await onChanged();await refreshScope?.();}} closeDeleted={()=>setDeleted(false)}
+    <ActivityDialogs notice={notice} deleted={deleted} api={api} onChanged={onChanged} onRestored={async()=>{await onChanged();showNotice('restoredDone');await refreshScope?.();}} closeDeleted={()=>setDeleted(false)}
       selectedTransaction={selectedTransaction} accounts={accounts} closePayment={closePayment} ask={ask}/>
   </div>;
 }

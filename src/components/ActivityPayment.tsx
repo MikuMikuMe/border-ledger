@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ComponentProps,type FormEvent} from 'react';
 import {activityCopy} from '../../shared/activity-copy';
-import {guardLeave,type PaymentChange} from '../workspace-navigation';
+import {guardLeave,type PaymentChange,type PaymentNotice} from '../workspace-navigation';
 import {LedgerApiError,type LedgerApi} from '../domain/api';
 import {getCurrencyMeta,parseMoneyMinor} from '../domain/currencies';
 import type {Transaction} from '../domain/types';
@@ -251,7 +251,7 @@ function DeletedPaymentList({items,busy,error,text,onRefresh,onRestore}:{
   </>;
 }
 
-export function DeletedPayments({api,onChanged,onClose}:Refresh){
+export function DeletedPayments({api,onChanged,onClose,notice}:Refresh&{notice?:PaymentNotice}){
   const {language,t}=useWebLanguage(),text=activityCopy(language);
   const [items,setItems]=useState<Deleted[]>([]),[error,setError]=useState(false),[busy,setBusy]=useState(false);
   const [version,setVersion]=useState(0);
@@ -275,6 +275,7 @@ export function DeletedPayments({api,onChanged,onClose}:Refresh){
   return <PulseSheet label={text('deleted')} onClose={onClose}>
     <div className="activity-payment">
       <p>{text('policy')}</p>
+      <p role="status" className="activity-notice">{!error&&notice==='restoredDone'&&text(notice)}</p>
       <DeletedPaymentList items={items} busy={busy} error={error} text={text} onRefresh={()=>setVersion(value=>value+1)} onRestore={row=>void restore(row)}/>
       {showEmpty&&<p role="status">{text('empty')}</p>}
       <button className="text-button" onClick={onClose}>{t('Close')}</button>

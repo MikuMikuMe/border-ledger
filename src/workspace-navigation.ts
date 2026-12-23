@@ -13,9 +13,10 @@ export type ActivityFilters = {
   expanded: boolean;
 };
 export type PaymentChange = 'edit' | 'delete';
+export type PaymentNotice = 'deletedDone' | 'restoredDone';
 type Entry = {
   key: string; view: View; home: HomeState; evidence?: EvidenceScope;
-  filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean;
+  filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean; notice?: PaymentNotice;
 };
 
 function directView(): View {
@@ -103,8 +104,14 @@ function restorePopEntry(event: PopStateEvent, entries: Map<string, Entry>, curr
   setEntry(next);
 }
 
+function noticeFor(change?: PaymentChange): PaymentNotice | undefined {
+  return change === 'delete' ? 'deletedDone' : undefined;
+}
+
 function returnToList(current: Entry, entry: Entry, list: Entry | undefined, change?: PaymentChange) {
   if (current !== entry) return;
+  // The list is rebuilt on return, so it carries the confirmation.
+  if (list) list.notice = noticeFor(change);
   if (change && list?.fromOverview) {
     list.refreshActivity = true;
     if (change === 'delete') list.focus = 'deleted';

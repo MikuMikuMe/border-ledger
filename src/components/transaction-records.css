@@ -144,6 +144,7 @@
 .activity-payment .manual-form fieldset { grid-template-columns: minmax(0,1fr); }
 .activity-payment .record-amount { font-size: 1.75rem; text-align: start; white-space: normal; }
 .activity-payment p { margin: 0; }
+.activity-notice:empty { position: absolute; margin: 0; }
 .activity-payment .state-badge { font-size: .875rem; }
 .activity-payment .activity-delete { color: var(--danger); }
 .activity-payment .activity-review { padding: 16px; border-radius: 16px; background: var(--action-soft); }
