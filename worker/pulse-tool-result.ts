@@ -73,31 +73,59 @@ function withoutMarks(text:string,citations:PulseCitation[]){
   return {text:clean,citations:marks.length?citations.map(item=>({...item,start:0,end:clean.length})):citations};
 }
 
+function citedText(content:Fields,{limit,credential}:{limit:number;credential:string}) {
+  if(content.type!=='output_text') invalid();
+  return plain(content.text,{limit,credential});
+}
 function searchResult(call:Fields,content:Fields|undefined,{credential}:ReadContext) {
   const sources=searchSources(record(call.action));
   if(content?.type!=='output_text') invalid();
-  const text=plain(content.text,{limit:8192,credential});
+  const text=citedText(content,{limit:8192,credential});
   const scope={text,sources,credential};
-  const citations=list(content.annotations,{max:24}).map(item=>citation(item,scope));
+  const raw=content.annotations===undefined?[]:list(content.annotations,{max:24});
+  const citations=raw.map(item=>citation(item,scope));
   const result=withoutMarks(text,citations);
   if(!result.text.trim() || /(?:https?|javascript|data|file):|\]\s*\(/i.test(result.text)) invalid();
   return {tool:'web_search',...result} as const;
 }
 
+function textParts(parts:Fields[]) {
+  const texts=parts.filter(item=>item.type==='output_text');
+  if(!texts.length){
+    if(parts.some(item=>item.type==='refusal')) throw new ToolFailure('refused',{reason:null});
+    invalid();
+  }
+  if(texts.length===1) return texts[0];
+  const joined=texts.map(item=>{
+    if(typeof item.text!=='string'||item.text.length>8192)invalid();
+    assertSafeText(item.text,'');
+    return item.text;
+  }).join('');
+  return {type:'output_text',text:joined};
+}
 function assistantContent(message:Fields) {
   if(message.role!=='assistant' || message.status!=='completed') invalid();
-  const content=list(message.content,{max:1})[0];
-  if(content.type==='refusal') throw new ToolFailure('refused',{reason:null});
-  if(content.type!=='output_text') invalid();
-  return content;
+  return textParts(list(message.content,{max:8}));
+}
+function presetText(content:Fields|undefined,credential:string) {
+  if(content?.type!=='output_text') invalid();
+  const text=plain(content.text,{limit:16384,credential});
+  const start=text.indexOf('{');
+  const end=text.lastIndexOf('}');
+  if(start<0 || end<start) invalid();
+  return text.slice(start,end+1);
 }
 function preset(content:Fields|undefined,calls:Fields[],{credential}:ReadContext){
   if(calls.length)invalid();
-  const result=record(JSON.parse(plain(content?.text,{limit:512,credential})));
+  const result=record(JSON.parse(presetText(content,credential)));
   const key=plain(result.key,{limit:64,credential});
-  const reason=plain(result.reason,{limit:120,credential});
-  if(Object.keys(result).length!==2||!getSymbol(key))invalid();
-  if(!/^[\p{L}\p{M} ,.'’!？。、，。！-]+$/u.test(reason))invalid();
+  if(!getSymbol(key))invalid();
+  if(typeof result.reason!=='string')invalid();
+  if(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(result.reason))invalid();
+  const cut=result.reason.slice(0,120);
+  const trimmed=(/[\uD800-\uDBFF]$/.test(cut)?cut.slice(0,119):cut).trim();
+  const reason=plain(trimmed,{limit:120,credential});
+  if(!/\p{L}/u.test(reason))invalid();
   return {tool:'icon_suggestion',key,reason} as const;
 }
 function splitOutput(value:unknown) {
