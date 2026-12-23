@@ -26,12 +26,24 @@ function securityHeaders() {
   return {'Content-Security-Policy': policy};
 }
 
+// A task that loads modules through Vite leaves NODE_ENV=development, which would bundle development React.
+async function productionBuild() {
+  const inherited = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    return await build({
+      configFile: 'vite.config.ts', envDir: false, publicDir: false, logLevel: 'error',
+      define: {'import.meta.env.VITE_API_BASE_URL': '""'},
+      build: {write: false},
+    });
+  } finally {
+    if (inherited === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = inherited;
+  }
+}
+
 async function localApp(fixture, origin) {
-  const {output} = await build({
-    configFile: 'vite.config.ts', envDir: false, publicDir: false, logLevel: 'error',
-    define: {'import.meta.env.VITE_API_BASE_URL': '""'},
-    build: {write: false},
-  });
+  const {output} = await productionBuild();
   const assets = new Map(output.map(file => ['/' + file.fileName, file.code ?? file.source]));
   assets.set('/theme-boot.js', readFileSync('public/theme-boot.js'));
   const api = syntheticApi(fixture);
