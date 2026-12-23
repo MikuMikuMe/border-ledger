@@ -210,9 +210,11 @@ it('retains ordinary unscoped restore without reading chart evidence',async()=>{
 
 it('confirms a restore, then replaces it with the confirmation of a delete',async()=>{
   await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
+  const statusNode=document.querySelector('.transactions-page [role="status"]');
   const notices=()=>[...document.querySelectorAll('.activity-notice,.activity-sticky-notice')].map(node=>node.textContent).filter(Boolean);
   await click('Restore');
   expect(notices()).toContain('Transaction restored.');
+  expect(document.querySelector('.activity-sticky-notice')).toBe(statusNode);
   await click('Close');
   expect(notices()).toEqual(['Transaction restored.']);
   await act(async()=>document.querySelector<HTMLButtonElement>('[data-focus="payment:tx"]')!.click());
