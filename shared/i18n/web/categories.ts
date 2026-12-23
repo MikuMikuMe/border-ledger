@@ -31,7 +31,7 @@ export default {
   "Confirm changes": ["Confirm changes","确认更改","確認變更","変更を確定","Confirmer les modifications","Confirmar cambios"],
   "Removed categories": ["Removed categories","已移除的类别","已移除的類別","削除済みのカテゴリー","Catégories supprimées","Categorías eliminadas"],
   "Select a category": ["Select a category","选择类别","選擇類別","カテゴリーを選択","Sélectionner une catégorie","Seleccionar una categoría"],
-  "Search or create a category": ["Search or create a category","搜索或创建类别","搜尋或建立類別","カテゴリーを検索または作成","Choisir ou créer","Buscar o crear una categoría"],
+  "Search or create a category": ["Search or create a category","搜索或创建类别","搜尋或建立類別","カテゴリーを検索または作成","Rechercher ou créer","Buscar o crear una categoría"],
   "Search categories or add a new name": ["Search categories or add a new name","搜索类别或添加新名称","搜尋類別或新增名稱","カテゴリーを検索するか新しい名前を追加","Rechercher une catégorie ou ajouter un nom","Buscar categorías o añadir un nombre"],
   "Select the existing category above.": ["Select the existing category above.","请选择上方已有的类别。","請選擇上方已有的類別。","上にある既存のカテゴリーを選択してください。","Sélectionnez la catégorie existante ci-dessus.","Selecciona la categoría existente de arriba."],
   "No categories yet. Create one to get started.": ["No categories yet. Create one to get started.","暂无类别，请先创建一个。","尚無類別，請先建立一個。","まだカテゴリーがありません。最初のカテゴリーを作成してください。","Aucune catégorie. Créez-en une pour commencer.","Aún no hay categorías. Crea una para empezar."],
@@ -43,7 +43,7 @@ export default {
   "Converted total unavailable.": ["Converted total unavailable.","折算后总额不可用。","換算後總額無法取得。","換算後の合計は表示できません。","Total converti indisponible.","Total convertido no disponible."],
   "All activity in this category and period, including items excluded from spending.": ["All activity in this category and period, including items excluded from spending.","此类别在所选期间的所有交易，包括不计入支出的项目。","此類別在所選期間的所有交易，包括不計入支出的項目。","このカテゴリーと期間のすべての取引を表示します。支出の集計対象外の項目も含みます。","Toutes les opérations de cette catégorie sur la période, y compris les éléments exclus des dépenses.","Toda la actividad de esta categoría y periodo, incluidos los elementos excluidos de los gastos."],
   "Load more": ["Load more","加载更多","載入更多","さらに読み込む","Charger la suite","Cargar más"],
-  "Spending by category": ["Spending by category","分类支出","分類支出","カテゴリー別支出","Dépenses par catégorie","Gastos por categoría"],
-  "Loading category spending…": ["Loading category spending…","正在加载分类支出…","正在載入分類支出…","カテゴリー別支出を読み込み中…","Chargement des dépenses par catégorie…","Cargando gastos por categoría…"],
+  "Spending by category": ["Spending by category","类别支出","類別支出","カテゴリー別支出","Dépenses par catégorie","Gastos por categoría"],
+  "Loading category spending…": ["Loading category spending…","正在加载类别支出…","正在載入類別支出…","カテゴリー別支出を読み込み中…","Chargement des dépenses par catégorie…","Cargando gastos por categoría…"],
   "View activity": ["View activity","查看交易","檢視交易","取引を表示","Afficher l’activité","Ver actividad"],
 } satisfies Record<string, [string, string, string, string, string, string]>;

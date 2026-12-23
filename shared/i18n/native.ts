@@ -142,7 +142,7 @@ export default {
   "Preference revision is not valid.": ["Preference revision is not valid.","偏好设置版本无效。","偏好設定版本無效。","設定の版が無効です。","Version des préférences : valeur non valide.","Versión de las preferencias: valor no válido."],
   "Recurring stream id is not valid.": ["Recurring stream id is not valid.","周期性交易系列 ID无效。","週期性交易系列 ID無效。","定期取引系列の IDが無効です。","Identifiant de série récurrente : valeur non valide.","Identificador de la serie recurrente: valor no válido."],
   "Review evidence is invalid.": ["Review evidence is invalid.","审核依据无效。","審核依據無效。","確認の根拠が無効です。","Justificatif de vérification : valeur non valide.","Evidencia de revisión: valor no válido."],
-  "Source row index is not valid.": ["Source row index is not valid.","来源行号无效。","來來源欄號無效。","元の行番号が無効です。","Numéro de ligne source : valeur non valide.","Índice de fila de origen: valor no válido."],
+  "Source row index is not valid.": ["Source row index is not valid.","来源行号无效。","來源列號無效。","元の行番号が無効です。","Numéro de ligne source : valeur non valide.","Índice de fila de origen: valor no válido."],
   "Statement row index is not valid.": ["Statement row index is not valid.","对账单行号无效。","對帳單列號無效。","明細の行番号が無効です。","Numéro de ligne du relevé : valeur non valide.","Índice de fila del extracto: valor no válido."],
   "Week start is not valid.": ["Week start is not valid.","每周起始日无效。","每週起始日無效。","週の開始日が無効です。","Jour de début de semaine : valeur non valide.","Día de inicio de la semana: valor no válido."],
   "A Plaid itemId is required.": ["A Plaid itemId is required.","需要 Plaid 项目 ID。","需要 Plaid 項目 ID。","Plaid の項目 ID が必要です。","Un identifiant d’élément Plaid est requis.","Se requiere el identificador del elemento de Plaid."],

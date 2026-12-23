@@ -51,7 +51,7 @@ const rows={
   merchantFields:['Merchant names, totals and payment counts.','商家名称、总额和付款笔数。','商家名稱、總金額和付款筆數。','店舗名、合計額、支払い回数。','Noms des commerçants, totaux et nombres de paiements.','Nombres de comercios, totales y número de pagos.'],
   paymentFields:['Dates, categories, currencies, amounts and payment status.','日期、类别、币种、金额和付款状态。','日期、類別、幣別、金額和付款狀態。','日付、分類、通貨、金額、支払い状況。','Dates, catégories, devises, montants et état des paiements.','Fechas, categorías, monedas, importes y estado de los pagos.'],
   bothFields:['Each payment also includes its merchant.','每笔付款还包含商家名称。','每筆付款也會包含商家名稱。','各支払いに店舗名も含まれます。','Le nom du commerçant figure aussi sur chaque paiement.','Cada pago también incluye el nombre del comercio.'],
-  permission:['Also enable “Allow transaction details” in Ask your ledger to use this option.','如需使用此选项，还需在“问问账本”中开启“允许交易明细”。','若要使用此選項，還需在「問問帳本」中開啟「允許交易明細」。','この設定を使うには「家計簿に聞く」で「取引の詳細を許可」も有効にしてください。','Activez aussi « Autoriser les détails des opérations » dans « Interroger le registre » pour utiliser cette option.','Activa también «Permitir detalles de transacciones» en «Pregunta al registro» para usar esta opción.'],
+  permission:['Also enable “Allow transaction details” in Ask your ledger to use this option.','如需使用此选项，还需在“问问账本”中开启“允许提供交易详情”。','若要使用此選項，還需在「問問帳本」中開啟「允許提供交易詳情」。','この設定を使うには「家計簿に聞く」で「取引詳細の提供を許可」も有効にしてください。','Activez aussi « Autoriser les détails des transactions » dans « Interroger le registre » pour utiliser cette option.','Activa también «Permitir detalles de transacciones» en «Pregunta al registro» para usar esta opción.'],
   confirm:['Confirm sharing','确认共享设置','確認分享設定','共有設定を確定','Confirmer le partage','Confirmar preferencias'],
   on:['On','开启','開啟','オン','Activé','Sí'],
   off:['Off','关闭','關閉','オフ','Désactivé','No'],
