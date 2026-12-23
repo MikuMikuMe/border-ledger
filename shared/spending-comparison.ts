@@ -18,10 +18,15 @@ function englishMonthLabel(start:Date,end:Date,fullMonth:boolean) {
   return month+' '+days+', '+year;
 }
 
+// Chinese and Japanese ranges come out as numbers only, so join the written dates as Overview does.
+const joinsDates=(locale:Locale)=>locale === 'ja' || locale.startsWith('zh');
+function joinedDates(formatter:Intl.DateTimeFormat,start:Date,end:Date,locale:Locale) {
+  if (!periodMonths(start,end).sameMonth) return formatter.format(start) + ' – ' + formatter.format(end);
+  return formatter.format(start) + (locale === 'ja' ? '～' : '至') + end.getUTCDate() + '日';
+}
+
 function dateRangeLabel(formatter:Intl.DateTimeFormat,start:Date,end:Date,locale:Locale) {
-  // Chinese and Japanese ranges come out as numbers only, so join the written dates as Overview does.
-  if (locale === 'ja' || locale.startsWith('zh')) return formatter.format(start) + (periodMonths(start,end).sameMonth
-    ? (locale === 'ja' ? '～' : '至') + end.getUTCDate() + '日' : ' – ' + formatter.format(end));
+  if (joinsDates(locale)) return joinedDates(formatter,start,end,locale);
   if ('formatRange' in formatter && typeof formatter.formatRange === 'function') return formatter.formatRange(start, end);
   return formatter.format(start) + ' – ' + formatter.format(end);
 }
