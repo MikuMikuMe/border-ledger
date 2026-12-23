@@ -98,7 +98,7 @@ describe('detail view fixtures and accessibility',()=>{
       }
       const evidenceText=evidence.findAllByType('Text').map((node:any)=>node.children.join(''));
       expect(evidenceText).toContain('2026年10月16日 · 银行对账单');
-      expect(evidenceText).toContain('提醒事件无法进行分类, 请注明已核实的交易。');
+      expect(evidenceText).toContain('提醒事件无法进行分类，请注明已核实的交易。');
       expect(evidenceText).toContain('Fixture merchant');
       expect(button(tree,'关闭复核证据')).toBeTruthy();
       act(()=>tree.unmount());
