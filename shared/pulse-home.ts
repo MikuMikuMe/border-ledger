@@ -7,7 +7,7 @@ import type {PulsePreferenceSession} from './pulse-preference-session';
 import {homeBuckets,previousChartPeriod,type PeriodKey} from './spending-periods';
 import {evidenceAmount,type ChartSeries} from './spending-series';
 export {originalLane} from './spending-series';
-import type {ReportEvidenceRow} from './report-evidence';
+import {shopKey,type ReportEvidenceRow} from './report-evidence';
 
 export type Lane=ChartSeries['lanes'][number];
 export type Point=Lane['points'][number];
@@ -156,7 +156,8 @@ export function evidenceGroups(data:HomeData){
 }
 
 type Group=ReturnType<typeof evidenceGroups>[number];
-const shops=(group:Group)=>new Set([...group.current,...group.previous].map(row=>row.merchant));
+// “METRO” and “Metro” are one shop, here as in every list.
+const shops=(group:Group)=>new Map([...group.previous,...group.current].map(row=>[shopKey(row.merchant),row.merchant]));
 const spent=(rows:readonly ReportEvidenceRow[])=>rows.reduce((sum,row)=>sum-amountForPayment(row),0);
 
 /** The change that explains most of the difference, and what is left after it. Null when nothing named changed. */
@@ -166,9 +167,9 @@ export function mainChange(data:HomeData){
   const groups=evidenceGroups(data),named=groups.filter(group=>group.name);
   const main=named.find(group=>Math.sign(group.deltaMinor)===Math.sign(comparison.deltaMinor))??named[0];
   if(!main)return null;
-  const [shop,...others]=shops(main);
+  const [[key,shop],...others]=shops(main);
   // A shop also paid in another category did not change by this much, so name the category.
-  const whole=!others.length&&!groups.some(group=>group!==main&&shops(group).has(shop));
+  const whole=!others.length&&!groups.some(group=>group!==main&&shops(group).has(key));
   return {...main,category:main.name,name:whole?shop:main.name,
     currentMinor:spent(main.current),previousMinor:spent(main.previous),
     restMinor:comparison.deltaMinor-main.deltaMinor,rest:groups.filter(group=>group!==main)};

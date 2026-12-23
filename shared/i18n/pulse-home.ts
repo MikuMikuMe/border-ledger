@@ -107,7 +107,8 @@ function chartDates(locale:Locale,scope?:Period){
 
 function changeCopy(text:(key:keyof typeof words,value?:string)=>string,round:(value:number,unit:string)=>string){
   const headline=({name,deltaMinor}:{name:string;deltaMinor:number},unit:string)=>
-    text(deltaMinor<0?'fell':'rose',name).replace('#',()=>round(deltaMinor,unit));
+    // The amount goes in first: a shop name can hold a # of its own.
+    text(deltaMinor<0?'fell':'rose','@').replace('#',()=>round(deltaMinor,unit)).replace('@',()=>name);
   const others=(value:number,unit:string)=>value?text(value<0?'otherFell':'otherRose',round(value,unit)):text('otherFlat');
   return {headline,others};
 }

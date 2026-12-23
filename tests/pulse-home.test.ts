@@ -353,13 +353,19 @@ it('keeps fractional cents in comparison headings and full precision in ledger a
   expect(copy.text('compareWeek')).toBe('Compare this week’s payments');
 });
 
+it.each(['en','zh-Hans','zh-Hant','ja','fr','es'] as const)('keeps a # in a shop name out of the amount in %s',locale=>{
+  const copy=homeCopy(locale),plain=copy.headline({name:'METRO',deltaMinor:5000},'CAD');
+  expect(plain).toContain('50');
+  expect(copy.headline({name:'METRO #12',deltaMinor:5000},'CAD')).toBe(plain.replace('METRO','METRO #12'));
+});
+
 it('names the category when its only shop was also paid in another one',()=>{
-  const row=(id:string,category:string,spendingMinorUnits:number)=>({id,merchant:'Metro',category,spendingMinorUnits,convertedMinorUnits:spendingMinorUnits});
+  const row=(id:string,category:string,spendingMinorUnits:number)=>({id,merchant:id==='d'?'METRO':'Metro',category,spendingMinorUnits,convertedMinorUnits:spendingMinorUnits});
   const before=[row('a','Groceries',10000),row('b','Household',7000)],now=[row('c','Groceries',15000),row('d','Household',1000)];
   const change=(name:string,deltaMinor:number,currentIds:string[],previousIds:string[])=>({name,deltaMinor,currentIds,previousIds});
   const data=(changes:object[],deltaMinor:number)=>({current:{lanes:[{rows:now}]},previous:{lanes:[{rows:before}]},
     comparison:{deltaMinor,categories:{changes,remainderMinor:0,remainderCurrentIds:[],remainderPreviousIds:[]}}}) as unknown as HomeData;
   const household=change('Household',-6000,['d'],['b']),groceries=change('Groceries',5000,['c'],['a']);
   expect(mainChange(data([household,groceries],-1000))).toMatchObject({name:'Household',deltaMinor:-6000,restMinor:5000});
-  expect(mainChange(data([household],-6000))?.name).toBe('Metro');
+  expect(mainChange(data([household],-6000))?.name).toBe('METRO');
 });

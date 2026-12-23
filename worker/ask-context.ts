@@ -71,24 +71,31 @@ export async function readPlan({db,context}:Route,today:string,category:string|n
   }catch(error){return error instanceof RangeError?undefined:unread;}
 }
 
+type Due={shop:string;date:string;currency:string;amountMinor:number;direction:string};
+// A bill can be planned by the person and also be seen by their bank. That is one bill, not two.
+function sameBill(a:Due,b:Due){
+  return shopKey(a.shop)===shopKey(b.shop)&&a.currency===b.currency&&a.amountMinor===b.amountMinor&&a.direction===b.direction
+    &&addPlanDays(a.date,-7)<=b.date&&b.date<=addPlanDays(a.date,7);
+}
 export async function readBills({db,context}:Route,today:string,named:boolean){
   try{
     const to=addPlanDays(today,35);
     const [plans,occurrences,summary]=await Promise.all([listPlans(db,context),readPlanOccurrences(db,context,{from:today,to,today}),
       readRecurringSummary(db,context,{startDate:today,endDate:to,today})]);
-    const name=(value:string|null)=>named?value??undefined:undefined;
-    const planned=occurrences.filter(row=>row.status==='expected').flatMap(row=>{
+    const told=({shop,direction,...row}:Due)=>({name:named&&shop?shop:undefined,...row});
+    const planned:Due[]=occurrences.filter(row=>row.status==='expected').flatMap(row=>{
       const plan=plans.find(item=>item.id===row.planId&&item.enabled);
-      return plan?[{name:name(plan.merchant),date:row.date,currency:plan.currency,amountMinor:plan.amountMinor,direction:plan.direction}]:[];
+      return plan?[{shop:plan.merchant??'',date:row.date,currency:plan.currency,amountMinor:plan.amountMinor,direction:plan.direction}]:[];
     });
-    const seen=summary.upcoming.filter(item=>item.nextExpectedAmountMinor!==null)
-      .map(item=>({name:name(item.merchantName),date:item.predictedNextDate!,currency:item.currency,amountMinor:Math.abs(item.nextExpectedAmountMinor!),direction:'expense' as const}));
+    const seen:Due[]=summary.upcoming.filter(item=>item.nextExpectedAmountMinor!==null)
+      .map(item=>({shop:item.merchantName??'',date:item.predictedNextDate!,currency:item.currency,amountMinor:Math.abs(item.nextExpectedAmountMinor!),direction:'expense'}));
     const changes=named?summary.latestPaymentChanges.map(item=>{
-      const paid=item.memberships.filter(row=>row.status!=='pending'&&row.currency===item.currency).sort((a,b)=>a.date.localeCompare(b.date)).slice(-2);
+      // A refund is not a new price.
+      const paid=item.memberships.filter(row=>row.status!=='pending'&&row.currency===item.currency&&(!row.kind||row.kind==='expense'||row.kind==='fee')).sort((a,b)=>a.date.localeCompare(b.date)).slice(-2);
       return {name:item.merchantName,currency:item.currency,beforeMinor:Math.abs(paid[0]?.amountMinor??0),nowMinor:Math.abs(paid[1]?.amountMinor??0)};
     }):[];
-    const all=[...planned,...seen].sort((a,b)=>a.date.localeCompare(b.date));
-    return {bills:all.filter(row=>row.direction==='expense').slice(0,15).map(({direction,...row})=>row),income:all.filter(row=>row.direction==='income').slice(0,3).map(({direction,...row})=>row),changes:changes.slice(0,8)};
+    const all=[...planned,...seen.filter(item=>!planned.some(plan=>sameBill(plan,item)))].sort((a,b)=>a.date.localeCompare(b.date));
+    return {bills:all.filter(row=>row.direction==='expense').slice(0,15).map(told),income:all.filter(row=>row.direction==='income').slice(0,3).map(told),changes:changes.slice(0,8)};
     // Say so. An empty list would read as “no bills”.
   }catch{return unread;}
 }
