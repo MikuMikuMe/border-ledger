@@ -254,7 +254,7 @@ async function entry(){
   if(matches(tree,/^Enter manually$/i)){capture('entry-menu',tree);await tap(/^Enter manually$/i);}
   capture('entry-draft');
   await tap(/^Amount$/i,{editable:true});gesture('text','12.34');await pause(350);await hideIme();
-  await tap(/^Description$/i,{swipes:3,editable:true});gesture('text','QA%spurchase');await pause(350);await hideIme();
+  await tap(/^Merchant$/i,{swipes:3,editable:true});gesture('text','QA%spurchase');await pause(350);await hideIme();
   await tap(/^Choose category(?:$|,)/i,{swipes:7});await tap(/^Search or add a category$/i,{swipes:3,editable:true});
   gesture('text','Rent');await pause(300);await hideIme();capture('entry-rent');await tap(/^Rent$/i,{swipes:2});
   await tap(/^Save transaction$/i,{swipes:8});await pause(600);
