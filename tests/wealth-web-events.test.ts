@@ -101,6 +101,32 @@ describe('wealth web view', () => {
     } finally { view.close(); }
   });
 
+  it('shows a saved dividend once, as money in, in its own currency after reading again', async () => {
+    let stored: Record<string, any> | undefined;
+    const api = (async (path: string, init?: RequestInit) => {
+      if (init) { stored = JSON.parse(String(init.body)).event; return { revision: 8 }; }
+      if (!path.startsWith('/api/wealth/report')) return twoAccountSnapshot;
+      if (!stored) return twoAccountReport;
+      const flow = { sourceId: stored.sourceId, date: stored.date, accountId: stored.accountId, money: stored.money, eventKind: stored.kind, bankKind: 'income', direction: 'inflow', classification: 'ambiguous', includedInPerformance: false, reason: 'Recorded investment income' };
+      return { ...twoAccountReport, cashFlows: [flow], householdCashFlows: [flow], investmentCashFlows: [flow] };
+    }) as LedgerApi;
+    const view = await mount(api);
+    try {
+      await clickButton(view.node, 'Add data');
+      await clickButton(view.node, 'Record event');
+      const kind = [...view.node.querySelectorAll('select')].find((select) => [...select.options].some((option) => option.value === 'dividend')) as HTMLSelectElement;
+      await act(async () => { kind.value = 'dividend'; kind.dispatchEvent(new Event('change', { bubbles: true })); });
+      const account = [...view.node.querySelectorAll('select')].find((select) => [...select.options].some((option) => option.value === 'usd-brokerage')) as HTMLSelectElement;
+      await act(async () => { account.value = 'usd-brokerage'; account.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => { setInputValue(view.node.querySelector('input[placeholder="0.00"]') as HTMLInputElement, '25'); });
+      await clickButton(view.node, 'Save event');
+      await clickButton(view.node, 'Cash flow');
+      expect(view.node.textContent).toContain('Money inUS$25.00 USD');
+      expect(view.node.textContent).toContain('+US$25.00 USD');
+      expect(view.node.querySelectorAll('.wealth-cashflow-panel tbody tr')).toHaveLength(1);
+    } finally { view.close(); }
+  });
+
   it('keeps an event’s currency aligned with the selected account', async () => {
     const writes: CapturedWrite[] = [];
     const view = await mount(captureApi(writes, twoAccountSnapshot, twoAccountReport));

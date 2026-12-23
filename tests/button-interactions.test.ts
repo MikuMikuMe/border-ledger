@@ -310,6 +310,16 @@ describe('button interactions', () => {
     expect(container?.textContent).toContain('CSV export prepared for 12 ledger records.');
   });
 
+  it('announces an export of exactly one record in the singular', async () => {
+    transactions = demoTransactions.slice(0, 1);
+    vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+    await renderApp();
+    await act(async () => openView('Transactions'));
+    act(() => container!.querySelector<HTMLElement>('details.transaction-tools summary')!.click());
+    await act(async()=>clickButton('Export ledger'));
+    expect(container?.textContent).toContain('CSV export prepared for 1 ledger record.');
+  });
+
   function exportPage(ledger:typeof demoTransactions,offset:number,mode:string,read:number){
     if(offset&&mode==='lost')throw Error('Lost permission');
     if(offset&&mode==='duplicate')return [ledger[0]];

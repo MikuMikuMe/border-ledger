@@ -146,6 +146,18 @@ it('uses authoritative evidence without a transaction page and carries the selec
   expect(api.mock.calls.filter(([path])=>path==='/api/analysis/pulse')).toHaveLength(1);
 });
 
+it('returns to the same chart dates after Earlier then Later',async()=>{
+  const long={...march,from:'2024-01-01'};
+  await render(url=>url.searchParams.get('from')===long.from?report(long,today):previous,'chart',
+    {host:{reportingWindows:[{...month,start:long.from}],monthWindow:{...month,start:long.from}}});
+  const dates=()=>div.querySelector('.home-point span')!.textContent;
+  const latest=dates();
+  await click('Earlier');
+  expect(dates()).not.toBe(latest);
+  await click('Later');
+  expect(dates()).toBe(latest);
+});
+
 it('loads an authorized default, never invents a zero or delta and keeps source evidence accessible',async()=>{
   const missing=purchase('Page One',8800,{currency:'CNY',convertedMinorUnits:null,reason:'rate_unavailable'});
   await render(url=>url.searchParams.get('from')===march.from

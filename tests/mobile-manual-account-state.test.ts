@@ -417,6 +417,20 @@ describe('manual transaction account states',()=>{
       expect(native.write).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
+  it('leaves a usable unsaved form on Enter manually after a successful scan',async()=>{
+    const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    try{
+      await act(async()=>field('Scan receipt').props.onPress());
+      expect(field('Amount').props.value).toBe('12.50');
+      act(()=>field('Enter manually').props.onPress());
+      expect(tree.root.findAllByProps({accessibilityLabel:'Enter manually'})).toHaveLength(0);
+      expect(field('Merchant').props.value).toBe('COFFEE SHOP');
+      act(()=>field('Amount').props.onChangeText('13.75'));
+      expect(field('Amount').props.value).toBe('13.75');
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
   it('keeps edited receipt fields and currency confirmation when a rescan is canceled',async()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     act(()=>tree.root.findByProps({accessibilityLabel:'Merchant'}).props.onChangeText('My edited merchant'));

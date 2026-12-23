@@ -37,7 +37,7 @@ const wire=(scope:ReportScope,row=restored)=>JSON.stringify({report:report(scope
 let tree:any;
 const copies=()=>tree.root.findAllByType('Copy').flatMap((node:any)=>node.children);
 afterEach(()=>{act(()=>tree?.unmount());vi.resetAllMocks();});
-async function setup(scope:EvidenceScope=evidence){
+async function setup(scope:EvidenceScope=evidence,refresh:Record<string,unknown>={}){
   api.readReportEvidence.mockResolvedValueOnce(wire(selection,original)).mockResolvedValue(wire(fresh));
   api.readDeletedTransactions.mockResolvedValueOnce(JSON.stringify({items:[{id:'tx',merchant:original.merchant,
     accountName:'Bank',amountMinor:-7362,currency:'CAD',date:original.date,deletedAt:march.to,revision:1}]}))
@@ -47,7 +47,7 @@ async function setup(scope:EvidenceScope=evidence){
   await mutation.recover(async()=>[]);
   const items:typeof transaction[]=[];
   const reload=vi.fn(async()=>{items.push(transaction,{...transaction,id:'outside',occurredAt:march.to+'T12:00:00Z'});});
-  const controller={mutation,reload,activityFilters:{query:'Juniper'},activityFacetRows:items,
+  const controller={...refresh,mutation,reload,activityFilters:{query:'Juniper'},activityFacetRows:items,
     activity:{current:():any=>({phase:'ready',data:{items}})},report:{current:()=>({})},snapshot:{current:()=>({})}};
   const onAsk=vi.fn(),setSelected=vi.fn(),setDraft=vi.fn();
   const render=(userId:string,evidence=scope)=>React.createElement(ActivityOutlet,{controller,evidence,onAsk,setSelected,setDraft,
@@ -57,7 +57,7 @@ async function setup(scope:EvidenceScope=evidence){
   const press=(label:string)=>act(async()=>tree.root.find((node:any)=>node.props.label?.startsWith(label)||node.props.accessibilityLabel===label).props.onPress());
   await press('More options');
   await press('Recently deleted');
-  return {view,restore:()=>press('Restore Juniper'),reload,controller,onAsk,render};
+  return {view,restore:()=>press('Restore Juniper'),reload,controller,onAsk,render,setSelected,setDraft};
 }
 it.each(['march','after-restore'])('refreshes Activity without re-entry and asks with report pin %s',async revision=>{
   const {view,restore,reload,onAsk}=await setup();
@@ -153,4 +153,44 @@ it('leaves plain Activity unscoped',async()=>{
   expect(reload).toHaveBeenCalledOnce();
   expect(api.readReportEvidence).not.toHaveBeenCalled();
   expect(copies().join(' ')).not.toMatch(/202\d$/);
+});
+const paid={...transaction,accountId:original.accountId,editRevision:original.revision};
+function pendingRefresh(){
+  const calls:{resolve(row:unknown):void;reject(error:Error):void}[]=[];
+  const refreshTransaction=vi.fn((_id:string)=>new Promise((resolve,reject)=>{calls.push({resolve,reject});}));
+  return {calls,refreshTransaction,revalidate:vi.fn()};
+}
+it('selects a refreshed payment only for the account still shown',async()=>{
+  const refresh=pendingRefresh();
+  const {controller,render,setSelected,setDraft}=await setup({...evidence,paymentId:'tx'},refresh);
+  expect(refresh.refreshTransaction).toHaveBeenLastCalledWith('tx');
+  const show=async(accountId:string)=>{
+    Object.assign(controller.activityFilters,{accountId});
+    await act(async()=>tree.update(render(march.ownerId)));
+    return refresh.calls.at(-1)!;
+  };
+  const first=refresh.calls.at(-1)!;
+  const other=await show('other');
+  await act(async()=>{first.resolve(paid);other.resolve(paid);});
+  expect(setSelected).not.toHaveBeenCalled();
+  const shown=await show(original.accountId);
+  await act(async()=>shown.resolve(paid));
+  expect(setSelected).toHaveBeenCalledExactlyOnceWith(paid);
+  expect(setDraft).toHaveBeenCalledExactlyOnceWith({category:paid.category??'',note:''});
+});
+it.each(['answer','failure'])('ignores a late payment refresh %s after the owner changes',async kind=>{
+  const refresh=pendingRefresh();
+  const {render,setSelected}=await setup({...evidence,paymentId:'tx'},refresh);
+  const late=refresh.calls.at(-1)!;
+  await act(async()=>tree.update(render('other')));
+  await act(async()=>{if(kind==='answer')late.resolve(paid);else late.reject(Error('offline'));});
+  expect(setSelected).not.toHaveBeenCalled();
+  expect(refresh.revalidate).not.toHaveBeenCalled();
+});
+it('revalidates when the current payment refresh fails',async()=>{
+  const refresh=pendingRefresh();
+  const {setSelected}=await setup({...evidence,paymentId:'tx'},refresh);
+  await act(async()=>refresh.calls.at(-1)!.reject(Error('offline')));
+  expect(refresh.revalidate).toHaveBeenCalledOnce();
+  expect(setSelected).not.toHaveBeenCalled();
 });
