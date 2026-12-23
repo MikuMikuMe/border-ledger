@@ -57,6 +57,34 @@ afterEach(()=>{
 function setRows(rows:{id:string;amount:number}[],viewKey='activity',reason?:any,same?:(a:any,b:any)=>boolean){
   act(()=>root.render(createElement(TrackedRows,{rows,viewKey,reason,same})));
 }
+function rowIdOf(element:Element){
+  if(element.hasAttribute('data-row-id'))return element.getAttribute('data-row-id')??'';
+  return element.closest?.('[data-row-id]')?.getAttribute('data-row-id')??'';
+}
+function rowsNow(){
+  return [...host.querySelectorAll('[data-row-id]')].map(element=>element.getAttribute('data-row-id'));
+}
+function rectForTop(top:number,id:string){
+  return fakeRect(top,id?72:0);
+}
+function positionAfter(firstId:string,secondId:string){
+  return function(this:HTMLElement){
+    const id=rowIdOf(this);
+    const all=rowsNow();
+    const at=id?all.indexOf(id):-1;
+    if(id===firstId)return rectForTop(0,id);
+    if(id===secondId)return rectForTop(72,id);
+    return rectForTop(at<0?0:at*72-72*Math.max(0,at-1),id);
+  };
+}
+function naturalPosition(){
+  return function(this:HTMLElement){
+    const id=rowIdOf(this);
+    const all=rowsNow();
+    const at=id?all.indexOf(id):-1;
+    return rectForTop(at<0?0:at*72,id);
+  };
+}
 
 describe('website row arrivals',()=>{
   it('does not animate the first load, a filter, search, period, page or load more',()=>{
@@ -209,21 +237,9 @@ describe('website row arrivals',()=>{
   });
 
   it('lets a staying row that got another place glide there, but not a changed amount',()=>{
-    const layout=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
-      const id=this.hasAttribute('data-row-id')?this.getAttribute('data-row-id'):this.closest?.('[data-row-id]')?.getAttribute('data-row-id');
-      const all=[...host.querySelectorAll('[data-row-id]')].map(element=>element.getAttribute('data-row-id'));
-      const at=id?all.indexOf(id):-1;
-      return fakeRect(at<0?0:at*72,id?72:0);
-    });
+    const layout=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(naturalPosition());
     setRows([row('a'),row('b'),row('c')]);
-    layout.mockImplementation(function(this:HTMLElement){
-      const id=this.hasAttribute('data-row-id')?this.getAttribute('data-row-id'):this.closest?.('[data-row-id]')?.getAttribute('data-row-id');
-      const all=[...host.querySelectorAll('[data-row-id]')].map(element=>element.getAttribute('data-row-id'));
-      const at=id?all.indexOf(id):-1;
-      // "b" was second (72 px) and is now first (0 px): it glides down from its old place.
-      const top=id==='b'?0:at<0?0:(id==='a'?72:144);
-      return fakeRect(top,id?72:0);
-    });
+    layout.mockImplementation(positionAfter('b','a'));
     setRows([row('b'),row('a'),row('c')],'activity','refresh');
     const glide=calls.find(call=>call.kind==='row'&&call.id==='b'&&Array.isArray(call.frames)&&(call.frames[0] as any).transform);
     expect(glide).toBeTruthy();
@@ -231,12 +247,7 @@ describe('website row arrivals',()=>{
     expect((glide!.frames[1] as any).transform).toBe('translateY(0)');
     // Same order with a changed amount: no glide at all.
     calls.length=0;
-    layout.mockImplementation(function(this:HTMLElement){
-      const id=this.hasAttribute('data-row-id')?this.getAttribute('data-row-id'):this.closest?.('[data-row-id]')?.getAttribute('data-row-id');
-      const all=[...host.querySelectorAll('[data-row-id]')].map(element=>element.getAttribute('data-row-id'));
-      const at=id?all.indexOf(id):-1;
-      return fakeRect(at<0?0:at*72,id?72:0);
-    });
+    layout.mockImplementation(naturalPosition());
     setRows([row('b',5),row('a',1),row('c',1)],'activity','refresh',(x,y)=>x.amount===y.amount);
     expect(calls.filter(call=>(call.frames[0] as any)?.transform)).toEqual([]);
   });

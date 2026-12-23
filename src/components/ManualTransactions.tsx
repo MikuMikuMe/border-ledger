@@ -45,10 +45,17 @@ const matchStatus={open:'Needs review',confirmed:'Duplicate confirmed',dismissed
 
 type Entry = {requestId:string;accountId:string;date:string;merchant:string;amount:string;currency:string;kind:string;direction:string;category:string;note:string};
 
+function usableCurrency(value: unknown): value is string {
+  return typeof value === 'string' && !!getCurrencyMeta(value);
+}
 export function parseAccountCurrencies(value: unknown, fallback: string): string[] {
   try {
     const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(parsed) && parsed.length ? parsed.filter((code): code is string => typeof code === 'string' && !!getCurrencyMeta(code)) : [fallback];
+    if(Array.isArray(parsed) && parsed.length){
+      const codes=parsed.filter(usableCurrency);
+      return codes.length?codes:[fallback];
+    }
+    return [fallback];
   } catch { return [fallback]; }
 }
 
@@ -425,9 +432,19 @@ function Unresolved({entry,message,busy,onRetry}:{entry:Entry;message:string;bus
     <button type="button" className="text-button draft-undo" disabled={busy} onClick={onRetry}>{busy?t('Saving…'):t('Retry same entry')}</button>
   </div>;
 }
+function shouldRefocusTrigger(state:{open:boolean;wasOpen:boolean;disabled:boolean;trigger:HTMLButtonElement|null}){
+  if(state.disabled)return false;
+  if(state.open)return false;
+  if(!state.trigger)return false;
+  return state.wasOpen;
+}
 function useEntryTrigger(open:boolean,disabled:boolean) {
   const addButton=useRef<HTMLButtonElement>(null),wasOpen=useRef(false);
-  useEffect(()=>{if(disabled)return;if(!open && wasOpen.current&&addButton.current)focusElement(addButton.current);wasOpen.current=open;},[open,disabled]);
+  useEffect(()=>{
+    const trigger=addButton.current;
+    if(trigger&&shouldRefocusTrigger({open,wasOpen:wasOpen.current,disabled,trigger}))focusElement(addButton.current!);
+    if(!disabled)wasOpen.current=open;
+  },[open,disabled]);
   return addButton;
 }
 

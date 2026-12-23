@@ -151,7 +151,10 @@ it('keeps no JS-set touch focus ring from :focus-within outlines', () => {
     const text = css(file);
     const bad: string[] = [];
     text.split('\n').forEach((line, i) => {
-      if (line.includes(':focus-within') && /outline\s*:\s*(?!none)/.test(line) && !wrapperExempt.some(s => line.includes(s))) bad.push(`${file}:${i + 1}: ${line.trim().slice(0, 110)}`);
+      if (!line.includes(':focus-within')) return;
+      if (!/outline\s*:\s*(?!none)/.test(line)) return;
+      if (wrapperExempt.some(s => line.includes(s))) return;
+      bad.push(`${file}:${i + 1}: ${line.trim().slice(0, 110)}`);
     });
     expect(bad, file).toEqual([]);
   }

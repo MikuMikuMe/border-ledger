@@ -29,12 +29,181 @@ function unchanged<T extends {id:string}>(shown:readonly T[], next:readonly T[],
   });
 }
 
+function motionForPlan(plan:ArrivalPlan){
+  return (id:string):RowMotion=>{
+    if(plan.entering.includes(id))return 'enter';
+    if(plan.exiting.includes(id))return 'exit';
+    if(plan.gliding.includes(id))return 'glide';
+    return plan.animate?'glide':null;
+  };
+}
+function placesIn<T extends {id:string}>(seen:readonly string[],next:readonly T[]){
+  const places:number[]=[];
+  for(const id of seen){
+    const at=next.findIndex(row=>row.id===id);
+    if(at>=0)places.push(at);
+  }
+  return places;
+}
+function isVisiblePlace(at:number,places:readonly number[]){
+  if(!places.length)return true;
+  const first=Math.min(...places),last=Math.max(...places);
+  return at>=Math.max(0,first-2)&&at<=last+2;
+}
+function hasPlanMovement(plan:ArrivalPlan){
+  return Boolean(plan.arrive.length||plan.leave.length||plan.moved.length);
+}
+function hasExitingMovement(plan:ArrivalPlan){
+  return Boolean(plan.animate&&plan.exiting.length);
+}
+function keepRows<T extends {id:string}>(plan:ArrivalPlan,previous:readonly T[]|null,next:readonly T[]){
+  if(!hasExitingMovement(plan))return [...next];
+  if(!previous)return [...next];
+  return withLeaving([...previous],[...next],plan.exiting);
+}
+function livePlan(plan:ArrivalPlan,moving:boolean){
+  return moving?{...plan}:{...plan,entering:[],exiting:[],gliding:[],animate:false};
+}
+type UnchangedRequest<T extends {id:string}>={plan:ArrivalPlan;live:ArrivalPlan;shown:readonly T[]|undefined;keep:readonly T[];same?:(before:T,after:T)=>boolean};
+function isUnchangedArrival<T extends {id:string}>(request:UnchangedRequest<T>){
+  if(request.live.animate)return false;
+  if(hasPlanMovement(request.plan))return false;
+  if(!request.shown)return false;
+  return unchanged(request.shown,request.keep,request.same);
+}
+function shouldStartTimer(reduceMotion:boolean,live:ArrivalPlan){
+  if(reduceMotion)return false;
+  return live.animate;
+}
+function announcementText(announce:(locale:Locale,count:number)=>string|null,locale:Locale,count:number){
+  if(count<=0)return null;
+  return announce(locale,count);
+}
+type AppliedInput<T>={rows:T[];viewKey:string;reason?:ArrivalReason};
+type SameAppliedRequest<T extends {id:string}>={last:AppliedInput<T>|null;rows:T[];viewKey:string;reason:ArrivalReason|undefined;same?:(before:T,after:T)=>boolean};
+function sameAppliedInput<T extends {id:string}>(request:SameAppliedRequest<T>){
+  if(!request.last)return false;
+  if(request.last.viewKey!==request.viewKey)return false;
+  if(request.last.reason!==request.reason)return false;
+  if(!unchanged(request.last.rows,request.rows,request.same))return false;
+  return request.last.rows.every((row,index)=>row.id===request.rows[index].id);
+}
+function resting(touching:boolean,scrolling:boolean){
+  return !(touching||scrolling);
+}
+function busyMoving(plan:ArrivalPlan){
+  return hasPlanMovement(plan);
+}
+function emptyPlan(plan:ArrivalPlan){
+  return {...plan,entering:[],exiting:[],gliding:[],animate:false};
+}
+function visibleIds(info:{viewableItems:{item?:{id?:string}|null;isViewable?:boolean}[]}){
+  const ids:string[]=[];
+  for(const entry of info.viewableItems){
+    if(entry.isViewable===false)continue;
+    const id=entry.item?.id;
+    if(typeof id==='string')ids.push(id);
+  }
+  return ids;
+}
+
+type ArrivalState<T>={rows:T[];plan:ArrivalPlan};
+type PendingArrival<T>={rows:T[];reason:ArrivalReason;viewKey:string};
+type ArrivalHandlers={onTouchStart():void;onTouchEnd():void;onTouchCancel():void;onScrollBeginDrag():void;onScrollEndDrag():void;onMomentumScrollBegin():void;onMomentumScrollEnd():void};
+type ArrivalApply<T>={next:T[];nextReason:ArrivalReason;nextKey:string;locale:Locale;reduceMotion:boolean;same?:(before:T,after:T)=>boolean;announce:(locale:Locale,count:number)=>string|null};
+type ArrivalApplyContext<T>={shownRef:React.MutableRefObject<T[]>;pending:React.MutableRefObject<PendingArrival<T>|null>;previousKey:React.MutableRefObject<string>;busy:React.MutableRefObject<boolean>;touching:React.MutableRefObject<boolean>;scrolling:React.MutableRefObject<boolean>;viewable:React.MutableRefObject<string[]>;timer:React.MutableRefObject<ReturnType<typeof setTimeout>|null>;sequence:React.MutableRefObject<number>;setView:React.Dispatch<React.SetStateAction<ArrivalState<T>>>;setAnnouncement:React.Dispatch<React.SetStateAction<{text:string;sequence:number}|null>>};
+
+function arrivalVisible<T extends {id:string}>(viewable:React.MutableRefObject<string[]>,id:string,next:readonly T[]){
+  const seen=viewable.current;
+  if(!seen.length)return true;
+  const places=placesIn(seen,next);
+  if(!places.length)return true;
+  const at=next.findIndex(row=>row.id===id);
+  return isVisiblePlace(at,places);
+}
+function previousForKey<T>(context:ArrivalApplyContext<T>,nextKey:string){
+  return context.previousKey.current===nextKey?context.shownRef.current:null;
+}
+function deferArrival<T>(context:ArrivalApplyContext<T>,plan:ArrivalPlan,request:ArrivalApply<T>){
+  if(!plan.defer)return false;
+  context.pending.current={rows:request.next,reason:request.nextReason,viewKey:request.nextKey};
+  return true;
+}
+function applyWhileBusy<T>(context:ArrivalApplyContext<T>,plan:ArrivalPlan,next:T[]){
+  if(!context.busy.current)return false;
+  if(!busyMoving(plan))return false;
+  // A second refresh during the first animation: the rows are shown where they belong without another animation.
+  context.shownRef.current=next;context.setView({rows:next,plan:emptyPlan(plan)});
+  return true;
+}
+type ShowArrival<T>={context:ArrivalApplyContext<T>;request:ArrivalApply<T>;plan:ArrivalPlan;live:ArrivalPlan;keep:T[]};
+function showArrival<T>(show:ShowArrival<T>){
+  show.context.shownRef.current=show.keep;
+  show.context.setView({rows:show.keep,plan:show.live});
+  const text=announcementText(show.request.announce,show.request.locale,show.plan.announce);
+  if(text)show.context.setAnnouncement({text,sequence:++show.context.sequence.current});
+}
+function scheduleArrivalFinish<T>(context:ArrivalApplyContext<T>,next:T[],live:ArrivalPlan,keep:T[]){
+  context.busy.current=true;
+  context.timer.current=setTimeout(()=>{
+    context.busy.current=false;context.timer.current=null;
+    if(context.shownRef.current===keep){context.shownRef.current=next;context.setView({rows:next,plan:emptyPlan(live)});}
+  },motion.exchange+60);
+}
+function applyArrival<T extends {id:string}>(context:ArrivalApplyContext<T>,request:ArrivalApply<T>){
+  const {next,nextReason,nextKey,reduceMotion,same}=request;
+  const previous=previousForKey(context,nextKey);
+  const plan=planArrivals({
+    previous:previous?[...previous]:null,next:[...next],reason:nextReason,
+    resting:resting(context.touching.current,context.scrolling.current),
+    reduceMotion,animating:context.busy.current,
+    visible:id=>arrivalVisible(context.viewable,id,next),same,
+  });
+  context.previousKey.current=nextKey;
+  if(deferArrival(context,plan,request))return;
+  context.pending.current=null;
+  if(applyWhileBusy(context,plan,next))return;
+  const keep=keepRows(plan,previous,next);
+  const moving=arrivalsMove(plan,{resting:true,reducedMotion:reduceMotion,animating:context.busy.current});
+  const live=livePlan(plan,moving);
+  if(isUnchangedArrival({plan,live,shown:context.shownRef.current,keep,same}))return;
+  showArrival({context,request,plan,live,keep});
+  if(!shouldStartTimer(reduceMotion,live)){
+    // Reduced motion or no movement: the rows are simply there.
+    return;
+  }
+  scheduleArrivalFinish(context,next,live,keep);
+}
+function releaseArrival<T>(touching:React.MutableRefObject<boolean>,scrolling:React.MutableRefObject<boolean>,pending:React.MutableRefObject<PendingArrival<T>|null>,apply:(rows:T[],reason:ArrivalReason,viewKey:string)=>void){
+  if(touching.current||scrolling.current)return;
+  const next=pending.current;
+  if(next){pending.current=null;apply(next.rows,next.reason,next.viewKey);}
+}
+
+function useArrivalHandlers(touching:React.RefObject<boolean>,scrolling:React.RefObject<boolean>,onRelease:()=>void):ArrivalHandlers{
+  const releaseOnEnd=onRelease;
+  return useMemo(()=>({
+    onTouchStart:()=>{touching.current=true;},
+    onTouchEnd:()=>{touching.current=false;releaseOnEnd();},
+    onTouchCancel:()=>{touching.current=false;releaseOnEnd();},
+    onScrollBeginDrag:()=>{scrolling.current=true;},
+    onScrollEndDrag:()=>{scrolling.current=false;},
+    onMomentumScrollBegin:()=>{scrolling.current=true;},
+    onMomentumScrollEnd:()=>{scrolling.current=false;releaseOnEnd();},
+  }),[touching,scrolling,releaseOnEnd]);
+}
+function useViewableItems(viewable:React.RefObject<string[]>){
+  return useRef((info:{viewableItems:{item?:{id?:string}|null;isViewable?:boolean}[]})=>{
+    viewable.current=visibleIds(info);
+  }).current;
+}
+
 export function useArrivalRows<T extends {id:string}>({rows,viewKey,reason,same,announce=newPaymentsAnnouncement}:{rows:T[];viewKey:string;reason?:ArrivalReason;same?:(before:T,after:T)=>boolean;announce?:(locale:Locale,count:number)=>string|null}){
   const locale=useMobileLanguage().language;
   const reduceMotion=useContext(ReducedMotionContext);
   const shownRef=useRef<T[]>(rows);
-  const [view,setView]=useState<{rows:T[];plan:ArrivalPlan}>(()=>({rows,plan:planArrivals({previous:null,next:rows,reason:'initial'})}));
-  const pending=useRef<{rows:T[];reason:ArrivalReason;viewKey:string}|null>(null);
+  const [view,setView]=useState<ArrivalState<T>>(()=>({rows,plan:planArrivals({previous:null,next:rows,reason:'initial'})}));
+  const pending=useRef<PendingArrival<T>|null>(null);
   const previousKey=useRef(viewKey);
   const busy=useRef(false);
   const touching=useRef(false),scrolling=useRef(false);
@@ -43,52 +212,9 @@ export function useArrivalRows<T extends {id:string}>({rows,viewKey,reason,same,
   const [announcement,setAnnouncement]=useState<{text:string;sequence:number}|null>(null);
   const sequence=useRef(0);
 
-  const visible=(id:string,next:readonly T[])=>{
-    const seen=viewable.current;
-    if(!seen.length)return true;
-    const places=seen.map(item=>next.findIndex(row=>row.id===item)).filter(at=>at>=0);
-    if(!places.length)return true;
-    const first=Math.min(...places),last=Math.max(...places);
-    const at=next.findIndex(row=>row.id===id);
-    return at>=Math.max(0,first-2)&&at<=last+2;
-  };
-
+  const context:ArrivalApplyContext<T>={shownRef,pending,previousKey,busy,touching,scrolling,viewable,timer,sequence,setView,setAnnouncement};
   const apply=useCallback((next:T[],nextReason:ArrivalReason,nextKey:string)=>{
-    const changed=previousKey.current!==nextKey;
-    const previous=changed?null:shownRef.current;
-    const plan=planArrivals({
-      previous,next,reason:nextReason,
-      resting:!(touching.current||scrolling.current),
-      reduceMotion,animating:busy.current,
-      visible:id=>visible(id,next),same,
-    });
-    previousKey.current=nextKey;
-    if(plan.defer){pending.current={rows:next,reason:nextReason,viewKey:nextKey};return;}
-    pending.current=null;
-    if(busy.current&&(plan.arrive.length||plan.leave.length||plan.moved.length)){
-      // A second refresh during the first animation: the rows are shown where they belong without another animation.
-      shownRef.current=next;setView({rows:next,plan:{...plan,entering:[],exiting:[],gliding:[],animate:false}});
-      return;
-    }
-    const keep=plan.animate&&plan.exiting.length&&previous?withLeaving(previous,next,plan.exiting):next;
-    const moving=arrivalsMove(plan,{resting:true,reducedMotion:reduceMotion,animating:busy.current});
-    const live=moving?{...plan}:{...plan,entering:[],exiting:[],gliding:[],animate:false};
-    if(!live.animate&&!plan.arrive.length&&!plan.leave.length&&!plan.moved.length&&unchanged(shownRef.current,keep,same))return;
-    shownRef.current=keep;
-    setView({rows:keep,plan:live});
-    if(plan.announce>0){
-      const text=announce(locale,plan.announce);
-      if(text)setAnnouncement({text,sequence:++sequence.current});
-    }
-    if(reduceMotion||!live.animate){
-      // Reduced motion or no movement: the rows are simply there.
-      return;
-    }
-    busy.current=true;
-    timer.current=setTimeout(()=>{
-      busy.current=false;timer.current=null;
-      if(shownRef.current===keep){shownRef.current=next;setView({rows:next,plan:{...live,entering:[],exiting:[],gliding:[],animate:false}});}
-    },motion.exchange+60);
+    applyArrival(context,{next,nextReason,nextKey,locale,reduceMotion,same,announce});
   },[locale,reduceMotion,same,announce]);
 
   const appliedInput=useRef<{rows:T[];viewKey:string;reason?:ArrivalReason}|null>(null);
@@ -96,7 +222,7 @@ export function useArrivalRows<T extends {id:string}>({rows,viewKey,reason,same,
     // A re-render with the same ids and content (for example after our own setView, or a parent passing a fresh
     // array of equal rows) is not a new change.
     const last=appliedInput.current;
-    if(last&&last.viewKey===viewKey&&last.reason===reason&&unchanged(last.rows,rows,same)&&last.rows.every((row,index)=>row.id===rows[index].id))return;
+    if(sameAppliedInput({last,rows,viewKey,reason,same}))return;
     appliedInput.current={rows,viewKey,reason};
     const changed=viewKey!==previousKey.current;
     const previousIds=changed?null:shownRef.current.map(row=>row.id);
@@ -105,33 +231,16 @@ export function useArrivalRows<T extends {id:string}>({rows,viewKey,reason,same,
   useEffect(()=>()=>{if(timer.current)clearTimeout(timer.current);},[]);
 
   const release=useCallback(()=>{
-    if(touching.current||scrolling.current)return;
-    const next=pending.current;
-    if(next){pending.current=null;apply(next.rows,next.reason,next.viewKey);}
+    releaseArrival(touching,scrolling,pending,apply);
   },[apply]);
 
-  const handlers=useMemo(()=>({
-    onTouchStart:()=>{touching.current=true;},
-    onTouchEnd:()=>{touching.current=false;release();},
-    onTouchCancel:()=>{touching.current=false;release();},
-    onScrollBeginDrag:()=>{scrolling.current=true;},
-    onScrollEndDrag:()=>{scrolling.current=false;},
-    onMomentumScrollBegin:()=>{scrolling.current=true;},
-    onMomentumScrollEnd:()=>{scrolling.current=false;release();},
-  }),[release]);
+  const handlers=useArrivalHandlers(touching,scrolling,release);
 
   const viewabilityConfig=useMemo(()=>({itemVisiblePercentThreshold:1}),[]);
-  const onViewableItemsChanged=useRef((info:{viewableItems:{item?:{id?:string}|null;isViewable?:boolean}[]})=>{
-    viewable.current=info.viewableItems.filter(entry=>entry.isViewable!==false).map(entry=>entry.item?.id).filter((id):id is string=>typeof id==='string');
-  }).current;
+  const onViewableItemsChanged=useViewableItems(viewable);
 
   const {rows:displayed,plan}=view;
-  const motionFor=(id:string):RowMotion=>{
-    if(plan.entering.includes(id))return 'enter';
-    if(plan.exiting.includes(id))return 'exit';
-    if(plan.gliding.includes(id))return 'glide';
-    return plan.animate?'glide':null;
-  };
+  const motionFor=motionForPlan(plan);
   // A change that waited while a finger or fling was active is applied once the list is free again.
   useEffect(()=>{if(pending.current)release();});
   return {rows:displayed,motion:motionFor,animateLayout:plan.animate,announcement,handlers,onViewableItemsChanged,viewabilityConfig};
@@ -152,20 +261,36 @@ export function ArrivalWash({dark}:{dark:boolean}){
 
 type ArrivalRowProps={motion:RowMotion;layout:boolean;reduced:boolean;dark:boolean;wash?:boolean;children:React.ReactNode};
 
-/** One row: opens its space and fades in, closes it when gone, or glides to a new place. */
-export function ArrivalRow({motion,layout,reduced,dark,wash=true,children}:ArrivalRowProps){
-  const bundle=arrivalMotionModule();
+function motionAnimation(bundle:ReturnType<typeof arrivalMotionModule>,motion:RowMotion,reduced:boolean,kind:'enter'|'exit'){
+  if(!bundle||reduced)return undefined;
+  if(kind==='enter')return motion==='enter'?bundle.entering:undefined;
+  return motion==='exit'?bundle.exiting:undefined;
+}
+function layoutAnimation(bundle:ReturnType<typeof arrivalMotionModule>,layout:boolean,reduced:boolean){
+  if(!bundle||reduced)return undefined;
+  return layout?bundle.gliding:undefined;
+}
+function showsWash(wash:boolean|undefined,reduced:boolean,motion:RowMotion){
+  return Boolean(wash)&&!reduced&&motion==='enter';
+}
+function ArrivalRowFallback({children}:{children:React.ReactNode}){
   // Without Reanimated's module (web build, plain test runner) the native layout animation already carried
   // the move; the row itself is a plain View and "reduce motion" was decided before it got here.
-  if(!bundle)return <View style={styles.row}>{children}</View>;
+  return <View style={styles.row}>{children}</View>;
+}
+function ArrivalRowAnimated({motion,layout,reduced,dark,wash=true,children,bundle}:ArrivalRowProps&{bundle:NonNullable<ReturnType<typeof arrivalMotionModule>>}){
   const AnimatedView=bundle.View;
-  const entering=!reduced&&motion==='enter'?bundle.entering:undefined;
-  const exiting=!reduced&&motion==='exit'?bundle.exiting:undefined;
-  const layoutProp=!reduced&&layout?bundle.gliding:undefined;
-  return <AnimatedView entering={entering} exiting={exiting} layout={layoutProp} style={styles.row}>
-    {wash&&!reduced&&motion==='enter'&&<ArrivalWash dark={dark}/>}
+  return <AnimatedView entering={motionAnimation(bundle,motion,reduced,'enter')} exiting={motionAnimation(bundle,motion,reduced,'exit')} layout={layoutAnimation(bundle,layout,reduced)} style={styles.row}>
+    {showsWash(wash,reduced,motion)&&<ArrivalWash dark={dark}/>}
     {children}
   </AnimatedView>;
+}
+
+/** One row: opens its space and fades in, closes it when gone, or glides to a new place. */
+export function ArrivalRow(props:ArrivalRowProps){
+  const bundle=arrivalMotionModule();
+  if(!bundle)return <ArrivalRowFallback>{props.children}</ArrivalRowFallback>;
+  return <ArrivalRowAnimated {...props} bundle={bundle}/>;
 }
 
 export function ArrivalAnnouncement({announcement}:{announcement:{text:string;sequence:number}|null}){

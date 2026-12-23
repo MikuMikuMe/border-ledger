@@ -25,20 +25,27 @@ type Review={change:PulseText;proof:PulseProof};
 export type AskStatus='reading'|'waiting'|'stopped'|'scope'|'merchant'|'coverage'|'budget'|'settings'|'failed'|'provider'|'unknown'|'notSent'|'unanswered'|'done';
 type ProviderNotice='providerAuth'|'providerLimit'|'provider';
 const notSent=(error:unknown)=>isRecord(error)&&error.code==='ask_not_sent';
+const providerCodeNotices={provider_authentication:'providerAuth',provider_rate_limit:'providerLimit'} as const;
+function providerStatusNotice(error:Record<string,unknown>):ProviderNotice{
+  if(error.status===422)return 'providerAuth';
+  if(error.status===429)return 'providerLimit';
+  return 'provider';
+}
 function providerNotice(error:unknown):ProviderNotice|null{
   if(!isRecord(error))return null;
-  if(error.code==='provider_authentication')return 'providerAuth';
-  if(error.code==='provider_rate_limit')return 'providerLimit';
+  const byCode=providerCodeNotices[error.code as keyof typeof providerCodeNotices];
+  if(byCode)return byCode;
   if(error.code!=='provider_error')return null;
-  if(error.status===422)return 'providerAuth';
-  return error.status===429?'providerLimit':'provider';
+  return providerStatusNotice(error);
 }
 const ownReasons=['scope','budget','coverage','merchant','unanswered','settings'] as const;
 // The words fit a question the device knows, but not these records. An AI may still understand it.
-const unsure=(error:unknown)=>error instanceof Error&&['merchant','unanswered'].includes(error.message);
+function isOwnReason(error:unknown):error is Error&{message:typeof ownReasons[number]}{
+  return error instanceof Error&&ownReasons.includes(error.message as typeof ownReasons[number]);
+}
+const unsure=(error:unknown)=>error instanceof Error&&(error.message==='merchant'||error.message==='unanswered');
 function failureStatus(error:unknown,waiting:boolean):AskStatus{
-  const known=ownReasons.find(code=>error instanceof Error&&code===error.message);
-  if(known)return known;
+  if(isOwnReason(error))return error.message;
   if(!waiting)return 'failed';
   if(notSent(error))return 'notSent';
   return providerNotice(error)?'provider':'unknown';
@@ -58,14 +65,23 @@ function authorizedPreview(result:PulseBridgeResponse,{userId,ledgerId}:AskIdent
   return result;
 }
 
+type TextDisclosure=Extract<Extract<PulseBridgeResponse,{operation:'preview'}>['disclosure'],PulseText&{endpoint:string;model:string;configurationRevision:string;prompt:string}>;
+function configMatchesDisclosure(config:Provider,disclosure:TextDisclosure){
+  const {configurationRevision,model}=disclosure;
+  return matches({provider:disclosure.provider,model,configurationRevision},{provider:config.provider,model:config.model,configurationRevision:config.revision});
+}
+function reviewedChangeMatches(change:PulseText,disclosure:TextDisclosure){
+  const {configurationRevision,model,endpoint,prompt,...reviewed}=disclosure;
+  void configurationRevision;void model;void endpoint;void prompt;
+  return JSON.stringify(change)===JSON.stringify(reviewed);
+}
 function checkedReview(result:PulseBridgeResponse,context:AskContext,change:PulseText):Review{
   const {disclosure,proof}=authorizedPreview(result,context.identity);
   const {config}=context;
   if(!config || disclosure.kind!=='text')throw Error('scope');
-  const {configurationRevision,model,endpoint,prompt,...reviewed}=disclosure;
-  if(!matches({provider:reviewed.provider,model,configurationRevision},{provider:config.provider,model:config.model,configurationRevision:config.revision}))throw Error('scope');
-  if(JSON.stringify(change)!==JSON.stringify(reviewed))throw Error('scope');
-  checkDestination(endpoint,prompt);
+  if(!configMatchesDisclosure(config,disclosure))throw Error('scope');
+  if(!reviewedChangeMatches(change,disclosure))throw Error('scope');
+  checkDestination(disclosure.endpoint,disclosure.prompt);
   return {change,proof:parseProof(proof)};
 }
 
@@ -81,7 +97,7 @@ function checkedAnalysis(reply:PulseBridgeResponse){
 
 function budgetDisclosure(evidence:EvidenceScope,answer:AskAnswer){
   const {budgetMode,budgetRevision}=evidence;
-  if(!budgetMode)return;
+  if(!budgetMode)return undefined;
   if(!answer.budget)throw Error('budget');
   const {planned,remaining}=answer.budget;
   return {budgetMode,budgetRevision,budgetAmounts:{planned,remaining}};
@@ -93,11 +109,15 @@ const bytes=(value:unknown)=>encodeURIComponent(JSON.stringify(value)).replace(/
 const historyBytes=8000;
 // Only what this provider already received.
 const received=({explanation,shared}:Turn,{provider,revision}:Provider)=>Boolean(explanation)&&matches({...shared},{provider,revision});
+function earlierTurn(turn:Turn,history:PulseTurn[]){
+  return [{question:cut(turn.question,turnLimits.question),answer:cut(turn.explanation!,turnLimits.answer)},...history];
+}
 function earlierTurns(turns:readonly Turn[],config:Provider){
   const history:PulseTurn[]=[];
-  for(const {question,explanation} of turns.filter(turn=>received(turn,config)).reverse()){
-    const next=[{question:cut(question,turnLimits.question),answer:cut(explanation!,turnLimits.answer)},...history];
-    if(next.length>turnLimits.turns||bytes(next)>historyBytes)break;
+  for(const turn of turns.filter(item=>received(item,config)).reverse()){
+    const next=earlierTurn(turn,history);
+    if(next.length>turnLimits.turns)break;
+    if(bytes(next)>historyBytes)break;
     history.splice(0,history.length,...next);
   }
   return history.length?{history}:{};

@@ -19,9 +19,13 @@ export function parseWranglerResults(output) {
     return parsed[0].results;
   } catch { throw new Error('database_read_failed'); }
 }
+function hasRequiredTables(state) { return requiredTables.every(name => state.tables.includes(name)); }
+function hasBaselineMigrations(state) { return baseline.every(name => state.migrations.includes(name)); }
+function missingRequiredTable(state) { return !hasRequiredTables(state); }
+function missingBaselineMigration(state) { return !hasBaselineMigrations(state); }
 export function checkSchema(state) {
-  requireGate(requiredTables.every(name => state.tables.includes(name)), 'cutover_required');
-  requireGate(baseline.every(name => state.migrations.includes(name)), 'schema_baseline');
+  requireGate(hasRequiredTables(state), 'cutover_required');
+  requireGate(hasBaselineMigrations(state), 'schema_baseline');
 }
 const featureMigrations = [
   '0036-categories.sql', '0039-category-tree.sql', '0040-ai-provider-consent.sql', '0041-account-language.sql',
@@ -77,35 +81,57 @@ function requiredDefinitions() {
   return { triggers, sharing };
 }
 
-export async function checkFeatureSchema(query) {
-  const migrations = await query('SELECT name FROM d1_migrations');
-  requireGate(featureMigrations.every(name => migrations.some(row => row.name === name)), 'feature_migrations');
-  // SQLite resolves every field at prepare time. No feature rows can leave D1.
-  const probes = Object.entries(projections).map(([table, fields]) =>
-    `NOT EXISTS (SELECT ${fields} FROM ${table} LIMIT 0)`);
-  const { triggers, sharing } = requiredDefinitions();
-  const names = triggers.map(([, name]) => `'${name}'`).join(',');
-  const rows = await query(`SELECT type,name,tbl_name,CASE WHEN type!='table' OR name='pulse_sharing' THEN sql END AS definition
-    FROM sqlite_master WHERE (type IN ('table','index') OR (type='trigger' AND name IN (${names})))
-    AND ${probes.join(' AND ')}`);
+function hasFeatureMigrations(migrations) { return featureMigrations.every(name => migrations.some(row => row.name === name)); }
+function featureProbes() {
+  return Object.entries(projections).map(([table, fields]) => `NOT EXISTS (SELECT ${fields} FROM ${table} LIMIT 0)`);
+}
+function triggerNameList(triggers) { return triggers.map(([, name]) => `'${name}'`).join(','); }
+function hasAllTables(rows) {
   const tables = new Set(rows.filter(row => row.type === 'table').map(row => row.name));
-  requireGate(Object.keys(projections).every(name => tables.has(name)), 'feature_tables');
-  const normalize = sql => sql.toLowerCase().replace(/\s+/g, '');
-  const indexes = new Set(rows.filter(row => row.type === 'index' && row.definition).map(row => normalize(row.definition)));
-  requireGate(featureIndexes.every(sql => indexes.has(normalize(sql))), 'feature_indexes');
+  return Object.keys(projections).every(name => tables.has(name));
+}
+function hasAllIndexes(rows) {
+  const indexes = new Set(rows.filter(row => row.type === 'index' && row.definition).map(row => normalizedSql(row.definition)));
+  return featureIndexes.every(sql => indexes.has(normalizedSql(sql)));
+}
+function featureSchemaSql(triggers, probes) {
+  const names = triggerNameList(triggers);
+  return `SELECT type,name,tbl_name,CASE WHEN type!='table' OR name='pulse_sharing' THEN sql END AS definition
+    FROM sqlite_master WHERE (type IN ('table','index') OR (type='trigger' AND name IN (${names})))
+    AND ${probes.join(' AND ')}`;
+}
+async function featureRows(query, triggers) {
+  // SQLite resolves every field at prepare time. No feature rows can leave D1.
+  return query(featureSchemaSql(triggers, featureProbes()));
+}
+function checkFeatureRows(rows, triggers, sharing) {
+  requireGate(hasAllTables(rows), 'feature_tables');
+  requireGate(hasAllIndexes(rows), 'feature_indexes');
   checkDefinitions(rows, triggers, sharing);
 }
+export async function checkFeatureSchema(query) {
+  const migrations = await query('SELECT name FROM d1_migrations');
+  requireGate(hasFeatureMigrations(migrations), 'feature_migrations');
+  const { triggers, sharing } = requiredDefinitions();
+  const rows = await featureRows(query, triggers);
+  checkFeatureRows(rows, triggers, sharing);
+}
 
+function compactSql(sql) { return sql.replace(/\s+/g, ' '); }
+function normalizedSql(sql) { return sql.toLowerCase().replace(/\s+/g, ''); }
+function sharingTable(rows) { return rows.find(row => row.type === 'table' && row.name === 'pulse_sharing'); }
+function installedTriggers(rows) { return new Map(rows.filter(row => row.type === 'trigger').map(row => [row.name, row])); }
+function sharingMatches(rows, sharing) { return compactSql(sharingTable(rows).definition) === compactSql(sharing); }
+function triggerMatches(installed, triggerEntry) {
+  const [sql, name, table] = triggerEntry;
+  const trigger = installed.get(name);
+  return trigger?.tbl_name === table && compactSql(trigger.definition) === compactSql(sql);
+}
 function checkDefinitions(rows, triggers, sharing) {
   // Keep literal case significant, including the purpose checked by Forget.
-  const compact = sql => sql.replace(/\s+/g, ' ');
-  const table = rows.find(row => row.type === 'table' && row.name === 'pulse_sharing');
-  requireGate(compact(table.definition) === compact(sharing), 'feature_sharing');
-  const installed = new Map(rows.filter(row => row.type === 'trigger').map(row => [row.name, row]));
-  for (const [sql, name, table] of triggers) {
-    const trigger = installed.get(name);
-    requireGate(trigger?.tbl_name === table && compact(trigger.definition) === compact(sql), 'feature_triggers');
-  }
+  requireGate(sharingMatches(rows, sharing), 'feature_sharing');
+  const installed = installedTriggers(rows);
+  for (const triggerEntry of triggers) requireGate(triggerMatches(installed, triggerEntry), 'feature_triggers');
 }
 
 export function checkOwner(state, expectedHash, initial = false) {
@@ -114,24 +140,42 @@ export function checkOwner(state, expectedHash, initial = false) {
   requireGate(state.bindings.length > 0 && validHash(expectedHash) && fingerprint(state.bindings) === expectedHash, 'owner_bindings');
   if (initial) requireGate(state.users === 1 && state.ledgers === 1, 'initial_owner_only');
 }
+function isActivationContract(receipt) { return receipt?.contract_version === 1 && receipt.singleton === 1; }
+function isActivationTarget(receipt, target) { return receipt.environment === target.environment && receipt.database_id === target.databaseId; }
+function isActivationManifest(receipt, target) { return validHash(target.manifestSha256) && receipt.manifest_sha256 === target.manifestSha256; }
+function hasGitRevision(revision) { return /^[a-f0-9]{40}$/.test(revision); }
+function isLatestBaseline(receipt) { return receipt.baseline === baseline.at(-1); }
+function isActivationBaseline(receipt) { return isLatestBaseline(receipt) && hasGitRevision(receipt.revision); }
+function hasMaintenanceRun(receipt) { return typeof receipt.maintenance_run_id === 'string' && receipt.maintenance_run_id.length > 0; }
+function hasPreparedTimestamp(receipt) { return Number.isFinite(Date.parse(receipt.prepared_at)); }
+function isActivationRecord(receipt) { return hasMaintenanceRun(receipt) && hasPreparedTimestamp(receipt); }
 function checkReceipt(receipt, target) {
-  requireGate(receipt?.contract_version === 1 && receipt.singleton === 1, 'activation_contract');
-  requireGate(receipt.environment === target.environment && receipt.database_id === target.databaseId, 'activation_target');
-  requireGate(validHash(target.manifestSha256) && receipt.manifest_sha256 === target.manifestSha256, 'activation_manifest');
-  requireGate(receipt.baseline === baseline.at(-1) && /^[a-f0-9]{40}$/.test(receipt.revision), 'activation_baseline');
-  requireGate(typeof receipt.maintenance_run_id === 'string' && receipt.maintenance_run_id.length > 0 && Number.isFinite(Date.parse(receipt.prepared_at)), 'activation_record');
+  requireGate(isActivationContract(receipt), 'activation_contract');
+  requireGate(isActivationTarget(receipt, target), 'activation_target');
+  requireGate(isActivationManifest(receipt, target), 'activation_manifest');
+  requireGate(isActivationBaseline(receipt), 'activation_baseline');
+  requireGate(isActivationRecord(receipt), 'activation_record');
+}
+function isBootstrapMode(mode) { return mode === 'bootstrap'; }
+function isBootstrapReceipt(receipt, target) { return receipt.phase === 'prepared' && receipt.revision === target.revision; }
+function isActiveReceipt(receipt, mode) { return mode === 'normal' && receipt.phase === 'active' && validHash(receipt.completion_sha256) && Number.isFinite(Date.parse(receipt.activated_at)); }
+function checkBootstrapDeployment(state, target, mode, receipt) {
+  checkOwner(state, receipt.owner_bindings_sha256, true);
+  requireGate(isBootstrapReceipt(receipt, target), 'bootstrap_revision_or_phase');
+}
+function checkNormalDeployment(state, target, mode, receipt) {
+  checkOwner(state, receipt.owner_bindings_sha256, false);
+  requireGate(isActiveReceipt(receipt, mode), 'activation_incomplete');
+}
+function checkPreparedDeployment(state, target, mode, receipt) {
+  isBootstrapMode(mode) ? checkBootstrapDeployment(state, target, mode, receipt) : checkNormalDeployment(state, target, mode, receipt);
 }
 export function checkDeployment(state, target, mode = 'normal') {
   checkSchema(state);
   requireGate(state.receipts.length === 1, 'activation_required');
   const receipt = state.receipts[0];
   checkReceipt(receipt, target);
-  checkOwner(state, receipt.owner_bindings_sha256, mode === 'bootstrap');
-  if (mode === 'bootstrap') {
-    requireGate(receipt.phase === 'prepared' && receipt.revision === target.revision, 'bootstrap_revision_or_phase');
-    return;
-  }
-  requireGate(mode === 'normal' && receipt.phase === 'active' && validHash(receipt.completion_sha256) && Number.isFinite(Date.parse(receipt.activated_at)), 'activation_incomplete');
+  checkPreparedDeployment(state, target, mode, receipt);
 }
 export async function readState(query) {
   const tables = (await query("SELECT name FROM sqlite_master WHERE type='table'")).map(row => row.name);
@@ -159,22 +203,32 @@ export async function financialSnapshot(query) {
   return { counts, totals, foreignKeys };
 }
 
+function isApiService(health) { return health?.ok === true && health.service === 'border-ledger-api'; }
+function isMobileConfigured(health) { return health.mobileAuthConfigured === true && health.mobileProtocol === 2; }
+function hasDeploymentRevision(health) { return typeof health.deploymentRevision === 'string' && /^[a-f0-9]{40}$/.test(health.deploymentRevision); }
 function compatibleBackend(health) {
-  return health?.ok === true && health.service === 'border-ledger-api'
-    && health.mobileAuthConfigured === true && health.mobileProtocol === 2
-    && typeof health.deploymentRevision === 'string' && /^[a-f0-9]{40}$/.test(health.deploymentRevision);
+  return isApiService(health) && isMobileConfigured(health) && hasDeploymentRevision(health);
 }
-
+function isBridgeMode(health) { return health.pulseMode === 'bridge'; }
+function isBridgeRevision(health, bridgeRevision) { return health.deploymentRevision === bridgeRevision; }
+function hasSharingMigration(state) { return state.migrations.includes('0045-pulse-sharing.sql'); }
+function hasNonceMigration(state) { return state.migrations.includes('0046-pulse-provider-nonces.sql'); }
+function hasMicrosoftMigration(state) { return state.migrations.includes('0047-pulse-sharing-microsoft.sql'); }
+function hasReceiptItemsMigration(state) { return state.migrations.includes('0048-receipt-items.sql'); }
+function hasSearchMigration(state) { return state.migrations.includes('0049-receipt-items-search-and-follow.sql'); }
+function isWriterMode(health) { return ['active', 'recovery'].includes(health.pulseMode); }
+function hasWriterMigrations(state, health) {
+  return hasSharingMigration(state) && hasNonceMigration(state) && hasMicrosoftMigration(state)
+    && hasReceiptItemsMigration(state) && hasSearchMigration(state) && isWriterMode(health);
+}
+function checkBridgeWriter(health, bridgeRevision) { requireGate(isBridgeRevision(health, bridgeRevision), 'writer_unreviewed'); }
+function checkDirectWriter(state, health) { requireGate(hasWriterMigrations(state, health), 'writer_incompatible'); }
+function checkWriterMode(state, health, bridgeRevision) {
+  isBridgeMode(health) ? checkBridgeWriter(health, bridgeRevision) : checkDirectWriter(state, health);
+}
 export function checkMigrationWriter(state, health, bridgeRevision) {
   requireGate(compatibleBackend(health), 'writer_unavailable');
-  if (health.pulseMode === 'bridge') {
-    requireGate(health.deploymentRevision === bridgeRevision, 'writer_unreviewed');
-    return;
-  }
-  requireGate(state.migrations.includes('0045-pulse-sharing.sql') && state.migrations.includes('0046-pulse-provider-nonces.sql')
-    && state.migrations.includes('0047-pulse-sharing-microsoft.sql') && state.migrations.includes('0048-receipt-items.sql')
-    && state.migrations.includes('0049-receipt-items-search-and-follow.sql')
-    && ['active', 'recovery'].includes(health.pulseMode), 'writer_incompatible');
+  checkWriterMode(state, health, bridgeRevision);
 }
 
 export function checkAndroidPublication(state, target, health) {

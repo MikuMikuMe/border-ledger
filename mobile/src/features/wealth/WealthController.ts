@@ -1,9 +1,15 @@
 import type { Operation } from '../finance/contracts';
 import type { WealthCsvMapping, WealthPorts, WealthReadQuery, WealthView, WealthWireSnapshot } from './contracts';
 import { decodeWealthSnapshot } from './model';
-import { MutationGate, Resource, errorState } from '../finance/model';
+import { MutationGate, Resource, errorState, type LoadState } from '../finance/model';
 
 const TERMINAL = new Set(['completed', 'revision_conflict', 'canceled', 'failed_local', 'rejected']);
+
+function wealthReadyMessage(state: LoadState<WealthWireSnapshot>) {
+  if (state.data?.stale) return 'Showing the last confirmed Wealth report; refresh to check for newer observations.';
+  if (state.data?.missingData?.length) return 'Some balances or prices are missing. Add dated values to complete this view.';
+  return state.message ?? '';
+}
 
 export type WealthWriteRequest = {
   action: string;
@@ -108,9 +114,7 @@ export class WealthController {
     if (state.phase === 'locked') return 'Renew your owner session to continue.';
     if (state.phase === 'loading') return state.data ? '' : state.message ?? '';
     if (state.phase !== 'ready') return state.message ?? '';
-    if (state.data?.stale) return 'Showing the last confirmed Wealth report; refresh to check for newer observations.';
-    if (state.data?.missingData?.length) return 'Some balances or prices are missing. Add dated values to complete this view.';
-    return state.message ?? '';
+    return wealthReadyMessage(state);
   }
 
   dispose() {

@@ -98,33 +98,51 @@ function RecordCount({count, hasMore, extra}: {count: number; hasMore?: boolean;
   </>;
 }
 
-export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore, reason = 'refresh', viewKey = 'activity' }: Props & {rows?: RowWindow; hasMore?: boolean; reason?: ArrivalReason; viewKey?: string}) {
-  const table = useRef<HTMLTableElement>(null);
+function sameTransaction(a:Transaction,b:Transaction){
+  return a.amountMinor===b.amountMinor&&a.merchant===b.merchant&&a.category===b.category&&a.date===b.date&&a.status===b.status;
+}
+function orderedTransactions(transactions:Transaction[],limit:number|undefined){
+  return [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit ?? transactions.length);
+}
+function useRestoredFocus(table:React.RefObject<HTMLTableElement|null>){
   const focus = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (focus.current === null) return;
     table.current?.querySelectorAll('button')[focus.current]?.focus();
     focus.current = null;
   });
+  return focus;
+}
+type ActivityTableProps={transactions:Transaction[];icons:Props['icons'];onOpen(transaction:Transaction):void;table:React.RefObject<HTMLTableElement|null>};
+function ActivityTable({transactions,icons,onOpen,table}:ActivityTableProps){
   const { formatDate } = useWebFormats();
+  const { t } = useWebLanguage();
+  if(!transactions.length)return null;
+  return <table ref={table} className="activity-record-table">
+    <thead><tr><th scope="col">{t("Merchant")}</th><th scope="col">{t("Amount")}</th></tr></thead>
+    {groupByDate(transactions, transactions.length).map(([date, records]) => <tbody key={date}>
+      <tr className="activity-date" data-row-heading={date}><th scope="rowgroup" colSpan={2}><div className="activity-cell-fit" data-row-fit=""><time dateTime={date}>{formatDate(date, { year: 'numeric', weekday: 'short' })}</time></div></th></tr>
+      {records.map((transaction) => <ActivityRow icons={icons} key={transaction.id} transaction={transaction} onOpen={onOpen} />)}
+    </tbody>)}
+  </table>;
+}
+type MoreRowsButtonProps={rows:RowWindow;language:Locale;focus:React.MutableRefObject<number|null>};
+function MoreRowsButton({rows,language,focus}:MoreRowsButtonProps){
+  return <button ref={button => observeMore(button, rows)} type="button" className="text-button"
+    onClick={() => {focus.current = rows.limit; rows.reveal();}}>{activityCopy(language)('more')}</button>;
+}
+export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore, reason = 'refresh', viewKey = 'activity' }: Props & {rows?: RowWindow; hasMore?: boolean; reason?: ArrivalReason; viewKey?: string}) {
+  const table = useRef<HTMLTableElement>(null);
+  const focus = useRestoredFocus(table);
   const { t, language } = useWebLanguage();
-  const ordered = useMemo(() => [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, rows?.limit ?? transactions.length), [transactions, rows?.limit]);
+  const ordered = useMemo(() => orderedTransactions(transactions,rows?.limit), [transactions, rows?.limit]);
   const dateOf = (row: Transaction) => row.date;
   // The visible table is the one scrolled list; opening rows use its own dates.
-  const arrivals = useRowArrivals({rows: ordered, viewKey, reason, heading: dateOf, locale: language, same: (a, b) => a.amountMinor === b.amountMinor && a.merchant === b.merchant && a.category === b.category && a.date === b.date && a.status === b.status});
+  const arrivals = useRowArrivals({rows: ordered, viewKey, reason, heading: dateOf, locale: language, same: sameTransaction});
   return <section ref={arrivals.hostRef} className="activity-records" aria-label={t("Ledger transactions")}>
     <RecordCount count={transactions.length} hasMore={hasMore} extra={<ArrivalAnnouncement announcement={arrivals.announcement}/>} />
-    {arrivals.rows.length > 0 && (
-      <table ref={table} className="activity-record-table">
-        <thead><tr><th scope="col">{t("Merchant")}</th><th scope="col">{t("Amount")}</th></tr></thead>
-        {groupByDate(arrivals.rows, arrivals.rows.length).map(([date, records]) => <tbody key={date}>
-          <tr className="activity-date" data-row-heading={date}><th scope="rowgroup" colSpan={2}><div className="activity-cell-fit" data-row-fit=""><time dateTime={date}>{formatDate(date, { year: 'numeric', weekday: 'short' })}</time></div></th></tr>
-          {records.map((transaction) => <ActivityRow icons={icons} key={transaction.id} transaction={transaction} onOpen={onOpen} />)}
-        </tbody>)}
-      </table>
-    )}
-    {rows && <button ref={button => observeMore(button, rows)} type="button" className="text-button"
-      onClick={() => {focus.current = rows.limit; rows.reveal();}}>{activityCopy(language)('more')}</button>}
+    <ActivityTable transactions={arrivals.rows} icons={icons} onOpen={onOpen} table={table}/>
+    {rows && <MoreRowsButton rows={rows} language={language} focus={focus}/>}
   </section>;
 }
 

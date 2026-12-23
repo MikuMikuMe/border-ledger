@@ -47,7 +47,7 @@ function existingDates<T extends {id:string}>(before:readonly T[]|null,heading?:
 
 function motionOf<T extends {id:string}>(plan:ArrivalPlan,rows:readonly T[],before:readonly T[]|null,heading?: (row:T,index:number)=>string){
   if(!plan.animate)return null;
-  return {plan,dates:heading?newDates(rows,plan.entering,heading,existingDates(before,heading)):[]};
+  return {plan,dates:heading?newDates({next:rows,arrive:plan.entering,heading,existing:existingDates(before,heading)}):[]};
 }
 
 function still<T extends {id:string}>(display:T[],prior:Prior<T>,stable:T[],pending:Pending<T>|null):ArrivalFrame<T>{

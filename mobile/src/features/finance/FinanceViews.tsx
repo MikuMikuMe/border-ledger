@@ -128,19 +128,34 @@ function StatusNotice({dark,state,message,onRetry,label}:{dark:boolean;state:Loa
   </View>;
 }
 
-export function Status({dark,state,onRetry,label,showReadyRefresh=true}:Theme&{state:LoadState<unknown>;onRetry():void;label:string;showReadyRefresh?:boolean}) {
-  const {t:translateUi}=useMobileLanguage();
-
-  const refresh = translateUi("Refresh {value1}", {value1: label});
-  const quiet=state.phase==='ready'&&!state.message||reloading(state);
+function isQuietStatus(state:LoadState<unknown>) {
+  return state.phase==='ready'&&!state.message||reloading(state);
+}
+function QuietRefresh({dark,refresh,onRetry,showReadyRefresh}:{dark:boolean;refresh:string;onRetry():void;showReadyRefresh:boolean}) {
+  if(!showReadyRefresh)return null;
+  const p=palette(dark);
   // A reload with data on screen keeps exactly the ready appearance; only the first load shows the circle.
-  if(quiet)return showReadyRefresh?<Pressable accessibilityRole="button" accessibilityLabel={refresh} accessibilityState={{disabled:false}} disabled={false} onPress={onRetry} android_ripple={{color:palette(dark).ripple}} style={styles.quietRefresh}><Text key={refresh} style={[styles.disclosureLabel,{color:palette(dark).accent}]}>{refresh}</Text></Pressable>:null;
-  if(state.phase==='loading')return <ActivityIndicator accessibilityLiveRegion="polite" accessibilityLabel={translateUi("Loading {value1}", {value1: String(label)})} color={palette(dark).accent} style={styles.status}/>;
-  if(state.message&&state.data!==null)return <StatusNotice dark={dark} state={state} message={state.message} onRetry={onRetry} label={label}/>;
+  return <Pressable accessibilityRole="button" accessibilityLabel={refresh} accessibilityState={{disabled:false}} disabled={false} onPress={onRetry} android_ripple={{color:p.ripple}} style={styles.quietRefresh}><Text key={refresh} style={[styles.disclosureLabel,{color:p.accent}]}>{refresh}</Text></Pressable>;
+}
+function StatusLoading({dark,label}:{dark:boolean;label:string}) {
+  const {t:translateUi}=useMobileLanguage();
+  return <ActivityIndicator accessibilityLiveRegion="polite" accessibilityLabel={translateUi("Loading {value1}", {value1: String(label)})} color={palette(dark).accent} style={styles.status}/>;
+}
+function StatusFallback({dark,state,refresh,onRetry}:{dark:boolean;state:LoadState<unknown>;refresh:string;onRetry():void}) {
+  const {t:translateUi}=useMobileLanguage();
   return <View style={styles.status} accessibilityLiveRegion="polite" accessibilityRole={state.message?'alert':undefined}>
     {state.message?<Copy dark={dark} error>{systemMessage(translateUi,state.message)}</Copy>:null}
     <Action dark={dark} label={refresh} onPress={onRetry}/>
   </View>;
+}
+export function Status({dark,state,onRetry,label,showReadyRefresh=true}:Theme&{state:LoadState<unknown>;onRetry():void;label:string;showReadyRefresh?:boolean}) {
+  const {t:translateUi}=useMobileLanguage();
+
+  const refresh = translateUi("Refresh {value1}", {value1: label});
+  if(isQuietStatus(state))return <QuietRefresh dark={dark} refresh={refresh} onRetry={onRetry} showReadyRefresh={showReadyRefresh}/>;
+  if(state.phase==='loading')return <StatusLoading dark={dark} label={label}/>;
+  if(state.message&&state.data!==null)return <StatusNotice dark={dark} state={state} message={state.message} onRetry={onRetry} label={label}/>;
+  return <StatusFallback dark={dark} state={state} refresh={refresh} onRetry={onRetry}/>;
 }
 function SpendingAmounts({dark,values,onOpen}:Theme&{onOpen(ref:FocusTarget):void;values:{currency:string;amount:string}[]}) {
   const {language:locale}=useMobileLanguage();
@@ -599,7 +614,26 @@ function useScrollPagination(cursor:string|null,ready:boolean,onLoadMore:()=>voi
 function sameActivityRow(a:Transaction,b:Transaction){
   return a.occurredAt===b.occurredAt&&a.signedMinorUnits===b.signedMinorUnits&&a.merchant===b.merchant&&a.category===b.category&&a.status===b.status&&a.currency===b.currency;
 }
-function ActivityResults({icons,dark,state,rows,timeZone,onLoadMore,onOpen,onActivate,header,onRefresh,refreshing,filters}:{icons:Map<string,IconCategory>;refreshing:boolean;dark:boolean;state:LoadState<Transactions>;rows:Transaction[];timeZone:string;onLoadMore():void;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;header:React.ReactElement;onRefresh():void;filters?:unknown}){
+type ActivityResultsProps={icons:Map<string,IconCategory>;refreshing:boolean;dark:boolean;state:LoadState<Transactions>;rows:Transaction[];timeZone:string;onLoadMore():void;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;header:React.ReactElement;onRefresh():void;filters?:unknown};
+function ActivityListFooter({dark,state,onLoadMore,t}:{dark:boolean;state:LoadState<Transactions>;onLoadMore():void;t:ReturnType<typeof useMobileLanguage>['t']}){
+  if(!state.data?.nextCursor)return null;
+  return <Action dark={dark} label={t('Load more Activity')} disabled={!usable(state)} onPress={onLoadMore}/>;
+}
+function ActivityListEmpty({dark,state,cursor,t}:{dark:boolean;state:LoadState<Transactions>;cursor:string|null;t:ReturnType<typeof useMobileLanguage>['t']}){
+  if(!state.data||cursor)return null;
+  return <Copy dark={dark}>{t('No activity matches this search.')}</Copy>;
+}
+function ActivityResultRow({icons,dark,muted,reduced,item,date,previousDate,motion,layout,onOpen,onActivate}:{
+  icons:Map<string,IconCategory>;dark:boolean;muted:string;reduced:boolean;item:Transaction;date:string|null;previousDate:string|null;
+  motion:ReturnType<typeof useArrivalRows<Transaction>>['motion'] extends (id:string)=>infer R?R:null;layout:boolean;
+  onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;
+}){
+  return <ArrivalRow motion={motion} layout={layout} reduced={reduced} dark={dark}>
+    {date!==previousDate?<Text accessibilityRole="header" style={[styles.activityDay,{color:muted}]}>{date}</Text>:null}
+    <ActivityRow icons={icons} dark={dark} transaction={item} date={date} onOpen={onOpen} onActivate={onActivate}/>
+  </ArrivalRow>;
+}
+function ActivityResults({icons,dark,state,rows,timeZone,onLoadMore,onOpen,onActivate,header,onRefresh,refreshing,filters}:ActivityResultsProps){
   const {t,language:locale}=useMobileLanguage(),p=palette(dark);
   const reduced=React.useContext(ReducedMotionContext);
   const arrivals=useArrivalRows({rows,viewKey:JSON.stringify(filters??{}),same:sameActivityRow});
@@ -609,16 +643,14 @@ function ActivityResults({icons,dark,state,rows,timeZone,onLoadMore,onOpen,onAct
   const cursor=state.data?.nextCursor??null;
   const pagination=useScrollPagination(cursor,usable(state),onLoadMore);
   const List=ActivityArrivalList;
+  const hasMore=Boolean(state.data?.nextCursor);
   return <><ArrivalAnnouncement announcement={arrivals.announcement}/><List data={shown} keyboardShouldPersistTaps="handled" keyExtractor={(item:Transaction)=>item.id} contentContainerStyle={{paddingHorizontal:20,paddingBottom:32}}
     {...pagination} {...arrivals.handlers} onScrollBeginDrag={()=>{pagination.onScrollBeginDrag();arrivals.handlers.onScrollBeginDrag();}} onViewableItemsChanged={arrivals.onViewableItemsChanged} viewabilityConfig={arrivals.viewabilityConfig} itemLayoutAnimation={arrivals.animateLayout?arrivalMotionModule()?.gliding:undefined}
     maintainVisibleContentPosition={{minIndexForVisible:0}} onEndReachedThreshold={0.35}
     ListHeaderComponent={header} onRefresh={onRefresh} refreshing={refreshing&&Boolean(state.data)}
-    ListEmptyComponent={state.data&&!cursor?<Copy dark={dark}>{t('No activity matches this search.')}</Copy>:undefined}
-    ListFooterComponent={state.data?.nextCursor?<Action dark={dark} label={t('Load more Activity')} disabled={!usable(state)} onPress={onLoadMore}/>:undefined}
-    renderItem={({item,index}:{item:Transaction;index:number})=><ArrivalRow motion={arrivals.motion(item.id)} layout={arrivals.animateLayout} reduced={reduced} dark={dark}>
-      {dates[index]!==dates[index-1]?<Text accessibilityRole="header" style={[styles.activityDay,{color:p.muted}]}>{dates[index]}</Text>:null}
-      <ActivityRow icons={icons} dark={dark} transaction={item} date={dates[index]} onOpen={onOpen} onActivate={onActivate}/>
-    </ArrivalRow>}/></>;
+    ListEmptyComponent={state.data&&!cursor?<ActivityListEmpty dark={dark} state={state} cursor={cursor} t={t}/>:undefined}
+    ListFooterComponent={hasMore?<ActivityListFooter dark={dark} state={state} onLoadMore={onLoadMore} t={t}/>:undefined}
+    renderItem={({item,index}:{item:Transaction;index:number})=><ActivityResultRow icons={icons} dark={dark} muted={p.muted} reduced={reduced} item={item} date={dates[index]??null} previousDate={dates[index-1]??null} motion={arrivals.motion(item.id)} layout={arrivals.animateLayout} onOpen={onOpen} onActivate={onActivate}/>}/></>;
 }
 export function confirmDiscardChanges(translateUi:ReturnType<typeof useMobileLanguage>['t'],onClose:()=>void){
   Alert.alert(translateUi('Discard changes?'),translateUi('Your local category and note changes may be lost. Check the operation status before trying again.'),[{text:translateUi('Keep editing'),style:'cancel'},{text:translateUi('Discard'),style:'destructive',onPress:onClose}]);

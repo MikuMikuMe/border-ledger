@@ -60,20 +60,21 @@ async function ocrRevision(route:Route,provider:string){
   return route.db.prepare('SELECT revision FROM receipt_ocr_settings WHERE ledger_id=? AND user_id=? AND provider=?')
     .bind(route.context.ledgerId,route.context.userId,provider).first<{revision:string}>();
 }
+async function revisionMatches(route:Route,provider:string,expectedRevision:string){
+  const ocr=await ocrRevision(route,provider);
+  return ocr?.revision===expectedRevision;
+}
+async function configurationDecision(route:Route,provider:string,expectedRevision:string,decision:PreferenceDecision):Promise<PreferenceDecision|null>{
+  const configuration=await pulseConfiguration(route,provider as never);
+  return configuration?.revision===expectedRevision?{...decision,configuration}:null;
+}
 async function prepareSharing(route:Route,change:PulseEdit,decision:PreferenceDecision):Promise<PreferenceDecision|null>{
   const sharing=(change as Extract<PulseEdit,{sharing:unknown}>).sharing as {provider:string;configurationRevision:string};
-  if(sharing.provider==='azure'){
-    const ocr=await ocrRevision(route,'azure');
-    return ocr?.revision===sharing.configurationRevision?decision:null;
-  }
+  if(sharing.provider==='azure')return await revisionMatches(route,'azure',sharing.configurationRevision)?decision:null;
   // Receipt OCR for openai/anthropic has its own revision when there is no chat row.
-  const ocrChat=await ocrRevision(route,sharing.provider);
-  if(ocrChat?.revision===sharing.configurationRevision){
-    const chat=await pulseConfiguration(route,sharing.provider as never);
-    return chat?.revision===sharing.configurationRevision?{...decision,configuration:chat}:decision;
-  }
-  const configuration=await pulseConfiguration(route,sharing.provider as never);
-  return configuration?.revision===sharing.configurationRevision?{...decision,configuration}:null;
+  if(await revisionMatches(route,sharing.provider,sharing.configurationRevision))
+    return await configurationDecision(route,sharing.provider,sharing.configurationRevision,decision)??decision;
+  return configurationDecision(route,sharing.provider,sharing.configurationRevision,decision);
 }
 async function prepareEdit(route:Route,change:PulseEdit,current:PulseSettings):Promise<PreferenceDecision|null>{
   if(!activeItem(current,change)) return null;

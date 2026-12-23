@@ -7,11 +7,19 @@ export type {ArrivalPlan,ArrivalReason};
 export const arrivalMotion={fit:200,fade:1000};
 const EASE='cubic-bezier(.2,0,0,1)';
 
-export function motionMs(value:string|undefined,fallback:number){
-  const text=(value??'').trim();
-  const match=/^([\d.]+)m?s$/.exec(text);
-  if(!match)return fallback;
+export type MotionToken={value?:string;fallback:number};
+function motionNumber(match:RegExpExecArray,text:string){
   return text.endsWith('ms')?Number(match[1]):Number(match[1])*1000;
+}
+export function motionMs(token:MotionToken){
+  const text=(token.value??'').trim();
+  const match=/^([\d.]+)m?s$/.exec(text);
+  if(!match)return token.fallback;
+  const value=motionNumber(match,text);
+  return value||token.fallback;
+}
+function motionFitValue(){
+  return getComputedStyle(document.documentElement).getPropertyValue('--motion-exchange');
 }
 
 export function reduced(){
@@ -23,9 +31,10 @@ export function browserAnimates(){
   return typeof Element!=='undefined'&&typeof Element.prototype.animate==='function';
 }
 
-export function arrivalTokens(){
+export type ArrivalTokens={fit:number;fade:number};
+export function arrivalTokens():ArrivalTokens{
   if(typeof document==='undefined'||typeof getComputedStyle!=='function')return {...arrivalMotion};
-  const fit=motionMs(getComputedStyle(document.documentElement).getPropertyValue('--motion-exchange'),arrivalMotion.fit)||arrivalMotion.fit;
+  const fit=motionMs({value:motionFitValue(),fallback:arrivalMotion.fit});
   return {fit,fade:fit*5};
 }
 
@@ -35,8 +44,12 @@ export function scrolled(){
   return top>1;
 }
 
-export function escapeId(value:string){
-  return typeof CSS!=='undefined'&&CSS.escape?CSS.escape(value):value.replace(/["\\]/g,'\\$&');
+export type EscapeToken={value:string};
+function cssEscapes(){ return typeof CSS!=='undefined'&&typeof CSS.escape==='function'; }
+function fallbackEscape(value:string){ return value.replace(/["\\]/g,'\\$&'); }
+export function escapeId(token:EscapeToken){
+  if(cssEscapes())return CSS.escape(token.value);
+  return fallbackEscape(token.value);
 }
 
 /** Without a layout box (hidden panel, jsdom) a row counts as visible; off-screen rows never animate. */
@@ -45,47 +58,64 @@ export function onScreen(element:Element){
   const rect=element.getBoundingClientRect();
   if(rect.width===0&&rect.height===0)return true;
   const margin=Math.max(rect.height,72);
-  return rect.bottom>=-margin&&rect.top<=(window.innerHeight||0)+margin;
+  const bottomVisible=rect.bottom>=-margin;
+  const topVisible=rect.top<=(window.innerHeight||0)+margin;
+  return bottomVisible&&topVisible;
 }
 
 export type NewDate={id:string;date:string};
-
+export type NewDatesInput<T extends {id:string}>={next:readonly T[];arrive:readonly string[];heading:(row:T,index:number)=>string;existing:ReadonlySet<string>};
+function newDateLabel<T extends {id:string}>(input:NewDatesInput<T>,seen:Set<string>,id:string):NewDate|null{
+  const index=input.next.findIndex(row=>row.id===id);
+  if(index<0)return null;
+  const label=input.heading(input.next[index],index);
+  if(!label||seen.has(label))return null;
+  seen.add(label);
+  return {id,date:label};
+}
 /** Dates whose heading is new to the list. Each heading sits inside the first row of its date. */
-export function newDates<T extends {id:string}>(next:readonly T[],arrive:readonly string[],heading:(row:T,index:number)=>string,existing:ReadonlySet<string>):NewDate[]{
+export function newDates<T extends {id:string}>(input:NewDatesInput<T>):NewDate[]{
   const dates:NewDate[]=[];
-  const seen=new Set(existing);
-  for(const id of arrive){
-    const index=next.findIndex(row=>row.id===id);
-    if(index<0)continue;
-    const label=heading(next[index],index);
-    if(!label||seen.has(label))continue;
-    seen.add(label);
-    dates.push({id,date:label});
+  const seen=new Set<string>(input.existing);
+  for(const id of input.arrive){
+    const entry=newDateLabel(input,seen,id);
+    if(entry)dates.push(entry);
   }
   return dates;
 }
 
 /** A date heading rendered inside the first row of its date, so it opens and fades with that row. */
-export function dateHeading(child:Element|null,date:string){
-  if(!child)return;
-  child.setAttribute('data-row-heading',date);
-  child.animate([{opacity:0},{opacity:1}],{duration:arrivalTokens().fit,easing:EASE});
+export function dateHeading(target:{child:Element|null;date:string}){
+  if(!target.child)return;
+  target.child.setAttribute('data-row-heading',target.date);
+  target.child.animate([{opacity:0},{opacity:1}],{duration:arrivalTokens().fit,easing:EASE});
 }
 
 export type RowTarget={row:HTMLElement;fits:HTMLElement[]};
-
+export type RowQuery={host:HTMLElement;attribute:string;value:string};
+function isElement(cell:Element):cell is HTMLElement{
+  return typeof window!=='undefined'&&cell instanceof window.HTMLElement;
+}
+function tableFits(row:HTMLElement){ return [...row.children].filter(isElement); }
+function rowFits(row:HTMLElement):HTMLElement[]{
+  const fits=[...row.querySelectorAll<HTMLElement>('[data-row-fit]')];
+  if(fits.length)return fits;
+  // A table row cannot take a height; its cells open and close together.
+  if(row.tagName==='TR')return tableFits(row);
+  return [row];
+}
 export function targetOf(row:HTMLElement|null):RowTarget|null{
   if(!row)return null;
-  const fits=[...row.querySelectorAll<HTMLElement>('[data-row-fit]')];
-  if(fits.length)return {row,fits};
-  // A table row cannot take a height; its cells open and close together.
-  if(row.tagName==='TR')return {row,fits:[...row.children].filter((cell):cell is HTMLElement=>typeof window!=='undefined'&&cell instanceof window.HTMLElement)};
-  return {row,fits:[row]};
+  return {row,fits:rowFits(row)};
 }
-
-export function rowById(host:HTMLElement,id:string){return targetOf(host.querySelector<HTMLElement>(`[data-row-id="${escapeId(id)}"]`));}
+function targetByQuery(query:RowQuery){
+  const escaped=escapeId({value:query.value});
+  const selector=`[${query.attribute}="${escaped}"]`;
+  return targetOf(query.host.querySelector<HTMLElement>(selector));
+}
+export function rowById(host:HTMLElement,id:string){return targetByQuery({host,attribute:'data-row-id',value:id});}
 /** A date heading row (Activity's date row) opens its own space together with its first new row. */
-export function headingByDate(host:HTMLElement,date:string){return targetOf(host.querySelector<HTMLElement>(`[data-row-heading="${escapeId(date)}"]`));}
+export function headingByDate(host:HTMLElement,date:string){return targetByQuery({host,attribute:'data-row-heading',value:date});}
 
 export function sizeOf(element:HTMLElement){
   return element.getBoundingClientRect().height||element.scrollHeight||48;
@@ -95,29 +125,40 @@ function canAnimate(element:HTMLElement){
   return typeof element.animate==='function';
 }
 
+export type OpenOptions={target:RowTarget;fit:number;fade:number;wash:boolean};
+export type CloseOptions={target:RowTarget;fit:number};
+export type GlideOptions={target:RowTarget;deltaTop:number;fit:number};
+function preparePart(part:HTMLElement){
+  part.style.overflow='hidden';
+  return sizeOf(part);
+}
+function animateRowWash(target:HTMLElement,fade:number){
+  target.animate([{backgroundColor:'var(--selection)'},{backgroundColor:'transparent'}],{duration:fade,easing:'linear'});
+}
 /** A new row opens its space from 0 to its height and fades in; the selection wash fades away. */
-export function playOpen(target:RowTarget,fit:number,fade:number,wash:boolean){
+export function playOpen(options:OpenOptions){
+  const {target,fit,fade,wash}=options;
   if(!canAnimate(target.row))return;
   for(const part of target.fits){
-    const height=sizeOf(part);
-    part.style.overflow='hidden';
+    const height=preparePart(part);
     if(canAnimate(part))part.animate([{height:'0px',opacity:0},{height:height+'px',opacity:1}],{duration:fit,easing:EASE});
   }
-  if(wash)target.row.animate([{backgroundColor:'var(--selection)'},{backgroundColor:'transparent'}],{duration:fade,easing:'linear'});
+  if(wash)animateRowWash(target.row,fade);
 }
 
 /** A gone row closes its space and fades out. */
-export function playClose(target:RowTarget,fit:number){
+export function playClose(options:CloseOptions){
+  const {target,fit}=options;
   if(!canAnimate(target.row))return;
   for(const part of target.fits){
-    const height=sizeOf(part);
-    part.style.overflow='hidden';
+    const height=preparePart(part);
     if(canAnimate(part))part.animate([{height:height+'px',opacity:1},{height:'0px',opacity:0}],{duration:fit,easing:EASE,fill:'forwards'});
   }
 }
 
 /** A staying row glides from where it was to where it rests now. Transform only. */
-export function playGlide(target:RowTarget,deltaTop:number,fit:number){
+export function playGlide(options:GlideOptions){
+  const {target,deltaTop,fit}=options;
   if(Math.abs(deltaTop)<0.5||!canAnimate(target.row))return;
   target.row.animate([{transform:`translateY(${deltaTop}px)`},{transform:'translateY(0)'}],{duration:fit,easing:EASE});
 }
@@ -138,7 +179,8 @@ function wasVisible(element:HTMLElement,id:string,before:Geometry){
   const old=before.get(id);
   if(old===undefined)return false;
   const height=element.getBoundingClientRect().height;
-  return height>0&&old+height>0;
+  if(height<=0)return false;
+  return old+height>0;
 }
 
 function anchorOf(host:HTMLElement,before:Geometry){

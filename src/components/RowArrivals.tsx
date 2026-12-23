@@ -15,25 +15,79 @@ export type RowArrivalOptions<T extends {id:string}>={
   same?: (before:T,after:T)=>boolean;
 };
 
-function listenForRest(pressed:{current:boolean},moving:{current:boolean},flush:()=>void){
+type RestState={pressed:{current:boolean};moving:{current:boolean};flush:()=>void};
+type RestListeners={events:ReadonlyArray<readonly [string,()=>void]>;scrolling:()=>void;clearTimer:()=>void};
+function restListeners({pressed,moving,flush}:RestState){
+  const timer={current:null as ReturnType<typeof setTimeout>|null};
+  const clearTimer=()=>{ if(timer.current)clearTimeout(timer.current); };
   const down=()=>{pressed.current=true;};
   const up=()=>{pressed.current=false;flush();};
-  const timer={current:null as ReturnType<typeof setTimeout>|null};
   const scrolling=()=>{
     moving.current=true;
-    if(timer.current)clearTimeout(timer.current);
+    clearTimer();
     timer.current=setTimeout(()=>{moving.current=false;flush();},160);
   };
   const events=[['pointerdown',down],['touchstart',down],['pointerup',up],['pointercancel',up],['touchend',up],['touchcancel',up]] as const;
-  for(const [name,handler] of events)window.addEventListener(name,handler,true);
-  document.addEventListener('scroll',scrolling,true);
-  window.addEventListener('scroll',scrolling,true);
-  return ()=>{
-    for(const [name,handler] of events)window.removeEventListener(name,handler,true);
-    document.removeEventListener('scroll',scrolling,true);
-    window.removeEventListener('scroll',scrolling,true);
-    if(timer.current)clearTimeout(timer.current);
-  };
+  return {events,scrolling,clearTimer} satisfies RestListeners;
+}
+function addRestListeners(listeners:RestListeners){
+  for(const [name,handler] of listeners.events)window.addEventListener(name,handler,true);
+  document.addEventListener('scroll',listeners.scrolling,true);
+  window.addEventListener('scroll',listeners.scrolling,true);
+}
+function removeRestListeners(listeners:RestListeners){
+  for(const [name,handler] of listeners.events)window.removeEventListener(name,handler,true);
+  document.removeEventListener('scroll',listeners.scrolling,true);
+  window.removeEventListener('scroll',listeners.scrolling,true);
+  listeners.clearTimer();
+}
+function listenForRest(state:RestState){
+  const listeners=restListeners(state);
+  addRestListeners(listeners);
+  return ()=>removeRestListeners(listeners);
+}
+function frameInput<T extends {id:string}>(options:RowArrivalOptions<T>,refs:{prior:Prior<T>|null;pending:Pending<T>|null;stable:T[];pressed:{current:boolean};moving:{current:boolean};animating:{current:boolean};heading?:(row:T,index:number)=>string;same?:(before:T,after:T)=>boolean}){
+  return {rows:options.rows,viewKey:options.viewKey,reason:options.reason,prior:refs.prior,pending:refs.pending,stable:refs.stable,busy:refs.pressed.current||refs.moving.current,animating:refs.animating.current,heading:refs.heading,same:refs.same};
+}
+function applyFrame<T extends {id:string}>(frame:ReturnType<typeof nextFrame<T>>,refs:{prior:{current:Prior<T>|null};pending:{current:Pending<T>|null};stable:{current:T[]};queued:{current:Motion|null};queuedLeaving:{current:readonly string[]};queuedAnnounce:{current:number};anchor:{current:boolean}}){
+  refs.prior.current=frame.prior;
+  refs.pending.current=frame.pending;
+  refs.stable.current=frame.stable;
+  if(!frame.committed)return;
+  refs.queued.current=frame.play;
+  refs.queuedLeaving.current=frame.leaving;
+  refs.queuedAnnounce.current=frame.announce;
+  refs.anchor.current=frame.anchor;
+}
+function announceQueued(count:{current:number},locale:Locale,sequence:{current:number},setAnnouncement:(value:{text:string;id:number})=>void){
+  if(count.current<=0)return;
+  const text=newPaymentsAnnouncement(locale,count.current);
+  count.current=0;
+  if(text)setAnnouncement({text,id:++sequence.current});
+}
+function settledRows<T extends {id:string}>(refs:{stable:{current:T[]};prior:{current:Prior<T>|null}},restored:T[],nextRows:T[],nextView:string){
+  if(refs.stable.current!==restored)return;
+  refs.stable.current=nextRows;
+  refs.prior.current={rows:nextRows,viewKey:nextView};
+}
+type AnimationEnd<T extends {id:string}>={refs:{stable:React.MutableRefObject<T[]>;prior:React.MutableRefObject<Prior<T>|null>;timers:React.MutableRefObject<number[]>;animating:React.MutableRefObject<boolean>};restored:T[];nextRows:T[];nextView:string;bump:(updater:(value:number)=>number)=>void};
+function scheduleAnimationEnd<T extends {id:string}>(args:AnimationEnd<T>){
+  const {refs,restored,nextRows,nextView,bump}=args;
+  const id=window.setTimeout(()=>{
+    refs.animating.current=false;
+    settledRows(refs,restored,nextRows,nextView);
+    bump(value=>value+1);
+  },arrivalTokens().fit+80);
+  refs.timers.current.push(id);
+}
+function playQueued(args:{host:HTMLElement;motion:Motion;refs:{queued:React.MutableRefObject<Motion|null>;anchor:React.MutableRefObject<boolean>;geometry:React.MutableRefObject<Geometry>;queuedLeaving:React.MutableRefObject<readonly string[]>;animating:React.MutableRefObject<boolean>;stable:React.MutableRefObject<unknown[]>;prior:React.MutableRefObject<Prior<unknown>|null>;timers:React.MutableRefObject<number[]>};rows:unknown[];viewKey:string;bump:(updater:(value:number)=>number)=>void}){
+  const {host,motion,refs,rows,viewKey,bump}=args;
+  refs.queued.current=null;
+  refs.anchor.current=false;
+  if(scrolled()){refs.geometry.current=restGeometry(host);return;}
+  refs.geometry.current=playMotion({host,motion,before:refs.geometry.current,leaving:refs.queuedLeaving.current});
+  refs.animating.current=true;
+  scheduleAnimationEnd({refs:refs as never,restored:refs.stable.current as never,nextRows:rows as never,nextView:viewKey,bump});
 }
 
 /**
@@ -68,41 +122,22 @@ export function useRowArrivals<T extends {id:string}>({rows,viewKey,reason,headi
     if(pending.current)bump(value=>value+1);
   },[]);
   // Rule 6 on the web: a finger or a fling holds the change until the list rests.
-  useLayoutEffect(()=>listenForRest(pressed,moving,flush),[flush]);
+  useLayoutEffect(()=>listenForRest({pressed,moving,flush}),[flush]);
 
-  const frame=nextFrame({rows,viewKey,reason,prior:prior.current,pending:pending.current,stable:stable.current,busy:pressed.current||moving.current,animating:animating.current,heading:latest.current.heading,same:latest.current.same});
-  prior.current=frame.prior;
-  pending.current=frame.pending;
-  stable.current=frame.stable;
-  if(frame.committed){
-    queued.current=frame.play;queuedLeaving.current=frame.leaving;queuedAnnounce.current=frame.announce;anchor.current=frame.anchor;
-  }
+  const frame=nextFrame(frameInput({rows,viewKey,reason,heading,locale,same},{prior:prior.current,pending:pending.current,stable:stable.current,pressed,moving,animating,heading:latest.current.heading,same:latest.current.same}));
+  applyFrame(frame,{prior,pending,stable,queued,queuedLeaving,queuedAnnounce,anchor});
 
   useLayoutEffect(()=>{
     const host=hostRef.current;
     const motion=queued.current;
     if(!host)return;
-    if(queuedAnnounce.current>0){
-      const text=newPaymentsAnnouncement(latest.current.locale,queuedAnnounce.current);
-      queuedAnnounce.current=0;
-      if(text)setAnnouncement({text,id:++sequence.current});
-    }
+    announceQueued(queuedAnnounce,latest.current.locale,sequence,setAnnouncement);
     if(!motion){
       geometry.current=rememberRest(host,anchor.current,geometry.current);
       anchor.current=false;
       return;
     }
-    queued.current=null;
-    anchor.current=false;
-    if(scrolled()){geometry.current=restGeometry(host);return;}
-    geometry.current=playMotion(host,motion,geometry.current,queuedLeaving.current);
-    animating.current=true;
-    const restored=stable.current;
-    timers.current.push(window.setTimeout(()=>{
-      animating.current=false;
-      if(stable.current===restored){stable.current=rows;prior.current={rows,viewKey};}
-      bump(value=>value+1);
-    },arrivalTokens().fit+80));
+    playQueued({host,motion,refs:{queued,anchor,geometry,queuedLeaving,animating,stable:stable as never,prior:prior as never,timers},rows,viewKey,bump});
   });
 
   useLayoutEffect(()=>{

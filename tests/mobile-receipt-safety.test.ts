@@ -25,23 +25,29 @@ const {ReceiptScan}=await import('../mobile/src/features/finance/ReceiptScan');
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
 
 function pulseSettings(revision:number){return {userId:'owner',ledgerId:'personal',revision,forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,sharing:shared.sharing,memory:[]};}
+async function pulseReply(body:string){
+  if(shared.pulseFail)throw new Error('offline');
+  const sent=JSON.parse(body);
+  if(sent.operation==='read')return JSON.stringify({version:1,operation:'read',settings:pulseSettings(1)});
+  if(sent.operation==='preview')return JSON.stringify({version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:sent.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}});
+  if(sent.operation==='edit'&&sent.change?.sharing){shared.sharing=[sent.change.sharing];return JSON.stringify({version:1,operation:'edit',settings:pulseSettings(2)});}
+  return JSON.stringify({version:1,operation:sent.operation,settings:pulseSettings(2)});
+}
+function nativeExecute(command:string){
+  if(command==='settings')return shared.settingsPayload;
+  if(command==='ocr_settings')return shared.ocrSettingsPayload;
+  return JSON.stringify({suggestion:{merchant:'AI SHOP',date:'2026-11-20',amount:'13.50',currency:'CAD'},amountConflict:false});
+}
 function resetNative(settingsPayload='{}') {
   shared.alert.mockClear();
   shared.settingsPayload=settingsPayload;
   shared.ocrSettingsPayload='null';
   shared.sharing=[];
   shared.pulseFail=false;
-  shared.native.executePulse.mockReset().mockImplementation(async(body:string)=>{
-    if(shared.pulseFail)throw new Error('offline');
-    const sent=JSON.parse(body);
-    if(sent.operation==='read')return JSON.stringify({version:1,operation:'read',settings:pulseSettings(1)});
-    if(sent.operation==='preview')return JSON.stringify({version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:sent.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}});
-    if(sent.operation==='edit'&&sent.change?.sharing){shared.sharing=[sent.change.sharing];return JSON.stringify({version:1,operation:'edit',settings:pulseSettings(2)});}
-    return JSON.stringify({version:1,operation:sent.operation,settings:pulseSettings(2)});
-  });
+  shared.native.executePulse.mockReset().mockImplementation(pulseReply);
   shared.native.scan.mockReset().mockResolvedValue('COFFEE SHOP\n2026-11-20\nTOTAL 12.50');
   shared.native.scanForCloud.mockReset().mockResolvedValue(null);
-  shared.native.execute.mockReset().mockImplementation(async(command:string)=>command==='settings'?shared.settingsPayload:command==='ocr_settings'?shared.ocrSettingsPayload:JSON.stringify({suggestion:{merchant:'AI SHOP',date:'2026-11-20',amount:'13.50',currency:'CAD'},amountConflict:false}));
+  shared.native.execute.mockReset().mockImplementation(async(command:string)=>nativeExecute(command));
 }
 
 async function renderScan(overrides: Record<string, unknown>={}) {

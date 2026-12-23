@@ -37,7 +37,8 @@ function Evidence({detail,api}:{detail:Detail;api:LedgerApi}){
 
 type BrowseRow={key?:string;label:string;meta?:string;checked?:boolean;note?:string;run():unknown;longPress?:()=>void};
 
-function useLongPress(longPress?:()=>void){
+type LongPressHandlers={onPointerDown(event:React.PointerEvent):void};
+function useLongPress(longPress?:()=>void):LongPressHandlers{
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const clear=()=>clearTimeout(timer.current);
   const start=(event:React.PointerEvent)=>{
@@ -48,27 +49,38 @@ function useLongPress(longPress?:()=>void){
     event.currentTarget.addEventListener('pointercancel',clear,{once:true});
     event.currentTarget.addEventListener('pointerleave',clear,{once:true});
   };
-  return start;
+  return {onPointerDown:start};
 }
-
+function isSelecting(row:BrowseRow){ return row.checked!==undefined; }
+function spaceSelectsRow(event:React.KeyboardEvent,row:BrowseRow,selecting:boolean){
+  return event.key===' '&&Boolean(row.longPress)&&!selecting;
+}
+function rowAriaLabel(row:BrowseRow){ return [row.label,row.meta].filter(Boolean).join(' · '); }
+function BrowseRowMain({row,selecting}:{row:BrowseRow;selecting:boolean}){
+  return <span className="review-suggestion-main">
+    <strong><bdi>{row.label}</bdi></strong>
+    {row.meta&&<small>{row.meta}</small>}
+    {row.note&&<small className="review-note">{row.note}</small>}
+  </span>;
+}
+function SelectingCheckbox({row,selecting}:{row:BrowseRow;selecting:boolean}){
+  if(!selecting)return null;
+  return <input type="checkbox" checked={!!row.checked} readOnly aria-hidden="true" tabIndex={-1}/>;
+}
 function BrowseRowButton({row}:{row:BrowseRow}){
-  const selecting=row.checked!==undefined;
-  const onPointerDown=useLongPress(row.longPress);
+  const selecting=isSelecting(row);
+  const {onPointerDown}=useLongPress(row.longPress);
   const spaceToSelect=(event:React.KeyboardEvent)=>{
-    if(event.key!==' '||!row.longPress||selecting)return;
-    event.preventDefault();row.longPress();
+    if(!spaceSelectsRow(event,row,selecting))return;
+    event.preventDefault();row.longPress!();
   };
   return <button type="button" className="pulse-row review-suggestion"
-    aria-selected={selecting?row.checked:undefined} aria-label={[row.label,row.meta].filter(Boolean).join(' · ')}
+    aria-selected={selecting?row.checked:undefined} aria-label={rowAriaLabel(row)}
     onClick={row.run} onContextMenu={event=>{event.preventDefault();row.longPress?.();}}
     onKeyDown={spaceToSelect}
     onPointerDown={onPointerDown}>
-    {selecting&&<input type="checkbox" checked={!!row.checked} readOnly aria-hidden="true" tabIndex={-1}/>}
-    <span className="review-suggestion-main">
-      <strong><bdi>{row.label}</bdi></strong>
-      {row.meta&&<small>{row.meta}</small>}
-      {row.note&&<small className="review-note">{row.note}</small>}
-    </span>
+    <SelectingCheckbox row={row} selecting={selecting}/>
+    <BrowseRowMain row={row} selecting={selecting}/>
     {!selecting&&<ChevronRight size={20} aria-hidden="true"/>}
   </button>;
 }

@@ -42,7 +42,9 @@ async function undo(operationId:string){
   const {apply}=await preview({decision:'undo',operationId});
   expect(await ok(apply)).toMatchObject({operationId,undone:true});
 }
-async function addCorrection(id:string,merchant:string,category:string,untouchedMinor:number,correctedMinor:number){
+type Correction={id:string;merchant:string;category:string;untouchedMinor:number;correctedMinor:number};
+async function addCorrection(correction:Correction){
+  const {id,merchant,category,untouchedMinor,correctedMinor}=correction;
   await fixture.db.prepare(`INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id)
     VALUES(?,'a','2026-10-05',?,?,'CAD','Uncategorized','expense','confirmed','statement',?,'personal')`).bind(id,merchant,untouchedMinor,id).run();
   await fixture.db.prepare(`INSERT INTO transactions(id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint,ledger_id)
@@ -63,11 +65,71 @@ function byKind(proposals:HousekeepingProposal[],kind:HousekeepingProposal['kind
   if(!found) throw new Error('Missing proposal '+kind);
   return found;
 }
+const PROPOSAL_KEYS:Record<HousekeepingProposal['kind'],string[]>={
+  alias:['alias','canonical','id','kind','reason','rows','selected'],
+  category:['category','categoryId','id','kind','reason','rows','selected'],
+  duplicate:['bankId','id','kind','manualId','reason','rows','selected'],
+};
+const ROW_KEYS=['accountId','amountMinor','annotationRevision','category','currency','date','id','merchant','originalMerchant','revision','source'];
+const ENTRY_KEYS=['appliedAt','disclosure','operationId','undoneAt'];
+const DISCLOSURE_KEYS=['budget','choice','ledgerId','proposal','reportingTimezone','revision','userId'];
+const BUDGET_KEYS=['currency','currencyCovered','fromCategory','mode','revision','spendingDeltaMinor','startMonth','toCategory'];
+function expectProposalShape(proposal:HousekeepingProposal){
+  expect(Object.keys(proposal).sort()).toEqual(PROPOSAL_KEYS[proposal.kind]);
+  expect(proposal.selected).toBe(false);
+  expect(proposal.rows.length).toBeGreaterThan(0);
+  for(const row of proposal.rows) expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
+}
+function shapeOf(value:unknown):unknown{
+  if(Array.isArray(value)) return value.map(shapeOf);
+  if(value && typeof value==='object') return Object.fromEntries(Object.keys(value).sort().map(key=>[key,shapeOf((value as Record<string,unknown>)[key])]));
+  return value===null?'null':typeof value;
+}
+function expectEntryKeyShapes(entry:ReviewHistory,singleEntry:ReviewHistory){
+  expect(Object.keys(entry).sort()).toEqual(ENTRY_KEYS);
+  expect(ENTRY_KEYS).toEqual(Object.keys(singleEntry).sort());
+  expect(Object.keys(entry.disclosure).sort()).toEqual(DISCLOSURE_KEYS);
+  expect(DISCLOSURE_KEYS).toEqual(Object.keys(singleEntry.disclosure).sort());
+  expect(Object.keys(entry.disclosure.budget).sort()).toEqual(BUDGET_KEYS);
+  expect(BUDGET_KEYS).toEqual(Object.keys(singleEntry.disclosure.budget).sort());
+  expect(Object.keys(entry.disclosure.choice).sort()).toEqual(['decision','proposalId']);
+  expect(Object.keys(entry.disclosure.proposal).sort()).toEqual(PROPOSAL_KEYS[entry.disclosure.proposal.kind]);
+  if(entry.disclosure.proposal.kind==='alias')
+    expect(Object.keys(entry.disclosure.proposal).sort()).toEqual(Object.keys(singleEntry.disclosure.proposal).sort());
+}
+type CreatedEntryCheck={singleEntry:ReviewHistory;originals:Map<string,HousekeepingProposal>};
+function expectCreatedEntryMatchesOriginal(entry:ReviewHistory,{singleEntry,originals}:CreatedEntryCheck){
+  const chosen=entry.disclosure.choice as Exclude<ReviewChoice,{decision:'undo'}>;
+  const original=originals.get(chosen.proposalId);
+  expect(original).toBeDefined();
+  expect(entry.disclosure.proposal).toEqual(original);
+  const expectedDecision=entry.disclosure.proposal.kind==='duplicate'?'link':'selected';
+  expect(entry.disclosure.choice).toEqual({decision:expectedDecision,proposalId:original!.id});
+  expect(entry.undoneAt).toBeNull();
+}
+function expectCreatedEntryFields(entry:ReviewHistory,singleEntry:ReviewHistory){
+  expect(entry.appliedAt).toEqual(expect.any(Number));
+  expect(typeof entry.appliedAt).toBe(typeof singleEntry.appliedAt);
+  expect(typeof entry.undoneAt).toBe(typeof singleEntry.undoneAt);
+  expect(entry.disclosure.userId).toBe(singleEntry.disclosure.userId);
+  expect(entry.disclosure.ledgerId).toBe(singleEntry.disclosure.ledgerId);
+  expect(entry.disclosure.reportingTimezone).toBe(singleEntry.disclosure.reportingTimezone);
+  expect(typeof entry.disclosure.revision).toBe(typeof singleEntry.disclosure.revision);
+  for(const row of entry.disclosure.proposal.rows){
+    expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
+    for(const key of ROW_KEYS as (keyof typeof row)[]) expect(typeof row[key]).toBe(typeof singleEntry.disclosure.proposal.rows[0][key]);
+  }
+  expect(entry.disclosure.budget.currencyCovered).toBe(entry.disclosure.budget.currency===entry.disclosure.proposal.rows[0].currency);
+  expect(typeof entry.disclosure.budget.revision).toBe(typeof singleEntry.disclosure.budget.revision);
+  expect(entry.disclosure.budget.startMonth).toBe(singleEntry.disclosure.budget.startMonth);
+  expect(entry.disclosure.budget.mode).toBe(singleEntry.disclosure.budget.mode);
+  expect(entry.disclosure.budget.currency).toBe(singleEntry.disclosure.budget.currency);
+}
 
 describe('Housekeeping many',()=>{
   it('a. saves three category suggestions at once',async()=>{
-    await addCorrection('bakery','Bakery','Restaurants',-1200,-900);
-    await addCorrection('pharmacy','Pharmacy','Health',-800,-600);
+    await addCorrection({id:'bakery',merchant:'Bakery',category:'Restaurants',untouchedMinor:-1200,correctedMinor:-900});
+    await addCorrection({id:'pharmacy',merchant:'Pharmacy',category:'Health',untouchedMinor:-800,correctedMinor:-600});
     const categories=(await list()).filter((proposal):proposal is Extract<HousekeepingProposal,{kind:'category'}>=>proposal.kind==='category');
     expect(categories.map(proposal=>proposal.category).sort()).toEqual(['Health','Restaurants','Skin Care']);
     const chosen=['Skin Care','Restaurants','Health'].map(name=>categories.find(proposal=>proposal.category===name)!.id);
@@ -341,8 +403,8 @@ describe('Housekeeping many',()=>{
   });
 
   it('m. sends the whole set as one batch under the statement limit, verified by counting',async()=>{
-    await addCorrection('bakery','Bakery','Restaurants',-1200,-900);
-    await addCorrection('pharmacy','Pharmacy','Health',-800,-600);
+    await addCorrection({id:'bakery',merchant:'Bakery',category:'Restaurants',untouchedMinor:-1200,correctedMinor:-900});
+    await addCorrection({id:'pharmacy',merchant:'Pharmacy',category:'Health',untouchedMinor:-800,correctedMinor:-600});
     const categories=(await list()).filter((proposal):proposal is Extract<HousekeepingProposal,{kind:'category'}>=>proposal.kind==='category');
     const chosen=['Skin Care','Restaurants','Health'].map(name=>categories.find(proposal=>proposal.category===name)!.id);
     const {apply}=await preview(many(chosen));
@@ -414,28 +476,13 @@ describe('Housekeeping many',()=>{
   });
 
   it('i. keeps the list and history for an old client in today\'s form, compared field by field',async()=>{
-    await addCorrection('bakery','Bakery','Restaurants',-1200,-900);
+    await addCorrection({id:'bakery',merchant:'Bakery',category:'Restaurants',untouchedMinor:-1200,correctedMinor:-900});
     const listReply=await ok<Record<string,unknown>>({action:'list'});
     expect(Object.keys(listReply).sort()).toEqual(['action','operation','proposals','version']);
     const baselineList=await list();
     const baselineBakery=baselineList.find(proposal=>proposal.kind==='category' && proposal.category==='Restaurants');
     expect(baselineBakery).toBeDefined();
-    const proposalKeys:Record<string,string[]>={
-      alias:['alias','canonical','id','kind','reason','rows','selected'],
-      category:['category','categoryId','id','kind','reason','rows','selected'],
-      duplicate:['bankId','id','kind','manualId','reason','rows','selected'],
-    };
-    const rowKeys=['accountId','amountMinor','annotationRevision','category','currency','date','id','merchant','originalMerchant','revision','source'];
-    const entryKeys=['appliedAt','disclosure','operationId','undoneAt'];
-    const disclosureKeys=['budget','choice','ledgerId','proposal','reportingTimezone','revision','userId'];
-    const budgetKeys=['currency','currencyCovered','fromCategory','mode','revision','spendingDeltaMinor','startMonth','toCategory'];
-    const proposalShape=(proposal:HousekeepingProposal)=>{
-      expect(Object.keys(proposal).sort()).toEqual(proposalKeys[proposal.kind]);
-      expect(proposal.selected).toBe(false);
-      expect(proposal.rows.length).toBeGreaterThan(0);
-      for(const row of proposal.rows) expect(Object.keys(row).sort()).toEqual(rowKeys);
-    };
-    baselineList.forEach(proposalShape);
+    baselineList.forEach(expectProposalShape);
     const alias=byKind(baselineList,'alias'),categoryProposal=byKind(baselineList,'category'),duplicate=byKind(baselineList,'duplicate');
     const singleChoice:ReviewChoice={decision:'selected',proposalId:alias.id};
     const singlePreviewReply=await call({...base,action:'preview',choice:singleChoice});
@@ -453,20 +500,15 @@ describe('Housekeeping many',()=>{
     const firstHistory=await ok<Record<string,unknown>>({action:'history'});
     expect(Object.keys(firstHistory).sort()).toEqual(['action','history','operation','version']);
     const singleEntry=(await history()).find(entry=>entry.operationId===singleSaved.operationId)!;
-    expect(Object.keys(singleEntry).sort()).toEqual(entryKeys);
-    expect(Object.keys(singleEntry.disclosure).sort()).toEqual(disclosureKeys);
-    expect(Object.keys(singleEntry.disclosure.budget).sort()).toEqual(budgetKeys);
+    expect(Object.keys(singleEntry).sort()).toEqual(ENTRY_KEYS);
+    expect(Object.keys(singleEntry.disclosure).sort()).toEqual(DISCLOSURE_KEYS);
+    expect(Object.keys(singleEntry.disclosure.budget).sort()).toEqual(BUDGET_KEYS);
     expect(Object.keys(singleEntry.disclosure.choice).sort()).toEqual(['decision','proposalId']);
     expect(singleEntry.disclosure.choice).toEqual(singleChoice);
     await undo(singleSaved.operationId);
-    const shape=(value:unknown):unknown=>{
-      if(Array.isArray(value)) return value.map(shape);
-      if(value && typeof value==='object') return Object.fromEntries(Object.keys(value).sort().map(key=>[key,shape((value as Record<string,unknown>)[key])]));
-      return value===null?'null':typeof value;
-    };
     const afterUndoList=await list();
     expect(afterUndoList.map(proposal=>proposal.id)).toEqual(baselineList.map(proposal=>proposal.id));
-    expect(shape(afterUndoList)).toEqual(shape(baselineList));
+    expect(shapeOf(afterUndoList)).toEqual(shapeOf(baselineList));
 
     const remaining=baselineList.find(proposal=>proposal.kind==='category' && proposal.id!==categoryProposal.id);
     expect(remaining).toBeDefined();
@@ -476,52 +518,16 @@ describe('Housekeeping many',()=>{
     const afterManyList=await list();
     expect(afterManyList).toEqual([remaining]);
     expect(Object.keys(await ok<Record<string,unknown>>({action:'list'})).sort()).toEqual(['action','operation','proposals','version']);
-    afterManyList.forEach(proposalShape);
+    afterManyList.forEach(expectProposalShape);
     const historyReply=await ok<Record<string,unknown>>({action:'history'});
     expect(Object.keys(historyReply).sort()).toEqual(['action','history','operation','version']);
     const entries=await history();
     const created=entries.filter(entry=>saved.operationIds!.includes(entry.operationId));
     expect(created).toHaveLength(3);
-    for(const entry of entries){
-      expect(Object.keys(entry).sort()).toEqual(entryKeys);
-      expect(entryKeys).toEqual(Object.keys(singleEntry).sort());
-      expect(Object.keys(entry.disclosure).sort()).toEqual(disclosureKeys);
-      expect(disclosureKeys).toEqual(Object.keys(singleEntry.disclosure).sort());
-      expect(Object.keys(entry.disclosure.budget).sort()).toEqual(budgetKeys);
-      expect(budgetKeys).toEqual(Object.keys(singleEntry.disclosure.budget).sort());
-      expect(Object.keys(entry.disclosure.choice).sort()).toEqual(['decision','proposalId']);
-      expect(Object.keys(entry.disclosure.proposal).sort()).toEqual(proposalKeys[entry.disclosure.proposal.kind]);
-      if(entry.disclosure.proposal.kind==='alias')
-        expect(Object.keys(entry.disclosure.proposal).sort()).toEqual(Object.keys(singleEntry.disclosure.proposal).sort());
-    }
+    for(const entry of entries) expectEntryKeyShapes(entry,singleEntry);
     const originals=new Map(afterUndoList.map(proposal=>[proposal.id,proposal]));
-    for(const entry of created){
-      const chosen=entry.disclosure.choice as Exclude<ReviewChoice,{decision:'undo'}>;
-      const original=originals.get(chosen.proposalId);
-      expect(original).toBeDefined();
-      expect(entry.disclosure.proposal).toEqual(original);
-      const expectedDecision=entry.disclosure.proposal.kind==='duplicate'?'link':'selected';
-      expect(entry.disclosure.choice).toEqual({decision:expectedDecision,proposalId:original!.id});
-      expect(entry.undoneAt).toBeNull();
-    }
+    for(const entry of created) expectCreatedEntryMatchesOriginal(entry,{singleEntry,originals});
     // Every row of every saved entry is in the same form as a single entry, field for field.
-    for(const entry of created){
-      expect(entry.appliedAt).toEqual(expect.any(Number));
-      expect(typeof entry.appliedAt).toBe(typeof singleEntry.appliedAt);
-      expect(typeof entry.undoneAt).toBe(typeof singleEntry.undoneAt);
-      expect(entry.disclosure.userId).toBe(singleEntry.disclosure.userId);
-      expect(entry.disclosure.ledgerId).toBe(singleEntry.disclosure.ledgerId);
-      expect(entry.disclosure.reportingTimezone).toBe(singleEntry.disclosure.reportingTimezone);
-      expect(typeof entry.disclosure.revision).toBe(typeof singleEntry.disclosure.revision);
-      for(const row of entry.disclosure.proposal.rows){
-        expect(Object.keys(row).sort()).toEqual(rowKeys);
-        for(const key of rowKeys as (keyof typeof row)[]) expect(typeof row[key]).toBe(typeof singleEntry.disclosure.proposal.rows[0][key]);
-      }
-      expect(entry.disclosure.budget.currencyCovered).toBe(entry.disclosure.budget.currency===entry.disclosure.proposal.rows[0].currency);
-      expect(typeof entry.disclosure.budget.revision).toBe(typeof singleEntry.disclosure.budget.revision);
-      expect(entry.disclosure.budget.startMonth).toBe(singleEntry.disclosure.budget.startMonth);
-      expect(entry.disclosure.budget.mode).toBe(singleEntry.disclosure.budget.mode);
-      expect(entry.disclosure.budget.currency).toBe(singleEntry.disclosure.budget.currency);
-    }
+    for(const entry of created) expectCreatedEntryFields(entry,singleEntry);
   });
 });

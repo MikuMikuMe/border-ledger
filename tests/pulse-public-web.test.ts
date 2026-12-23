@@ -20,15 +20,22 @@ async function openShop(send?:(body:string)=>Promise<string>,options:{consent?:b
   const consented=options.consent??true;
   const activeSharing=consented?sharing:[];
   const activeSettings={...settings,sharing:activeSharing};
-  const api=async(path:string,init?:RequestInit)=>{
-    if(path.startsWith('/api/reports/'))return path.includes(march.from)?report(march,today):report(february,prior);
-    const req=JSON.parse(String(init?.body));
+  const reportFor=(path:string)=>path.includes(march.from)?report(march,today):report(february,prior);
+  type PulseRequest={operation:string;change?:{kind?:string;sharing?:unknown}};
+  const isEditPreview=(req:PulseRequest)=>req.operation==='preview'&&req.change?.kind==='edit';
+  const previewEdit=(req:PulseRequest)=>({version:1,operation:'preview',...identity,proof:{previewHash:'a'.repeat(64),nonce:'b'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+60},disclosure:req.change});
+  const savedSettings=(req:PulseRequest)=>({version:1,operation:'edit',settings:{...activeSettings,revision:2,sharing:[req.change?.sharing]}});
+  const pulseReply=async(req:PulseRequest,init?:RequestInit)=>{
     if(req.operation==='read')return {version:1,operation:'read',settings:activeSettings};
-    if(req.operation==='preview'&&req.change.kind==='edit')return {version:1,operation:'preview',...identity,proof:{previewHash:'a'.repeat(64),nonce:'b'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+60},disclosure:req.change};
-    if(req.operation==='edit')return {version:1,operation:'edit',settings:{...activeSettings,revision:2,sharing:[req.change.sharing]}};
-    requests.push(req);
+    if(isEditPreview(req))return previewEdit(req);
+    if(req.operation==='edit')return savedSettings(req);
+    requests.push(req as {operation:string});
     if(send)return {...JSON.parse(await send(String(init?.body))),...identity};
     throw Error('offline');
+  };
+  const api=async(path:string,init?:RequestInit)=>{
+    if(path.startsWith('/api/reports/'))return reportFor(path);
+    return pulseReply(JSON.parse(String(init?.body)),init);
   };
   root=createRoot(rootEl);
   await act(async()=>root.render(createElement(AskLedger,{api:api as LedgerApi,context})));

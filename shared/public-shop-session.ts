@@ -153,27 +153,43 @@ export class PublicShopSession {
     if(!this.consent)return true;
     return this.allowed(review);
   }
-  async submit(){
-    if(this.busy||!this.ready)return;
-    const review=this.review;
-    // Gate first (sync when no consent is wired), then preview-or-confirm.
-    if(this.consent&&review&&!await this.granted(review))return;
+  private canSubmit(){ return !this.busy&&this.ready; }
+  private async consentGranted(review:Review|undefined){
+    if(!this.consent)return true;
+    if(!review)return true;
+    return this.granted(review);
+  }
+  private beginSubmit(review:Review|undefined){
     this.dispose();
     const change=review?.change??this.change();
     const controller=new AbortController();
-    this.pending={controller,paid:!!review};
+    this.pending={controller,paid:Boolean(review)};
     this.status='waiting';
     this.render();
+    return {change,controller};
+  }
+  private failSubmit(controller:AbortController,review:Review|undefined,error:unknown,sent:boolean){
+    if(controller.signal.aborted)return;
+    this.cache=undefined;
+    this.status=failure(error,sent||Boolean(review));
+  }
+  private finishSubmit(controller:AbortController){
+    if(this.pending?.controller===controller)this.pending=undefined;
+    this.render();
+  }
+  async submit(){
+    if(!this.canSubmit())return;
+    const review=this.review;
+    // Gate first (sync when no consent is wired), then preview-or-confirm.
+    if(!await this.consentGranted(review))return;
+    const {change,controller}=this.beginSubmit(review);
     try{
       const reply=await this.send(request(change,review),controller.signal);
       if(controller.signal.aborted)return;
       this.accept(reply,change,review);
     }catch(error){
-      if(controller.signal.aborted)return;
-      this.cache=undefined;
-      this.status=failure(error,!!review);
+      this.failSubmit(controller,review,error,Boolean(review));
     }
-    this.pending=undefined;
-    this.render();
+    this.finishSubmit(controller);
   }
 }

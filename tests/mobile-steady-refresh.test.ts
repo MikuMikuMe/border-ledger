@@ -251,13 +251,29 @@ describe('a press during a reload is kept, runs once and uses the fresh revision
   const detail={stream:stream,history:[],nextCursor:'history_cursor',limit:50,classification:'subscription'};
   // Initial detail has revision 4 and no cursor; the reload returns revision 6 and the history cursor.
   let detailHeld=false;
-  const detailFor=(cursor:string|null)=>cursor?{...detail,stream:{...stream,revision:6},history:[{providerTransactionId:'payment_2',pendingProviderTransactionId:null,date:'2026-10-01',amountMinor:'500',currency:'CAD',status:'posted',kind:'expense'}]}:detailHeld?{...detail,stream:{...stream,revision:6},nextCursor:'history_cursor'}:{...detail,nextCursor:null};
+  const detailFor=(cursor:string|null)=>{
+    if(cursor)return {...detail,stream:{...stream,revision:6},history:[{providerTransactionId:'payment_2',pendingProviderTransactionId:null,date:'2026-10-01',amountMinor:'500',currency:'CAD',status:'posted',kind:'expense'}]};
+    if(detailHeld)return {...detail,stream:{...stream,revision:6},nextCursor:'history_cursor'};
+    return {...detail,nextCursor:null};
+  };
   let alertsHeld=false;
-  const alertsFor=(cursor:string|null)=>cursor?{items:[{...alert,eventId:'second'}],nextCursor:null,limit:50}:alertsHeld?{items:[alert],nextCursor:'review_cursor',limit:50}:{items:[alert],nextCursor:null,limit:50};
+  const secondAlertPage={items:[{...alert,eventId:'second'}],nextCursor:null,limit:50};
+  const heldAlertPage={items:[alert],nextCursor:'review_cursor',limit:50};
+  const firstAlertPage={items:[alert],nextCursor:null,limit:50};
+  const alertsFor=(cursor:string|null)=>{
+    if(cursor)return secondAlertPage;
+    if(alertsHeld)return heldAlertPage;
+    return firstAlertPage;
+  };
   it('classifies a recurring payment after its reload with the new revision, once, and loads more history once',async()=>{
     const writes:unknown[][]=[];const reads:string[]=[];const gate={release:()=>{}};const held=open(gate);
     let holdNext=false;
-    const c=new DetailsController(detailPorts(writes,reads,async(kind,cursor)=>{if(kind==='detail'&&!cursor&&holdNext){holdNext=false;detailHeld=true;await held;}}));
+    const c=new DetailsController(detailPorts(writes,reads,async(kind,cursor)=>{
+      if(kind!=='detail')return;
+      if(cursor)return;
+      if(!holdNext)return;
+      holdNext=false;detailHeld=true;await held;
+    }));
     await c.start();await c.openRecurring(stream.id);
     holdNext=true;const reloadingDetail=c.loadDetail();
     await new Promise(resolve=>setImmediate(resolve));
@@ -276,7 +292,12 @@ describe('a press during a reload is kept, runs once and uses the fresh revision
   it('pages Review from the fresh cursor once when pressed during its reload',async()=>{
     const writes:unknown[][]=[];const reads:string[]=[];const gate={release:()=>{}};const held=open(gate);
     let holdNext=false;
-    const c=new DetailsController(detailPorts(writes,reads,async(kind,cursor)=>{if(kind==='alerts'&&!cursor&&holdNext){holdNext=false;alertsHeld=true;await held;}}));
+    const c=new DetailsController(detailPorts(writes,reads,async(kind,cursor)=>{
+      if(kind!=='alerts')return;
+      if(cursor)return;
+      if(!holdNext)return;
+      holdNext=false;alertsHeld=true;await held;
+    }));
     await c.start();reads.length=0;holdNext=true;
     const reloadReview=c.loadReview();
     await new Promise(resolve=>setImmediate(resolve));

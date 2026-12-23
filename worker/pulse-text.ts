@@ -51,20 +51,45 @@ export async function preparePulseText(route:Route,change:PulseText,current:Puls
 type PreparedText=Awaited<ReturnType<typeof preparePulseText>>;
 
 type PreparedProvider=PreparedText | {disclosure:PulseToolDisclosure;fingerprint:SealedAiCredential & {configured:string}};
-function isAskDisclosure(text:PreparedProvider){
-  if(text.disclosure.kind!=='text')return false;
-  if(!('ask' in text.disclosure))return false;
-  return Boolean(text.disclosure.ask);
+type ProviderIdentity={ledgerId:string;userId:string;provider:string;configurationRevision:string};
+type ConsentClause={sql:string;bindings:unknown[]};
+type CredentialClause={configured:string;model:PreparedProvider['disclosure']['model'];ciphertext:string;iv:string};
+const consentSql=`EXISTS (SELECT 1 FROM pulse_sharing WHERE ledger_id=? AND user_id=? AND provider=? AND configuration_revision=? AND merchant_summary=1 AND transaction_details=1)`;
+const credentialSql='EXISTS (SELECT 1 FROM ai_credentials WHERE ledger_id=? AND user_id=? AND provider=? AND revision=? AND endpoint=? AND model=? AND ciphertext=? AND iv=?)';
+function hasAskText(ask:unknown){
+  return !!ask;
 }
-export function providerGuard({context:{ledgerId,userId}}:Route,text:PreparedProvider,guard:Guard):Guard {
-  const {provider,configurationRevision,endpoint,model}=text.disclosure;
-  const isAsk=isAskDisclosure(text);
-  const consented=isAsk?'1=1':`EXISTS (SELECT 1 FROM pulse_sharing WHERE ledger_id=? AND user_id=? AND provider=? AND configuration_revision=? AND merchant_summary=1 AND transaction_details=1)`;
-  const consentBindings=isAsk?[]:[ledgerId,userId,provider,configurationRevision];
-  const sql=`EXISTS (SELECT 1 FROM ai_credentials WHERE ledger_id=? AND user_id=? AND provider=?
-    AND revision=? AND endpoint=? AND model=? AND ciphertext=? AND iv=?) AND ${consented} AND ${guard.sql}`;
-  const configured='configured' in text.fingerprint?text.fingerprint.configured:endpoint;
-  const bindings=[ledgerId,userId,provider,configurationRevision,configured,model,text.fingerprint.ciphertext,text.fingerprint.iv,...consentBindings,...guard.bindings];
+function isTextDisclosure(disclosure:PreparedProvider['disclosure']){
+  return disclosure.kind==='text';
+}
+function isAskDisclosure(text:PreparedProvider){
+  return isTextDisclosure(text.disclosure)&&'ask' in text.disclosure&&hasAskText(text.disclosure.ask);
+}
+function askConsent():ConsentClause{return {sql:'1=1',bindings:[]};}
+function sharingConsent(identity:ProviderIdentity):ConsentClause{
+  return {sql:consentSql,bindings:[identity.ledgerId,identity.userId,identity.provider,identity.configurationRevision]};
+}
+function consentFor(isAsk:boolean,identity:ProviderIdentity):ConsentClause{
+  return isAsk?askConsent():sharingConsent(identity);
+}
+function configuredEndpoint(text:PreparedProvider,fallbackEndpoint:string){
+  return 'configured' in text.fingerprint?text.fingerprint.configured:fallbackEndpoint;
+}
+function credentialClause(text:PreparedProvider):CredentialClause{
+  const {endpoint,model}=text.disclosure;
+  return {configured:configuredEndpoint(text,endpoint),model,ciphertext:text.fingerprint.ciphertext,iv:text.fingerprint.iv};
+}
+function providerGuardSql(consented:string,guardSql:string){
+  return `${credentialSql} AND ${consented} AND ${guardSql}`;
+}
+export function providerGuard(route:Route,text:PreparedProvider,guard:Guard):Guard {
+  const {ledgerId,userId}=route.context;
+  const {provider,configurationRevision}=text.disclosure;
+  const identity={ledgerId,userId,provider,configurationRevision};
+  const {configured,model,ciphertext,iv}=credentialClause(text);
+  const consent=consentFor(isAskDisclosure(text),identity);
+  const sql=providerGuardSql(consent.sql,guard.sql);
+  const bindings=[ledgerId,userId,provider,configurationRevision,configured,model,ciphertext,iv,...consent.bindings,...guard.bindings];
   return {sql,bindings};
 }
 
@@ -96,18 +121,28 @@ async function consumePermission(route:Route,text:PreparedProvider,review:Provid
     AND configuration_revision=? AND purpose=? AND decision_hash=? AND expires_at=? AND consumed_at IS NOT NULL
     AND expires_at>unixepoch() AND ${sql}`).bind(...receipt,...bindings);
 }
+type DispatchAttempt<T>={value:T}|{error:unknown};
+async function credentialForProvider(route:Route,text:PreparedProvider){
+  const {ledgerId,userId}=route.context;
+  return openAiCredential(text.fingerprint,route.env.secret,{userId,ledgerId,provider:text.disclosure.provider});
+}
+async function sendAttempt<T>(send:(credential:string,allowed:()=>Promise<unknown>)=>Promise<T>,credential:string,allowed:()=>Promise<unknown>):Promise<DispatchAttempt<T>>{
+  return send(credential,allowed).then(value=>({value}),error=>({error}));
+}
+function thrownError(error:unknown){
+  if(error)throw error;
+}
 export async function dispatchPulseProvider<T>(
   route:Route,text:PreparedProvider,review:ProviderReview,send:(credential:string,allowed:()=>Promise<unknown>)=>Promise<T>,
 ) {
-  const {context:{ledgerId,userId},env}=route;
-  const credential=await openAiCredential(text.fingerprint,env.secret,{userId,ledgerId,provider:text.disclosure.provider});
+  const credential=await credentialForProvider(route,text);
   // Consume before dispatch. An ambiguous provider failure must not allow a second charge.
   const current=await consumePermission(route,text,review);
   if(!current || !await current.first()) return null;
-  const result=await send(credential,()=>current.first()).then(value=>({value}),error=>({error}));
+  const result=await sendAttempt(send,credential,()=>current.first());
   if(!await current.first()) return null;
-  if('error' in result) throw result.error;
-  return result.value;
+  if('error' in result) thrownError(result.error);
+  return (result as {value:T}).value;
 }
 
 function merchantResult(purchase:string,result:string){

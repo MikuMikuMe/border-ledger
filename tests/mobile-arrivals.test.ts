@@ -62,7 +62,8 @@ function Harness(props:{rows:Row[];viewKey:string;reason?:any;reduced?:boolean;s
 let tree:any;
 beforeEach(()=>{reanimated.calls.length=0;installArrivalMotion(reanimated.module as never);});
 afterEach(()=>{act(()=>tree?.unmount());tree=undefined;installArrivalMotion(null);});
-function show(rows:Row[],viewKey='activity',reason?:any,reduced=false,same?:(a:Row,b:Row)=>boolean){
+function show(rows:Row[],options:{viewKey?:string;reason?:any;reduced?:boolean;same?:(a:Row,b:Row)=>boolean}={}){
+  const {viewKey='activity',reason,reduced=false,same}=options;
   const element=React.createElement(Harness,{rows,viewKey,reason,reduced,same});
   if(tree)act(()=>tree.update(element));else act(()=>{tree=create(element);});
 }
@@ -78,16 +79,16 @@ describe('Android row arrivals',()=>{
     show([row('a'),row('b')]);
     expect(animated().every((node:any)=>!node.entering&&!node.exiting)).toBe(true);
     expect(list().itemLayoutAnimation).toBeUndefined();
-    show([row('a'),row('b'),row('c')],'activity','load-more');
+    show([row('a'),row('b'),row('c')],{viewKey:'activity',reason:'load-more'});
     expect(list().itemLayoutAnimation).toBeUndefined();
     expect(animated().some((node:any)=>node.entering)).toBe(false);
-    show([row('c'),row('a')],'search:foo','search');
+    show([row('c'),row('a')],{viewKey:'search:foo',reason:'search'});
     expect(animated().some((node:any)=>node.entering)).toBe(false);
   });
 
   it('opens a new row from zero height with the selection wash and keeps the list a FlatList',()=>{
     show([row('a')]);
-    show([row('new-1'),row('a')],'activity','refresh');
+    show([row('new-1'),row('a')],{viewKey:'activity',reason:'refresh'});
     const nodes=animated();
     expect(nodes.find((node:any)=>node.text==='new').entering).toEqual({kind:'entering'});
     // Behind the new row sits the Selection colour from the palette (light selection #DFF2EC).
@@ -105,7 +106,7 @@ describe('Android row arrivals',()=>{
     vi.useFakeTimers();
     try{
       show([row('a'),row('b')]);
-      show([row('a')],'activity','refresh');
+      show([row('a')],{viewKey:'activity',reason:'refresh'});
       // The gone row stays for its exit animation until it ends.
       expect(visibleText()).toContain('b 1');
       const nodes=animated();
@@ -117,15 +118,15 @@ describe('Android row arrivals',()=>{
 
   it('replaces a changed amount in a staying row without movement',()=>{
     show([row('a',100)]);
-    show([row('a',150)],'activity','refresh',false,(a:Row,b:Row)=>a.amount===b.amount);
+    show([row('a',150)],{viewKey:'activity',reason:'refresh',same:(a:Row,b:Row)=>a.amount===b.amount});
     expect(list().itemLayoutAnimation).toBeUndefined();
     expect(animated().every((node:any)=>!node.entering&&!node.exiting)).toBe(true);
     expect(visibleText()).toContain('a 150');
   });
 
   it('adds no movement under reduce motion; the row is just there',()=>{
-    show([row('a')],'activity',undefined,true);
-    show([row('new-1'),row('a')],'activity','refresh',true);
+    show([row('a')],{viewKey:'activity',reason:undefined,reduced:true});
+    show([row('new-1'),row('a')],{viewKey:'activity',reason:'refresh',reduced:true});
     expect(animated().every((node:any)=>!node.entering&&!node.exiting)).toBe(true);
     expect(list().itemLayoutAnimation).toBeUndefined();
     expect(visibleText()).toContain('new-1 1');
@@ -134,7 +135,7 @@ describe('Android row arrivals',()=>{
   it('adds at most the visible rows when 200 rows arrive',()=>{
     show([row('a')]);
     act(()=>{list().onViewableItemsChanged({viewableItems:[{item:row('a'),isViewable:true},{item:null,isViewable:false}]});});
-    show([...Array.from({length:200},(_,index)=>row('new-'+index)),row('a')],'activity','refresh');
+    show([...Array.from({length:200},(_,index)=>row('new-'+index)),row('a')],{viewKey:'activity',reason:'refresh'});
     // With only "a" on screen before, rows near that place animate; the rest simply appear.
     const opening=animated().filter((node:any)=>node.entering).length;
     expect(opening).toBeGreaterThan(0);
@@ -146,8 +147,8 @@ describe('Android row arrivals',()=>{
     vi.useFakeTimers();
     try{
       show([row('a')]);
-      show([row('new-1'),row('a')],'activity','refresh');
-      show([row('new-2'),row('new-1'),row('a')],'activity','refresh');
+      show([row('new-1'),row('a')],{viewKey:'activity',reason:'refresh'});
+      show([row('new-2'),row('new-1'),row('a')],{viewKey:'activity',reason:'refresh'});
       expect(visibleText()).toContain('new-2 1');
       expect(animated().some((node:any)=>node.entering)).toBe(false);
     }finally{vi.useRealTimers();}
@@ -156,7 +157,7 @@ describe('Android row arrivals',()=>{
   it('waits for a finger or a fling on the list before changing rows',()=>{
     show([row('a')]);
     act(()=>{list().onTouchStart();});
-    show([row('new-1'),row('a')],'activity','refresh');
+    show([row('new-1'),row('a')],{viewKey:'activity',reason:'refresh'});
     // The old row is still the one under the finger.
     expect(visibleText()).not.toContain('new-1 1');
     expect(animated().some((node:any)=>node.entering)).toBe(false);
@@ -164,7 +165,7 @@ describe('Android row arrivals',()=>{
     expect(visibleText()).toContain('new-1 1');
     // The same holds while the list still scrolls: a preview row never swaps under a finger.
     act(()=>{list().onScrollBeginDrag();});
-    show([row('new-2'),row('new-1'),row('a')],'activity','refresh');
+    show([row('new-2'),row('new-1'),row('a')],{viewKey:'activity',reason:'refresh'});
     expect(visibleText()).not.toContain('new-2 1');
     act(()=>{list().onMomentumScrollEnd();});
     expect(visibleText()).toContain('new-2 1');
@@ -173,7 +174,7 @@ describe('Android row arrivals',()=>{
   it('gives the arriving row its entrance, the wash and the glide to stay visible while the finger is down',()=>{
     act(()=>{show([row('a')]);});
     const before=tree.root.findAllByType('AnimatedView').length;
-    act(()=>{show([row('new-1'),row('a')],'activity','refresh');});
+    act(()=>{show([row('new-1'),row('a')],{viewKey:'activity',reason:'refresh'});});
     expect(tree.root.findAllByType('AnimatedView').length).toBeGreaterThan(before);
   });
 });

@@ -28,7 +28,27 @@ function activityQuery(filters:Partial<ActivityQuery>,cursor:string|null):Activi
 function recurringQuery(filters:{currency?:string|null;classification?:string|null},cursor:string|null){
   return {cursor,limit:PAGE_SIZE,currency:filters.currency??null,classification:filters.classification??null};
 }
-function shouldSeedActivity(state:LoadState<Transactions>,more:boolean,reset:boolean,snapshot:Snapshot|null){return !more&&!reset&&!state.data&&Boolean(snapshot);}
+type ActivityLoad={more:boolean;reset:boolean};
+function shouldSeedActivity(state:LoadState<Transactions>,load:ActivityLoad,snapshot:Snapshot|null){return !load.more&&!load.reset&&!state.data&&Boolean(snapshot);}
+function annotationBlocked(draftCategory:string,mutationStatus:string){return !draftCategory.trim()||mutationStatus==='revision_conflict';}
+function mutationRevisionConflict(mutationStatus:string){return mutationStatus==='revision_conflict';}
+function mutationStopped(disposed:boolean,mutationStatus:string,current:LoadState<unknown>){
+  if(disposed)return true;
+  if(mutationRevisionConflict(mutationStatus))return true;
+  return !usable(current);
+}
+function newestRevision<T extends {id:string;revision:number}>(cache:Map<string,T>,item:T):T{
+  const latest=cache.get(item.id);
+  return latest&&latest.revision>=item.revision?latest:item;
+}
+function activityFiltersEmpty(filters:Partial<ActivityQuery>){return !Object.values(filters).some(Boolean);}
+function completedMutationStopped(disposed:boolean,mutationStatus:string){return disposed||mutationStatus!=='completed';}
+function activityLoadedCount(current:LoadState<Transactions>,load:ActivityLoad){return load.more||load.reset?0:current.data?.items.length??0;}
+function shouldSeedFromSnapshot(request:{filters:Partial<ActivityQuery>;state:LoadState<Transactions>;load:ActivityLoad;snapshot:Snapshot|null}){
+  if(!activityFiltersEmpty(request.filters))return false;
+  return shouldSeedActivity(request.state,request.load,request.snapshot);
+}
+function seedActivityRows(transactions:Map<string,Transaction>,snapshot:Snapshot){return {items:rememberRows(transactions,snapshot.transactions),nextCursor:null,limit:PAGE_SIZE};}
 function recurringRange(now:Date){
   const today=reportQuery({window:'Today',now,preferences:{reportingTimezone:'America/Toronto',weekStart:1,preferredCurrency:null,revision:0,updatedAt:null},includeProvisional:false,currency:null,reportingCurrency:null}).endDate;
   const start=new Date(`${today}T12:00:00Z`),end=new Date(start),month=start.getUTCMonth();
@@ -165,9 +185,11 @@ export class FinanceController {
     if(more&&reloading(this.activity.current()))await this.activity.whenSettled();
     const current=this.activity.current();if(nextPageBlocked(current,more))return;
     const previous=more?current.data:null,query=activityQuery(this.activityFilters,previous?.nextCursor??null);
-    const loadedCount=more||reset?0:current.data?.items.length??0;
+    const load={more,reset};
+    const loadedCount=activityLoadedCount(current,load);
     // The cached owner snapshot is the offline fallback, never a fabricated feed.
-    const snapshot=this.snapshot.current().data;if(!Object.values(this.activityFilters).some(Boolean)&&shouldSeedActivity(current,more,reset,snapshot))this.activity.seed({items:rememberRows(this.transactions,snapshot!.transactions),nextCursor:null,limit:PAGE_SIZE});
+    const snapshot=this.snapshot.current().data;
+    if(shouldSeedFromSnapshot({filters:this.activityFilters,state:current,load,snapshot}))this.activity.seed(seedActivityRows(this.transactions,snapshot!));
     await this.activity.load(()=>this.readActivityWindow(query,previous,loadedCount),!reset);
     if(this.activity.current().phase==='locked')this.lock();
   }
@@ -181,23 +203,23 @@ export class FinanceController {
   }
   async filterRecurring(filters:{currency?:string|null;classification?:string|null}){this.recurringFilters=filters;await this.loadRecurring(false,true);}
   async annotate(id:string,transaction:Transaction,draft:{category:string;note:string}) {
-    if(!draft.category.trim()||this.mutation.current().status==='revision_conflict')return;
+    if(annotationBlocked(draft.category,this.mutation.current().status))return;
     // A save pressed during a refresh starts after it and uses the newest revision read, never an older one.
     if(reloading(this.activity.current()))await this.activity.whenSettled();
-    if(this.disposed||this.mutation.current().status==='revision_conflict'||!usable(this.activity.current()))return;
-    const latest=this.transactions.get(transaction.id);
-    const current=latest&&latest.revision>=transaction.revision?latest:transaction;
+    if(mutationStopped(this.disposed,this.mutation.current().status,this.activity.current()))return;
+    const current=newestRevision(this.transactions,transaction);
     await this.mutation.submit(id,()=>this.ports.review.startAnnotate(id,{transactionId:current.id,expectedRevision:current.revision,category:draft.category,note:draft.note.trim()?draft.note.slice(0,1000):null}),key=>this.ports.session.queryOperation(key));
-    if(!this.disposed&&this.mutation.current().status==='completed')await this.reload(false);
+    if(completedMutationStopped(this.disposed,this.mutation.current().status))return;
+    await this.reload(false);
   }
   async classify(id:string,stream:Stream,classification:string) {
-    if(this.mutation.current().status==='revision_conflict')return;
+    if(mutationRevisionConflict(this.mutation.current().status))return;
     if(reloading(this.recurring.current()))await this.recurring.whenSettled();
-    if(this.disposed||this.mutation.current().status==='revision_conflict'||!usable(this.recurring.current()))return;
-    const latest=this.streams.get(stream.id);
-    const current=latest&&latest.revision>=stream.revision?latest:stream;
+    if(mutationStopped(this.disposed,this.mutation.current().status,this.recurring.current()))return;
+    const current=newestRevision(this.streams,stream);
     await this.mutation.submit(id,()=>this.ports.recurring.startClassify(id,current.id,current.revision,classification),key=>this.ports.session.queryOperation(key));
-    if(!this.disposed&&this.mutation.current().status==='completed')await this.loadRecurring();
+    if(completedMutationStopped(this.disposed,this.mutation.current().status))return;
+    await this.loadRecurring();
   }
   async refreshTransaction(id:string) {
     const cache=this.transactions;

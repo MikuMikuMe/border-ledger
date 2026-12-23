@@ -9,11 +9,14 @@ import {ReceiptScan} from './ReceiptScan';
 import type {ReceiptReading} from '../../shared/receipt-items';
 import './receipt-items-section.css';
 
+function receiptReply(reply:unknown,path:string){
+  if(path.startsWith('/receipt-items')&&receiptSendIsStub(reply))return {receipt:null};
+  return reply;
+}
 function receiptSend(api:LedgerApi):ReceiptSend {
   return async (path,init)=>{
     const reply=await api<{receipt:unknown;result?:string}>('/api/analysis'+path,{method:init.method,...init.body?{body:init.body}:{}});
-    if(path.startsWith('/receipt-items')&&receiptSendIsStub(reply))return {receipt:null};
-    return reply;
+    return receiptReply(reply,path);
   };
 }
 function useReceiptSession(api:LedgerApi) {
@@ -28,6 +31,28 @@ function useReceiptSession(api:LedgerApi) {
 function receiptSendIsStub(reply:unknown):boolean {
   return !reply||typeof reply!=='object'||!('receipt' in (reply as Record<string,unknown>));
 }
+function itemAmountText(view:ItemView,formatOriginalAmount:(amount:number,currency:string)=>string,language:Parameters<typeof receiptItemsLabel>[0]){
+  if(view.amountMinor===null)return receiptItemsLabel(language,'No amount printed');
+  return formatOriginalAmount(view.amountMinor,view.currency);
+}
+function ItemNameMeta({view}:{view:ItemView}){
+  const {language}=useWebLanguage();
+  return <span className="receipt-item-name">{view.name}
+    {view.notSure?<span className="receipt-item-notsure"> · {receiptItemsLabel(language,'Not sure')}</span>:null}
+    {view.showPrinted?<span className="receipt-item-printed"> · {receiptItemsLabel(language,'Printed as')} {view.printed}</span>:null}
+    {view.quantity!==null?<span className="receipt-item-quantity"> · {view.quantity} {view.unit??''}</span>:null}
+  </span>;
+}
+type EditingProps={draft:string;setDraft(value:string):void;onSave():void;onCancel():void};
+function EditingName({draft,setDraft,onSave,onCancel}:EditingProps){
+  const {language}=useWebLanguage();
+  return <span className="receipt-item-edit">
+    <input aria-label={receiptItemsLabel(language,'Correct this name')} value={draft} maxLength={160}
+      onChange={event=>setDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();onSave();}}}/>
+    <button type="button" className="text-button" onClick={onSave}>{receiptItemsLabel(language,'Save name')}</button>
+    <button type="button" className="text-button" onClick={onCancel}>{receiptItemsLabel(language,'Cancel')}</button>
+  </span>;
+}
 function CorrectedRow({state,view,onSave}:{state:ReceiptItemsState;view:ItemView;onSave(name:string):void}) {
   const {language}=useWebLanguage();
   const {formatOriginalAmount}=useWebFormats();
@@ -39,18 +64,10 @@ function CorrectedRow({state,view,onSave}:{state:ReceiptItemsState;view:ItemView
     if(name)onSave(name);
   };
   return <li className="receipt-item-row">
-    {editing?<span className="receipt-item-edit">
-      <input aria-label={receiptItemsLabel(language,'Correct this name')} value={draft} maxLength={160}
-        onChange={event=>setDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();save();}}}/>
-      <button type="button" className="text-button" onClick={save}>{receiptItemsLabel(language,'Save name')}</button>
-      <button type="button" className="text-button" onClick={()=>setEditing(false)}>{receiptItemsLabel(language,'Cancel')}</button>
-    </span>:<button type="button" className="receipt-item-open" onClick={()=>{setDraft(view.name);setEditing(true);}}>
-      <span className="receipt-item-name">{view.name}</span>
-      {view.notSure?<span className="receipt-item-notsure"> · {receiptItemsLabel(language,'Not sure')}</span>:null}
-      {view.showPrinted?<span className="receipt-item-printed"> · {receiptItemsLabel(language,'Printed as')} {view.printed}</span>:null}
-      {view.quantity!==null?<span className="receipt-item-quantity"> · {view.quantity} {view.unit??''}</span>:null}
+    {editing?<EditingName draft={draft} setDraft={setDraft} onSave={save} onCancel={()=>setEditing(false)}/>:<button type="button" className="receipt-item-open" onClick={()=>{setDraft(view.name);setEditing(true);}}>
+      <ItemNameMeta view={view}/>
     </button>}
-    <span className="receipt-item-amount">{view.amountMinor===null?receiptItemsLabel(language,'No amount printed'):formatOriginalAmount(view.amountMinor,view.currency)}</span>
+    <span className="receipt-item-amount">{itemAmountText(view,formatOriginalAmount,language)}</span>
   </li>;
 }
 function SavedItems({state,session,api,transactionId,scanReading}:{state:ReceiptItemsState;session:ReceiptItemsSession;api:LedgerApi;transactionId:string;scanReading:ReceiptReading|null}) {
