@@ -293,6 +293,13 @@
 .manual-form.is-draft .category-picker > :is(label, input) { grid-column: auto; min-height: 0; }
 .manual-form.is-draft .category-picker > input { grid-column: 2; min-height: var(--shape-target); }
 .manual-form.is-draft .category-picker > :is(.category-results, [role="alert"], .text-button) { margin-block-end: 12px; }
+/* At large text the label would push the field out of its line, so the field goes below it. */
+@container entry (max-width: 14rem) {
+  .manual-form.is-draft .category-picker,
+  .manual-form.is-draft .category-picker:has(> .category-tile, > .category-icon-trigger) { grid-template-columns: minmax(0, 1fr) auto; }
+  .manual-form.is-draft .category-picker > label { grid-column: 1 / -1; flex-wrap: wrap; gap: 0 12px; }
+  .manual-form.is-draft .category-picker > input { grid-column: 1; }
+}
 .app-shell .manual-form.is-draft fieldset .text-button {
   margin-block-end: 12px;
   padding-inline: 14px;

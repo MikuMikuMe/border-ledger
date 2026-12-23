@@ -39,6 +39,7 @@ function fakeApi({evidence,page,write,written}:Server){
     throw Error(path);
   };
 }
+let refreshFails=false;
 async function setup(from='overview',scope:EvidenceScope={selection,day:original.date}, first?:Transaction[],initial:Transaction[]=[]){
   history.replaceState(null,'','/app?view='+from);
   const identity={userId:march.ownerId,ledgerId:march.ledgerId,session:'synthetic'};
@@ -57,7 +58,7 @@ async function setup(from='overview',scope:EvidenceScope={selection,day:original
     if(entry.view!=='transactions')return createElement('button',{onClick:()=>navigate('transactions',scope)},'See all');
     return createElement(ActivityOutlet,{key:entry.key,entry,api:api as never,transactions,onAsk,
       accounts:[{id:transaction.accountId,name:'Everyday',institution:'Bank',kind:'chequing',currency:'CAD',status:'connected',lastSyncedAt:null,provider:null}],
-      onChanged:async()=>setTransactions(first??[transaction,{...transaction,id:'outside',date:march.to}]),
+      onChanged:async()=>{if(refreshFails)throw Error('offline');setTransactions(first??[transaction,{...transaction,id:'outside',date:march.to}]);},
       onExport:vi.fn(),openPayment:paymentId=>{
         opened(paymentId,entry.evidence);
         navigate('transactions',{...entry.evidence,paymentId});
@@ -235,6 +236,18 @@ async function deletePayment(){
   const back=new Promise<void>(resolve=>window.addEventListener('popstate',()=>resolve(),{once:true}));
   await act(async()=>{button('Delete')!.click();await back;});
 }
+
+it('says that the payment is back when only the refresh after Undo fails, and keeps the focus on the page',async()=>{
+  await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
+  await deletePayment();
+  const page=document.body.appendChild(document.createElement('div'));page.id='workspace';page.tabIndex=-1;
+  refreshFails=true;
+  try{
+    await click('Undo');
+    expect(document.querySelector('.activity-sticky-notice')?.textContent).toBe('Transaction restored.');
+    expect(document.activeElement).toBe(page);
+  }finally{refreshFails=false;page.remove();}
+});
 
 it('says so when an undo fails',async()=>{
   const {write}=await setup('overview',{},undefined,[{...transaction,editRevision:0}]);

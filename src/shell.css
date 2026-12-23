@@ -30,6 +30,7 @@
 .app-shell .utility-panel { border-radius: var(--shape-sheet); padding: var(--space-gutter); box-shadow: 0 4px 16px rgb(0 0 0 / .08); }
 .app-shell .utility-panel :is(p,.utility-panel-note) { font: var(--type-support); }
 .app-shell .utility-panel .text-button { display: flex; align-items: center; min-height: var(--shape-target); }
+.app-shell .notice-banner .text-button, .app-shell .transactions-page > .outline-button { min-width: var(--shape-target); min-height: var(--shape-target); }
 .app-shell .utility-panel .shell-sign-out { color: var(--danger); text-decoration: none; }
 .app-shell .page-content { padding-block-start: var(--space-group); }
 .app-shell .page-content:focus { outline: none; }
