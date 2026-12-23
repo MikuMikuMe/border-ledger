@@ -230,6 +230,50 @@ describe('Pulse Ask happy',()=>{
     expect(askSelection(identity,scope)).toEqual(march);
   });
 });
+describe('Pulse Ask web search',()=>{
+  const words='Union Station opening hours';
+  const spoken=(analysis:string,search:string|null)=>({version:1,operation:'confirm',analysis,reply:{answer:analysis,next:[],remember:null,unchecked:[],steps:[],search,sources:[]}}) as const;
+  // The first question brings the offer. What happens to the search itself differs for each test.
+  async function offered(searching:(operation:string)=>unknown){
+    const send:AskServices['send']=async(body,signal)=>{
+      const web='change' in body&&body.change.kind==='text'&&body.change.ask?.web;
+      if(web)await searching(body.operation);
+      if(body.operation!=='confirm')return reviewQuestion(body,signal);
+      return web?spoken('It opens at nine.',null):spoken('I can check.',words);
+    };
+    const thread=new AskThread({identity,evidence:selection,config,detailsAllowed:false},{read,send},()=>{});
+    thread.edit('Am I doing all right?');
+    await thread.preview();
+    await thread.confirm();
+    return {thread,turn:thread.turns[0]};
+  }
+  it('keeps the next question that was typed before or during the search',async()=>{
+    let release!:()=>void;
+    const held=new Promise<void>(resolve=>{release=resolve;});
+    const {thread,turn}=await offered(operation=>operation==='confirm'?held:undefined);
+    thread.edit('My next question');
+    const search=thread.search(turn);
+    await vi.waitFor(()=>expect(thread.status).toBe('waiting'));
+    release();
+    await search;
+    expect(thread.turns.at(-1)?.explanation).toBe('It opens at nine.');
+    expect(thread.draft).toBe('My next question');
+  });
+  it('offers a search again only when it was certainly not sent',async()=>{
+    const errors=[{code:'ask_not_sent',status:409},{code:'request_failed',status:503}];
+    const {thread,turn}=await offered(operation=>{if(operation==='confirm')throw Object.assign(Error(),errors.shift());});
+    await thread.search(turn);
+    expect([thread.status,turn.searched]).toEqual(['notSent',false]);
+    await thread.search(turn);
+    expect([thread.status,turn.searched]).toEqual(['unknown',true]);
+  });
+  it('does not speak of a charge when the connection fails before the search is sent',async()=>{
+    const {thread,turn}=await offered(operation=>{if(operation==='preview')throw Error('offline');});
+    await thread.search(turn);
+    expect(thread.status).toBe('failed');
+    expect(turn.searched).toBeFalsy();
+  });
+});
 describe('Pulse Ask failure',()=>{
   it('retains provisional, category, source currency and 3,001 rows across years',async()=>{
     const selected={...march,from:'2022-01-01',lens:'with_provisional' as const,filters:{category:'Travel',currency:'CAD'}};

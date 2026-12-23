@@ -17,6 +17,7 @@ export type Turn={question:string;answer:AskAnswer;explanation?:string;reply?:As
 type Review={change:PulseText;proof:PulseProof;endpoint:string;model:string;prompt:string;answer:AskAnswer};
 export type AskStatus='reading'|'waiting'|'stopped'|'scope'|'merchant'|'coverage'|'budget'|'failed'|'provider'|'unknown'|'notSent'|'unanswered'|'done';
 type ProviderNotice='providerAuth'|'providerLimit'|'provider';
+const notSent=(error:unknown)=>isRecord(error)&&error.code==='ask_not_sent';
 function providerNotice(error:unknown):ProviderNotice|null{
   if(!isRecord(error))return null;
   if(error.code==='provider_authentication')return 'providerAuth';
@@ -277,8 +278,8 @@ export class AskThread {
     this.sharingReview=undefined;
     this.render();
   }
-  private failed(error:unknown,status:'reading'|'waiting'){
-    const reason=error instanceof Error?error.message:'';
+  private failed(error:unknown){
+    const waiting=this.status==='waiting',reason=error instanceof Error?error.message:'';
     this.review=null;
     this.sharingReview=undefined;
     this.notice=null;
@@ -289,10 +290,10 @@ export class AskThread {
     }
     const known=(['scope','budget','coverage','merchant','unanswered'] as const).find(code=>code===reason);
     if(known){this.status=known;return;}
-    if(status==='waiting' && isRecord(error) && error.code==='ask_not_sent'){this.status='notSent';return;}
-    const notice=status==='waiting'?providerNotice(error):null;
+    if(waiting&&notSent(error)){this.status='notSent';return;}
+    const notice=waiting?providerNotice(error):null;
     if(notice){this.notice=notice;this.status='provider';return;}
-    this.status=status==='waiting'?'unknown':'failed';
+    this.status=waiting?'unknown':'failed';
   }
   private async run(status:'reading'|'waiting',work:(signal:AbortSignal)=>Promise<void>){
     if(this.busy)return;
@@ -302,7 +303,7 @@ export class AskThread {
     try{await work(controller.signal);}
     catch(error){
       if(controller.signal.aborted)return;
-      this.failed(error,status);
+      this.failed(error);
     }finally{
       if(this.pending===controller){
         this.pending=undefined;
@@ -374,19 +375,26 @@ export class AskThread {
     const fields=both(this.fields,sharedFields(turn));
     if(!words||!config)return;
     if(turn.searched)return;
-    return this.run('waiting',async signal=>{
+    return this.run('reading',async signal=>{
       const answer=await this.facts(signal,turn.question,undefined,false),{from,to}=answer.scope;
       if(signal.aborted)return;
       const change:PulseText={kind:'text',provider:config.provider,from,to,ask:{selection:answer.scope,periodKey:evidence.periodKey??'custom',question:turn.question,lookups:true,web:words,...fields,
         day:evidence.day,throughDay:evidence.throughDay,paymentId:evidence.paymentId,...earlierTurns(this.turns,config,fields)}};
       const review=checkedReview(await this.services.send({version:1,operation:'preview',change},signal),this.context,change,answer);
       if(signal.aborted)return;
-      turn.searched=true;
-      const spoken=checkedAnalysis(await this.confirmReview(review,signal));
+      const spoken=checkedAnalysis(await this.sendSearch(turn,review,signal));
       if(signal.aborted)return;
       const shared={provider:change.provider,revision:config.revision,...fields};
-      this.publish({question:turn.question,answer:await this.facts(signal,turn.question,undefined,false),...spoken,shared},this.draft);
+      this.publish({question:turn.question,answer:await this.facts(signal,turn.question,undefined,false),...spoken,shared},'');
     });
+  }
+  // Only from here on can the provider charge. A search that was not sent can be tried again.
+  private async sendSearch(turn:Turn,review:Review,signal:AbortSignal){
+    turn.searched=true;
+    this.status='waiting';
+    this.render();
+    try{return await this.confirmReview(review,signal);}
+    catch(error){turn.searched=!notSent(error);throw error;}
   }
   // The card shows the exact sentence. Saving it is that person's decision, one sentence at a time.
   async keep(turn:Turn,yes:boolean){
