@@ -21,22 +21,30 @@ import {readTrackingView} from '../worker/budget-planning-view';
 
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 type Setup={rows:ReportEvidenceRow[];planned:number;opening?:number;mode?:'tracking'|'envelope';currency?:string;bill?:number;today?:string};
+const known=(spent:number)=>Number.isNaN(spent)?null:spent;
+const activityOf=(row:ReportEvidenceRow)=>({id:row.id,date:row.date,category:'Travel',kind:row.kind,sourceCurrency:row.currency,sourceMinor:row.sourceMinorUnits,activityMinor:row.convertedMinorUnits===null?null:-row.convertedMinorUnits,rate:null,rateDate:null});
+function trackingRow(planned:number,spent:number|null){
+  return {category:'Travel',direction:'expense',plannedMinor:planned,actualMinor:spent,varianceMinor:spent===null?null:planned-spent,missingTransactionIds:[]};
+}
+function envelopeRow(planned:number,spent:number|null,opening:number){
+  const moved=spent===null?{activityMinor:null,availableMinor:null}:{activityMinor:-spent,availableMinor:opening+planned-spent};
+  return {category:'Travel',assignedMinor:planned,openingMinor:opening,...moved,targetMinor:null,suggestedMinor:null,missingTransactionIds:[]};
+}
+const calendarOf=(bill:number|undefined,currency:string)=>bill?{
+  plans:[{id:'pass',merchant:'Cinema',direction:'expense',currency,amountMinor:bill,enabled:true}],
+  occurrences:[{planId:'pass',date:'2026-03-20',status:'expected',candidateCount:0}]}:{plans:[],occurrences:[]};
 function setup({rows,planned,opening=0,mode='envelope',currency='CAD',bill,today='2026-03-09'}:Setup){
   const confirmed=rows.filter(row=>row.status==='confirmed'&&row.date>='2026-03-01');
   const spent=confirmed.reduce((sum,row)=>sum+(row.convertedMinorUnits??NaN),0);
-  const activity=confirmed.map(row=>({id:row.id,date:row.date,category:'Travel',kind:row.kind,sourceCurrency:row.currency,sourceMinor:row.sourceMinorUnits,activityMinor:row.convertedMinorUnits===null?null:-row.convertedMinorUnits,rate:null,rateDate:null}));
-  const known=Number.isNaN(spent)?null:spent;
-  const category=mode==='tracking'?{category:'Travel',direction:'expense',plannedMinor:planned,actualMinor:known,varianceMinor:known===null?null:planned-known,missingTransactionIds:[]}
-    :{category:'Travel',assignedMinor:planned,openingMinor:opening,activityMinor:known===null?null:-known,availableMinor:known===null?null:opening+planned-known,targetMinor:null,suggestedMinor:null,missingTransactionIds:[]};
+  const activity=confirmed.map(activityOf);
+  const category=mode==='tracking'?trackingRow(planned,known(spent)):envelopeRow(planned,known(spent),opening);
   const view={mode,settings:{currency,preferredMode:mode,revision:7},summary:{month:'2026-03',cashMinor:0,unassignedMinor:0,categories:[category]},balances:[],activity,currentMonth:'2026-03',asOf:today+'T16:00:00Z',startMonth:'2026-01'};
   const context={home:{visible:true,identity:{userId:march.ownerId,ledgerId:march.ledgerId}},accountIds:[...march.accountIds],timeZone:march.timeZone,period:budgetPeriod('2026-03',today),view,
     read:async(query:typeof march)=>{
       const shown=rows.filter(row=>row.date>=query.from&&(query.lens as string==='with_provisional'||row.status==='confirmed'));
       return chartSeries(report({...march,...query,revision:'r',coverage:shown.some(row=>row.convertedMinorUnits===null)?'partial':'complete'},shown),query);
     }} as unknown as BudgetContext;
-  const source={plan:async()=>view,calendar:async()=>({
-    plans:bill?[{id:'pass',merchant:'Cinema',direction:'expense',currency,amountMinor:bill,enabled:true}]:[],
-    occurrences:bill?[{planId:'pass',date:'2026-03-20',status:'expected',candidateCount:0}]:[]})} as unknown as GuideSource;
+  const source={plan:async()=>view,calendar:async()=>calendarOf(bill,currency)} as unknown as GuideSource;
   return {context,row:category as never,source,view,category};
 }
 async function advice(input:Setup,kind?:'reserve'|'omit'){

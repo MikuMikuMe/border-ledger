@@ -9,21 +9,23 @@ import {listMerchantAliases,readMerchantAliases,removeMerchantAlias,saveMerchant
 
 const fixture=usePulseFixture();
 const soon=()=>Math.floor(Date.now()/1000)+3600;
-const post=async(client:string,body:unknown)=>{const reply=await fixture.request(client,body);return {status:reply.status,body:await reply.json()};};
-const memory=async(client:string)=>(await post(client,read)).body.settings;
-async function approve(client:string,change:Record<string,unknown>){
+type Client='web'|'owner'|'second';
+const post=async(client:Client,body:unknown)=>{const reply=await fixture.request(client,body);return {status:reply.status,body:await reply.json()};};
+const memory=async(client:Client)=>(await post(client,read)).body.settings;
+async function approve(client:Client,change:Record<string,unknown>){
   const preview=await post(client,{version:1,operation:'preview',change});
   return {status:preview.status,request:{version:1,operation:change.kind,change,proof:preview.body.proof,consent:true}};
 }
 const note=(topic='travel',extra={})=>({remember:{value:{type:'trend',topic},origin:'explicit',expiresAt:soon(),...extra}});
-async function save(client:string,change:Record<string,unknown>){
+async function save(client:Client,change:Record<string,unknown>){
   const {revision,forgetGeneration}=await memory(client);
   const {status,request}=await approve(client,{kind:'edit',expectedRevision:revision,expectedGeneration:forgetGeneration,...change});
   return status===200?post(client,request):{status,body:null};
 }
-const insert=(user:string,ledger:string,id:string,expires:string)=>fixture.db.prepare(`INSERT INTO pulse_memory(ledger_id,user_id,item_id,kind,origin,value_json,created_at,expires_at)
-  VALUES(?,?,?,'preference','explicit',?,1,${expires})`).bind(ledger,user,id,JSON.stringify(weekly)).run();
-const profile=(user:string,ledger:string)=>fixture.db.prepare('INSERT INTO pulse_settings(ledger_id,user_id) VALUES(?,?)').bind(ledger,user).run();
+type Owner=Pick<typeof OWNER_LEDGER,'userId'|'ledgerId'>;
+const insert=({userId,ledgerId}:Owner,id:string,expires:string)=>fixture.db.prepare(`INSERT INTO pulse_memory(ledger_id,user_id,item_id,kind,origin,value_json,created_at,expires_at)
+  VALUES(?,?,?,'preference','explicit',?,1,${expires})`).bind(ledgerId,userId,id,JSON.stringify(weekly)).run();
+const profile=({userId,ledgerId}:Owner)=>fixture.db.prepare('INSERT INTO pulse_settings(ledger_id,user_id) VALUES(?,?)').bind(ledgerId,userId).run();
 
 describe('merchant groups',()=>{
   it('leaves out every payment of a grouped shop',async()=>{
@@ -54,7 +56,7 @@ describe('memory with several windows and owners',()=>{
     const forget=await approve('web',{kind:'forget',...version,itemId:item.itemId});
     expect((await post('web',forget.request)).status).toBe(200);
     for(const stale of [edit,used,add,forget])expect((await post(stale===forget?'web':'owner',stale.request)).status).toBe(409);
-    for(const client of ['web','owner'])expect((await memory(client)).memory).toEqual([]);
+    for(const client of ['web','owner'] as const)expect((await memory(client)).memory).toEqual([]);
     expect(await fixture.db.prepare('SELECT count(*) AS n FROM pulse_memory').first()).toEqual({n:0});
   });
   it('lets exactly one of Forget and a write win when both land together',async()=>{
@@ -68,8 +70,8 @@ describe('memory with several windows and owners',()=>{
     expect(left).toHaveLength(replies[0].status===200?2:0);
   });
   it('never shows, forgets or edits a record of another user, even with its ID',async()=>{
-    await profile('second','second-ledger');await profile('owner','personal');
-    await insert('second','second-ledger','theirs','unixepoch()+3600');
+    await profile(SECOND_LEDGER);await profile(OWNER_LEDGER);
+    await insert(SECOND_LEDGER,'theirs','unixepoch()+3600');
     expect((await memory('owner')).memory).toEqual([]);
     for(const change of [{kind:'forget',expectedRevision:1,itemId:'theirs'},{...base,useItem:'theirs'},{...base,...note('travel',{itemId:'theirs'})}]){
       const reply=await post('owner',{version:1,operation:'preview',change});
@@ -81,8 +83,8 @@ describe('memory with several windows and owners',()=>{
     expect((await memory('second')).memory).toHaveLength(1);
   });
   it('hides expired records, does not count them, and clears them on the next save',async()=>{
-    await profile('owner','personal');
-    for(let i=0;i<64;i++)await insert('owner','personal','k'+i,i?'unixepoch()+3600':'unixepoch()-1');
+    await profile(OWNER_LEDGER);
+    for(let i=0;i<64;i++)await insert(OWNER_LEDGER,'k'+i,i?'unixepoch()+3600':'unixepoch()-1');
     expect((await memory('owner')).memory).toHaveLength(63);
     const {status}=await save('owner',note());
     expect(status).toBe(200);
@@ -92,7 +94,7 @@ describe('memory with several windows and owners',()=>{
     expect((await save('owner',note('cafes',{itemId:'k1'}))).status).toBe(200);
   });
   it('does not revive a record that expired between review and approval',async()=>{
-    await profile('owner','personal');await insert('owner','personal','k','unixepoch()+3600');
+    await profile(OWNER_LEDGER);await insert(OWNER_LEDGER,'k','unixepoch()+3600');
     const edit=await approve('owner',{...base,...note('cafes',{itemId:'k'})}),used=await approve('owner',{...base,useItem:'k'});
     await fixture.db.prepare('UPDATE pulse_memory SET expires_at=unixepoch()-1').run();
     for(const {request} of [edit,used])expect((await post('owner',request)).status).toBe(409);

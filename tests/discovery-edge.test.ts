@@ -16,25 +16,40 @@ const monthEnd=Date.parse('2026-04-01T04:00:00Z')/1000;
 const now=()=>Math.floor(Date.now()/1000);
 const setting=(mode:'question'|'fact'|'fewer'|'off'|'off'='question',expiresAt=now()+90*86400):PulseMemory=>({itemId:'choice',createdAt:1,expiresAt,lastUsedAt:null,revision:1,origin:'explicit',value:{type:'discoveries',mode}});
 
+type Change=Extract<Parameters<AskServices['send']>[0],{change:unknown}>['change'];
+function editOrForget(body:Parameters<AskServices['send']>[0]){
+  if('change' in body){
+    const {change}=body;
+    if(change.kind==='edit')return change;
+    if(change.kind==='forget')return change;
+  }
+  throw Error('unexpected');
+}
+function applyChange(current:PulseSettings,change:Extract<Change,{kind:'edit'|'forget'}>){
+  const next=structuredClone(current);
+  next.revision++;
+  if('itemId' in change){next.memory=next.memory.filter(item=>item.itemId!==change.itemId);next.forgetGeneration++;}
+  if('useItem' in change)next.memory.find(item=>item.itemId===change.useItem)!.lastUsedAt=now();
+  if('remember' in change){
+    const {itemId,...input}=change.remember;
+    next.memory=[...next.memory.filter(item=>item.itemId!==itemId),{...input,itemId:itemId??'n'+next.revision,createdAt:now(),lastUsedAt:null,revision:1}];
+  }
+  return next;
+}
 function service(memory:PulseMemory[]=[setting()]){
   const state={settings:{...identity,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,sharing:[],revision:2,forgetGeneration:0,memory} as PulseSettings,
     fail:'' as ''|'preview'|'write',writes:0,beforeWrite:null as null|(()=>Promise<void>),afterWrite:null as null|(()=>Promise<void>)};
   const send:AskServices['send']=async body=>{
     if(body.operation==='read')return {version:1,operation:'read',settings:structuredClone(state.settings)};
-    if(!('change' in body)||(body.change.kind!=='edit'&&body.change.kind!=='forget'))throw Error('unexpected');
-    const change=body.change;
-    if(change.expectedRevision!==state.settings.revision||state.fail===(body.operation==='preview'?'preview':'write'))throw Error('409');
+    const change=editOrForget(body);
+    const current=()=>{if(change.expectedRevision!==state.settings.revision)throw Error('409');};
+    current();
+    if(state.fail===(body.operation==='preview'?'preview':'write'))throw Error('409');
     if(body.operation==='preview')return {version:1,operation:'preview',...identity,disclosure:change,proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:now()+300}} as never;
     await state.beforeWrite?.();
-    if(change.expectedRevision!==state.settings.revision)throw Error('409');
-    const next=structuredClone(state.settings);
-    next.revision++;state.writes++;
-    if('itemId' in change){next.memory=next.memory.filter(item=>item.itemId!==change.itemId);next.forgetGeneration++;}
-    if('useItem' in change)next.memory.find(item=>item.itemId===change.useItem)!.lastUsedAt=now();
-    if('remember' in change){
-      const {itemId,...input}=change.remember;
-      next.memory=[...next.memory.filter(item=>item.itemId!==itemId),{...input,itemId:itemId??'n'+next.revision,createdAt:now(),lastUsedAt:null,revision:1}];
-    }
+    current();
+    const next=applyChange(state.settings,change);
+    state.writes++;
     state.settings=next;
     await state.afterWrite?.();
     return {version:1,operation:body.operation,settings:structuredClone(next)} as never;

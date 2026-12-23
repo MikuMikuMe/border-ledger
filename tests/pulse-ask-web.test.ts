@@ -164,22 +164,26 @@ describe('Pulse Ask happy',()=>{
     }finally{screen.close();}
   });
 });
+// A tracked budget with one payment against its plan, and a provider that explains it.
+function budgetApi(selection:Parameters<typeof report>[0]){
+  const base=mockApi(true);
+  return vi.fn(async(path:string,init?:RequestInit)=>{
+    if(path.endsWith('/pulse')){
+      if(JSON.parse(String(init?.body)).operation==='confirm')return {version:1,operation:'confirm',analysis:'Reviewed budget explanation'};
+    }
+    if(path.startsWith('/api/reports/'))return report(selection,[purchase('rail',35000)]);
+    if(path.startsWith('/api/budget/view'))return {
+      mode:'tracking',settings:{revision:5,currency:'CAD',preferredMode:'tracking'},
+      summary:{month:'2026-03',categories:[{category:'Travel',direction:'expense',plannedMinor:50000,actualMinor:35000,varianceMinor:15000}]},
+      activity:[{id:'rail',date:'2026-03-08',category:'Travel',activityMinor:-35000,kind:'expense'}],
+    };
+    return base(path,init);
+  });
+}
 describe('Pulse Ask sharing grant consent',()=>{
   it('shows the exact plan amounts only after opting in and clears consent on cancellation',async()=>{
     const selection={...march,filters:{category:'Travel',currency:null}};
-    const base=mockApi(true);
-    const api=vi.fn(async(path:string,init?:RequestInit)=>{
-      if(path.endsWith('/pulse')&&JSON.parse(String(init?.body)).operation==='confirm'){
-        return {version:1,operation:'confirm',analysis:'Reviewed budget explanation'};
-      }
-      if(path.startsWith('/api/reports/'))return report(selection,[purchase('rail',35000)]);
-      if(path.startsWith('/api/budget/view'))return {
-        mode:'tracking',settings:{revision:5,currency:'CAD',preferredMode:'tracking'},
-        summary:{month:'2026-03',categories:[{category:'Travel',direction:'expense',plannedMinor:50000,actualMinor:35000,varianceMinor:15000}]},
-        activity:[{id:'rail',date:'2026-03-08',category:'Travel',activityMinor:-35000,kind:'expense'}],
-      };
-      return base(path,init);
-    });
+    const api=budgetApi(selection);
     const screen=await mount(api as LedgerApi,{selection,periodKey:'month',budgetMode:'tracking',budgetRevision:5});
     try{
       screen.type('Can I afford another trip?');

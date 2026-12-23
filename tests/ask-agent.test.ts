@@ -41,7 +41,8 @@ async function configure(path:string,method:string,body:unknown){
     routeRequest('/api/analysis'+path,{web:'fixture-verified-owner'},method,body));
   expect(response.status,path).toBe(200);
 }
-async function pay(id:string,merchant:string,amount:number,category:string,date:string,kind='expense'){
+type Payment={id:string;merchant:string;amount:number;category:string;date:string;kind?:'expense'|'income'};
+async function pay({id,merchant,amount,category,date,kind='expense'}:Payment){
   await fixture.db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
     VALUES (?,'personal','owner-account',?,?,?,'CAD',?,?,'confirmed','manual',?)`).bind(id,date,merchant,kind==='income'?amount:-amount,category,kind,id).run();
 }
@@ -49,10 +50,10 @@ beforeEach(async()=>{
   asked=[];searches=[];replies=[];
   searchReply=()=>page('It opens at nine.','https://shop.example.org/hours');
   await fixture.db.prepare("DELETE FROM transactions WHERE ledger_id='personal'").run();
-  await pay('rail','Union Rail',15000,'Travel',month.start);
-  await pay('now','Corner Shop',4500,'Food',month.start);
-  await pay('before','Corner Shop',3000,'Food',monthsAgo(1));
-  await pay('old','Corner Shop',7777,'Food',longAgo);
+  await pay({id:'rail',merchant:'Union Rail',amount:15000,category:'Travel',date:month.start});
+  await pay({id:'now',merchant:'Corner Shop',amount:4500,category:'Food',date:month.start});
+  await pay({id:'before',merchant:'Corner Shop',amount:3000,category:'Food',date:monthsAgo(1)});
+  await pay({id:'old',merchant:'Corner Shop',amount:7777,category:'Food',date:longAgo});
   vi.stubGlobal('fetch',async(url:unknown,init?:RequestInit)=>{
     const body=JSON.parse(String(init?.body));
     if(String(url)==='https://api.openai.com/v1/responses'){searches.push({body});return searchReply();}
@@ -165,7 +166,7 @@ describe('Ask looks things up',()=>{
     expect(asked.join('')).not.toContain('lookedUp');
   });
   it('says when no plan is set and brings the income and bills that matter then',async()=>{
-    await pay('wage','Employer',210000,'Salary',monthsAgo(1),'income');
+    await pay({id:'wage',merchant:'Employer',amount:210000,category:'Salary',date:monthsAgo(1),kind:'income'});
     await createPlan(fixture.db,OWNER_LEDGER,'rent',{accountId:'owner-account',currency:'CAD',merchant:'Landlord',direction:'expense',amountMinor:90000,frequency:'monthly',startDate:after(10),endDate:null});
     replies=[says('Yes.')];
     await ask(await visit());
@@ -220,7 +221,7 @@ describe('Ask stays inside what was allowed',()=>{
     expect(one).toEqual({unavailable:expect.stringContaining('shop names')});
   });
   it('keeps a question about one category away from other categories, income, cash and bills',async()=>{
-    await pay('wage','Employer',210000,'Salary',monthsAgo(1),'income');
+    await pay({id:'wage',merchant:'Employer',amount:210000,category:'Salary',date:monthsAgo(1),kind:'income'});
     await budget({Food:20000,Travel:60000});
     await fixture.db.prepare("INSERT INTO budget_manual_cash(ledger_id,id,name,currency,amount_minor) VALUES('personal','c','Wallet','CAD',123400)").run();
     replies=[look({what:'income'},{what:'cash'},{what:'bills'},{what:'plan'}),look({what:'spending',by:'category'},{what:'spending',category:'Travel'}),says('Yes.')];
@@ -233,7 +234,7 @@ describe('Ask stays inside what was allowed',()=>{
     expect(asked[0]+JSON.stringify([first,second])).not.toMatch(/150\.00|600\.00|2100\.00|1234\.00|Salary|Wallet/);
   });
   it('reads cash and income for a question about everything',async()=>{
-    await pay('wage','Employer',210000,'Salary',monthsAgo(1),'income');
+    await pay({id:'wage',merchant:'Employer',amount:210000,category:'Salary',date:monthsAgo(1),kind:'income'});
     await budget({Food:20000});
     await fixture.db.prepare("INSERT INTO budget_manual_cash(ledger_id,id,name,currency,amount_minor) VALUES('personal','c','Wallet','CAD',123400)").run();
     replies=[look({what:'cash'},{what:'income'}),says('Yes.')];
@@ -264,7 +265,7 @@ describe('Ask stays inside what was allowed',()=>{
   });
   it('withholds the answer when the ledger changed meanwhile',async()=>{
     const change=()=>fixture.db.prepare("UPDATE transactions SET amount_minor=-4600 WHERE id='now'").run();
-    for(const round of [[async()=>{await change();return says('Obsolete');}],[look({what:'spending'}),async()=>{await pay('extra','Corner Shop',100,'Food',month.start);return says('Obsolete');}]] as Reply[][]){
+    for(const round of [[async()=>{await change();return says('Obsolete');}],[look({what:'spending'}),async()=>{await pay({id:'extra',merchant:'Corner Shop',amount:100,category:'Food',date:month.start});return says('Obsolete');}]] as Reply[][]){
       replies=round;
       const thread=await visit();
       expect(await ask(thread)).toBeUndefined();
@@ -383,7 +384,7 @@ describe('Ask checks what the AI said',()=>{
     expect((await ask(await visit()))?.steps.map(step=>step.what)).toEqual(['spending']);
   });
   it('uses the shop names a person grouped, in the facts and in a look-up',async()=>{
-    await pay('grouped','CORNER SHOP #12',500,'Food',month.start);
+    await pay({id:'grouped',merchant:'CORNER SHOP #12',amount:500,category:'Food',date:month.start});
     await saveMerchantAlias(fixture.db,OWNER_LEDGER,{alias:'CORNER SHOP #12',canonical:'Corner Shop'});
     const thread=await visit();
     await allow(thread,'merchantSummary');
@@ -519,7 +520,7 @@ describe('Ask after the last review',()=>{
   it('names cash and received income on the card before they can be read',async()=>{
     await budget({Food:20000});
     await cash();
-    await pay('wage','Employer',210000,'Salary',monthsAgo(1),'income');
+    await pay({id:'wage',merchant:'Employer',amount:210000,category:'Salary',date:monthsAgo(1),kind:'income'});
     expect(await card(await visit())).toMatch(/income you received.*your cash balances/);
     const narrow=await visit({paymentId:'now'});
     expect(await card(narrow)).not.toMatch(/cash|income/);
@@ -537,8 +538,8 @@ describe('Ask after the last review',()=>{
   });
   it('knows the last 7 days also when the question is about one day or an earlier month',async()=>{
     const day=(back:number)=>new Date(Date.parse(today)-back*86400000).toISOString().slice(0,10);
-    await pay('y','Corner Shop',2000,'Food',day(1));
-    await pay('t','Corner Shop',100,'Food',today);
+    await pay({id:'y',merchant:'Corner Shop',amount:2000,category:'Food',date:day(1)});
+    await pay({id:'t',merchant:'Corner Shop',amount:100,category:'Food',date:today});
     const thread=await visit({selection:{...whole,from:today,to:today},periodKey:'today'});
     await card(thread);
     const food=facts(thread.review!.prompt).categories.find((item:{name:string})=>item.name==='Food');
