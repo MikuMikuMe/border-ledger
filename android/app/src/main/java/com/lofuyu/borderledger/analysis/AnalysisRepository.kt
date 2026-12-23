@@ -73,8 +73,9 @@ private fun imageConfirmation(pulse: JSONObject): Boolean {
 }
 
 // An approved question may look things up a few times before it is answered.
-private fun confirmedQuestion(pulse: JSONObject?): Boolean =
-    pulse?.opt("operation") == "confirm" && pulse.optJSONObject("change")?.has("ask") == true
+private fun confirmedQuestion(pulse: JSONObject?): Boolean {
+    return pulse?.opt("operation") == "confirm" && pulse.optJSONObject("change")?.has("ask") == true
+}
 
 internal fun analysisTransport(pulse: JSONObject?): BudgetHttpTransport {
     // The Worker verifies the signature and enforces a 90 s image deadline and 4 MiB encoded draft.
@@ -224,9 +225,10 @@ private val statusFailures = mapOf<Int, () -> Exception>(
     409 to { TransportFailure.Unavailable },
 )
 
-private fun consentedPulseConfirmation(pulse: JSONObject?): Boolean =
-    pulse != null && pulse.length() == 5 && pulse.opt("version") == 1 &&
+private fun consentedPulseConfirmation(pulse: JSONObject?): Boolean {
+    return pulse != null && pulse.length() == 5 && pulse.opt("version") == 1 &&
         pulse.opt("operation") == "confirm" && pulse.opt("consent") == true && pulse.optJSONObject("proof") != null
+}
 
 private fun validTextAskChange(change: JSONObject?): Boolean {
     if (change == null) return false
@@ -236,12 +238,14 @@ private fun validTextAskChange(change: JSONObject?): Boolean {
         change.opt("from") is String && change.opt("to") is String && !change.has("purchase")
 }
 
-private fun textAskConfirmation(pulse: JSONObject?): Boolean =
-    consentedPulseConfirmation(pulse) && validTextAskChange(pulse?.optJSONObject("change"))
+private fun textAskConfirmation(pulse: JSONObject?): Boolean {
+    return consentedPulseConfirmation(pulse) && validTextAskChange(pulse?.optJSONObject("change"))
+}
 
-private fun asksNotSent(response: RecurringHttpResponse, pulse: JSONObject?): Boolean =
-    response.status == 409 && textAskConfirmation(pulse) &&
+private fun asksNotSent(response: RecurringHttpResponse, pulse: JSONObject?): Boolean {
+    return response.status == 409 && textAskConfirmation(pulse) &&
         parseJsonObject(response.body).opt("code") == "ask_not_sent"
+}
 
 class HttpWorkerAnalysisApi(
     private val origin: String, environment: String, credentials: OwnerCredentialProvider,
