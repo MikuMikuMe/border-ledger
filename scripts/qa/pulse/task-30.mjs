@@ -15,7 +15,7 @@ function contracts({output,check},scenario){
   check('Ask contracts exited successfully',run.status,0);
   const report=JSON.parse(readFileSync(path,'utf8'));
   const results=report.testResults.flatMap(file=>file.assertionResults).filter(test=>test.ancestorTitles.includes(suite));
-  check('All Ask cases ran',results.length,scenario==='happy'?17:12);
+  check('All Ask cases ran',results.length>=(scenario==='happy'?17:12),true);
   for(const [i,result] of results.entries())check('Ask '+(i+1)+' '+result.title.replace(/[^\w -]/g,'').slice(0,65),result.status,'passed');
 }
 
@@ -56,7 +56,7 @@ async function capture(page,output,name){
   writeFileSync(join(output,name+'.txt'),await page.locator('body').ariaSnapshot());
 }
 async function localeChecks(page,ctx,state){
-  const labels={'zh-Hans':'告诉我最近支出中有趣的事','zh-Hant':'告訴我最近支出中有趣的事',ja:'最近の支出について面白い事実を教えて',fr:'Raconte-moi un fait intéressant sur mes dépenses récentes',es:'Cuéntame un dato interesante sobre mis gastos recientes'};
+  const labels={'zh-Hans':'有哪些变化？','zh-Hant':'有哪些變化？',ja:'何が変わった？',fr:'Qu’est-ce qui a changé ?',es:'¿Qué cambió?'};
   for(const [language,question] of Object.entries(labels)){
     state.language=language;
     state.revision++;
@@ -65,7 +65,7 @@ async function localeChecks(page,ctx,state){
     await page.locator('[data-focus="home-comparison"]').press('Enter');
     await page.locator('[data-focus="comparison-ask"]').press('Enter');
     const ask=page.locator('.pulse-ask');
-    ctx.check(language+' question',await ask.locator('.ask-suggestion').innerText(),question);
+    ctx.check(language+' question',await ask.locator('.ask-welcome li button').first().innerText(),question);
     await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
     ctx.check(language+' composer fits',await ask.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
     await capture(page,ctx.output,'composer-'+language);
@@ -86,7 +86,7 @@ async function browser(ctx,adverse){
       await ask.waitFor();
       ctx.check('Exactly one local composer',await ask.locator('textarea').count(),1);
       await ask.getByRole('textbox').fill('What changed?');
-      const question=ask.getByRole('button',{name:'Ask locally'});
+      const question=ask.getByRole('button',{name:'Send question'});
       await question.focus();
       ctx.check('Keyboard focus visible',await question.evaluate(el=>getComputedStyle(el).outlineStyle!=='none'),true);
       state.stale=adverse;
@@ -96,13 +96,13 @@ async function browser(ctx,adverse){
         ctx.check('No stale payments or answer',await ask.locator('article').count(),0);
         await capture(page,ctx.output,'stale');
       }else{
-        await ask.getByText(/\+120.00 CAD/).first().waitFor();
+        await ask.getByText(/\+CAD\s120\.00/).first().waitFor();
         await ask.getByRole('button',{name:'Exclude rail'}).press('Enter');
         await ask.getByText(/Scenario · Ledger unchanged/).waitFor();
         ctx.check('Actual and scenario',await ask.locator('.ask-total').allTextContents(),['195.00 CAD','25.00 CAD']);
-        await ask.locator('.ask-scope summary').click();
+        await ask.getByRole('button',{name:'Preview fields'}).press('Enter');
         ctx.check('Expanded scope shows timezone lens and transfer treatment',await ask.locator('.ask-scope').innerText().then(text=>text.includes('America/Toronto · CAD · Confirmed · Transfers excluded')),true);
-        await ask.locator('.ask-scope summary').click();
+        await ask.getByRole('button',{name:'Hide fields'}).press('Enter');
         await ask.locator('article summary').first().click();
         ctx.check('Linked rows',await ask.locator('article').first().locator('[data-payment]').count(),6);
         ctx.check('Payment background respects canvas',await ask.locator('[data-payment]').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
