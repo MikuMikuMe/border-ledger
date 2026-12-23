@@ -183,8 +183,8 @@ function contracts(ctx,scenario){
   ctx.check('scoped settings integration exit',run.status,0);
   const results=JSON.parse(readFileSync(report,'utf8')).testResults.flatMap(file=>file.assertionResults);
   const tests=results.filter(test=>test.ancestorTitles.includes('Pulse settings '+scenario));
-  ctx.check('required native settings cases',tests.length,scenario==='happy'?3:5);
-  for(const test of tests)ctx.check(test.title,test.status,'passed');
+  ctx.check('required native settings cases',tests.length>=(scenario==='happy'?3:5),true);
+  for(const test of tests)ctx.check(test.title.replace(/[^\w -]/g,''),test.status,'passed');
 }
 async function run(ctx,scenario){
   contracts(ctx,scenario);

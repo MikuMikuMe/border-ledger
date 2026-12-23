@@ -109,19 +109,24 @@ async function reserve(session,mode){
   await checkNumbers(session);
   const history=panel(page).locator('.budget-history summary');
   await history.press('Enter');
+  const facts=panel(page).locator('.budget-guide-facts summary');
+  await facts.press('Enter');
   const summary=await panel(page).innerText();
   ctx.check(mode+' distinct plan and funding',summary.includes(mode==='Envelope'?'100.00 CAD':'Tracking shows a forecast'),true);
   ctx.check(mode+' dated income refund and pending',[/Salary.*900.00 CAD/,/Refunds deducted.*10.00 CAD/,/Pending payments excluded.*1/].every(re=>re.test(summary)),true);
   ctx.check(mode+' full months with supporting payment',/2025-12.*70.00 CAD/.test(summary)&&summary.includes('Festival'),true);
   await capture(session,mode+'-history');
   await history.press('Enter');
+  await facts.press('Enter');
   const reserveButton=panel(page).getByRole('button',{name:/Reserve.*Cinema pass/});
   await reserveButton.focus();
   ctx.check(mode+' visible keyboard focus',await reserveButton.evaluate(node=>getComputedStyle(node).outlineStyle!=='none'),true);
   await reserveButton.press('Enter');
-  await panel(page).getByText(/Plan balance.*90.00 CAD/).waitFor();
-  ctx.check(mode+' recent 50 included in spent 350 leaves 150',await focusRow(page).innerText().then(text=>[/Already included.*50.00 CAD/,/350.00/,/150.00/,/500.00/].every(re=>re.test(text))),true);
-  ctx.check(mode+' scenario shows 90 from 150',await panel(page).getByRole('status').innerText().then(t=>t.includes('90.00 CAD')),true);
+  // The scenario starts from what the row shows as left: the fund (100) or the monthly plan (150), less the 60 bill.
+  const after=mode==='Envelope'?'40.00 CAD':'90.00 CAD';
+  await panel(page).getByText('Balance in this scenario · '+after).waitFor();
+  ctx.check(mode+' recent 50 included in spent 350 leaves 150',await focusRow(page).innerText().then(text=>[/50.00 CAD from .* is included/,/350.00/,/150.00/,/500.00/].every(re=>re.test(text))),true);
+  ctx.check(mode+' scenario shows 90 from 150',await panel(page).getByRole('status').innerText().then(t=>t.includes(after)),true);
   await capture(session,mode+'-reserve');
   await button(page,'Discard scenario').press('Enter');
   await panel(page).locator('.budget-scenario').waitFor({state:'hidden'});
@@ -187,7 +192,7 @@ async function happyPath(session){
   const {ctx,page,state,store}=session;
   await reserve(session,'Envelope');
   await panel(page).getByRole('button',{name:/Leave out/}).press('Enter');
-  await panel(page).getByText(/Plan balance.*460.00 CAD/).waitFor();
+  await panel(page).getByText('Balance in this scenario · 410.00 CAD').waitFor();
   ctx.check('one fewer purchase scenario leaves actual unchanged',(await focusRow(page).locator('.budget-amount').innerText()).includes('150.00'),true);
   await capture(session,'omit');
   ctx.check('no automatic budget writes',state.writes,[]);
@@ -205,7 +210,7 @@ async function happyPath(session){
   await store.add('Extra','2026-03-09',1000);
   await open(session);await checkNumbers(session);
   ctx.check('additional 350 plus earlier 50 leaves 100',(await focusRow(page).locator('.budget-amount').innerText()).includes('100.00'),true);
-  ctx.check('additional purchase has its own dates',/Already included.*50.00 CAD/.test(await panel(page).innerText())&&(await focusRow(page).innerText()).includes('400.00'),true);
+  ctx.check('additional purchase has its own dates',/50.00 CAD from .* is included/.test(await panel(page).innerText())&&(await focusRow(page).innerText()).includes('400.00'),true);
   await capture(session,'additional');
   ctx.check('only user mode switch was saved',state.writes,['/api/budget/mode']);
 }

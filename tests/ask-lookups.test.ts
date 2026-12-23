@@ -1,9 +1,9 @@
 // What Ask reads from the ledger for one question, without the conversation around it.
-import {beforeEach,expect,it} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {usePulseFixture} from './helpers/pulse-preferences';
 import {OWNER_LEDGER} from './helpers/tenants';
 import {parseLooks,readIncome,runLooks} from '../worker/ask-tools';
-import {readBills} from '../worker/ask-context';
+import {askContext,readBills} from '../worker/ask-context';
 import {createPlan} from '../worker/recurring-plans';
 
 const fixture=usePulseFixture(),today='2026-12-23';
@@ -13,12 +13,13 @@ const selection={timeZone:'America/Toronto',from:'2026-12-01',to:today,lens:'con
 async function spending(item:object,transactionDetails:boolean){
   const scope={ask:{selection,merchantSummary:true,transactionDetails},today,timeZone:'America/Toronto',currency:'CAD'} as never;
   const [{found}]=await runLooks(route(),parseLooks([{what:'spending',...item}]),scope);
-  return found as {unavailable?:string;totalMinor:number;groups:{label:string}[];olderGroupsNotShown?:number;smallerGroupsNotShown?:number};
+  return found as {unavailable?:string;totalMinor:number;payments:number;from:string;to:string;groups:{label:string}[];olderGroupsNotShown?:number;smallerGroupsNotShown?:number};
 }
-type Payment={date:string;amount:number;currency?:string;kind?:string;merchant?:string};
+type Payment={date:string;amount:number;currency?:string;kind?:string;merchant?:string;category?:string};
+let payCount=0;
 async function pay(...payments:Payment[]){
-  await fixture.db.batch(payments.map(({date,amount,currency='CAD',kind='expense',merchant='Shop'},i)=>fixture.db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
-    VALUES (?1,'personal','owner-account',?2,?3,?4,?5,'Food',?6,'confirmed','manual',?1)`).bind('look-'+i,date,merchant,amount,currency,kind)));
+  await fixture.db.batch(payments.map(({date,amount,currency='CAD',kind='expense',merchant='Shop',category='Food'})=>fixture.db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
+    VALUES (?1,'personal','owner-account',?2,?3,?4,?5,?6,?7,'confirmed','manual',?1)`).bind('look-'+(payCount++),date,merchant,amount,currency,category,kind)));
 }
 async function detected(merchant:string,next:string,payments:[date:string,amount:number,kind:string][]){
   const last=payments.at(-1)![1];
@@ -35,6 +36,7 @@ beforeEach(async()=>{
   await fixture.db.prepare("DELETE FROM transactions WHERE ledger_id='personal'").run();
   await fixture.db.prepare("INSERT OR IGNORE INTO account_currencies(ledger_id,account_id,currency) VALUES('personal','owner-account','USD')").run();
 });
+afterEach(()=>vi.useRealTimers());
 
 it('tells no single day by weekday while single payments are off',async()=>{
   await pay({date:day(-3),amount:-12345},{date:day(-10),amount:-500});
@@ -43,12 +45,53 @@ it('tells no single day by weekday while single payments are off',async()=>{
   expect((await spending({from:day(-6),by:'weekday'},true)).totalMinor).toBe(12345);
 });
 
+it('reads whole months and weeks while single payments are off, never after today',async()=>{
+  await pay({date:'2026-11-30',amount:-12345},{date:'2026-12-02',amount:-500});
+  expect(await spending({from:'2026-11-30',to:'2026-12-06',by:'month'},false)).toMatchObject({from:'2026-11-01',to:today,totalMinor:12845,payments:2});
+  expect(await spending({from:'2026-12-02',to:'2026-12-06',by:'week'},false)).toMatchObject({from:'2026-11-30',to:'2026-12-06',totalMinor:12845});
+  expect(await spending({from:'2026-12-15',to:'2026-12-20',by:'month'},false)).toMatchObject({from:'2026-12-01',to:today});
+  expect(await spending({from:'2026-12-15',by:'week'},false)).toMatchObject({from:'2026-12-14',to:today});
+  expect(await spending({from:'2026-12-02',to:'2026-12-06',by:'month'},true)).toMatchObject({from:'2026-12-02',to:'2026-12-06'});
+});
+
 it('keeps the newest days of a long list and says how many older ones are missing',async()=>{
   await pay(...Array.from({length:60},(_,i)=>({date:day(-i),amount:-1000,merchant:'Shop '+i})));
   const days=await spending({by:'day'},true),shops=await spending({by:'shop'},true);
   expect(days.groups.at(-1)?.label).toBe(today);
   expect(days).toMatchObject({totalMinor:60000,olderGroupsNotShown:20});
   expect(shops).toMatchObject({totalMinor:60000,smallerGroupsNotShown:20});
+});
+
+it('gives the bank balance day in the person’s time zone',async()=>{
+  vi.useFakeTimers({toFake:['Date'],now:new Date('2026-12-24T01:00:00Z')});
+  await fixture.db.prepare("UPDATE accounts SET kind='chequing' WHERE id='owner-account'").run();
+  await fixture.db.batch([
+    fixture.db.prepare(`INSERT INTO lunchflow_accounts(provider_account_id,connection_id,account_id,ledger_id,name,institution,currency,kind,enabled,revision)
+      VALUES('cp','lunchflow-personal-owner','owner-account','personal','Cash','Bank','CAD','chequing',1,1)`),
+    fixture.db.prepare(`INSERT INTO lunchflow_account_balances(ledger_id,account_id,connection_id,connection_generation,provider_account_id,account_revision,currency,amount_minor,observed_at)
+      VALUES('personal','owner-account','lunchflow-personal-owner',1,'cp',1,'CAD',12345,'2026-12-24T00:30:00Z')`),
+  ]);
+  const [{found}]=await runLooks(route(),parseLooks([{what:'cash'}]),{ask:{selection,merchantSummary:false,transactionDetails:false},today,timeZone:'America/Toronto',currency:'CAD'} as never);
+  expect(found).toEqual({balances:[{currency:'CAD',amountMinor:12345,source:'their bank, seen 2026-12-23'}]});
+});
+
+it('gives the usual month of a category the same count inside and outside that category',async()=>{
+  vi.useFakeTimers({toFake:['Date'],now:new Date('2026-12-23T17:00:00Z')});
+  await pay(
+    {date:'2026-09-10',amount:-10000},{date:'2026-10-10',amount:-10000},{date:'2026-11-10',amount:-10000},
+    {date:'2026-10-12',amount:-30000,category:'Travel'},{date:'2026-11-12',amount:-30000,category:'Travel'},{date:'2026-12-12',amount:-5000,category:'Travel'},
+  );
+  const scope={from:'2026-12-01',to:today,timeZone:'America/Toronto',currency:'CAD'},profile={memory:[]} as never;
+  const ask=(category:string|null)=>({selection:{...selection,filters:{category,currency:null}},periodKey:'month',question:'q',merchantSummary:false,transactionDetails:false}) as never;
+  const usual=async(category:string|null)=>(await askContext(route(),ask(category),scope,profile) as {categories:{name:string;usualMonthMinor:number}[]})
+    .categories.find(row=>row.name==='Travel')!.usualMonthMinor;
+  expect(await usual(null)).toBe(20000);
+  expect(await usual('Travel')).toBe(20000);
+});
+
+it('adds up every income month even past 400 rows, and keeps the pay days',async()=>{
+  await pay(...Array.from({length:420},(_,i)=>({date:i<210?'2026-10-15':'2026-11-15',amount:100,kind:'income',category:'Salary'})));
+  expect(await readIncome(route(),today,'CAD')).toMatchObject({received:[{month:'2026-10',totalMinor:21000},{month:'2026-11',totalMinor:21000}],lastPaid:'2026-11-15'});
 });
 
 it('says that pay arrived in another currency',async()=>{

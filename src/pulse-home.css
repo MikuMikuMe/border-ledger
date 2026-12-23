@@ -16,6 +16,7 @@
 .home-tools:has(~ .home-quick) { max-width:40rem; }
 .home-actions { gap:4px 12px; }
 .home-actions svg { flex:none; }
+.home-pulse .home-ask-place { order:-1; visibility:hidden; }
 .home-period { margin-inline-end:auto; }
 .home-period h1,.home-delta,.home-pulse small,.home-point { margin:0; font:var(--type-support); color:var(--muted); }
 .home-pulse .home-mode { border-radius:32px; }

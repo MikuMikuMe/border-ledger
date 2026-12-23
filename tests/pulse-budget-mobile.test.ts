@@ -74,6 +74,7 @@ describe('Pulse Budget happy',()=>{
       expect(lines).toContain(detail);
       expect(lines).toContain('−CAD\u00a0350.00');
       expect(tree.root.findByProps({accessible:true}).props.accessibilityLabel.startsWith(spoken)).toBe(true);
+      expect(tree.root.findByProps({accessible:true}).props.accessibilityLabel).toContain(', Minus CAD 350.00.');
     }finally{act(()=>tree.unmount());}
   });
   it('names a missing rate once in both visible and spoken activity',async()=>{

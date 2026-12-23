@@ -66,8 +66,8 @@
 .budget-page .ask-period-heading { padding-block:12px 4px; color:var(--muted); font:var(--type-support); font-weight:700; }
 .budget-page .pulse-ask pre { font:var(--type-support); white-space:pre-wrap; overflow-wrap:anywhere; }
 
-.budget-page .ask-foot { position:sticky; inset-block-end:0; z-index:2; display:grid; gap:8px; padding-block:8px calc(12px + env(safe-area-inset-bottom)); background:var(--canvas); }
-.budget-page .ask-composer { display:flex; align-items:flex-end; gap:8px; padding:7px; border:1px solid var(--boundary); border-radius:32px; background:var(--surface); }
+.budget-page .ask-foot { position:sticky; inset-block-end:0; z-index:2; display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:8px; padding-block:8px calc(12px + env(safe-area-inset-bottom)); background:var(--canvas); }
+.budget-page .ask-composer { display:flex; align-items:flex-end; min-width:0; gap:8px; padding:7px; border:1px solid var(--boundary); border-radius:32px; background:var(--surface); }
 .budget-page .ask-composer:focus-within { border-color:var(--accent); }
 .budget-page .pulse-ask .ask-composer textarea { flex:1; min-width:0; min-height:var(--shape-target); margin:0; padding:12px 0 12px 12px; border:0; outline:0; background:transparent; color:var(--ink); font:var(--type-body); resize:none; overflow-y:auto; }
 .budget-page .ask-composer textarea::placeholder { color:var(--muted); opacity:1; }

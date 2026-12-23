@@ -56,7 +56,7 @@ function CategoryPanel({dark,row,activity,currency,month,busy,onWrite,onRollover
   const saveAmount=(kind:'assignment'|'target',value:string)=>{let amount:number;try{amount=parseMoneyMinor(value.trim(),currency);}catch{setInvalid(kind);return;}setInvalid(null);saveCategoryAmount(onWrite,kind,month,row.category,amount);};
   const currentPolicy=currentRolloverPolicy(rules,row.category,month);
   const [policy,setPolicy]=useBudgetDraft(currentPolicy);
-  const spokenValue=`Assigned ${budgetSpokenMoney(row.assignedMinor,currency)}. Activity ${budgetSpokenMoney(row.activityMinor,currency)}. Available ${budgetSpokenMoney(row.availableMinor,currency)}. Carried ${budgetSpokenMoney(row.openingMinor,currency)}.`;
+  const spokenValue=translateUi("Assigned {value1}. Activity {value2}. Available {value3}. Carried {value4}.", {value1: budgetSpokenMoney(row.assignedMinor,currency,translateUi), value2: budgetSpokenMoney(row.activityMinor,currency,translateUi), value3: budgetSpokenMoney(row.availableMinor,currency,translateUi), value4: budgetSpokenMoney(row.openingMinor,currency,translateUi)});
   return <View style={{gap:6,paddingVertical:16,borderTopWidth:1,borderColor:palette(dark).border}}>
     <BudgetDisclosure dark={dark} label={translateUi("Edit envelope {value1}", {value1: String(row.category)})} spokenValue={spokenValue} expanded={expanded} onActivate={remember} onPress={()=>setExpanded(!expanded)}><BudgetName dark={dark} name={row.category}/><Copy dark={dark}>{row.availableMinor===null?translateUi("Available amount unavailable"):translateUi("Available {value1}", {value1: String(money(row.availableMinor,currency, locale))})}</Copy></BudgetDisclosure>
     <AllocationBar dark={dark} row={row}/>

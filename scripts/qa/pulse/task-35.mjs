@@ -57,6 +57,11 @@ async function open(page,ctx){
   await page.goto(ctx.origin+'/app');
   await page.locator('[data-focus="home-comparison"]').press('Enter');
   await page.locator('[data-focus="comparison-ask"]').press('Enter');
+  await showChoices(page);
+}
+// The discovery choices live in the Preview fields panel.
+async function showChoices(page){
+  await page.locator('.ask-scope button[aria-controls]').press('Enter');
   await page.locator('.discovery-choices').waitFor();
 }
 async function web(ctx,scenario){
@@ -91,7 +96,8 @@ async function choose(page,name){
 async function study(page,ctx,state){
   await open(page,ctx);
   ctx.check('Ordinary Ask contains one composer',await page.locator('.pulse-ask textarea').count(),1);
-  ctx.check('Default off',await page.locator('.discovery-result').count(),0);
+  ctx.check('Default invites without revealing',[await page.locator('.discovery-result .ask-invite').count(),
+    await page.locator('.discovery-totals').count()],[1,0]);
   await capture(page,ctx.output,'ordinary');
   await choose(page,'Facts');
   const lead=page.getByText('Groceries leads Travel.');
@@ -99,7 +105,7 @@ async function study(page,ctx,state){
   ctx.check('Fact uses refund adjusted totals',await totals(page),['Groceries · 120.00 CAD','Travel · 100.00 CAD']);
   await capture(page,ctx.output,'fact');
   await choose(page,'Questions');
-  const question=button(page,invite);
+  const question=page.locator('.ask-discovery').getByRole('button',{name:invite});
   await question.focus();
   ctx.check('Question has keyboard focus',await question.evaluate(el=>getComputedStyle(el).outlineStyle!=='none'),true);
   ctx.check('Question initially conceals result',await lead.count(),0);
@@ -112,7 +118,7 @@ async function study(page,ctx,state){
   await page.getByText(/Without 50.00 CAD, Groceries would total 70.00 CAD/).waitFor();
   await page.locator('.discovery-rows summary').press('Enter');
   ctx.check('All five signed payments can be checked',await page.locator('.discovery-rows [data-amount]').allTextContents(),
-    ['-70.00 CAD','-30.00 CAD','-80.00 CAD','+10.00 CAD','-50.00 CAD']);
+    ['\u2212CAD\u00a070.00','\u2212CAD\u00a030.00','\u2212CAD\u00a080.00','+CAD\u00a010.00','\u2212CAD\u00a050.00']);
   await capture(page,ctx.output,'reveal');
 }
 
@@ -130,7 +136,8 @@ async function revisit(page,ctx,state){
   state.revision++;
   await open(page,ctx);
   await page.getByText('Your saved comparison changed').waitFor();
-  ctx.check('Updated comparison survives provider setup',await button(page,'Review AI request').count(),1);
+  ctx.check('Updated comparison survives provider setup',
+    await page.getByText('You review every AI request before it is sent.').count(),1);
   ctx.check('Qualifying payment reverses lead',await totals(page),['Travel · 140.00 CAD','Groceries · 120.00 CAD']);
   await page.locator('.discovery-rows summary').press('Enter');
   ctx.check('Six dated entries support the update',await page.locator('.discovery-rows [data-amount]').count(),6);
@@ -154,7 +161,7 @@ async function locales(page,ctx,state){
     await open(page,ctx);
     await page.locator('html[lang="'+language+'"]').waitFor();
     await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
-    await page.locator('.discovery-result button[aria-expanded]').press('Enter');
+    await page.locator('.discovery-result .ask-invite').press('Enter');
     await page.locator('.discovery-rows summary').press('Enter');
     const sizes=await page.locator('.ask-discovery').evaluate(el=>({
       fits:el.scrollWidth<=el.clientWidth+1,
@@ -169,7 +176,7 @@ async function locales(page,ctx,state){
   await page.emulateMedia({colorScheme:'light'});
   await page.setViewportSize({width:1440,height:1080});
   await open(page,ctx);
-  await button(page,invite).press('Enter');
+  await page.locator('.ask-discovery').getByRole('button',{name:invite}).press('Enter');
 }
 
 async function checkLocalDismissals(page,ctx){
@@ -197,14 +204,14 @@ async function dismissals(page,ctx,state){
   ctx.check('Dismissed prompt hidden',await page.locator('.discovery-result').count(),0);
   await page.goBack();
   await page.locator('[data-focus="comparison-ask"]').press('Enter');
-  await page.locator('.discovery-choices').waitFor();
+  await showChoices(page);
   ctx.check('Dismissed prompt stays hidden after return',await page.locator('.discovery-result').count(),0);
   await open(page,ctx);
   ctx.check('Dismissed prompt stays hidden after refresh',await page.locator('.discovery-result').count(),0);
   state.userId=otherOwner;
   await open(page,ctx);
   await choose(page,'Questions');
-  ctx.check('Second owner sees their own invitation',await button(page,invite).count(),1);
+  ctx.check('Second owner sees their own invitation',await page.locator('.ask-discovery').getByRole('button',{name:invite}).count(),1);
   await button(page,'Dismiss').press('Enter');
   state.userId=owner.userId;
   await open(page,ctx);

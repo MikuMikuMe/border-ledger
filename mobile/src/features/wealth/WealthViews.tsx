@@ -939,8 +939,15 @@ function CsvPreviewRow({ dark, row, names }: { dark: boolean; row: NonNullable<W
 }
 
 type CsvTransition = NonNullable<NonNullable<WealthWireSnapshot['csv']['previewRows']>[number]['transition']>;
+// The mode comes from the server (aggregate or holdings). Say it in the account language, never in English.
+function modeWord(t:ReturnType<typeof useMobileLanguage>['t'], mode:string):string {
+  if(mode==='aggregate')return t("aggregate mode");
+  if(mode==='holdings')return t("holdings mode");
+  return t("{value1} mode", {value1: mode});
+}
 function csvTransitionDetails(t:ReturnType<typeof useMobileLanguage>['t'], language:ReturnType<typeof useMobileLanguage>['language'], transition:CsvTransition):string {
-  const accountSuffix = transition.accountId ? t("Account {value1} · {value2} → {value3} · effective {value4}", {value1: transition.accountId, value2: transition.fromMode, value3: transition.toMode, value4: transition.effectiveDate ?? ''}) : transition.effectiveDate ? t("{value1} → {value2} · effective {value3}", {value1: transition.fromMode, value2: transition.toMode, value3: transition.effectiveDate}) : t("{value1} → {value2}", {value1: transition.fromMode, value2: transition.toMode});
+  const fromMode = modeWord(t, transition.fromMode), toMode = modeWord(t, transition.toMode);
+  const accountSuffix = transition.accountId ? t("Account {value1} · {value2} → {value3} · effective {value4}", {value1: transition.accountId, value2: fromMode, value3: toMode, value4: transition.effectiveDate ?? ''}) : transition.effectiveDate ? t("{value1} → {value2} · effective {value3}", {value1: fromMode, value2: toMode, value3: transition.effectiveDate}) : t("{value1} → {value2}", {value1: fromMode, value2: toMode});
   const opening = transition.openingPositions > 0 ? translatePlural(language, {one:' · {count} opening position', other:' · {count} opening positions'}, transition.openingPositions) : transition.openingCash ? t(" · opening cash") : transition.openingValue ? t(" · opening value") : '';
   return accountSuffix + opening;
 }
@@ -1291,8 +1298,8 @@ export function InvestmentOperations({ dark, accounts, revision, instruments, ev
     </View>
     {choosing ? <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={() => setChoosing(false)}><View style={[styles.mappingModalBackdrop,{backgroundColor:colors.scrim}]}><Pressable accessibilityRole="button" accessibilityLabel={translateUi("Dismiss action chooser")} onPress={()=>setChoosing(false)} style={StyleSheet.absoluteFill}/><View accessibilityViewIsModal style={[styles.mappingModal, { backgroundColor: colors.surface, borderColor: colors.border }]}><Copy dark={dark} heading>{translateUi("Choose an action")}</Copy><ScrollView contentContainerStyle={styles.actionRow}>{operationGroups.map(group => <View key={group.label} style={styles.actionRow}><Copy dark={dark} heading>{systemMessage(translateUi,group.label)}</Copy>{group.actions.map(value => <Action key={value} dark={dark} label={systemMessage(translateUi,titleForAction[value])} selected={value === action} onPress={() => { chooseAction(value); setChoosing(false); }}/>)}</View>)}</ScrollView><Action dark={dark} label={translateUi("Close action chooser")} onPress={() => setChoosing(false)}/></View></View></Modal> : null}
     <OperationEditor dark={dark} accounts={accounts} bankAccounts={bankAccounts} revision={revision} instruments={instruments} events={events} bankTransactions={bankTransactions} quote={quote} csv={csv} values={values} setters={setters} onCsvImport={onCsvImport} onCsvRemap={onCsvRemap} onCsvTemplate={onCsvTemplate} csvSourceOperationId={csvSourceOperationId} onExistingAccount={selectAccount} onSubmit={submit} submitDisabled={!canSubmit} action={action}/>
-    {action.startsWith('quote-') ? <><Copy dark={dark} muted>{quote.configured ? translateUi("Quote key configured{value1}", {value1: String(quote.lastRefreshedAt ? ` · refreshed ${quote.lastRefreshedAt}` : '')}) : translateUi("No quote key configured. Manual dated prices remain available.")}</Copy>{quote.error ? <Copy dark={dark} error>{translateUi("Quote provider:")} {quote.error}</Copy> : null}</> : null}
-    {!canSubmit?<Copy dark={dark} muted>{operationHint(action,values,instrument,accounts,csv)}</Copy>:null}
+    {action.startsWith('quote-') ? <><Copy dark={dark} muted>{quote.configured ? translateUi("Quote key configured{value1}", {value1: String(quote.lastRefreshedAt ? ` · ${translateUi("Last refreshed {value1}", {value1: quote.lastRefreshedAt})}` : '')}) : translateUi("No quote key configured. Manual dated prices remain available.")}</Copy>{quote.error ? <Copy dark={dark} error>{translateUi("Quote provider:")} {quote.error}</Copy> : null}</> : null}
+    {!canSubmit?<Copy dark={dark} muted>{systemMessage(translateUi,operationHint(action,values,instrument,accounts,csv))}</Copy>:null}
     {action === 'csv-commit' ? null : <Action dark={dark} label={systemMessage(translateUi,titleForAction[action])} disabled={!canSubmit} onPress={submit}/>}
   </View>;
 }

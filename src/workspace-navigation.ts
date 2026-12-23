@@ -13,11 +13,12 @@ export type ActivityFilters = {
   dateRange?: {start: string; end: string};
   expanded: boolean;
 };
-export type PaymentChange = 'edit' | 'delete';
-export type PaymentNotice = 'deletedDone' | 'restoredDone';
+export type PaymentNotice = 'deletedDone' | 'restoredDone' | 'undoFailed';
+export type DeletedPayment = {id: string; revision: number};
+export type PaymentChange = 'edit' | {deleted: DeletedPayment};
 type Entry = {
   key: string; view: View; home: HomeState; evidence?: EvidenceScope; visit?: AskVisit;
-  filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean; notice?: PaymentNotice;
+  filters?: ActivityFilters; scroll: number; focus?: string; fromOverview?: boolean; refreshActivity?: boolean; notice?: PaymentNotice; deletedPayment?: DeletedPayment;
 };
 
 function directView(): View {
@@ -105,19 +106,24 @@ function restorePopEntry(event: PopStateEvent, entries: Map<string, Entry>, curr
   setEntry(next);
 }
 
-function noticeFor(change?: PaymentChange): PaymentNotice | undefined {
-  return change === 'delete' ? 'deletedDone' : undefined;
+// What the list says once the payment is closed. After a delete it can offer Undo.
+function confirmation(change?: PaymentChange): Pick<Entry, 'notice' | 'deletedPayment'> {
+  return typeof change === 'object' ? {notice: 'deletedDone', deletedPayment: change.deleted} : {};
 }
 
-function returnToList(current: Entry, entry: Entry, list: Entry | undefined, change?: PaymentChange) {
-  if (current !== entry) return;
-  // The list is rebuilt on return, so it carries the confirmation.
-  if (list) list.notice = noticeFor(change);
-  if (change && list?.fromOverview) {
-    list.refreshActivity = true;
-    if (change === 'delete') list.focus = 'deleted';
-  }
+// The list is rebuilt on return, so it carries the confirmation.
+function returnToList(list?: Entry, change?: PaymentChange) {
+  if (list) carryBack(list, change);
   history.back();
+}
+function listKey({evidence}: Entry, hosted: boolean) {
+  return hosted ? evidence?.returnKey : undefined;
+}
+function carryBack(list: Entry, change?: PaymentChange) {
+  Object.assign(list, {notice: undefined, deletedPayment: undefined}, confirmation(change));
+  if (!change || !list.fromOverview) return;
+  list.refreshActivity = true;
+  if (list.deletedPayment) list.focus = 'deleted';
 }
 
 // Only opaque keys reach browser storage. All financial state dies with the session provider.
@@ -153,8 +159,9 @@ function useWorkspaceHistory() {
     setEntry(next);
   }
   function closePayment(change?: PaymentChange) {
-    if (hosted && entry.evidence?.returnKey) returnToList(current.current, entry, entries.current.get(entry.evidence.returnKey), change);
-    else setEntry(active => ({...active, evidence:undefined}));
+    const key = listKey(entry, hosted);
+    if (!key) setEntry(active => ({...active, evidence: undefined, ...confirmation(change)}));
+    else if (current.current === entry) returnToList(entries.current.get(key), change);
   }
   return {entry, setEntry, current, push, closePayment};
 }

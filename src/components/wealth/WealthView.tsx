@@ -486,12 +486,10 @@ function cashFlowTypeLabel(t: WealthTranslate, row: WealthCashFlowView): string 
 }
 
 function cashFlowAmountLabel(formats: WebFormats, row: WealthCashFlowView): string {
-  const amount = formats.formatWealthMoney(Math.abs(row.money.amountMinor), row.money.currency);
+  const amount = Math.abs(row.money.amountMinor);
   const direction = cashFlowDirection(row);
-  const sign = direction === 'inflow' ? '+' : direction === 'outflow' ? '−' : '';
-  if (!sign) return `${amount} ${row.money.currency}`;
-  // The same minor-unit scale as the other Wealth amounts, in the agreed sign, currency, amount order.
-  return `${sign}${row.money.currency}\u00a0${formats.formatWealthMoney(Math.abs(row.money.amountMinor), row.money.currency, { style: 'decimal', minimumFractionDigits: 2 })}`;
+  if (direction === 'inflow' || direction === 'outflow') return formats.formatOriginalAmount(direction === 'inflow' ? amount : -amount, row.money.currency);
+  return `${formats.formatWealthMoney(amount, row.money.currency)} ${row.money.currency}`;
 }
 
 function cashFlowAccountLabel(t: WealthTranslate, row: WealthCashFlowView, snapshot: WealthPayload, linkedAccounts: readonly { id: string; name: string }[]): string {

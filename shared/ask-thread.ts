@@ -108,6 +108,15 @@ function kept({memory}:Turn){
   return memory==='saving'||memory==='saved';
 }
 
+// A declined note is set aside for this conversation only. Case, spaces and a final full stop do not make it new.
+export function declinedNote(text:string){
+  return text.trim().replace(/\s+/g,' ').replace(/\.+$/,'').toLocaleLowerCase();
+}
+function wasDeclined(turns:readonly Turn[],text:string|null|undefined){
+  if(!text)return false;
+  return turns.some(item=>item.memory==='declined'&&item.reply?.remember&&declinedNote(item.reply.remember)===declinedNote(text));
+}
+
 function scopeKey(answer:AskAnswer){
   return JSON.stringify([answer.scope,answer.comparison?.previousScope]);
 }
@@ -259,10 +268,11 @@ export class AskThread {
     this.giveBack();
   }
   // Never over a next question that was typed meanwhile. The unanswered one then stays above the field.
+  // If the field already holds this same question, the bubble above it would say it twice.
   private giveBack(){
-    if(!this.outgoing||this.draft)return;
-    this.draft=this.outgoing;
-    this.outgoing='';
+    if(!this.outgoing)return;
+    if(this.draft===this.outgoing)this.outgoing='';
+    else if(!this.draft){this.draft=this.outgoing;this.outgoing='';}
   }
   edit(value:string){
     returns.delete(this.context.evidence);
@@ -336,6 +346,7 @@ export class AskThread {
   }
   private publish(turn:Turn,draft:string){
     returns.delete(this.context.evidence);
+    if(turn.reply&&wasDeclined(this.turns,turn.reply.remember))turn.reply={...turn.reply,remember:null};
     this.turns=[...this.turns,turn].slice(-12);
     if(this.draft===draft)this.draft='';
     this.outgoing='';

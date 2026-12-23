@@ -24,7 +24,7 @@ import type {Transaction} from './domain/types';
 import type {CurrencyCode} from './domain/currencies';
 import type {AppAccount} from './workspace-records';
 import {orderedCurrencies} from './workspace-report-chart';
-import {restoreWorkspace,type ActivityFilters,type PaymentChange,type PaymentNotice} from './workspace-navigation';
+import {restoreWorkspace,type ActivityFilters,type DeletedPayment,type PaymentChange,type PaymentNotice} from './workspace-navigation';
 
 type Filters = ActivityFilters & {visible?: number};
 type More={base:Transaction[];items:Transaction[];complete:boolean};
@@ -32,7 +32,7 @@ type Props = {
   status?:'loading'|'ready'|'error';
   onAsk?:HomeNavigation['ask'];
   accounts:AppAccount[]; transactions:Transaction[]; onExport(filter?:ExportFilter):void; cancelExport?():void; api:LedgerApi; onChanged():Promise<void>;
-  entry:{fromOverview?:boolean;refreshActivity?:boolean;filters?:Filters&{more?:More}; evidence?:EvidenceScope; focus?:string; scroll?:number; notice?:PaymentNotice};
+  entry:{fromOverview?:boolean;refreshActivity?:boolean;filters?:Filters&{more?:More}; evidence?:EvidenceScope; focus?:string; scroll?:number; notice?:PaymentNotice; deletedPayment?:DeletedPayment};
   openPayment(id:string):void; closePayment(change?:PaymentChange):void;
 };
 
@@ -218,9 +218,26 @@ function useNotice(entry:Props['entry']){
   return state;
 }
 
-function PageNotice({notice}:{notice?:PaymentNotice}){
+function useDeletedPayment(entry:Props['entry']){
+  const state=useState<DeletedPayment|undefined>(entry.deletedPayment);
+  useEffect(()=>{entry.deletedPayment=undefined;},[entry]);
+  return state;
+}
+
+async function undoDelete(args:{payment:DeletedPayment;api:LedgerApi;onChanged:()=>Promise<void>;refreshScope?:()=>Promise<void>;showNotice:(notice:PaymentNotice)=>void;clear:(payment:undefined)=>void}){
+  const {payment,api,onChanged,refreshScope,showNotice,clear}=args;
+  // One press only. After a lost reply the payment may already be back.
+  clear(undefined);
+  try{
+    await api('/api/transactions/by-id/restore',{method:'POST',body:JSON.stringify({transactionId:payment.id,expectedRevision:payment.revision,requestId:crypto.randomUUID()})});
+    await onChanged();showNotice('restoredDone');await refreshScope?.();
+  }catch{showNotice('undoFailed');}
+}
+
+function PageNotice({notice,deletedPayment,onUndo}:{notice?:PaymentNotice;deletedPayment?:DeletedPayment;onUndo?:(payment:DeletedPayment)=>void}){
   const {language}=useWebLanguage(),text=activityCopy(language);
-  return <p role="status" className="activity-notice">{notice&&text(notice)}</p>;
+  const showUndo=notice==='deletedDone'&&deletedPayment&&onUndo;
+  return <div role="status" className={notice?'notice-banner activity-sticky-notice':'activity-notice'}>{notice?<><span>{text(notice)}</span>{showUndo&&<button type="button" className="text-button" onClick={()=>onUndo(deletedPayment)}>{text('undo')}</button>}</>:null}</div>;
 }
 
 function ActivityDialogs({notice,deleted,api,onChanged,onRestored,closeDeleted,selectedTransaction,accounts,closePayment,ask}:{
@@ -312,6 +329,7 @@ function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onE
   const {t,language}=useWebLanguage(),text=activityCopy(language);
   const [deleted,setDeleted]=useState(false);
   const [notice,showNotice]=useNotice(entry);
+  const [deletedPayment,setDeletedPayment]=useDeletedPayment(entry);
   const icons=useCategoryIcons(api);
   const pages=usePages(api,transactions,entry.filters?.more);
   const scoped=useMemo(()=>pages.rows.filter(row=>matchesPayment(row,scope)),[pages.rows,scope]);
@@ -330,7 +348,7 @@ function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onE
         filtered={()=>onExport(list=>select(list.filter(row=>matchesPayment(row,scope))))}
         hasScope={scope instanceof Map}
         ask={paymentId?undefined:ask} showDeleted={()=>setDeleted(true)}/>
-      <PageNotice notice={notice}/>
+      <PageNotice notice={notice} deletedPayment={deletedPayment} onUndo={payment=>void undoDelete({payment,api,onChanged,refreshScope,showNotice,clear:setDeletedPayment})}/>
       {selectedTransaction===null&&<p role="alert">{text('stale')}</p>}
       <PageRecords status={status} hasMore={pages.hasMore} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen}/>
       <ActivityFooter failed={pages.failed && canLoad} unavailableText={text('pageFailed')} canLoad={canLoad} busy={pages.busy} moreText={text('more')} onLoad={()=>void pages.load()}/>

@@ -253,7 +253,7 @@
   color: var(--muted);
   font: var(--type-body);
 }
-.app-shell .manual-form.is-draft fieldset > :where(:not(.draft-day, .draft-money, .purchase-description)) :is(input, select, textarea):where(:not([type="checkbox"])),
+.app-shell .manual-form.is-draft fieldset > :where(:not(.draft-day, .draft-money, .purchase-description, .category-picker)) :is(input, select, textarea):where(:not([type="checkbox"])),
 .app-shell .manual-form.is-draft fieldset > label > :is(select, textarea) {
   flex: 1 1 0;
   min-width: 0;

@@ -46,7 +46,7 @@ async function setup(from='overview',scope:EvidenceScope={selection,day:original
   const auth=vi.spyOn(ledgerSession,'snapshot').mockReturnValue(session);
   const evidence=vi.fn(async(_path:string)=>report(fresh,[restored,outside]))
     .mockResolvedValueOnce(report(selection,[original,outside]));
-  const write=vi.fn(async(_init?:RequestInit)=>({}));
+  const write=vi.fn(async(init?:RequestInit)=>({revision:JSON.parse(String(init?.body)).expectedRevision+1}));
   const record={...transaction,account_id:transaction.accountId,amount_minor:transaction.amountMinor,override_revision:2,annotation_revision:1};
   const page=vi.fn(async()=>({transactions:[record,{...record,id:'outside',date:march.to}]}));
   const api=fakeApi({evidence,page,write,written:()=>write.mock.calls.length>0});
@@ -210,14 +210,50 @@ it('retains ordinary unscoped restore without reading chart evidence',async()=>{
 
 it('confirms a restore, then replaces it with the confirmation of a delete',async()=>{
   await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
-  const notices=()=>[...document.querySelectorAll('.activity-notice')].map(node=>node.textContent).filter(Boolean);
+  const statusNode=document.querySelector('.transactions-page [role="status"]');
+  const notices=()=>[...document.querySelectorAll('.activity-notice,.activity-sticky-notice')].map(node=>node.textContent).filter(Boolean);
   await click('Restore');
   expect(notices()).toContain('Transaction restored.');
+  expect(document.querySelector('.activity-sticky-notice')).toBe(statusNode);
   await click('Close');
   expect(notices()).toEqual(['Transaction restored.']);
   await act(async()=>document.querySelector<HTMLButtonElement>('[data-focus="payment:tx"]')!.click());
   await click('Delete transaction');
   const back=new Promise<void>(resolve=>window.addEventListener('popstate',()=>resolve(),{once:true}));
   await act(async()=>{button('Delete')!.click();await back;});
-  expect(notices()).toEqual(['Transaction deleted.']);
+  expect(notices()).toEqual(['Transaction deleted.Undo']);
+  const banner=document.querySelector('.activity-sticky-notice');
+  expect(banner?.tagName).toBe('DIV');
+  expect(banner?.getAttribute('role')).toBe('status');
+  expect(banner?.classList.contains('notice-banner')).toBe(true);
+});
+
+async function deletePayment(){
+  await click('Close');
+  await act(async()=>document.querySelector<HTMLButtonElement>('[data-focus="payment:tx"]')!.click());
+  await click('Delete transaction');
+  const back=new Promise<void>(resolve=>window.addEventListener('popstate',()=>resolve(),{once:true}));
+  await act(async()=>{button('Delete')!.click();await back;});
+}
+
+it('says so when an undo fails',async()=>{
+  const {write}=await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
+  await deletePayment();
+  expect(button('Undo')).toBeDefined();
+  write.mockRejectedValueOnce(Error('offline'));
+  await click('Undo');
+  expect(document.querySelector('.activity-sticky-notice')?.textContent).toBe('Could not undo. Open Recently deleted to restore it.');
+  expect(button('Undo')).toBeUndefined();
+});
+
+it('undoes a delete from the Transactions message through the restore call',async()=>{
+  const {write}=await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
+  await deletePayment();
+  const writesBefore=write.mock.calls.length;
+  await click('Undo');
+  expect(write.mock.calls.length).toBeGreaterThan(writesBefore);
+  const bodies=write.mock.calls.map(call=>JSON.parse(String((call[0] as RequestInit)?.body)));
+  expect(bodies.at(-1)).toMatchObject({transactionId:'tx',expectedRevision:1});
+  expect(document.querySelector('.activity-sticky-notice')?.textContent).toBe('Transaction restored.');
+  expect(button('Undo')).toBeUndefined();
 });

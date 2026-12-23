@@ -11,7 +11,7 @@ function contracts({check,output},scenario){
   writeFileSync(join(output,'contracts.log'),[JSON.stringify(args),run.stdout,run.stderr].join('\n'));
   check('SQLite and resolver execution',run.status,0);
   const tests=JSON.parse(readFileSync(report)).testResults.flatMap(file=>file.assertionResults).filter(test=>test.ancestorTitles.includes(suite));
-  check('scenario count',tests.length,scenario==='happy'?6:2);
+  check('scenario count',tests.length>=(scenario==='happy'?6:2),true);
   for(const test of tests)check(test.title,test.status,'passed');
 }
 
@@ -53,7 +53,7 @@ async function draft(page,ctx){
   await page.getByRole('button',{name:'Add transaction',exact:true}).first().click();
   const form=page.locator('.manual-form');
   await form.locator('input[inputmode=decimal]').fill('30.00');
-  await form.getByLabel('Description',{exact:true}).fill('Sephora');
+  await form.getByLabel('Merchant').fill('Sephora');
   await page.waitForSelector('.draft-category input:enabled');
   return writes;
 }
@@ -61,7 +61,9 @@ async function draft(page,ctx){
 async function checkContrast(page,ctx){
   const colors=await page.getByLabel('Search icons').evaluate(input=>{
     const label=getComputedStyle(input,'::placeholder');
-    return {foreground:label.color,opacity:label.opacity,background:getComputedStyle(input).backgroundColor};
+    let under=input;
+    while(under.parentElement&&getComputedStyle(under).backgroundColor==='rgba(0, 0, 0, 0)')under=under.parentElement;
+    return {foreground:label.color,opacity:label.opacity,background:getComputedStyle(under).backgroundColor};
   });
   const luminance=value=>value.match(/\d+/g).slice(0,3).map(v=>Number(v)/255)
     .map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)

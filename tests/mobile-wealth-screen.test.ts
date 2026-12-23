@@ -621,8 +621,8 @@ describe('Android Wealth views', () => {
       }],
     }));
     const cases = [
-      ['ja', '口座 brokerage ・ aggregate → holdings ・ 適用日 2026-11-01 ・期首ポジション 2 件'],
-      ['es', 'Cuenta brokerage · aggregate → holdings · efectivo el 2026-11-01 · 2 posiciones de apertura'],
+      ['ja', '口座 brokerage ・ 総額モード → 保有銘柄モード ・ 適用日 2026-11-01 ・期首ポジション 2 件'],
+      ['es', 'Cuenta brokerage · Modo agregado → Modo de posiciones · efectivo el 2026-11-01 · 2 posiciones de apertura'],
     ] as const;
     for (const [locale, expected] of cases) {
       const language = vi.spyOn(mobileLanguage, 'useMobileLanguage').mockReturnValue({ language: locale, status: 'idle', t: translatorFor('mobile', locale) });
@@ -649,5 +649,14 @@ describe('Android Wealth views', () => {
     expect(decoded.validRowIds).toEqual(['transition-row-1']);
     expect(decoded.previewRows).toEqual([expect.objectContaining({ rowId: 'transition-row-1', recordType: 'mode_transition', date: '2026-11-01', accountId: 'brokerage', details: null, transition: { accountId: 'brokerage', fromMode: 'aggregate', toMode: 'holdings', effectiveDate: '2026-11-01', openingPositions: 0, openingCash: true, openingValue: false } })]);
     expect(decoded.previewRows?.[0].record).toMatchObject({ recordType: 'mode_transition', transition: { id: 'transition-1', fromMode: 'aggregate', toMode: 'holdings' } });
+  });
+
+  it('tells the person why a Wealth form cannot be sent, in their language', () => {
+    const quote = { configured: true, provider: 'manual', lastRefreshedAt: '2026-11-01T12:00:00Z' };
+    let tree: any;
+    act(() => { tree = create(React.createElement(WealthInvestments, { dark: false, data, csv: data.csv, operation: 'account', onAction: vi.fn(), quote })); });
+    const text = JSON.stringify(tree.toJSON());
+    expect(text).toContain('Enter an account name.');
+    act(() => tree.unmount());
   });
 });

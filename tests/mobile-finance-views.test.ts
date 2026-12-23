@@ -65,7 +65,7 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(tree.root.findByType(renderNativeList).props.data).toEqual([]);
     expect(text(tree)).not.toContain('No activity matches this search.');
     expect(tree.root.findByProps({accessibilityLabel:'Load more Activity'})).toBeTruthy();
-    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active');
+    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active filters');
     press(tree,'Activity filters');
     expect(tree.root.findByProps({accessibilityLabel:'Account: 2 · Bank · Cash'}).props.accessibilityState.checked).toBe(true);
     press(tree,'Account: 1 · Bank · Cash');
@@ -87,7 +87,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const button=(accessibilityLabel:string)=>tree.root.findByProps({accessibilityLabel});
     const radios=()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityRole==='radio'&&n.props.accessibilityLabel?.startsWith('Account: '));
     const search=(term:string)=>act(()=>button('Search accounts').props.onChangeText(term));
-    expect(button('Activity filters').props.accessibilityValue.text).toBe('2 active');
+    expect(button('Activity filters').props.accessibilityValue.text).toBe('2 active filters');
     press(tree,'Activity filters');
     expect(button('Account').props.accessibilityValue.text).toBe('Bank · Cash 500');
     expect(radios()).toHaveLength(0);
@@ -428,7 +428,7 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(onFilter).toHaveBeenCalledExactlyOnceWith(applied);
     act(()=>tree.update(React.createElement(ActivityView,{...props,filters:applied})));
     press(tree,'Dismiss Activity filters');
-    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active');
+    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active filters');
     expect(text(tree)).toContain('Mar 8, 2026');
     act(()=>tree.root.findByProps({accessibilityLabel:'Search merchant, account, status'}).props.onChangeText('Tea'));
     expect(onFilter).toHaveBeenLastCalledWith({...applied,query:'Tea'});
@@ -548,7 +548,7 @@ describe('native financial view fixtures and accessibility',()=>{
     let id='';
     const money=[{currency:'CAD',amountMinor:'1000'}];
     const tree=render(RecurringView,{...actions,onOpen:(value:string)=>{id=value;},dark:false,state:ready({page:{items:[stream],nextCursor:'next',limit:50,state:'ready',coverageWarnings:['Limited coverage'],checkedAt:'2026-10-17T12:00:00.000Z',sourceUpdatedAt:null,lastError:null},summary:{monthlyByCurrency:money,yearlyByCurrency:[{currency:'CAD',amountMinor:'12000'}],subscriptionByCurrency:money,actualCostByCurrency:[{currency:'CAD',amountMinor:'800'}],upcoming:[{stream,nextExpectedAmountMinor:'1000'}],latestPaymentChanges:[stream],streamCount:1,state:'ready',coverageWarnings:[],checkedAt:'2026-10-17',sourceUpdatedAt:null,lastError:null}}),filters:{},currencies:['CAD']});
-    expect(text(tree)).toMatch(/Checked.*Oct 17, 2026, \d/);expect(text(tree)).not.toContain('T12:00');expect(text(tree)).toContain('Expected yearly');expect(text(tree)).toContain('Actual posted cost');expect(tree.root.findAll((n:any)=>n.type==='Text'&&n.props.accessibilityRole==='header'&&n.children.join('')==='Expected yearly')).toHaveLength(1);expect(text(tree)).toContain('Limited coverage');
+    expect(text(tree)).toMatch(/Checked.*Oct 17, 2026, \d/);expect(text(tree)).not.toContain('T12:00');expect(text(tree)).toContain('Expected yearly');expect(text(tree)).toContain('Actual posted cost');expect(text(tree)).toMatch(/CAD\s8\.00/);expect(text(tree)).not.toMatch(/\+CAD\s8\.00/);expect(tree.root.findAll((n:any)=>n.type==='Text'&&n.props.accessibilityRole==='header'&&n.children.join('')==='Expected yearly')).toHaveLength(1);expect(text(tree)).toContain('Limited coverage');
     act(()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityLabel?.startsWith('Open recurring'))[0].props.onPress());expect(id).toBe('fixture_stream');
   });
 });

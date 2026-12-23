@@ -101,6 +101,18 @@ describe('wealth web view', () => {
     } finally { view.close(); }
   });
 
+  it('opens the cash flow of currencies without cents and of one with three decimals', async () => {
+    const flow = (currency: string, direction: string) => ({ sourceId: currency, date: '2026-12-05', accountId: 'usd-brokerage', money: { amountMinor: 1234, currency }, bankKind: 'expense', direction, classification: 'ambiguous', includedInPerformance: false, reason: 'Household' });
+    const flows = [flow('JPY', 'outflow'), flow('KRW', 'inflow'), flow('KWD', 'outflow')];
+    const shown = { ...twoAccountReport, cashFlows: flows, householdCashFlows: flows };
+    const view = await mount((async (path: string) => path.startsWith('/api/wealth/report') ? shown : twoAccountSnapshot) as LedgerApi);
+    try {
+      await clickButton(view.node, 'Cash flow');
+      const rows = [...view.node.querySelectorAll('.wealth-cashflow-panel tbody tr')].map((row) => row.textContent);
+      expect(rows).toEqual([expect.stringMatching(/−JPY\s1,234/), expect.stringMatching(/\+KRW\s1,234/), expect.stringMatching(/−KWD\s1\.234/)]);
+    } finally { view.close(); }
+  });
+
   it('shows a saved dividend once, as money in, in its own currency after reading again', async () => {
     let stored: Record<string, any> | undefined;
     const api = (async (path: string, init?: RequestInit) => {

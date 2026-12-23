@@ -285,6 +285,51 @@ describe('Pulse Ask field',()=>{
     await done;
     expect([thread.draft,thread.outgoing]).toEqual(['And next month?','Why the increase?']);
   });
+  it('shows a failed question once, in the field, when nothing new was typed',async()=>{
+    const {thread,done,answer}=await approved();
+    answer(Error('offline'));
+    await done;
+    expect([thread.draft,thread.outgoing]).toEqual(['Why the increase?','']);
+  });
+  it('does not show a stopped question twice either',async()=>{
+    const {thread,done,answer}=await approved();
+    thread.stop();
+    answer(Error('offline'));
+    await done;
+    expect([thread.draft,thread.outgoing]).toEqual(['Why the increase?','']);
+  });
+});
+describe('Pulse Ask declined notes',()=>{
+  async function answered(notes:string[]){
+    const send:AskServices['send']=async(body,signal)=>{
+      if(body.operation!=='confirm')return reviewQuestion(body,signal);
+      const remember=notes.shift()??null;
+      return {version:1,operation:'confirm',analysis:'Fine.',reply:{answer:'Fine.',next:[],remember,unchecked:[],steps:[],search:null,sources:[]}};
+    };
+    const thread=new AskThread({identity,evidence:selection,config,detailsAllowed:false},{read,send},()=>{});
+    thread.edit('Am I doing all right?');
+    await thread.preview();
+    await thread.confirm();
+    return thread;
+  }
+  it('does not offer a declined note again, although case, spaces and the last full stop differ',async()=>{
+    const thread=await answered(['You like tea on Fridays.','  you   like tea on fridays  ']);
+    expect(thread.turns[0].reply?.remember).toBe('You like tea on Fridays.');
+    await thread.keep(thread.turns[0],false);
+    expect(thread.turns[0].memory).toBe('declined');
+    thread.edit('And now?');
+    await thread.preview();
+    await thread.confirm();
+    expect(thread.turns[1].reply?.remember).toBeNull();
+  });
+  it('still offers a different note after a decline',async()=>{
+    const thread=await answered(['You like tea on Fridays.','You prefer short answers.']);
+    await thread.keep(thread.turns[0],false);
+    thread.edit('And now?');
+    await thread.preview();
+    await thread.confirm();
+    expect(thread.turns[1].reply?.remember).toBe('You prefer short answers.');
+  });
 });
 describe('Pulse Ask web search',()=>{
   const words='Union Station opening hours';

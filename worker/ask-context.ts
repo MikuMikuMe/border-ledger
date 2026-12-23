@@ -7,7 +7,7 @@ import type {Route} from './ai-http-common';
 import {readBudgetState} from './budget-planning-store';
 import {readTrackingView} from './budget-planning-view';
 import {readBudgetView} from './budget-view';
-import {readLedgerReport} from './ledger-reports';
+import {notSupersededAlertTransactionPredicate,readLedgerReport} from './ledger-reports';
 import {readPlanOccurrences} from './recurring-plan-projection';
 import {listPlans} from './recurring-plans';
 import {readRecurringSummary} from './recurring-store';
@@ -121,12 +121,25 @@ export function remembered(profile:Pick<PulseSettings,'memory'>){
   });
 }
 
+// A month counts for every category when the whole ledger has a payment in it, whatever category is asked about.
+async function payingMonths(route:Route,selection:PulseQuestion['selection'],from:string,to:string){
+  const {filters,lens}=selection,provisional=lens==='with_provisional';
+  const sql=`SELECT DISTINCT substr(t.date,1,7) AS month FROM effective_transactions t WHERE t.ledger_id=?
+    AND t.kind IN ('expense','refund','fee') AND (t.status='confirmed'${provisional?" OR t.status='provisional'":''})
+    AND t.date>=? AND t.date<=?${filters.currency?' AND t.currency=?':''} AND ${notSupersededAlertTransactionPredicate('t')} ORDER BY month`;
+  const bindings=[route.context.ledgerId,from,to,...(filters.currency?[filters.currency]:[])];
+  const {results}=await route.db.prepare(sql).bind(...bindings).all<{month:string}>();
+  return results.map(row=>row.month);
+}
 async function knownRows(route:Route,{selection,transactionDetails}:PulseQuestion,{from,to,timeZone,currency}:Scope,today:string){
   const {reportingCurrency,filters}=selection,earlier=monthsBefore(today,3);
   const start=[earlier[0]+'-01',from].sort()[0],end=[today,to].sort()[1];
-  const report=await readLedgerReport(route.db,route.context,{from:start,to:end,timeZone,reportingCurrency,currency:filters.currency,category:filters.category,includeProvisional:selection.lens==='with_provisional'});
+  const [report,paying]=await Promise.all([
+    readLedgerReport(route.db,route.context,{from:start,to:end,timeZone,reportingCurrency,currency:filters.currency,category:filters.category,includeProvisional:selection.lens==='with_provisional'}),
+    payingMonths(route,selection,earlier[0]+'-01',today),
+  ]);
   const all=report.rows??[],rows=all.filter(row=>row.currency===currency||row.convertedMinorUnits!==null);
-  return {rows,today,singles:transactionDetails,missing:all.length-rows.length||undefined,months:earlier.filter(month=>rows.some(row=>row.date.startsWith(month)))};
+  return {rows,today,singles:transactionDetails,missing:all.length-rows.length||undefined,months:earlier.filter(month=>paying.includes(month))};
 }
 function monthTotals({rows,months,today}:Known){
   const now=today.slice(0,7);

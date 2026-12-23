@@ -214,8 +214,8 @@ export function ActivityPayment(props:Props){
     if(busy)return;
     setBusy(true);
     try{
-      await api('/api/transactions/by-id/delete',{method:'POST',body:JSON.stringify({transactionId:transaction.id,expectedRevision:transaction.editRevision,requestId:requestId.current})});
-      await onChanged();onClose('delete');
+      const {revision}=await api<{revision:number}>('/api/transactions/by-id/delete',{method:'POST',body:JSON.stringify({transactionId:transaction.id,expectedRevision:transaction.editRevision,requestId:requestId.current})});
+      await onChanged();onClose({deleted:{id:transaction.id,revision}});
     }catch{setError(text('unavailable'));}
     finally{setBusy(false);}
   }

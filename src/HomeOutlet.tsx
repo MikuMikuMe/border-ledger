@@ -137,9 +137,10 @@ function HomeTools({home,reportingWindows,window,scope}:Props&{window:ReportWind
       </div>
       <div className="home-actions">
         <HomeModeButton mode={mode} text={text} onToggle={()=>home.update({mode:mode==='chart'?'quick_look':'chart',defaultApplied:true})}/>
-        {mode==='chart'&&<button type="button" data-focus="home-ask" disabled={!scope} onClick={()=>scope&&home.ask(scope,{periodKey:window.key,day,throughDay})}>
+        {/* Quick look keeps its place, so the row breaks alike in both modes and the button beside it stays under the finger. */}
+        <button type="button" data-focus="home-ask" className={mode==='chart'?undefined:'home-ask-place'} disabled={!scope||mode!=='chart'} onClick={()=>scope&&home.ask(scope,{periodKey:window.key,day,throughDay})}>
           {label} <MessageCircle size={18}/>
-        </button>}
+        </button>
       </div>
     </div>
   );

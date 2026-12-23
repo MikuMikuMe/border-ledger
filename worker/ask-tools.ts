@@ -1,3 +1,4 @@
+import {reportingDateForInstant} from '../src/domain/alert-lifecycle';
 import {addPlanDays} from '../src/domain/recurring-plans';
 import type {PulseQuestion} from '../shared/pulse-operations';
 import {shopKey,type ReportEvidenceRow} from '../shared/report-evidence';
@@ -30,16 +31,21 @@ export function parseLooks(input:unknown):Look[]{
   return Array.isArray(input)?input.slice(0,4).flatMap(parseLook):[];
 }
 
-function range({from,to}:Look,today:string){
+// A day as YYYY-MM-DD, in the person's own time zone.
+type Day=string;
+type Period={from:Day;to:Day};
+function range({from,to}:Look,today:Day){
   const end=to&&to<today?to:today,first=from&&from<=end?from:addPlanDays(end,-90);
   const limit=addPlanDays(end,-400);
   return {from:first<limit?limit:first,to:end};
 }
 const amountOf=(row:ReportEvidenceRow)=>row.convertedMinorUnits??row.spendingMinorUnits;
-function weekday(date:string){return new Date(date+'T00:00:00Z').getUTCDay();}
+function weekday(date:Day){return new Date(date+'T00:00:00Z').getUTCDay();}
+function weekStart(date:Day){return addPlanDays(date,-((weekday(date)+6)%7));}
+function monthEnd(date:Day){return addPlanDays(addPlanDays(date.slice(0,7)+'-28',4).slice(0,7)+'-01',-1);}
 const labels:Record<Grouping,(row:ReportEvidenceRow)=>string>={
   month:row=>row.date.slice(0,7),
-  week:row=>'week of '+addPlanDays(row.date,-((weekday(row.date)+6)%7)),
+  week:row=>'week of '+weekStart(row.date),
   day:row=>row.date,
   weekday:row=>weekdays[weekday(row.date)],
   category:row=>row.category,
@@ -59,8 +65,18 @@ async function matching(route:Route,look:Look,{ask,today,timeZone,currency}:Look
 const noSingles={unavailable:'They have not allowed single payments, so ask for a week or longer, for two weeks or longer by weekday, and not by day. They can switch it on under Preview fields.'};
 const noShops={unavailable:'They have not allowed shop names. They can switch it on under Preview fields.'};
 // One day, or a few, can hold a single purchase. That is what the switch for single payments is about.
-function showsSingles({from,to}:{from:string;to:string},by?:string){
+function showsSingles({from,to}:Period,by?:Grouping){
   return by==='day'||addPlanDays(from,by==='weekday'?13:6)>to;
+}
+// A month or week group cut at an end could hold only one day. Read the whole group instead, never after today.
+const groupKind=(by:Grouping|undefined)=>by==='week'?'week':by==='month'||!by?'month':null;
+const groupStart=(date:Day,kind:Grouping)=>kind==='week'?weekStart(date):date.slice(0,7)+'-01';
+const groupEnd=(date:Day,kind:Grouping)=>kind==='week'?addPlanDays(weekStart(date),6):monthEnd(date);
+function wholeGroups({from,to}:Period,by:Grouping|undefined,today:Day){
+  const kind=groupKind(by);
+  if(!kind)return {from,to};
+  const end=[groupEnd(to,kind),today].sort()[0],limit=addPlanDays(end,-400);
+  return {from:[groupStart(from,kind),limit].sort()[1],to:end};
 }
 const largestFirst=new Set<Grouping>(['shop','category','weekday']);
 function grouped(rows:readonly ReportEvidenceRow[],by:Grouping){
@@ -77,11 +93,17 @@ function shownGroups(rows:readonly ReportEvidenceRow[],by:Grouping){
   if(left<=0)return {groups:all};
   return largestFirst.has(by)?{groups:all.slice(0,40),smallerGroupsNotShown:left}:{groups:all.slice(-40),olderGroupsNotShown:left};
 }
+function periodFor(look:Look,{ask,today}:LookScope){
+  const raw=range(look,today),single=!ask.transactionDetails;
+  const period=single?wholeGroups(raw,look.by,today):raw;
+  return single&&showsSingles(period,look.by)?null:period;
+}
 async function spending(route:Route,look:Look,scope:LookScope){
   const named=look.by==='shop'||look.shop;
   if(named&&!scope.ask.merchantSummary)return noShops;
-  if(!scope.ask.transactionDetails&&showsSingles(range(look,scope.today),look.by))return noSingles;
-  const {period,rows,missing}=await matching(route,look,scope);
+  const period=periodFor(look,scope);
+  if(!period)return noSingles;
+  const {rows,missing}=await matching(route,{...look,from:period.from,to:period.to},scope);
   return {...period,totalMinor:rows.reduce((sum,row)=>sum+amountOf(row),0),payments:rows.length,...shownGroups(rows,look.by??'month'),...(missing?{paymentsWithoutRate:missing}:{})};
 }
 async function payments(route:Route,look:Look,scope:LookScope){
@@ -93,47 +115,54 @@ async function payments(route:Route,look:Look,scope:LookScope){
 }
 
 // The usual gap between pay days says when the next pay will probably come.
-function nextPay(days:readonly string[],today:string){
+function nextPay(days:readonly Day[],today:Day){
   const gaps=days.slice(1).map((day,i)=>(Date.parse(day)-Date.parse(days[i]))/86400000).sort((a,b)=>a-b);
   const gap=gaps.length>1?gaps[Math.floor(gaps.length/2)]:null,next=gap&&gap>=6?addPlanDays(days.at(-1)!,Math.round(gap)):null;
   return next&&next>today?{nextPayProbably:next}:{};
 }
+// Every month and pay day, summed by the database, so more rows than one page still add up.
+async function incomeMonths({db,context}:Pick<Route,'db'|'context'>,today:string,currency:string,from:string){
+  const where=`t.ledger_id=? AND t.kind='income' AND t.status='confirmed' AND t.currency=? AND t.date>=? AND t.date<=? AND ${notSupersededAlertTransactionPredicate('t')}`;
+  const [months,days]=await Promise.all([
+    db.prepare(`SELECT substr(t.date,1,7) AS month,SUM(ABS(t.amount_minor)) AS totalMinor FROM effective_transactions t WHERE ${where} GROUP BY month ORDER BY month`).bind(context.ledgerId,currency,from,today).all<{month:string;totalMinor:number}>(),
+    db.prepare(`SELECT DISTINCT t.date FROM effective_transactions t WHERE ${where} ORDER BY t.date`).bind(context.ledgerId,currency,from,today).all<{date:string}>(),
+  ]);
+  return {received:months.results,days:days.results.map(row=>row.date)};
+}
 export async function readIncome({db,context}:Route,today:string,currency:string){
   // Whole months only. A month cut in half would look like a smaller pay.
   const from=addPlanDays(today,-190).slice(0,7)+'-01';
-  const {results}=await db.prepare(`SELECT t.date,t.amount_minor AS amountMinor FROM effective_transactions t WHERE t.ledger_id=? AND t.kind='income' AND t.status='confirmed'
-    AND t.currency=? AND t.date>=? AND t.date<=? AND ${notSupersededAlertTransactionPredicate('t')} ORDER BY t.date DESC,t.id DESC LIMIT 400`).bind(context.ledgerId,currency,from,today).all<{date:string;amountMinor:number}>();
-  results.reverse();
   // Pay in another currency is not in these totals. Say so, or it reads as no income.
   const {results:others}=await db.prepare(`SELECT DISTINCT t.currency FROM effective_transactions t WHERE t.ledger_id=? AND t.kind='income' AND t.status='confirmed'
     AND t.currency<>? AND t.date>=? AND t.date<=? AND ${notSupersededAlertTransactionPredicate('t')} ORDER BY t.currency`).bind(context.ledgerId,currency,from,today).all<{currency:string}>();
   const elsewhere=others.length?{alsoReceivedButNotCountedIn:others.map(row=>row.currency)}:{};
-  if(!results.length)return {received:[],...elsewhere};
-  const months=[...new Set(results.map(row=>row.date.slice(0,7)))];
-  const days=[...new Set(results.map(row=>row.date))];
-  return {received:months.map(month=>({month,totalMinor:results.filter(row=>row.date.startsWith(month)).reduce((sum,row)=>sum+Math.abs(row.amountMinor),0)})),
-    lastPaid:days.at(-1),...nextPay(days,today),...elsewhere};
+  const {received,days}=await incomeMonths({db,context},today,currency,from);
+  if(!received.length)return {received:[],...elsewhere};
+  return {received,lastPaid:days.at(-1),...nextPay(days,today),...elsewhere};
 }
-async function cash({db,context}:Route,now:Date){
+function dayInZone(instant:string,timeZone:string){
+  try{return reportingDateForInstant(instant,timeZone);}catch{return instant.slice(0,10);}
+}
+async function cash({db,context}:Route,now:Date,timeZone:string){
   const [manual,synced,accounts]=await Promise.all([listManualCash(db,context),readLunchFlowBalances(db,context),readCashAccounts(db,context)]);
   // Count each account once, and no credit card, exactly as the budget does.
   const balances=fundingInputs(accounts,manual,synced,now).flatMap(row=>row.sourceMinor===null||row.source==='excluded'?[]:[{currency:row.sourceCurrency,amountMinor:row.sourceMinor,
-    source:row.source==='manual'?'typed in by them, may be old':'their bank, seen '+row.observedAt!.slice(0,10)}]);
+    source:row.source==='manual'?'typed in by them, may be old':'their bank, seen '+dayInZone(row.observedAt!,timeZone)}]);
   return balances.length?{balances}:{unavailable:'No current cash balance is recorded.'};
 }
 
 // The day that says how much of the asked month is left.
-function dayIn(month:string|undefined,today:string){
+function dayIn(month:string|undefined,today:Day){
   const current=today.slice(0,7);
   if(!month||month===current)return today;
-  return month<current?addPlanDays(addPlanDays(month+'-28',4).slice(0,7)+'-01',-1):month+'-01';
+  return month<current?monthEnd(month+'-01'):month+'-01';
 }
 
 const readers:Record<Look['what'],(route:Route,look:Look,scope:LookScope)=>Promise<unknown>>={
   spending,payments,
   income:(route,_look,{today,currency})=>readIncome(route,today,currency),
   bills:(route,_look,{today,ask})=>readBills(route,today,ask.merchantSummary),
-  cash:route=>cash(route,new Date()),
+  cash:(route,_look,{timeZone})=>cash(route,new Date(),timeZone),
   plan:async(route,{month},{today,ask})=>await readPlan(route,dayIn(month,today),ask.selection.filters.category)??{unavailable:'No plan is set for that month.'},
 };
 const wholeLedger=new Set<Look['what']>(['cash','income','bills']);

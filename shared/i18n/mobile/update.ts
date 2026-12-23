@@ -1,5 +1,5 @@
 export default {
-  "Allow installs from Border Ledger in Android settings, then return here.": ["Allow installs from Border Ledger in Android settings, then return here.", "允许从Border Ledger在Android设置中安装,然后返回这里.", "允許從Border Ledger在Android設定中安裝,然後返回這裡.", "Android の設定で Border Ledger からのインストールを許可してから、ここに戻ってください。", "Autoriser l'installation à partir de Border Ledger dans les paramètres Android, puis retourner ici.", "Permite instalar desde Border Ledger en los ajustes de Android y luego vuelve aquí."],
+  "Allow installs from Border Ledger in Android settings, then return here.": ["Allow installs from Border Ledger in Android settings, then return here.", "允许从Border Ledger在Android设置中安装，然后返回这里。", "允許從Border Ledger在Android設定中安裝，然後返回這裡。", "Android の設定で Border Ledger からのインストールを許可してから、ここに戻ってください。", "Autoriser l'installation à partir de Border Ledger dans les paramètres Android, puis retourner ici.", "Permite instalar desde Border Ledger en los ajustes de Android y luego vuelve aquí."],
   "App updates": ["App updates", "App 更新", "App 更新", "アプリのアップデート", "Mises à jour de l'application", "Actualizaciones de la aplicación"],
   "Border Ledger is up to date.": ["Border Ledger is up to date.", "Border Ledger 已是最新版本。", "Border Ledger 已是最新版本。", "Border Ledger は最新です。", "Border Ledger est à jour.", "Border Ledger está al día."],
   "Cancel download": ["Cancel download", "取消下载", "取消下載", "ダウンロードをキャンセル", "Annuler le téléchargement", "Cancelar descarga"],
@@ -20,7 +20,7 @@ export default {
   "Later": ["Later", "稍后", "稍後", "後で", "Plus tard", "Más tarde"],
   "Open Android settings": ["Open Android settings", "打开 Android 设置", "開啟 Android 設定", "Android の設定を開く", "Ouvrir les paramètres Android", "Abrir la configuración de Android"],
   "Open installer": ["Open installer", "打开安装器", "開啟安裝器", "インストーラを開く", "Ouvrir l'installateur", "Abrir instalador"],
-  "Open the Android installer and confirm the update.": ["Open the Android installer and confirm the update.", "打开Android安装器确认更新.", "開啟Android安裝器確認更新.", "Androidインストーラを開き、更新を確認します。", "Ouvrez l'installateur Android et validez la mise à jour.", "Abra el instalador Android y confirme la actualización."],
+  "Open the Android installer and confirm the update.": ["Open the Android installer and confirm the update.", "打开Android安装器确认更新。", "開啟Android安裝器確認更新。", "Androidインストーラを開き、更新を確認します。", "Ouvrez l'installateur Android et validez la mise à jour.", "Abra el instalador Android y confirme la actualización."],
   "Retry download": ["Retry download", "重试下载", "重試下載", "ダウンロードを再試行", "Réessayer le téléchargement", "Reintentar descarga"],
   "Retry update check": ["Retry update check", "重试更新检查", "重試更新檢查", "更新の確認を再試行", "Réessayer la vérification de mise à jour", "Reintentar búsqueda de actualizaciones"],
   "Update available": ["Update available", "更新可用", "更新可用", "更新可能", "Mise à jour disponible", "Actualización disponible"],
@@ -29,6 +29,6 @@ export default {
   "Update interrupted": ["Update interrupted", "更新中断", "更新中斷", "中断された更新", "Mise à jour interrompue", "Actualización interrumpida"],
   "Update ready": ["Update ready", "更新就绪", "更新就緒", "更新の準備完了", "Mise à jour prête", "Actualización lista"],
   "Version {value1}": ["Version {value1}", "版本 {value1}", "版本 {value1}", "バージョン {value1}", "Version {value1}", "Versión {value1}"],
-  "{value1} MB download. Android will ask you to confirm installation.": ["{value1} MB download. Android will ask you to confirm installation.", "{value1}MB下载. Android将请您确认安装.", "{value1}MB下載. Android將請您確認安裝.", "{value1} MB ダウンロード。Androidは、インストールを確認するように要求します。", "Téléchargement de {value1} MB. Android vous demandera de confirmer l’installation.", "Descarga de {value1} MB. Android te pedirá que confirmes la instalación."],
+  "{value1} MB download. Android will ask you to confirm installation.": ["{value1} MB download. Android will ask you to confirm installation.", "{value1}MB下载. Android将请您确认安装。", "{value1}MB下載. Android將請您確認安裝。", "{value1} MB ダウンロード。Androidは、インストールを確認するように要求します。", "Téléchargement de {value1} MB. Android vous demandera de confirmer l’installation.", "Descarga de {value1} MB. Android te pedirá que confirmes la instalación."],
   "{value1} of {value2} bytes": ["{value1} of {value2} bytes", "{value2}字节中的{value1}", "{value2}位元組中的{value1}", "{value2}バイトの{value1}", "{value1} de {value2} octets", "{value1} de {value2} bytes"],
 } satisfies Record<string, [string, string, string, string, string, string]>
