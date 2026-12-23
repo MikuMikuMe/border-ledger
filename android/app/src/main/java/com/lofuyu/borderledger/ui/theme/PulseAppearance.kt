@@ -36,8 +36,6 @@ internal fun AppCompatActivity.applyPulseBars(mode: AppearanceMode) {
     }
     val canvas = createConfigurationContext(override).getColor(R.color.pulse_canvas)
     window.setBackgroundDrawable(ColorDrawable(canvas))
-    // Otherwise Android lays a grey sheet behind the three navigation buttons instead of showing the page colour.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
     WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = !dark
         isAppearanceLightNavigationBars = !dark
