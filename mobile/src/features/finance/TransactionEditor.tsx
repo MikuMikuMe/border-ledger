@@ -21,7 +21,7 @@ function editorRecovery(conflict:boolean,failed:boolean,refresh:()=>void) {
  if(conflict)return {message:failed?'Transaction unavailable. Close and refresh Activity to find the latest record.':'This transaction changed elsewhere. Refresh to review the latest values.',onRefresh:refresh};
  return undefined;
 }
-type Props={dark:boolean;transaction:Transaction;controller:FinanceController;operationId:()=>string;onClose():void;onCategoryCleanup(cleanup:CategoryCleanup):Promise<boolean>};
+type Props={dark:boolean;transaction:Transaction;controller:FinanceController;operationId:()=>string;onClose():void;onSaved():void;onCategoryCleanup(cleanup:CategoryCleanup):Promise<boolean>};
 async function reviewLatest(controller:FinanceController,id:string,review:(row:Transaction)=>void,fail:()=>void){
  try{
   const row=await controller.refreshTransaction(id);
@@ -35,7 +35,7 @@ function availableAccounts(controller:FinanceController){
  return controller.snapshot.current().data?.accounts??[];
 }
 
-export function TransactionEditor({dark,transaction,controller,operationId,onClose}:Props) {
+export function TransactionEditor({dark,transaction,controller,operationId,onClose,onSaved}:Props) {
  const retireSavedPayment=useRetireSavedPayment();
  const [latest,setLatest]=useState<Transaction|null>(null);
  const [draft,setDraft]=useState<ManualDraft>(()=>transactionDraft(transaction));
@@ -45,7 +45,7 @@ export function TransactionEditor({dark,transaction,controller,operationId,onClo
   const id=operationId();
   const body={...draft,transactionId:current.id,requestId:id,expectedRevision:current.editRevision,expectedAnnotationRevision:current.revision,note:draft.note.trim()||null};
   await controller.mutation.submit(id,()=>NativeLedger.startManualWrite(id,'edit',JSON.stringify(body)),key=>NativeSession.queryOperation({operationId:key}));
-  if(controller.mutation.current().status==='completed'){retireSavedPayment(current.id);onClose();await controller.reload();}
+  if(controller.mutation.current().status==='completed'){retireSavedPayment(current.id);onSaved();onClose();await controller.reload();}
   else if(controller.mutation.current().status==='revision_conflict')setConflict(true);
  };
  const refresh=()=>reviewLatest(controller,current.id,setLatest,()=>setRefreshFailed(true));

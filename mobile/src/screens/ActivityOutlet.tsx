@@ -186,9 +186,9 @@ function ActivityStatus({dark,rows,retry,ask,visible,selection,evidence}:{eviden
   </View>;
 }
 
-function ActivityEditor({editing,visible,dark,controller,onClose,onCategoryCleanup}:{editing:boolean;visible:Transaction|null;dark:boolean;controller:FinanceControllerInstance;onClose():void;onCategoryCleanup(cleanup:CategoryCleanup):Promise<boolean>}){
+function ActivityEditor({editing,visible,dark,controller,onClose,onSaved,onCategoryCleanup}:{editing:boolean;visible:Transaction|null;dark:boolean;controller:FinanceControllerInstance;onClose():void;onSaved():void;onCategoryCleanup(cleanup:CategoryCleanup):Promise<boolean>}){
   if(!editing||!visible)return null;
-  return <TransactionEditor key={visible.id} dark={dark} transaction={visible} controller={controller} operationId={operationId} onClose={onClose} onCategoryCleanup={onCategoryCleanup}/>;
+  return <TransactionEditor key={visible.id} dark={dark} transaction={visible} controller={controller} operationId={operationId} onClose={onClose} onSaved={onSaved} onCategoryCleanup={onCategoryCleanup}/>;
 }
 
 function openActivityTransaction(controller:FinanceControllerInstance,selectedScope:(row:Transaction)=>boolean,setSelected:(value:Transaction|null)=>void,setDraft:(value:{category:string;note:string})=>void){
@@ -201,11 +201,11 @@ function openActivityTransaction(controller:FinanceControllerInstance,selectedSc
   };
 }
 
-function saveActivityTransaction(controller:FinanceControllerInstance,selected:Transaction|null,draft:{category:string;note:string},setSelected:(value:Transaction|null)=>void){
+function saveActivityTransaction(controller:FinanceControllerInstance,selected:Transaction|null,draft:{category:string;note:string},onSaved:()=>void){
   return ()=>{
     if(!selected)return;
     void controller.annotate(operationId(),selected,draft).then(()=>{
-      if(controller.mutation.current().status==='completed')setSelected(null);
+      if(controller.mutation.current().status==='completed')onSaved();
     });
   };
 }
@@ -269,7 +269,9 @@ export function ActivityOutlet({identity,onAsk,dateLocked,dark,controller,select
   const paymentId=evidence?.paymentId;
   usePaymentRefresh({controller,paymentId,rows,accountId,setSelected,setDraft});
   const openTransaction=openActivityTransaction(controller,inScope,setSelected,setDraft);
-  const saveTransaction=saveActivityTransaction(controller,selected,draft,setSelected);
+  // An edit gives the payment a new revision, so a list from Overview has to be read again to keep it.
+  const onEdited=()=>{if(renewsEvidence(evidence))onRestored?.();};
+  const saveTransaction=saveActivityTransaction(controller,selected,draft,()=>{onEdited();setSelected(null);});
   const deleteTransaction=useDeleteActivityTransaction(translateUi,selected,controller,setSelected);
   const categoryCleanup=activityCategoryCleanup({controller,selected,draft,setSelected,setDraft});
   const comparison=visible?<ActivityComparison dark={dark} visible={visible} ask={ask} controller={controller}/>:null;
@@ -279,5 +281,5 @@ export function ActivityOutlet({identity,onAsk,dateLocked,dark,controller,select
     actions={<RecentlyDeleted dark={dark} controller={controller} operationId={operationId} onRestored={onRestored}/>}
     onRetry={()=>{void controller.reload();}} onFilter={filters=>{void controller.filterActivity(filters);}} onOpen={openTransaction}
     onLoadMore={()=>{void controller.loadActivity(true);}} onEdit={()=>setEditing(true)} onDelete={deleteTransaction} onClose={()=>setSelected(null)} onDraft={setDraft} onSave={saveTransaction} onCategoryCleanup={categoryCleanup}/>
-    <ActivityEditor editing={editing} visible={visible} dark={dark} controller={controller} onClose={()=>{setEditing(false);setSelected(null);}} onCategoryCleanup={categoryCleanup}/></>;
+    <ActivityEditor editing={editing} visible={visible} dark={dark} controller={controller} onClose={()=>{setEditing(false);setSelected(null);}} onSaved={onEdited} onCategoryCleanup={categoryCleanup}/></>;
 }

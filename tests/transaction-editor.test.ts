@@ -25,13 +25,13 @@ describe('transaction editor',()=>{
  it('submits edited fields and both revisions through the operation journal',async()=>{
   const transaction={id:'tx',occurredAt:'2026-10-25',currency:'CAD',signedMinorUnits:'1234',sourceAmountMinor:'-1234',merchant:'Store',accountId:'account',accountLabel:null,status:'confirmed',sourceLabel:'manual',category:'Food',note:null,kind:'expense',revision:2,editRevision:3};
   const controller={snapshot:{current:()=>({data:{accounts:[{id:'account',displayName:'Bank',institution:null,currencies:['CAD']}]}})},mutation:{current:()=>({blocked:false,status:'completed'}),submit:async(_:string,write:()=>Promise<unknown>)=>write()},reload:vi.fn()};
-  const close=vi.fn();let tree:any;
-  await act(async()=>{tree=create(React.createElement(TransactionEditor,{dark:false,transaction,controller,operationId:()=> 'operation_12345678',onClose:close,onCategoryCleanup:async()=>true}));});
+  const close=vi.fn(),saved=vi.fn();let tree:any;
+  await act(async()=>{tree=create(React.createElement(TransactionEditor,{dark:false,transaction,controller,operationId:()=> 'operation_12345678',onClose:close,onSaved:saved,onCategoryCleanup:async()=>true}));});
   act(()=>tree.root.findByProps({accessibilityLabel:'Merchant'}).props.onChangeText('New store'));
   await act(async()=>{tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.onPress();await Promise.resolve();});
   const [id,action,body]=api.write.mock.calls[0] as unknown as [string,string,string];
   expect(id).toBe('operation_12345678');expect(action).toBe('edit');expect(JSON.parse(body)).toMatchObject({merchant:'New store',transactionId:'tx',expectedRevision:3,expectedAnnotationRevision:2,amount:'12.34'});
-  expect(close).toHaveBeenCalled();expect(controller.reload).toHaveBeenCalled();act(()=>tree.unmount());
+  expect(saved).toHaveBeenCalledOnce();expect(close).toHaveBeenCalled();expect(controller.reload).toHaveBeenCalled();act(()=>tree.unmount());
  });
  it('keeps every edited field after a rejected save and permits another attempt',async()=>{
   const transaction={id:'tx',occurredAt:'2026-10-25',currency:'CAD',signedMinorUnits:'1234',sourceAmountMinor:'-1234',merchant:'Store',accountId:'account',accountLabel:null,status:'confirmed',sourceLabel:'manual',category:'Food',note:null,kind:'expense',revision:2,editRevision:3};

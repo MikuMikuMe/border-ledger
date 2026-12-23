@@ -22,6 +22,7 @@ vi.mock('../mobile/src/features/finance/FinanceViews',()=>({
   ActivityView:({actions}:any)=>actions,
 }));
 const {ActivityOutlet}=await import('../mobile/src/screens/ActivityOutlet');
+const {TransactionEditor}=await import('../mobile/src/features/finance/TransactionEditor');
 const {ActivityView}=await import('../mobile/src/features/finance/FinanceViews');
 const {MutationGate}=await import('../mobile/src/features/finance/model');
 const {askCopy}=await import('../shared/i18n/ask');
@@ -47,11 +48,12 @@ async function setup(scope:EvidenceScope=evidence,refresh:Record<string,unknown>
   await mutation.recover(async()=>[]);
   const items:typeof transaction[]=[];
   const reload=vi.fn(async()=>{items.push(transaction,{...transaction,id:'outside',occurredAt:march.to+'T12:00:00Z'});});
-  const controller={...refresh,mutation,reload,activityFilters:{query:'Juniper'},activityFacetRows:items,
+  const annotate=vi.fn(async()=>{await mutation.submit('edit',async()=>({operationId:'edit',kind:'annotate',status:'completed'}) as never,vi.fn());await reload();});
+  const controller={...refresh,mutation,reload,annotate,activityFilters:{query:'Juniper'},activityFacetRows:items,
     activity:{current:():any=>({phase:'ready',data:{items}})},report:{current:()=>({})},snapshot:{current:()=>({})}};
   const onAsk=vi.fn(),setSelected=vi.fn(),setDraft=vi.fn();
-  const render=(userId:string,evidence=scope)=>React.createElement(ActivityOutlet,{controller,evidence,onAsk,setSelected,setDraft,
-    dark:false,selected:null,draft:{},identity:{userId,ledgerId:march.ledgerId}});
+  const render=(userId:string,evidence=scope,selected:unknown=null)=>React.createElement(ActivityOutlet,{controller,evidence,onAsk,setSelected,setDraft,
+    dark:false,selected,draft:{category:'Travel',note:''},identity:{userId,ledgerId:march.ledgerId}});
   await act(async()=>{tree=create(render(march.ownerId));});
   const view=()=>tree.root.findByType(ActivityView).props;
   const press=(label:string)=>act(async()=>tree.root.find((node:any)=>node.props.label?.startsWith(label)||node.props.accessibilityLabel===label).props.onPress());
@@ -131,6 +133,26 @@ it('rejects an old payment revision even when the new report itself is valid',as
   expect(view().evidenceById.get('tx')).toEqual(original);
   expect(view().state.data.items).toEqual([]);
   expect(view().facetRows).toEqual([]);
+});
+// The first report still holds the payment as it was before the edit.
+const opened={...transaction,editRevision:0};
+it.each(['quick note','full editor'])('keeps an edited payment in a list opened from Overview: %s',async(way)=>{
+  const {view,reload,render}=await setup();
+  await act(async()=>tree.update(render(march.ownerId,evidence,opened)));
+  if(way==='quick note')await act(async()=>view().onSave());
+  else{
+    act(()=>view().onEdit());
+    await act(async()=>{tree.root.findByType(TransactionEditor).props.onSaved();await reload();});
+  }
+  expect(api.readReportEvidence).toHaveBeenCalledTimes(2);
+  expect(view().state.data.items).toEqual([transaction]);
+});
+it('leaves a list with a fixed report as it is after an edit',async()=>{
+  const {view,render}=await setup({...evidence,budgetRevision:1});
+  await act(async()=>tree.update(render(march.ownerId,{...evidence,budgetRevision:1},opened)));
+  const reads=api.readReportEvidence.mock.calls.length;
+  await act(async()=>view().onSave());
+  expect(api.readReportEvidence).toHaveBeenCalledTimes(reads);
 });
 it('discards a late refresh after owner change',async()=>{
   const {view,restore,render}=await setup();
