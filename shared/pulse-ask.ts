@@ -57,6 +57,20 @@ async function readChart(selection:ChartSelection,read:AskReader,signal?:AbortSi
   return chart;
 }
 
+async function requiredChart(selection:ChartSelection,read:AskReader,signal?:AbortSignal){
+  const chart=await readChart(selection,read,signal);
+  if(!chart||signal?.aborted)throw Error('scope');
+  return chart;
+}
+
+async function currentChart(selection:ChartSelection,read:AskReader,signal?:AbortSignal){
+  const all=await requiredChart(selection,read,signal);
+  // Without a currency for totals, answer in the one that Overview shows first.
+  const only=all.lanes.length>1?originalLane(all):undefined;
+  if(!only)return all;
+  return requiredChart({...selection,revision:undefined,coverage:undefined,filters:{...selection.filters,currency:only}},read,signal);
+}
+
 async function previousChart(selection:ChartSelection,evidence:EvidenceScope,read:AskReader,signal?:AbortSignal){
   if([evidence.day,evidence.paymentId,evidence.budgetMode].some(Boolean))return null;
   const window=previousChartPeriod(selection,evidence.periodKey??'custom');
@@ -92,12 +106,7 @@ async function readPlan(evidence:EvidenceScope,selection:ChartSelection,rows:rea
 export async function askFacts(identity:AskIdentity,evidence:EvidenceScope,read:AskReader,options:ReadOptions={}){
   const {signal}=options;
   const selection=askSelection(identity,evidence);
-  const all=await readChart(selection,read,signal);
-  if(!all||signal?.aborted)throw Error('scope');
-  // Without a currency for totals, answer in the one that Overview shows first.
-  const only=all.lanes.length>1?originalLane(all):undefined;
-  const current=only?await readChart({...selection,revision:undefined,coverage:undefined,filters:{...selection.filters,currency:only}},read,signal):all;
-  if(!current||signal?.aborted)throw Error('scope');
+  const current=await currentChart(selection,read,signal);
   const {rows,currency}=selectedRows(current,evidence);
   const budget=await readPlan(evidence,selection,rows,options);
   const previous=await previousChart(current.scope,evidence,read,signal);

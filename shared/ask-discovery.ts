@@ -67,18 +67,24 @@ function safePayment(row:ReportEvidenceRow){
 
 export type Puzzle={kind:'sum'|'busiest';rows:ReportEvidenceRow[];key:string};
 const spent=(row:ReportEvidenceRow)=>safePayment(row)&&row.kind==='expense'&&(evidenceAmount(row)??0)>0;
+function differentShops(rows:ReportEvidenceRow[]){
+  return new Set(rows.map(row=>shopKey(row.merchant))).size===rows.length;
+}
 function twoMakeThird(rows:ReportEvidenceRow[]){
   const byAmount=new Map(rows.map(row=>[evidenceAmount(row)!,row]));
   for(let i=0;i<rows.length;i++)for(const second of rows.slice(i+1)){
     const third=byAmount.get(evidenceAmount(rows[i])!+evidenceAmount(second)!);
-    if(third&&new Set([rows[i],second,third].map(row=>shopKey(row.merchant))).size===3)return [rows[i],second,third];
+    if(third&&differentShops([rows[i],second,third]))return [rows[i],second,third];
   }
+}
+function purchasesByDay(rows:readonly ReportEvidenceRow[]){
+  const days=new Map<string,ReportEvidenceRow[]>();
+  for(const row of rows)if(row.kind==='expense')days.set(row.date,[...days.get(row.date)??[],row]);
+  return [...days.values()];
 }
 // Every purchase counts towards the busiest day. It stays unasked when that day holds a payment it may not show.
 function busiestDay(all:readonly ReportEvidenceRow[]){
-  const days=new Map<string,ReportEvidenceRow[]>();
-  for(const row of all)if(row.kind==='expense')days.set(row.date,[...days.get(row.date)??[],row]);
-  const [first,second]=[...days.values()].sort((a,b)=>b.length-a.length);
+  const [first,second]=purchasesByDay(all).sort((a,b)=>b.length-a.length);
   if(!(first?.length>=2&&first.length>(second?.length??0)))return;
   if(first.every(spent))return first;
 }
@@ -114,11 +120,15 @@ function ranking(rows:readonly ReportEvidenceRow[]){
   return {first,second};
 }
 
+function hasRefund(rows:readonly ReportEvidenceRow[],{merchant}:ReportEvidenceRow){
+  return rows.some(row=>row.convertedMinorUnits!<0&&shopKey(row.merchant)===shopKey(merchant));
+}
+
 function crossing(rows:readonly ReportEvidenceRow[],first:{name:string;amount:number},second:number){
   const purchase=rows.slice().reverse().find(row=>row.kind==='expense');
   if(purchase?.category!==first.name)return;
   // Without a refunded purchase, its refund would be gone too.
-  if(rows.some(row=>row.convertedMinorUnits!<0&&shopKey(row.merchant)===shopKey(purchase.merchant)))return;
+  if(hasRefund(rows,purchase))return;
   const without=first.amount-purchase.convertedMinorUnits!;
   if(without>=second||!Number.isSafeInteger(without))return;
   return {purchase,without};

@@ -71,13 +71,16 @@ function chartLane({scope, rows}: Evidence, currency: string) {
   return { currency, rows, points, select, range, coveredMinor, totalMinor };
 }
 
+function laneCurrencies(rows: Evidence['rows'], unit: string | null) {
+  return unit ? [unit] : [...new Set(rows.map(row => row.currency))].sort();
+}
+
 export function chartSeries(payload: unknown, selection: ChartSelection) {
   const evidence = chartEvidence(payload, selection);
   if (!evidence) return null;
   const {scope, rows} = evidence;
   const unit = scope.reportingCurrency ?? scope.filters.currency;
-  const currencies = unit ? [unit] : [...new Set(rows.map(row => row.currency))].sort();
-  const lanes = currencies.map(currency => chartLane({
+  const lanes = laneCurrencies(rows, unit).map(currency => chartLane({
     scope, rows: unit ? rows : rows.filter(row => row.currency === currency),
   }, currency));
   return { scope, lanes, totalMinor: lanes.length === 1 ? lanes[0].totalMinor : null };

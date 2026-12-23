@@ -132,14 +132,20 @@ const copy={
 // Other plain ways to ask for the total of this view. None names a period, a shop or a category.
 const totals=[['total','What is the total?','What is my total?','What did I spend?','How much have I spent?','Total spending'],['总额','总共多少？','一共花了多少？','我总共花了多少？'],['總額','總共多少？','一共花了多少？','我總共花了多少？'],['合計','合計は？','合計はいくら？'],['Quel est le total ?','Combien ai-je dépensé au total ?'],['¿Cuál es el total?','¿Cuánto he gastado?','¿Cuánto gasté en total?']];
 const plain=(text:string)=>text.toLowerCase().replace(/[\s?？¿.!。！’']+/gu,' ').trim();
+function coversThisMonth({to,timeZone}:NonNullable<EvidenceScope['selection']>){
+  return to.startsWith(getReportWindows(new Date(),timeZone as ReportingTimezone)[0].end.slice(0,7));
+}
+function knownQuestions({budgetMode,selection}:EvidenceScope){
+  if(!budgetMode)return [copy.changed,copy.spent,copy.highest,...totals];
+  const thisMonth=selection&&coversThisMonth(selection);
+  return [copy.left,copy.leftHere,copy.spent,...(thisMonth?[copy.canSpend]:[])];
+}
 // Only these questions are answered by the total or the plan. Showing either under any other question would mislead.
-export function understands(question:string,{budgetMode,selection}:EvidenceScope){
+export function understands(question:string,evidence:EvidenceScope){
   if(isExclusion(question))return true;
-  if(!budgetMode&&isPart(question))return true;
-  const category=selection?.filters.category??'';
-  const thisMonth=selection?.to.startsWith(getReportWindows(new Date(),selection.timeZone as ReportingTimezone)[0].end.slice(0,7));
-  const known=budgetMode?[copy.left,copy.leftHere,copy.spent,...(thisMonth?[copy.canSpend]:[])]:[copy.changed,copy.spent,copy.highest,...totals];
-  return known.some(row=>row.some(text=>plain(text.replace('{}',()=>category))===plain(question)));
+  if(!evidence.budgetMode&&isPart(question))return true;
+  const category=evidence.selection?.filters.category??'';
+  return knownQuestions(evidence).some(row=>row.some(text=>plain(text.replace('{}',()=>category))===plain(question)));
 }
 
 // Each kind of fact, and where it stands in the text that is sent. The first and the totals are always there.
@@ -217,11 +223,11 @@ export function askCopy(locale:Locale){
     const prior=answer.comparison?.previousScope;
     return prior && answer.delta!==null?signed(answer.delta,answer.currency)+' · '+t('prior')+' '+analysisPeriodLabel(prior.from,prior.to,locale):t('missing');
   }
-  function plan(budget:NonNullable<AskAnswer['budget']>,total:number,unit:string){
+  function plan(budget:Budget,total:number,unit:string){
     const {mode,planned,remaining}=budget;
     const funded=mode==='envelope';
     const opening=funded?budgetSum([remaining,total,-planned]):0;
-    const basis=budgetBasis(funded,total,planned,opening).map(t).join(' ')
+    const basis=budgetBasis(budget,{total,opening}).map(t).join(' ')
       .replace('{spent}',amount(Math.abs(total),unit)).replace('{planned}',amount(planned,unit)).replace('{opening}',amount(opening,unit));
     const balance=funded?['inFund','short'] as const:['inPlan','over'] as const;
     const outcome=t(balance[Number(remaining<0)]).replace('{remaining}',amount(Math.abs(remaining),unit));
@@ -230,7 +236,9 @@ export function askCopy(locale:Locale){
   return {t,signed,amount,scope,day,period,included,answered,details,outgoing,looked,starters,welcome,headline,puzzleLine,limit,unanswered,comparison,plan};
 }
 
-function budgetBasis(funded:boolean,total:number,planned:number,opening:number):(keyof typeof copy)[]{
+type Budget=NonNullable<AskAnswer['budget']>;
+function budgetBasis({mode,planned}:Budget,{total,opening}:{total:number;opening:number}):(keyof typeof copy)[]{
+  const funded=mode==='envelope';
   if(!opening&&total>=0&&total<=planned)return [funded?'spentFund':'spentPlan'];
   const lines:(keyof typeof copy)[]=[funded?'assignment':'target',total<0?'refund':'net'];
   if(opening)lines.push('opening');

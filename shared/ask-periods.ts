@@ -23,7 +23,8 @@ export function askPeriods(evidence:EvidenceScope|undefined,choose:(value:Chosen
   return choices.map(({label,...item})=>({key:label,label,selected:selection.from===item.from&&selection.to===item.to,onSelect:()=>choose(item)}));
 }
 export function withPeriod(evidence:EvidenceScope|undefined,chosen:ChosenPeriod|null){
-  if(!evidence?.selection||!chosen||!wholePeriod(evidence))return evidence;
+  if(!evidence?.selection||!chosen)return evidence;
+  if(!wholePeriod(evidence))return evidence;
   const {key,from,to}=chosen;
   return {returnKey:evidence.returnKey,periodKey:key,selection:{...evidence.selection,from,to,revision:undefined,coverage:undefined}};
 }

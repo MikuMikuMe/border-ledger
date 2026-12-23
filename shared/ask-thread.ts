@@ -72,12 +72,15 @@ const cut=(text:string,limit:number)=>text.length<=limit?text:Array.from(text.sl
 const bytes=(value:unknown)=>encodeURIComponent(JSON.stringify(value)).replace(/%../g,'-').length;
 // One request holds 16 KB, and the next question may need 6 KB of it.
 const historyBytes=8000;
+function withdrawn(shared:typeof disabled,fields:typeof disabled){
+  return shared.merchantSummary&&!fields.merchantSummary||shared.transactionDetails&&!fields.transactionDetails;
+}
 // Only what this provider already received, and nothing the user has since stopped sharing.
 function earlierTurns(turns:readonly Turn[],{provider,revision}:Provider,fields:typeof disabled){
   const history:PulseTurn[]=[];
   for(const {question,explanation,shared} of [...turns].reverse()){
     if(!explanation||!shared||!matches(shared,{provider,revision}))continue;
-    if(shared.merchantSummary&&!fields.merchantSummary||shared.transactionDetails&&!fields.transactionDetails)continue;
+    if(withdrawn(shared,fields))continue;
     const next=[{question:cut(question,turnLimits.question),answer:cut(explanation,turnLimits.answer)},...history];
     if(next.length>turnLimits.turns||bytes(next)>historyBytes)break;
     history.splice(0,history.length,...next);
@@ -91,6 +94,10 @@ type Fields=typeof disabled;
 const both=(a:Fields,b:Fields):Fields=>({merchantSummary:a.merchantSummary&&b.merchantSummary,transactionDetails:a.transactionDetails&&b.transactionDetails});
 
 const sharedFields=({shared}:Turn):Fields=>({merchantSummary:!!shared?.merchantSummary,transactionDetails:!!shared?.transactionDetails});
+
+function kept({memory}:Turn){
+  return memory==='saving'||memory==='saved';
+}
 
 function scopeKey(answer:AskAnswer){
   return JSON.stringify([answer.scope,answer.comparison?.previousScope]);
@@ -386,16 +393,19 @@ export class AskThread {
     const text=turn.reply?.remember,prefs=this.prefs;
     // Saving changes the settings, and the server drops an answer when they change while it is on its way.
     if(!text||this.busy)return;
-    if(turn.memory==='saving'||turn.memory==='saved')return;
+    if(kept(turn))return;
     if(!yes||!prefs){turn.memory=yes?'failed':'declined';this.render();return;}
     turn.memory='saving';
     this.render();
+    turn.memory=await this.saveNote(text,prefs);
+    this.render();
+  }
+  private async saveNote(text:string,prefs:PulsePreferenceSession){
     try{
       const pending=await prefs.review({remember:{value:{type:'note',text},origin:'approved',expiresAt:Math.floor(Date.now()/1000)+365*86400}});
       this.seen=preferenceVersion(await pending.approve());
-      turn.memory='saved';
-    }catch{turn.memory='failed';}
-    this.render();
+      return 'saved';
+    }catch{return 'failed';}
   }
   private stale(signal:AbortSignal,draft:string){
     return signal.aborted || this.draft!==draft || !this.canPreview;
