@@ -148,13 +148,17 @@ function removalConfirmed(result: Record<string, unknown>) {
   return !result.pending && !result.error_code && !result.error;
 }
 
+// Plaid's documented reply for an Item that is already gone, for example when an earlier removal answer was lost.
+function alreadyRemoved(status: number, result: Record<string, unknown>) {
+  return status === 400 && result.error_type === 'ITEM_ERROR' && result.error_code === 'ITEM_NOT_FOUND';
+}
+
 export async function removePlaidItem(env: PlaidProviderEnv, accessToken: string) {
   const response = await fetch(providerRequest(env, '/item/remove', { access_token: accessToken }));
-  if (response.status !== 200) throw new Error('provider_revoke_failed');
-  const result = await response.json();
-  if (!isRecord(result) || !removalConfirmed(result)) {
-    throw new Error('provider_revoke_failed');
-  }
+  const result: unknown = await response.json().catch(() => null);
+  if (!isRecord(result)) throw new Error('provider_revoke_failed');
+  if (alreadyRemoved(response.status, result)) return;
+  if (response.status !== 200 || !removalConfirmed(result)) throw new Error('provider_revoke_failed');
 }
 
 export function createPlaidProvider(env: PlaidProviderEnv): PlaidProvider {

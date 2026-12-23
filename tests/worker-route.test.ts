@@ -35,6 +35,14 @@ describe('Worker route boundaries', () => {
     {status:200,body:{removed:'false'},confirmed:false},
     {status:200,body:null,confirmed:false},
     {status:503,body:{},confirmed:false},
+    {status:400,body:{error_type:'ITEM_ERROR',error_code:'ITEM_NOT_FOUND'},confirmed:true},
+    {status:400,body:{error_type:'INVALID_REQUEST',error_code:'ITEM_NOT_FOUND'},confirmed:false},
+    {status:500,body:{error_type:'ITEM_ERROR',error_code:'ITEM_NOT_FOUND'},confirmed:false},
+    {status:200,body:{error_type:'ITEM_ERROR',error_code:'ITEM_NOT_FOUND'},confirmed:false},
+    {status:400,body:{error_type:'ITEM_ERROR',error_code:'ITEM_CONCURRENTLY_DELETED'},confirmed:false},
+    {status:400,body:{error_type:'ITEM_ERROR',error_code:'ITEM_LOGIN_REQUIRED'},confirmed:false},
+    {status:400,body:{error_type:'INVALID_INPUT',error_code:'INVALID_ACCESS_TOKEN'},confirmed:false},
+    {status:400,body:null,confirmed:false},
   ])('deletes the Plaid credential only after confirmed removal $status $body', async ({status,body,confirmed}) => {
     const sealed = await encryptAccessToken('access-token', encryptionKey);
     const fixture=createSqliteD1Fixture();const db=fixture.db;
@@ -73,6 +81,11 @@ describe('Worker route boundaries', () => {
         expect(await response.json()).toMatchObject({ disconnected:false, code:'provider_revoke_failed' });
         expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).not.toBeNull();
         expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnecting'});
+        // The stored credential still works for another try, also when the lost answer had removed the Item.
+        [status,body]=[400,{error_type:'ITEM_ERROR',error_code:'ITEM_NOT_FOUND'}];
+        expect(await (await disconnect()).json()).toEqual({disconnected:true,itemId:'item-1'});
+        expect(await db.prepare("SELECT item_id FROM plaid_items WHERE item_id='item-1'").first()).toBeNull();
+        expect(await db.prepare("SELECT lifecycle FROM sync_state WHERE connection_id='plaid:item-1'").first()).toEqual({lifecycle:'disconnected'});
         return;
       }
       expect(response.status).toBe(200);
