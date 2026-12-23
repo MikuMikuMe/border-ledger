@@ -88,13 +88,19 @@ function Ranking({answer}:{answer:Turn['answer']}){
   </li>)}</ol>;
 }
 
+function SpendingFigure({answer}:{answer:Turn['answer']}){
+  const {amount,comparison}=useAskCopy();
+  if(answer.focus?.ranking)return <Ranking answer={answer}/>;
+  return <><strong className="ask-total">{amount(answer.total,answer.currency)}</strong><p className="ask-change">{comparison(answer)}</p></>;
+}
+
 function SpendingAnswer({answer,thread}:{answer:Turn['answer'];thread:AskThread}){
-  const {t,amount,comparison,answered,headline}=useAskCopy();
-  const {scenario,currency,total,focus}=answer,line=headline(answer);
+  const {t,answered,headline}=useAskCopy();
+  const {scenario,focus}=answer,line=headline(answer);
   return <>
     <small>{answered(thread.context.evidence,answer)} · {scenario?t('scenario')+' · '+t('exclude')+' '+scenario:t('actual')}</small>
     {line&&<h4>{line}</h4>}
-    {focus?.ranking?<Ranking answer={answer}/>:<><strong className="ask-total">{amount(total,currency)}</strong><p className="ask-change">{comparison(answer)}</p></>}
+    <SpendingFigure answer={answer}/>
     {!scenario&&!focus&&<MerchantChanges answer={answer} thread={thread}/>}
   </>;
 }
@@ -122,12 +128,13 @@ function MemoryCard({turn,thread}:Omit<AnswerProps,'onEvidence'>){
   const {t}=useAskCopy(),text=turn.reply?.remember;
   if(!text||turn.memory==='declined')return null;
   if(turn.memory==='saved')return <small role="status">{t('rememberSaved')}</small>;
+  const locked=thread.busy||turn.memory==='saving';
   return <div className="ask-card">
     <small>{t('remember')}</small><strong>{text}</strong>
     {turn.memory==='failed'&&<p role="alert">{t('rememberFailed')}</p>}
     <div className="ask-actions">
-      <button type="button" disabled={thread.busy||turn.memory==='saving'} onClick={()=>void thread.keep(turn,true)}>{t('rememberYes')}</button>
-      <button type="button" disabled={thread.busy||turn.memory==='saving'} onClick={()=>void thread.keep(turn,false)}>{t('rememberNo')}</button>
+      <button type="button" disabled={locked} onClick={()=>void thread.keep(turn,true)}>{t('rememberYes')}</button>
+      <button type="button" disabled={locked} onClick={()=>void thread.keep(turn,false)}>{t('rememberNo')}</button>
     </div>
   </div>;
 }
@@ -171,22 +178,27 @@ function SpokenAnswer(props:AnswerProps){
   </>;
 }
 
+function LedgerAnswer(props:AnswerProps&{last:boolean}){
+  const {turn,thread,last}=props;
+  const {t,limit}=useAskCopy();
+  const note=limit(turn,thread.context.evidence);
+  return <>
+    {note&&<p>{note}</p>}
+    <AnswerBody turn={turn} thread={thread}/>
+    <Payments {...props}/>
+    {last&&thread.context.config&&!turn.answer.budget&&<button type="button" className="ask-link" disabled={thread.sharingLocked} onClick={()=>void thread.explain(turn.question)}>{t('explain')}<ArrowUpRight aria-hidden="true" size={18}/></button>}
+  </>;
+}
+
 function Answer(props:AnswerProps){
   const {turn,thread}=props;
-  const {t,limit}=useAskCopy();
-  const {question,explanation,answer}=turn;
-  const note=limit(turn,thread.context.evidence),last=thread.turns.at(-1)===turn;
+  const last=thread.turns.at(-1)===turn;
   const top=useRef<HTMLElement>(null);
   // Bring a new question to the top, with its answer below it.
   useLayoutEffect(()=>{if(last&&!thread.returned)top.current?.scrollIntoView?.({block:'start'});},[]);
   return <article ref={top}>
-    <h3 className="ask-question">{question}</h3>
-    {explanation?<SpokenAnswer {...props}/>:<>
-      {note&&<p>{note}</p>}
-      <AnswerBody turn={turn} thread={thread}/>
-      <Payments {...props}/>
-      {last&&thread.context.config&&!answer.budget&&<button type="button" className="ask-link" disabled={thread.sharingLocked} onClick={()=>void thread.explain(question)}>{t('explain')}<ArrowUpRight aria-hidden="true" size={18}/></button>}
-    </>}
+    <h3 className="ask-question">{turn.question}</h3>
+    {turn.explanation?<SpokenAnswer {...props}/>:<LedgerAnswer {...props} last={last}/>}
   </article>;
 }
 
@@ -280,15 +292,20 @@ function RequestReview({thread,review}:{thread:AskThread;review:NonNullable<AskT
   </article>;
 }
 
-function PeriodChoice({thread,periods}:{thread:AskThread;periods?:AskPeriod[]}){
-  const {t,scope}=useAskCopy(),label=scope(thread.context.evidence);
-  if(!periods)return <span className="ask-period"><CalendarDays aria-hidden="true" size={18}/>{label}</span>;
+function PeriodSelect({label,periods,disabled}:{label:string;periods:AskPeriod[];disabled:boolean}){
+  const {t}=useAskCopy();
   const selected=periods.find(item=>item.selected);
-  return <label className="ask-period"><CalendarDays aria-hidden="true" size={18}/><select aria-label={t('period')} disabled={thread.busy} value={selected?.key??''}
-      onChange={event=>periods.find(item=>item.key===event.target.value)?.onSelect()}>
-      {!selected&&<option value="">{label}</option>}
-      {periods.map(item=><option key={item.key} value={item.key}>{item.selected?label:t(item.label)}</option>)}
-    </select><ChevronDown aria-hidden="true" size={16}/></label>;
+  return <select aria-label={t('period')} disabled={disabled} value={selected?.key??''}
+    onChange={event=>periods.find(item=>item.key===event.target.value)?.onSelect()}>
+    {!selected&&<option value="">{label}</option>}
+    {periods.map(item=><option key={item.key} value={item.key}>{item.selected?label:t(item.label)}</option>)}
+  </select>;
+}
+
+function PeriodChoice({thread,periods}:{thread:AskThread;periods?:AskPeriod[]}){
+  const {scope}=useAskCopy(),label=scope(thread.context.evidence);
+  if(!periods)return <span className="ask-period"><CalendarDays aria-hidden="true" size={18}/>{label}</span>;
+  return <label className="ask-period"><CalendarDays aria-hidden="true" size={18}/><PeriodSelect label={label} periods={periods} disabled={thread.busy}/><ChevronDown aria-hidden="true" size={16}/></label>;
 }
 
 function ScopeRow({thread,periods}:{thread:AskThread;periods?:AskPeriod[]}){
