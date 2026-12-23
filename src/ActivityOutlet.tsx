@@ -33,7 +33,7 @@ type Props = {
   onAsk?:HomeNavigation['ask'];
   accounts:AppAccount[]; transactions:Transaction[]; onExport(filter?:ExportFilter):void; cancelExport?():void; api:LedgerApi; onChanged():Promise<void>;
   entry:{fromOverview?:boolean;refreshActivity?:boolean;filters?:Filters&{more?:More}; evidence?:EvidenceScope; focus?:string; scroll?:number; notice?:PaymentNotice; deletedPayment?:DeletedPayment};
-  openPayment(id:string):void; closePayment(change?:PaymentChange,deleted?:DeletedPayment):void;
+  openPayment(id:string):void; closePayment(change?:PaymentChange):void;
 };
 
 type ScopeRead={rows:ActivityRows;refresh?:()=>Promise<void>};

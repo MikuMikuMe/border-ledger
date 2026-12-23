@@ -21,10 +21,12 @@ export const amountRule='Amounts are exact decimals in their stated currency. Re
 
 const space='[ \u00a0\u202f]';
 const amounts=new RegExp(`((?:\\b[A-Z]{3}|[$€£¥])${space}?)?(\\d{1,3}(?:${space}\\d{3})+(?:[.,]\\d{1,3})?(?!\\d)|\\d[\\d.,]*\\d|\\d)(${space}?(?:[A-Z]{3}\\b|[$€£¥元円]))?`,'g');
-const digits=(text:string)=>text.replace(/\D/g,'').replace(/^0+(?=\d)/,'');
+// An amount as somebody wrote it.
+type Written=string;
+const digits=(text:Written)=>text.replace(/\D/g,'').replace(/^0+(?=\d)/,'');
 // “1,234.56”, “1.234,56” and “1 234,56” are the same amount. “1,234,567” and “1.234.567” have no decimals.
 const thousands=/^\d{1,3}([.,])\d{3}(?:\1\d{3})*$/;
-function plainNumber(value:string){
+function plainNumber(value:Written){
   if(!/[.,]\d{1,3}$/.test(value)||thousands.test(value))return digits(value);
   const last=Math.max(value.lastIndexOf('.'),value.lastIndexOf(',')),tail=value.slice(last+1);
   const cents=tail.replace(/0+$/,'');
@@ -38,7 +40,7 @@ function numbers(text:string){
     return {value,small,money:Boolean(before||after)||/[.,]\d{2,3}$/.test(number)||Number(value)>=1000&&!/^20\d\d$/.test(value)};
   });
 }
-const thousandths=(value:string)=>Math.round(Math.abs(Number(value))*1000);
+const thousandths=(value:Written)=>Math.round(Math.abs(Number(value))*1000);
 // An amount counts as known when it was sent or typed, or is the sum or difference of two such amounts.
 // A typed number that may be a count, such as "3 days", only counts as itself.
 export function unknownAmounts(answer:string,prompt:string,typed=''){
