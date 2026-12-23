@@ -290,8 +290,7 @@ function moneyDetails(payload: Record<string, unknown>): string | null {
 
 function previewDetails(payload: Record<string, unknown> | null): string | null {
   if (!payload) return null;
-  const transition = modeTransitionDetails(payload);
-  if (transition) return transition;
+  if (modeTransitionPreview(payload)) return null;
   const instrument = instrumentDetails(payload);
   if (instrument) return instrument;
   const money = moneyDetails(payload);
@@ -303,25 +302,21 @@ function hasPreviewValue(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '';
 }
 
-function transitionOpeningDetails(payload: Record<string, unknown>): string {
-  const openingPositions = Array.isArray(payload.openingPositions) ? payload.openingPositions.length : 0;
-  if (openingPositions > 0) {
-    return ` · ${openingPositions} opening position${openingPositions === 1 ? '' : 's'}`;
-  }
-  if (hasPreviewValue(payload.openingCashMinor)) return ' · opening cash';
-  if (hasPreviewValue(payload.openingValueMinor)) return ' · opening value';
-  return '';
-}
-
-function modeTransitionDetails(payload: Record<string, unknown>): string | null {
+type CsvTransition = { accountId: string | null; fromMode: string; toMode: string; effectiveDate: string | null; openingPositions: number; openingCash: boolean; openingValue: boolean };
+function modeTransitionPreview(payload: Record<string, unknown> | null): CsvTransition | null {
+  if (!payload) return null;
   const fromMode = nullableString(payload.fromMode);
   const toMode = nullableString(payload.toMode);
   if (!fromMode || !toMode) return null;
-  const account = nullableString(payload.accountId);
-  const effectiveDate = nullableString(payload.effectiveDate ?? payload.date);
-  const accountPrefix = account ? `Account ${account} · ` : '';
-  const effectiveSuffix = effectiveDate ? ` · effective ${effectiveDate}` : '';
-  return `${accountPrefix}${fromMode} → ${toMode}${effectiveSuffix}${transitionOpeningDetails(payload)}`;
+  return {
+    accountId: nullableString(payload.accountId),
+    fromMode,
+    toMode,
+    effectiveDate: nullableString(payload.effectiveDate ?? payload.date),
+    openingPositions: Array.isArray(payload.openingPositions) ? payload.openingPositions.length : 0,
+    openingCash: hasPreviewValue(payload.openingCashMinor),
+    openingValue: hasPreviewValue(payload.openingValueMinor),
+  };
 }
 
 export function decodeWealthSnapshot(raw: string): WealthWireSnapshot {
@@ -388,7 +383,7 @@ export function decodeWealthCsvPreview(raw: string): WealthWireSnapshot['csv'] {
     return {
       rowId: asString(row.rowId, 'preview row id'), rowIndex: nullableNumber(row.rowIndex) ?? 0,
       recordType: nullableString(row.recordType), record: objectOrNull(row.record), event: objectOrNull(row.event),
-      date: nullableString(payload?.date ?? payload?.asOf ?? payload?.effectiveDate), kind: nullableString(payload?.kind), accountId: nullableString(payload?.accountId ?? payload?.fromAccountId), details: previewDetails(payload),
+      date: nullableString(payload?.date ?? payload?.asOf ?? payload?.effectiveDate), kind: nullableString(payload?.kind), accountId: nullableString(payload?.accountId ?? payload?.fromAccountId), details: previewDetails(payload), transition: modeTransitionPreview(payload),
       error: nullableString(row.error), duplicateOf: nullableString(row.duplicateOf),
     };
   });

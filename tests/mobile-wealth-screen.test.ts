@@ -609,6 +609,34 @@ describe('Android Wealth views', () => {
     expect(onRemap).toHaveBeenCalledWith(expect.objectContaining({ date: 'trade date' }));
   });
 
+  it('speaks mode-transition opening positions in Japanese and Spanish', async () => {
+    const mobileLanguage = await import('../mobile/src/i18n/mobile-language');
+    const { translatorFor } = await import('../shared/i18n');
+    const decoded = decodeWealthCsvPreview(JSON.stringify({
+      previewId: 'preview-opening', revision: 12, errors: [], duplicates: [],
+      rows: [{
+        rowId: 'transition-opening', rowIndex: 1, recordType: 'mode_transition',
+        record: { recordType: 'mode_transition', transition: { id: 'transition-2', accountId: 'brokerage', effectiveDate: '2026-11-01', fromMode: 'aggregate', toMode: 'holdings', openingPositions: [{ ticker: 'SHOP' }, { ticker: 'VTI' }] } },
+        event: null, error: null, duplicateOf: null,
+      }],
+    }));
+    const cases = [
+      ['ja', '口座 brokerage ・ aggregate → holdings ・ 適用日 2026-11-01 ・期首ポジション 2 件'],
+      ['es', 'Cuenta brokerage · aggregate → holdings · efectivo el 2026-11-01 · 2 posiciones de apertura'],
+    ] as const;
+    for (const [locale, expected] of cases) {
+      const language = vi.spyOn(mobileLanguage, 'useMobileLanguage').mockReturnValue({ language: locale, status: 'idle', t: translatorFor('mobile', locale) });
+      try {
+        let tree: any;
+        act(() => { tree = create(React.createElement(WealthInvestments, { dark: false, data, csv: decoded, operation: 'csv-commit', onAction: vi.fn() })); });
+        const text = JSON.stringify(tree.toJSON());
+        expect(text).toContain(expected);
+        expect(text).not.toContain('opening position');
+        act(() => tree.unmount());
+      } finally { language.mockRestore(); }
+    }
+  });
+
   it('keeps mode-transition CSV preview rows addressable with human details', () => {
     const decoded = decodeWealthCsvPreview(JSON.stringify({
       previewId: 'preview-transition', revision: 12, errors: [], duplicates: [],
@@ -619,7 +647,7 @@ describe('Android Wealth views', () => {
       }],
     }));
     expect(decoded.validRowIds).toEqual(['transition-row-1']);
-    expect(decoded.previewRows).toEqual([expect.objectContaining({ rowId: 'transition-row-1', recordType: 'mode_transition', date: '2026-11-01', accountId: 'brokerage', details: 'Account brokerage · aggregate → holdings · effective 2026-11-01 · opening cash' })]);
+    expect(decoded.previewRows).toEqual([expect.objectContaining({ rowId: 'transition-row-1', recordType: 'mode_transition', date: '2026-11-01', accountId: 'brokerage', details: null, transition: { accountId: 'brokerage', fromMode: 'aggregate', toMode: 'holdings', effectiveDate: '2026-11-01', openingPositions: 0, openingCash: true, openingValue: false } })]);
     expect(decoded.previewRows?.[0].record).toMatchObject({ recordType: 'mode_transition', transition: { id: 'transition-1', fromMode: 'aggregate', toMode: 'holdings' } });
   });
 });

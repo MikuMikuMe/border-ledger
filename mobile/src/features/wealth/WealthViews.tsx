@@ -1,3 +1,4 @@
+import { translatePlural } from '../../../../shared/i18n';
 import { portfolioIssues } from '../../../../shared/wealth-import-issues';
 import {systemMessage} from '../../i18n/system-message';
 import {useMobileLanguage} from '../../i18n/mobile-language';
@@ -926,14 +927,22 @@ function csvAccountNames(csv: WealthWireSnapshot['csv'], accounts: WealthWireSna
 }
 
 function CsvPreviewRow({ dark, row, names }: { dark: boolean; row: NonNullable<WealthWireSnapshot['csv']['previewRows']>[number]; names: ReadonlyMap<string, string> }) {
-  const {t:translateUi}=useMobileLanguage();
+  const {t:translateUi,language}=useMobileLanguage();
 
   const name = (id: unknown) => names.get(String(id)) ?? translateUi("Account unavailable");
   const account = row.event?.kind === 'transfer'
     ? `${name(row.event.fromAccountId)} → ${name(row.event.toAccountId)}`
-    : row.accountId ? name(row.accountId) : 'Account not provided';
-  const state = row.error ? `Error: ${row.error}` : row.duplicateOf ? `Duplicate of ${row.duplicateOf}` : 'Ready';
-  return <Copy dark={dark} key={row.rowId}>{translateUi("Row {value1} · {value2} · {value3} · {value4} · {value5} · {value6}", {value1: String(row.rowIndex + 1), value2: String(row.date ?? 'Date unavailable'), value3: String(row.kind ?? row.recordType ?? 'unmapped'), value4: String(account), value5: String(row.details ?? 'Details unavailable'), value6: String(state)})}</Copy>;
+    : row.accountId ? name(row.accountId) : translateUi("Account not provided");
+  const state = row.error ? translateUi("Error: {value1}", {value1: row.error}) : row.duplicateOf ? translateUi("Duplicate of {value1}", {value1: row.duplicateOf}) : translateUi("Ready");
+  const details = row.transition ? csvTransitionDetails(translateUi, language, row.transition) : String(row.details ?? translateUi("Details unavailable"));
+  return <Copy dark={dark} key={row.rowId}>{translateUi("Row {value1} · {value2} · {value3} · {value4} · {value5} · {value6}", {value1: String(row.rowIndex + 1), value2: String(row.date ?? translateUi("Date unavailable")), value3: String(row.kind ?? row.recordType ?? 'unmapped'), value4: String(account), value5: details, value6: String(state)})}</Copy>;
+}
+
+type CsvTransition = NonNullable<NonNullable<WealthWireSnapshot['csv']['previewRows']>[number]['transition']>;
+function csvTransitionDetails(t:ReturnType<typeof useMobileLanguage>['t'], language:ReturnType<typeof useMobileLanguage>['language'], transition:CsvTransition):string {
+  const accountSuffix = transition.accountId ? t("Account {value1} · {value2} → {value3} · effective {value4}", {value1: transition.accountId, value2: transition.fromMode, value3: transition.toMode, value4: transition.effectiveDate ?? ''}) : transition.effectiveDate ? t("{value1} → {value2} · effective {value3}", {value1: transition.fromMode, value2: transition.toMode, value3: transition.effectiveDate}) : t("{value1} → {value2}", {value1: transition.fromMode, value2: transition.toMode});
+  const opening = transition.openingPositions > 0 ? translatePlural(language, {one:' · {count} opening position', other:' · {count} opening positions'}, transition.openingPositions) : transition.openingCash ? t(" · opening cash") : transition.openingValue ? t(" · opening value") : '';
+  return accountSuffix + opening;
 }
 
 const defaultCanonicalHeaders = [

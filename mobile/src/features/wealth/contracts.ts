@@ -38,7 +38,7 @@ export type WealthCsvState = {
   mapping?: WealthCsvMapping;
   validRowIds?: string[];
   rowCount: number;
-  previewRows?: { rowId: string; rowIndex: number; recordType: string | null; record?: Record<string, unknown> | null; event?: Record<string, unknown> | null; date?: string | null; kind?: string | null; accountId?: string | null; details?: string | null; error: string | null; duplicateOf: string | null }[];
+  previewRows?: { rowId: string; rowIndex: number; recordType: string | null; record?: Record<string, unknown> | null; event?: Record<string, unknown> | null; date?: string | null; kind?: string | null; accountId?: string | null; details?: string | null; transition: { accountId: string | null; fromMode: string; toMode: string; effectiveDate: string | null; openingPositions: number; openingCash: boolean; openingValue: boolean } | null; error: string | null; duplicateOf: string | null }[];
   errors: string[];
   duplicates: { id: string; sourceId: string | null; status: string; reason: string | null }[];
 };
