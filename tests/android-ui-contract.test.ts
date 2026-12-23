@@ -33,6 +33,12 @@ describe('Android React Native production surface', () => {
     expect(launcherTag).toContain('android:windowSoftInputMode="adjustResize"');
   });
 
+  it('keeps a typed payment when the text size changes and still tells React Native the new size', () => {
+    const launcherTag = manifest.match(/<activity\b(?=[^>]*android:name="\.MainActivity")[^>]*>/s)?.[0] ?? '';
+    expect(launcherTag).toMatch(/android:configChanges="[^"]*\bfontScale\b/);
+    expect(reactActivity).toContain('getNativeModule("DeviceInfo") as? LifecycleEventListener)?.onHostResume()');
+  });
+
   it('accepts the React Native Threads login in the Android production static gate', () => {
     const output = execFileSync('pwsh', [
       '-NoProfile',
