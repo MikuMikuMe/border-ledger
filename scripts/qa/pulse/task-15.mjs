@@ -53,7 +53,7 @@ async function draft(page,ctx){
   await page.getByRole('button',{name:'Add transaction',exact:true}).first().click();
   const form=page.locator('.manual-form');
   await form.locator('input[inputmode=decimal]').fill('30.00');
-  await form.getByLabel('Description',{exact:true}).fill('Sephora');
+  await form.getByLabel('Merchant').fill('Sephora');
   await page.waitForSelector('.draft-category input:enabled');
   return writes;
 }

@@ -13,6 +13,8 @@ it.each([
   ['accounts.css',/\.lunchflow-connection-controls:last-child \{[^}]*border-block-end:0/],
   ['accounts.css',/\.privacy-panel \.text-button \{min-height:var\(--shape-target\)\}/],
   ['components/manual-entry.css',/:has\(\.is-draft\) \{[^}]*border: 1px solid var\(--rule\)/],
+  ['components/manual-entry.css',/:where\(:not\(\.draft-day, \.draft-money, \.purchase-description, \.category-picker\)\)/],
+  ['components/category-icon.css',/\.category-chooser input \{[^}]*border: 1px solid var\(--deep-rule\)/],
 ])('%s keeps its polish rule',(name,rule)=>expect(css(name)).toMatch(rule));
 
 it('keeps message boxes on theme colours, readable in dark mode',()=>{
