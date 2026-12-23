@@ -1,5 +1,5 @@
 import {unknownAmounts} from './ai-amounts';
-import {publicSearch} from './ask-rules';
+import {publicSearch} from './public-search';
 import {parseLooks} from './ask-tools';
 import {noteText} from '../shared/pulse-preferences';
 import type {AskReply} from '../shared/pulse-operations';
