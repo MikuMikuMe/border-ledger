@@ -173,8 +173,8 @@ function SpendingChart({ home, showDay, range, report, includeProvisional, selec
 }
 
 function SummaryDateCell({ day, range, language }: { day: string; range: ChartRange; language: ReturnType<typeof useWebLanguage>['language'] }) {
-  const parsed = new Date(day + 'T12:00:00Z');
-  if (range === 'daily' && day.length === 10 && !Number.isNaN(parsed.valueOf())) {
+  const parsed = new Date(day.length === 10 ? day + 'T12:00:00Z' : NaN);
+  if (range === 'daily' && !Number.isNaN(parsed.valueOf())) {
     const locale = language === 'en' ? 'en-CA' : language;
     const formatted = new Intl.DateTimeFormat(locale, {year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC'}).format(parsed);
     return <time dateTime={day}>{formatted}</time>;
