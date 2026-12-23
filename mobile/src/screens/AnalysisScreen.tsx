@@ -43,12 +43,20 @@ function analysisScope({scope,evidence}:Props){
   return {...scope,widerScope:Boolean(selection.filters.currency)||selection.lens!=='confirmed'};
 }
 
-function selectedScope({identity,evidence,scope}:Props,defaults:AskDefaults|null,end:string):EvidenceScope|undefined{
-  const selection=evidence?.selection;
-  if(selection){
-    if(!scope||(scope.from===selection.from&&scope.to===selection.to))return evidence;
-    return {periodKey:'custom',returnKey:evidence.returnKey,selection:{...selection,from:scope.from,to:scope.to,revision:undefined,coverage:undefined}};
-  }
+type Period=Pick<SpendingAnalysisScope,'from'|'to'>;
+const samePeriod=(a:Period,b:Period)=>a.from===b.from&&a.to===b.to;
+
+function evidenceFor(evidence:EvidenceScope,selection:NonNullable<EvidenceScope['selection']>,scope?:Period):EvidenceScope{
+  if(!scope||samePeriod(scope,selection))return evidence;
+  return {periodKey:'custom',returnKey:evidence.returnKey,selection:{...selection,from:scope.from,to:scope.to,revision:undefined,coverage:undefined}};
+}
+
+function selectedScope(props:Props,defaults:AskDefaults|null,end:string):EvidenceScope|undefined{
+  const {evidence,scope}=props;
+  return evidence?.selection?evidenceFor(evidence,evidence.selection,scope):defaultScope(props,defaults,end);
+}
+
+function defaultScope({identity,scope}:Props,defaults:AskDefaults|null,end:string){
   if(!identity||!defaults)return;
   if(scope?.widerScope)return;
   return defaultAsk(identity,defaults,scope?.from??end.slice(0,7)+'-01',scope?.to??end);

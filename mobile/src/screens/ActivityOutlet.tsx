@@ -80,6 +80,10 @@ function evidenceSnapshot(chart:ChartSeries|null,scope:EvidenceScope|undefined,r
   return {scope,rows,selection:chart?.scope,onRestored:rows instanceof Map?refresh:undefined};
 }
 
+function currentSnapshot(snapshot:EvidenceSnapshot|undefined,evidence:EvidenceScope|undefined):EvidenceSnapshot{
+  return snapshot&&snapshot.scope===evidence?snapshot:{rows:'loading'};
+}
+
 function useActivityEvidence({identity,evidence}:ScopeProps):EvidenceSnapshot{
   const selection=authorizedSelection(identity,evidence);
   const [snapshot,setSnapshot]=useState<EvidenceSnapshot>();
@@ -105,7 +109,7 @@ function useActivityEvidence({identity,evidence}:ScopeProps):EvidenceSnapshot{
     return ()=>{active=false;};
   },[evidence,selection]);
   if(!selection)return {rows:selection};
-  return snapshot&&snapshot.scope===evidence?snapshot:{rows:'loading'};
+  return currentSnapshot(snapshot,evidence);
 }
 
 function matchesEvidence(row:Transaction,rows:ActivityRows){
@@ -165,14 +169,20 @@ function RowsStatus({dark,rows}:{dark:boolean;rows:ActivityRows}){
   return rows==='failed'?<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{text('notLoaded')}</Copy></View>:null;
 }
 
+// An open payment has its own Ask. The list offers one only for a category.
+function categoryAsk(ask:(()=>void)|undefined,visible:Transaction|null,selection:EvidenceScope['selection']){
+  return visible||!selection?.filters.category?undefined:ask;
+}
+
 function ActivityStatus({dark,rows,retry,ask,visible,selection,evidence}:{evidence?:EvidenceScope;dark:boolean;rows:ActivityRows;retry?:()=>void;ask?:()=>void;visible:Transaction|null;selection?:EvidenceScope['selection']}){
   const {language,t}=useMobileLanguage(),text=activityCopy(language);
-  const shown=[selection&&evidence,rows===null,typeof rows==='string',retry].some(Boolean);
+  const scope=selection&&evidence,askCategory=categoryAsk(ask,visible,selection);
+  const shown=[scope,rows===null,typeof rows==='string',retry].some(Boolean);
   return <View style={{paddingHorizontal:20,gap:8,paddingTop:shown?12:0}}>
-    {selection&&evidence&&<Copy dark={dark}>{scopeLabel(language,evidence)}</Copy>}
+    {scope&&<Copy dark={dark}>{scopeLabel(language,scope)}</Copy>}
     <RowsStatus dark={dark} rows={rows}/>
     {retry&&<Action dark={dark} label={t('Retry')} onPress={retry}/>}
-    {ask&&!visible&&selection?.filters.category&&<Action dark={dark} label={text('ask')} onPress={ask}/>}
+    {askCategory&&<Action dark={dark} label={text('ask')} onPress={askCategory}/>}
   </View>;
 }
 
