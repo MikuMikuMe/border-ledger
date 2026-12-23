@@ -143,26 +143,26 @@ function RecurringSummary({ stream }: { stream: RecurringDetailPage['stream'] })
 }
 
 function ChargeComparison({ history }: {history: RecurringDetailPage['history']}) {
-  const { formatDate, formatMoney, t } = useRecurringFormats();
+  const { formatDate, formatOriginalAmount, t } = useRecurringFormats();
   const comparison = compareCharges(history);
   if (!comparison) return null;
   const { previous, current, difference } = comparison;
   return <section className="recurring-comparison">
     <h3>{t('Last two charges')}</h3>
-    {difference !== null && <strong>{formatMoney(Number(difference), current.currency, { style:'decimal', signDisplay:'always' })} {current.currency}</strong>}
+    {difference !== null && <strong>{formatOriginalAmount(Number(difference), current.currency)}</strong>}
     {[previous, current].map(row => <div key={row.providerTransactionId}>
       <time dateTime={row.date}>{formatDate(row.date, {year:'numeric'})}</time>
-      <b>{formatMoney(row.amountMinor, row.currency, {style:'decimal'})} {row.currency}</b>
+      <b>{formatOriginalAmount(row.amountMinor, row.currency)}</b>
     </div>)}
     <p>{difference === null ? t('Different currencies. No exchange rate or tax breakdown is available.') : t('Tax details are unavailable. Amounts are in the original currency.')}</p>
   </section>;
 }
 
 function PaymentHistory({ history }: { history: RecurringDetailPage['history'] }) {
-  const { formatDate, formatMoney, t } = useRecurringFormats();
+  const { formatDate, formatOriginalAmount, t } = useRecurringFormats();
   return <>
     <div className="recurring-history-heading"><h3>{t("Payment history")}</h3><span>{t('{count} shown', { count: history.length })}</span></div>
-    {history.length > 0 ? <div className="recurring-history-list">{history.map((payment) => <div className="recurring-history-row" key={`${payment.providerTransactionId}-${payment.date}`}><span className={`recurring-history-icon ${payment.status === 'pending' ? 'is-pending' : ''}`}>{payment.status === 'pending' ? <Clock3 size={13} /> : payment.amountMinor < 0 ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}</span><span><strong>{formatDate(payment.date, {year:'numeric'})}</strong><small>{payment.status === 'pending' ? t('Pending source member') : t('Posted source member')}</small></span><b className={payment.amountMinor > 0 ? 'is-credit' : undefined}>{formatMoney(payment.amountMinor, payment.currency, {style:'decimal'})} {payment.currency}</b></div>)}</div> : <div className="recurring-empty-history"><Clock3 size={17} /><strong>{t("No linked posted members yet.")}</strong><span>{t("The provider has identified the stream, but the ledger has not linked a confirmed payment.")}</span></div>}
+    {history.length > 0 ? <div className="recurring-history-list">{history.map((payment) => <div className="recurring-history-row" key={`${payment.providerTransactionId}-${payment.date}`}><span className={`recurring-history-icon ${payment.status === 'pending' ? 'is-pending' : ''}`}>{payment.status === 'pending' ? <Clock3 size={13} /> : payment.amountMinor < 0 ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}</span><span><strong>{formatDate(payment.date, {year:'numeric'})}</strong><small>{payment.status === 'pending' ? t('Pending source member') : t('Posted source member')}</small></span><b className={payment.amountMinor > 0 ? 'is-credit' : undefined}>{formatOriginalAmount(payment.amountMinor, payment.currency)}</b></div>)}</div> : <div className="recurring-empty-history"><Clock3 size={17} /><strong>{t("No linked posted members yet.")}</strong><span>{t("The provider has identified the stream, but the ledger has not linked a confirmed payment.")}</span></div>}
   </>;
 }
 

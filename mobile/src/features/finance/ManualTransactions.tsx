@@ -12,7 +12,7 @@ import {ManualEntryForm,type ManualDraft} from './ManualEntryForm';
 import {ReceiptScan,ScanStatus,type ScanFeedback} from './ReceiptScan';
 import {markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSuggestion} from '../../../../src/domain/receipt';
 import type {CategoryCleanup} from './CategoryPicker';
-import {formatMoney} from './model';
+import {signedAmount} from './model';
 import type {FinanceController} from './FinanceController';
 import type {MutationState,Snapshot,Operation} from './contracts';
 
@@ -31,14 +31,14 @@ async function pendingManualOperation() {
   return found;
 }
 function accountName(accounts:Account[],id:string) { const account=accounts.find(item=>item.id===id); return account?[account.institution,account.displayName].filter(Boolean).join(' · '):null; }
-function bankAmount(match:Match, locale?: string) { return match.bankAmountMinor!==undefined && match.bankCurrency?` · ${formatMoney(String(match.bankAmountMinor),match.bankCurrency, undefined, locale)}`:''; }
+function bankAmount(match:Match, locale?: string) { return match.bankAmountMinor!==undefined && match.bankCurrency?` · ${signedAmount(String(match.bankAmountMinor),match.bankCurrency,locale)}`:''; }
 function MatchList({dark,accounts,matches,blocked,onDecide}:{dark:boolean;accounts:Account[];matches:Match[];blocked:boolean;onDecide(match:Match,decision:'confirmed'|'dismissed'):void}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
   if(!matches.length)return null;
   return <><Copy dark={dark} heading>{translateUi("Possible duplicates")}</Copy><Copy dark={dark}>{translateUi("Both entries count until you confirm a duplicate. The bank entry is kept in totals.")}</Copy>{matches.map(match=><View key={`${match.manualId}:${match.bankId}`} style={{gap:6,marginTop:12}}>
     <Copy dark={dark}>{accountName(accounts,match.accountId)??translateUi('Account unavailable')}</Copy>
-    <Copy dark={dark}>{translateUi("Manual:")} {match.manualDate} · {match.manualMerchant} · {formatMoney(String(match.amountMinor),match.currency, undefined, locale)}</Copy>
+    <Copy dark={dark}>{translateUi("Manual:")} {match.manualDate} · {match.manualMerchant} · {signedAmount(String(match.amountMinor),match.currency,locale)}</Copy>
     <Copy dark={dark}>{translateUi("Bank:")} {match.bankDate} · {match.bankMerchant}{bankAmount(match, locale)} · {matchStatus[match.decision]}</Copy>
     <Copy dark={dark}>{translateUi("Category:")} {match.category}{match.note?` · ${match.note}`:''}</Copy>
     {match.decision!=='confirmed'&&match.decision!=='stale'?<Action dark={dark} label={translateUi("Confirm duplicate")} disabled={blocked} onPress={()=>onDecide(match,'confirmed')}/>:null}

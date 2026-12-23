@@ -134,6 +134,11 @@ export function formatReportAmount(amount:string,currency:string, locale?: strin
 export function amountWithCode(value:string,currency:string,locale?:string){
   return formatReportAmount(value,currency,locale)+'\u00a0'+currency;
 }
+/** The agreed signed form, as formatSigned writes it, from exact minor-unit text. */
+export function signedAmount(value:string,currency:string,locale?:string){
+  const minor=BigInt(value),sign=minor>0n?'+':minor<0n?'−':'';
+  return sign+currency+'\u00a0'+formatReportAmount(String(minor<0n?-minor:minor),currency,locale);
+}
 export function monthLabel(month:string,locale?:string){
   const date=new Date(month+'-01T12:00:00Z');
   return Number.isNaN(date.getTime())?month:new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:'UTC'}).format(date);
@@ -165,7 +170,7 @@ export function displayTransactionAmount(transaction:Transaction,locale?:string)
 
 type MinorAmount={raw:string;currency:string};
 function displayMinor({raw,currency}:MinorAmount,locale?:string):string {
-  return (BigInt(raw)>0n?'+':'')+formatReportAmount(raw,currency,locale)+' '+currency;
+  return signedAmount(raw,currency,locale);
 }
 
 function rawMinorOf(transaction:Transaction):string {

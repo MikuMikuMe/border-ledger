@@ -7,7 +7,7 @@ import {palette} from '../../components/ui/palette';
 import {blocked,ready,stack,choices,ToolSection,useToolsRefresh,type Props} from './ToolControls';
 import {Pressable,Text,View} from 'react-native';
 import {Action,Card,Copy,DetailModal,Status} from '../finance/FinanceViews';
-import {formatMoney} from '../finance/model';
+import {signedAmount} from '../finance/model';
 import {type ToolsController,canCommit,previewExpired} from './ToolsController';
 import type {FileSnapshot} from './contracts';
 
@@ -38,7 +38,7 @@ const readable=(value:string)=>(value.charAt(0).toUpperCase()+value.slice(1)).re
 function ImportRow({dark,controller,row,disabled}:{dark:boolean;controller:ToolsController;row:NonNullable<RowsState['data']>['items'][number];disabled:boolean}){
  const {language,t}=useMobileLanguage();
  const p=palette(dark);
- const amount=formatMoney(row.amountMinor,row.currency,'code',language);
+ const amount=signedAmount(row.amountMinor,row.currency,language);
  const label=t('Select import row {value1} · {value2} · {value3} · {value4} · {value5} · {value6} · {value7} · {value8} · Account {value9}', {
    value1:String(row.rowIndex),value2:row.merchant,value3:amount,value4:row.currency,value5:row.date,
    value6:row.category,value7:row.kind,value8:row.status,value9:row.accountId,

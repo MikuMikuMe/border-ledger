@@ -122,7 +122,7 @@ it('retains account, date and search after restore and focuses the matching paym
   expect(page).toHaveBeenCalledOnce();
   expect(rows()).toHaveLength(1);
   expect(document.activeElement).toBe(document.querySelector('[data-focus="payment:tx"]'));
-  expect(rows()[0].textContent).toContain('-73.62 CAD');
+  expect(rows()[0].textContent).toContain('−CAD\u00a073.62');
   await click('Ask your ledger');
   expect(onAsk).toHaveBeenCalledWith(fresh);
   await click('Clear filters');
@@ -144,7 +144,7 @@ it.each(['march','after-restore'])('restores the scoped row with revision %s and
   expect(document.querySelector('dialog')?.textContent).toContain('No recently deleted transactions.');
   await click('Close');
   expect(document.querySelector<HTMLInputElement>('[data-focus=search]')?.value).toBe('Juniper');
-  expect(rows()[0].textContent).toContain('-73.62 CAD');
+  expect(rows()[0].textContent).toContain('−CAD\u00a073.62');
   await click('Ask your ledger');
   expect(onAsk).toHaveBeenCalledWith(renewed);
   act(()=>document.querySelector<HTMLButtonElement>('[data-focus="payment:tx"]')!.click());

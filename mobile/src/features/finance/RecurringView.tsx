@@ -9,7 +9,7 @@ import {pulseText} from '../../components/ui/typography';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
 import {Action,Choices,Copy,DetailModal,FilterDisclosure,LedgerRow,MutationStatus,Status} from './FinanceViews';
 import type {Stream,RecurringData,MutationState} from './contracts';
-import {dayLabel,formatMoney,frequencyLabel,recurringMessage,type LoadState} from './model';
+import {dayLabel,formatMoney,frequencyLabel,recurringMessage,type LoadState,signedAmount} from './model';
 
 type Theme={dark:boolean};
 const recurringClassifications=['unclassified','subscription','bill','other','excluded'];
@@ -26,10 +26,10 @@ function summaryAmounts(summary:Summary, {t,language}:ReturnType<typeof useMobil
     if(missing.has(currency)&&!observed.has(currency))return [currency+' · '+t('estimate unavailable')];
     if(!observed.has(currency)&&BigInt(amountMinor)===0n)return [];
     const label=missing.has(currency)?' · '+t('partial estimate'):'';
-    return [formatMoney(amountMinor,currency,'code',language)+label];
+    return [signedAmount(amountMinor,currency,language)+label];
   });
   const amounts=(values:Summary['monthlyByCurrency'])=>values.filter(row=>BigInt(row.amountMinor)!==0n)
-    .map(row=>formatMoney(row.amountMinor,row.currency,'code',language));
+    .map(row=>signedAmount(row.amountMinor,row.currency,language));
   return {estimates,amounts};
 }
 
@@ -64,7 +64,8 @@ function expectedAmount(minor:string|null,{currency}:Stream,{t,language}:Languag
 function RecurringRow({dark,stream,support,onOpen,onActivate}:RecurringRowProps&{stream:Stream;support?:string}) {
   const language=useMobileLanguage(),{t}=language;
   const merchant=stream.merchantName??t('Merchant unavailable');
-  const amount=expectedAmount(stream.lastAmountMinor??stream.predictedAmountMinor??stream.averageAmountMinor??null,stream,language);
+  const value=stream.lastAmountMinor??stream.predictedAmountMinor??stream.averageAmountMinor;
+  const amount=value==null?t('Expected amount unavailable'):signedAmount(value,stream.currency,language.language);
   const details=[
     [nextDate(stream,language),frequencyLabel(stream.frequency,t),frequencyLabel(stream.classification,t)].join(' · '),
     support??frequencyLabel(stream.sourceStatus,t),

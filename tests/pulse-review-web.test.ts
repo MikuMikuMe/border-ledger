@@ -36,7 +36,7 @@ async function setup(conflict=false,corrupt=false){
 it('separates optional work from notices, discloses originals and cancels a decision without publication',async()=>{
   const ui=await setup();
   expect(ui.el.textContent).toMatch(/1 transaction needs review[\s\S]*Fixture merchant[\s\S]*Optional housekeeping[\s\S]*Metro group/);
-  expect(ui.el.querySelector('.review-number')?.textContent).toBe('-12.99 CAD');
+  expect(ui.el.querySelector('.review-number')?.textContent).toBe('−CAD\u00a012.99');
   // The import form sits beside this list, so the list does not link to it.
   expect(ui.el.querySelector('a[href="#statement-import"]')).toBeNull();
   await ui.open();

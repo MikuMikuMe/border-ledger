@@ -232,8 +232,8 @@ describe('native financial view fixtures and accessibility',()=>{
     const evidence={id:cny.id,accountId:'acct',revision:0,annotationRevision:cny.revision,date:'2026-10-17',source:'alert',merchant:'Maple Kitchen',category:'Food',kind:'expense' as const,status:'confirmed' as const,currency:'CNY',sourceMinorUnits:-6649,spendingMinorUnits:6649,convertedMinorUnits:1263,requestedDate:'2026-10-17',effectiveDate:'2026-10-17',snapshotDigest:'a'.repeat(64),reason:'converted' as const};
     const tree=render(ActivityView,{...actions,dark:false,state:ready({items:[cny],nextCursor:null,limit:50}),filters:{},selected:cny,draft:{category:'Food',note:''},mutation:{blocked:false,status:'ready'},onEdit:()=>{},evidenceById:new Map([[cny.id,evidence]]),reportingCurrency:'CAD'});
     const detail=modalText(tree);
-    expect(detail).toContain('-66.49 CNY');
-    expect(detail).toContain('-12.63 CAD');
+    expect(detail).toContain('−CNY\u00a066.49');
+    expect(detail).toContain('−CAD\u00a012.63');
     expect(detail).toContain('Converted');
     act(()=>tree.unmount());
   });
@@ -242,7 +242,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const evidence={id:cny.id,accountId:'acct',revision:0,annotationRevision:cny.revision,date:'2026-10-17',source:'alert',merchant:'Maple Kitchen',category:'Food',kind:'expense' as const,status:'confirmed' as const,currency:'CNY',sourceMinorUnits:-6649,spendingMinorUnits:6649,convertedMinorUnits:null,requestedDate:'2026-10-17',effectiveDate:null,snapshotDigest:null,reason:'rate_unavailable' as const};
     const tree=render(ActivityView,{...actions,dark:false,state:ready({items:[cny],nextCursor:null,limit:50}),filters:{},selected:cny,draft:{category:'Food',note:''},mutation:{blocked:false,status:'ready'},onEdit:()=>{},evidenceById:new Map([[cny.id,evidence]]),reportingCurrency:'CAD'});
     const detail=modalText(tree);
-    expect(detail).toContain('-66.49 CNY');
+    expect(detail).toContain('−CNY\u00a066.49');
     expect(detail).toContain('No converted amount');
     expect(detail.join(' ')).not.toContain('12.63');
     act(()=>tree.unmount());
@@ -483,7 +483,7 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(row.props.accessibilityLabel).toContain('Source:');
     const rowText=row.findAll((n:any)=>n.type==='Text').map((n:any)=>n.children.join('')).join(' ');
     expect(rowText).toContain(transaction.merchant);
-    expect(rowText).toContain('-10.00 CAD');
+    expect(rowText).toContain('−CAD\u00a010.00');
     expect(rowText.match(/CAD/g)).toHaveLength(1);
     expect(row.props.accessibilityLabel).toContain('Oct 16, 2026');
     expect(rowText).not.toContain('Oct 16, 2026');
@@ -518,7 +518,7 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(labels.filter((v:string)=>/CNY\s/.test(v))).toHaveLength(2);
     expect(labels.filter((v:string)=>/JPY\s/.test(v))).toHaveLength(1);
     expect(labels.filter((v:string)=>/CAD\s/.test(v))).toHaveLength(0);
-    expect(labels.find((v:string)=>v.includes('12.50'))).toMatch(/^-CNY\s12\.50$/);
+    expect(labels.find((v:string)=>v.includes('12.50'))).toMatch(/^−CNY\s12\.50$/);
     expect(labels).toContain('No non-zero totals.');
   });
   it('keeps recurring refresh reachable in a route, standalone, and after a failed read',async()=>{

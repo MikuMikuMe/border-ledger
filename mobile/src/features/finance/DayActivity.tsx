@@ -6,7 +6,7 @@ import {CategoryServicesContext,type CategoryServices} from './categoryServices'
 import type {Transaction,Transactions} from './contracts';
 import {Action,Copy,LedgerRow} from './FinanceViews';
 import type {FocusTarget} from './accessibilityFocus';
-import {errorState,formatMoney,mergeRows,spendingRowLabels} from './model';
+import {errorState,mergeRows,spendingRowLabels,displayTransactionAmount} from './model';
 import {reportTimestamp} from './reportDetailCopy';
 
 export function dayActivityCache(){return {versions:new Map<string,string>(),pages:new Map<string,Transactions>(),reads:new Map<string,Promise<Transactions>>()};}
@@ -56,7 +56,7 @@ export function ReportActivityRow({dark,item,onOpen,onRemember,includeProvisiona
   const title=item.merchant??t('Merchant unavailable');
   const kind=item.kind.charAt(0).toUpperCase()+item.kind.slice(1);
   const details=[dateZone?systemMessage(t,reportTimestamp(item.occurredAt,dateZone,language)):null,item.accountLabel,dateZone?systemMessage(t,kind):item.category,...spendingRowLabels(item,includeProvisional,t)].filter((v):v is string=>Boolean(v));
-  return <LedgerRow onActivate={onRemember} dark={dark} label={t('Open activity: {value1}',{value1:title})} title={title} amount={formatMoney(item.signedMinorUnits,item.currency,'code',language)} details={details} onPress={()=>onOpen(item)}/>;
+  return <LedgerRow onActivate={onRemember} dark={dark} label={t('Open activity: {value1}',{value1:title})} title={title} amount={displayTransactionAmount(item,language)} details={details} onPress={()=>onOpen(item)}/>;
 }
 function DayStatus({dark,busy,message,empty,retry}:{dark:boolean;busy:boolean;message:string;empty:boolean;retry():void}){
   const {t}=useMobileLanguage();

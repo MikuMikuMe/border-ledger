@@ -72,6 +72,7 @@ describe('Pulse Budget happy',()=>{
       const lines=tree.root.findAllByType('Text').map((node:any)=>node.children.join(''));
       expect(lines[0]).toBe(title);
       expect(lines).toContain(detail);
+      expect(lines).toContain('−CAD\u00a0350.00');
       expect(tree.root.findByProps({accessible:true}).props.accessibilityLabel.startsWith(spoken)).toBe(true);
     }finally{act(()=>tree.unmount());}
   });

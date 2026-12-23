@@ -55,15 +55,14 @@ function CategoryTotals({report,includeProvisional}:{report:Report;includeProvis
   {missing?.length?<p>{t("Excluded entries without rates in")} {missing.join(', ')}.</p>:null}
  </div>;
 }
-function activitySign(kind:Transaction['kind']){
- if(kind==='income'||kind==='refund')return '+';
- return kind==='transfer'?'↔ ':'− ';
+function activitySigned(kind:Transaction['kind'],amountMinor:number){
+ return (kind==='income'||kind==='refund'?1:-1)*Math.abs(amountMinor);
 }
 function CategoryActivityRow({item,category,parent,setSelected}:{item:Item;category?:Category;parent?:Category;setSelected(value:Transaction):void}){
- const {formatDate,formatMoney}=useWebFormats();
+ const {formatDate,formatMoney,formatOriginalAmount}=useWebFormats();
  const {t}=useWebLanguage();
  const status=item.status!=='confirmed'?' · '+systemMessage(t,item.status):'';
- return <li className="category-evidence">{category&&<CategoryTile category={category} parent={parent}/>}<div><button type="button" className="text-button" onClick={()=>setSelected({...item,note:item.note??undefined,fingerprint:'',annotationRevision:item.revision})}>{item.merchant}</button><p>{formatDate(item.date)} · {systemMessage(t,item.kind)}{status}</p></div><strong>{activitySign(item.kind)}{formatMoney(Math.abs(item.amountMinor),item.currency,{signDisplay:'never',currencyDisplay:'code'})}</strong></li>;
+ return <li className="category-evidence">{category&&<CategoryTile category={category} parent={parent}/>}<div><button type="button" className="text-button" onClick={()=>setSelected({...item,note:item.note??undefined,fingerprint:'',annotationRevision:item.revision})}>{item.merchant}</button><p>{formatDate(item.date)} · {systemMessage(t,item.kind)}{status}</p></div><strong>{item.kind==='transfer'?'↔ '+formatMoney(Math.abs(item.amountMinor),item.currency,{signDisplay:'never',currencyDisplay:'code'}):formatOriginalAmount(activitySigned(item.kind,item.amountMinor),item.currency)}</strong></li>;
 }
 function CategoryActivity({items,cursor,busy,load,setSelected,category,parent}:{category?:Category;parent?:Category;items:Item[];cursor:string|null;busy:boolean;load(next:string|null):Promise<void>;setSelected(value:Transaction):void}) {
   const { t } = useWebLanguage();

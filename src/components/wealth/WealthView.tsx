@@ -489,7 +489,9 @@ function cashFlowAmountLabel(formats: WebFormats, row: WealthCashFlowView): stri
   const amount = formats.formatWealthMoney(Math.abs(row.money.amountMinor), row.money.currency);
   const direction = cashFlowDirection(row);
   const sign = direction === 'inflow' ? '+' : direction === 'outflow' ? '−' : '';
-  return `${sign}${amount} ${row.money.currency}`;
+  if (!sign) return `${amount} ${row.money.currency}`;
+  // The same minor-unit scale as the other Wealth amounts, in the agreed sign, currency, amount order.
+  return `${sign}${row.money.currency}\u00a0${formats.formatWealthMoney(Math.abs(row.money.amountMinor), row.money.currency, { style: 'decimal', minimumFractionDigits: 2 })}`;
 }
 
 function cashFlowAccountLabel(t: WealthTranslate, row: WealthCashFlowView, snapshot: WealthPayload, linkedAccounts: readonly { id: string; name: string }[]): string {

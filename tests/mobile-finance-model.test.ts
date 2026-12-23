@@ -98,8 +98,8 @@ describe('payment detail amounts', () => {
   const converted={source:'bank',convertedMinorUnits:1263,reason:'converted' as const,effectiveDate:'2026-10-17',requestedDate:'2026-10-17',snapshotDigest:digest,currency:'CNY'};
   it('shows the converted reporting amount alongside the original', () => {
     const amounts=detailAmounts(cny,converted,'CAD');
-    expect(amounts.originalText).toBe('-66.49 CNY');
-    expect(amounts.reportingText).toBe('-12.63 CAD');
+    expect(amounts.originalText).toBe('−CNY\u00a066.49');
+    expect(amounts.reportingText).toBe('−CAD\u00a012.63');
     expect(amounts.reportingCurrency).toBe('CAD');
     expect(amounts.rateUnavailable).toBe(false);
   });
@@ -113,7 +113,7 @@ describe('payment detail amounts', () => {
       const amounts=detailAmounts(cny,evidence,'CAD');
       expect(amounts.reportingText).toBeNull();
       expect(amounts.reportingAmount).toBeNull();
-      expect(amounts.originalText).toBe('-66.49 CNY');
+      expect(amounts.originalText).toBe('−CNY\u00a066.49');
     }
     expect(detailAmounts(cny,{...converted,reason:'rate_unavailable' as const,convertedMinorUnits:null},'CAD').rateUnavailable).toBe(true);
   });
@@ -121,7 +121,7 @@ describe('payment detail amounts', () => {
     const manual={...transaction,currency:'CAD',signedMinorUnits:'1000',sourceAmountMinor:'-1000',kind:'expense' as const,sourceLabel:'manual'};
     const identity={source:'manual',convertedMinorUnits:-1000,reason:'identity' as const,effectiveDate:null,requestedDate:'2026-10-17',snapshotDigest:null,currency:'CAD'};
     const amounts=detailAmounts(manual,identity,'CAD');
-    expect(amounts.originalText).toBe('-10.00 CAD');
+    expect(amounts.originalText).toBe('−CAD\u00a010.00');
     expect(amounts.reportingText).toBe(amounts.originalText);
     expect(amounts.reportingAmount).toBe(amounts.originalAmount);
     expect(detailAmounts(manual,identity,'CNY').reportingText).toBeNull();
@@ -129,20 +129,20 @@ describe('payment detail amounts', () => {
   it('keeps a refund sign on both amounts', () => {
     const refund={...cny,kind:'refund' as const,sourceAmountMinor:'6649',signedMinorUnits:'6649'};
     const amounts=detailAmounts(refund,{...converted,convertedMinorUnits:-1263},'CAD');
-    expect(amounts.originalText).toBe('+66.49 CNY');
-    expect(amounts.reportingText).toBe('+12.63 CAD');
+    expect(amounts.originalText).toBe('+CNY\u00a066.49');
+    expect(amounts.reportingText).toBe('+CAD\u00a012.63');
   });
   it('keeps a manual refund distinct from a converted expense', () => {
     const manualRefund={...transaction,currency:'CNY',signedMinorUnits:'6649',sourceAmountMinor:'6649',kind:'refund' as const,sourceLabel:'manual'};
     const amounts=detailAmounts(manualRefund,{...converted,convertedMinorUnits:-1263,source:'manual'},'CAD');
     expect(amounts.manual).toBe(true);
-    expect(amounts.originalText).toBe('+66.49 CNY');
-    expect(amounts.reportingText).toBe('+12.63 CAD');
+    expect(amounts.originalText).toBe('+CNY\u00a066.49');
+    expect(amounts.reportingText).toBe('+CAD\u00a012.63');
     expect(detailAmounts(cny,converted,'CAD').manual).toBe(false);
   });
   it('shows only the original amount without evidence', () => {
     const amounts=detailAmounts(cny,undefined,'CAD');
-    expect(amounts.originalText).toBe('-66.49 CNY');
+    expect(amounts.originalText).toBe('−CNY\u00a066.49');
     expect(amounts.reportingText).toBeNull();
     expect(amounts.rateUnavailable).toBe(false);
   });

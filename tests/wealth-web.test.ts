@@ -238,6 +238,8 @@ describe('wealth web view', () => {
       expect(view.node.textContent).toContain('Money out$1.00 CAD');
       expect(view.node.textContent).toContain('Net cash flow$41.00 CAD');
       expect(view.node.textContent).toContain('Type');
+      expect(view.node.textContent).toContain('+CAD\u00a042.00');
+      expect(view.node.textContent).toContain('−CAD\u00a01.00');
       expect(view.node.textContent).toContain('Dividend');
       expect(view.node.textContent).toContain('Withholding');
       expect(view.node.textContent).toContain('Income');

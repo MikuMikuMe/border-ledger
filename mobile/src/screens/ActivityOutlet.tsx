@@ -3,7 +3,7 @@ import {readMobileChart} from '../features/finance/spendingGroups';
 import {activityCopy} from '../../../shared/activity-copy';
 import {scopeLabel} from '../../../shared/i18n/ask-scope';
 import {systemMessage} from '../i18n/system-message';
-import {errorState,formatMoney,matchesAccount} from '../features/finance/model';
+import {errorState,matchesAccount,signedAmount} from '../features/finance/model';
 import {useCategoryList} from '../features/finance/CategoryPicker';
 import {activityRows,authorizedSelection,matchesPayment,type ActivityRows} from '../../../shared/activity-evidence';
 import type {HomeNavigation} from '../../../shared/pulse-navigation';
@@ -29,7 +29,7 @@ function OriginalRecord({dark,id,controller}:{dark:boolean;id:string;controller:
   const account=controller.snapshot.current().data?.accounts.find(row=>row.id===source?.accountId)?.displayName;
   return <>
     <Action dark={dark} variant="disclosure" label={text('original')} expanded={open} onPress={()=>setOpen(value=>!value)}/>
-    {open&&(source?<><Copy dark={dark}>{source.merchant} · {formatMoney(source.amountMinor,source.currency,'code',language)}</Copy>
+    {open&&(source?<><Copy dark={dark}>{source.merchant} · {signedAmount(source.amountMinor,source.currency,language)}</Copy>
       <Copy dark={dark} muted>{[source.date,account??t('Unavailable'),systemMessage(t,source.kind.charAt(0).toUpperCase()+source.kind.slice(1))].join(' · ')}</Copy></>:
       <Copy dark={dark} error={failed}>{failed?text('unavailable'):t('Loading')}</Copy>)}
   </>;

@@ -279,7 +279,7 @@ describe('Android Wealth typed write flow', () => {
     choose({ label: 'Dismiss Choose an Activity record' });
     expect(tree.root.findByProps({ accessibilityLabel: 'Amount (for example 125.00)' }).props.value).toBe('125.00');
     choose({ label: 'Choose a confirmed Activity record' });
-    choose({ label: 'Nov 1, 2026 · Brokerage transfer · Everyday chequing · 125.00\u00a0CAD' });
+    choose({ label: 'Nov 1, 2026 · Brokerage transfer · Everyday chequing · +CAD\u00a0125.00' });
     expect(tree.root.findByProps({ accessibilityLabel: 'Choose a confirmed Activity record' }).props.accessibilityValue.text).toContain('Brokerage transfer');
     choose({ label: 'Save event' });
     expect(startWrite).toHaveBeenCalledWith({ operationId: 'op-event', action: 'event', body: expect.any(String) });
@@ -326,7 +326,7 @@ describe('Android Wealth typed write flow', () => {
     fill({ label: 'Event date (YYYY-MM-DD)', value: '2026-10-02' });
     fill({ label: 'Amount (for example 125.00)', value: '125.00' });
     choose({ label: 'Choose a confirmed Activity record' });
-    choose({ label: 'Oct 2, 2026 · Corrected transfer · Everyday chequing · 125.00\u00a0CAD' });
+    choose({ label: 'Oct 2, 2026 · Corrected transfer · Everyday chequing · +CAD\u00a0125.00' });
     choose({ label: 'Save correction' });
     expect(JSON.parse(startWrite.mock.calls[0][0].body).replacement).toMatchObject({ linkedBankSourceId: 'tx-new' });
   });

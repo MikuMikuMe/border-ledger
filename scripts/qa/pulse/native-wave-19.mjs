@@ -7,7 +7,7 @@ export const seed=mode=>mode==='failure'?/^Pulse incomplete$/i:/^Pulse compariso
 const chart=/^Spending, Through /;
 const why=/^Why the CAD 120\.00 increase/;
 const rail=/^Union Rail · Transport.*180\.00/;
-const previous=/^Union Rail · Transport · \w+ \d+ · [-−]20\.00 CAD/;
+const previous=/^Union Rail · Transport · \w+ \d+ · (?:[-−]20\.00 CAD|−CAD\s20\.00)/;
 
 export function checkDay(label,day) {
   assert.equal(label,'Spending, Through '+day+' · 576.20 CAD, '+day+' only · 180.00 CAD');

@@ -29,7 +29,7 @@ describe('web transaction detail',()=>{
   expect(el.textContent).toContain('Refund');
   expect(el.textContent).toContain('Transfer');
   expect(el.textContent).not.toContain('Confirmed');
-  expect(el.textContent).toContain('+12.34 CAD');
+  expect(el.textContent).toContain('+CAD\u00a012.34');
   act(()=>root.unmount());
  });
  it('provides full edits, original comparison and deletion in saved Activity',async()=>{
@@ -178,7 +178,7 @@ describe('web transaction detail',()=>{
   const props={accounts:[],transactions,api:api as never,onExport:vi.fn(),onChanged:vi.fn(),openPayment:vi.fn(),closePayment:vi.fn()};
   const show=(ownerId:string,key:string)=>act(async()=>root.render(createElement(ActivityOutlet,{...props,key,entry:{evidence:{paymentId:'rail',selection:{...march,ownerId}}}})));
   await show('owner-a','first');
-  expect(el.querySelector('dialog')?.textContent).toContain('-180.00 CAD');
+  expect(el.querySelector('dialog')?.textContent).toContain('−CAD\u00a0180.00');
   row.override_revision=3;
   await show('owner-a','stale');
   expect(el.querySelector('dialog')).toBeNull();

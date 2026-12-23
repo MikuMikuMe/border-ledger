@@ -168,6 +168,7 @@ describe('Pulse Budget happy',()=>{
     const ui=await renderBudget({...view,activity:[named('rail','Night Train'),named('bus','City Bus'),named('old')]});
     try{
       const rows=[...ui.row.querySelectorAll('.budget-balance')].map(row=>[row.querySelector('strong')?.textContent,row.querySelector('p')?.textContent]);
+      expect(ui.row.querySelector('.budget-balance > strong')?.textContent).toBe('−CAD\u00a0350.00');
       expect(rows).toEqual([['Night Train · 2026-03-08','Travel'],['City Bus · 2026-03-08','Travel'],['Travel · 2026-03-08','']]);
     }finally{ui.close();}
   });

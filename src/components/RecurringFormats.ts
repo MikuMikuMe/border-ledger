@@ -4,11 +4,12 @@ import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
 
 export function useRecurringFormats() {
-  const { formatDate, formatMoney, unavailable } = useWebFormats();
+  const { formatDate, formatMoney, formatOriginalAmount, unavailable } = useWebFormats();
   const { t } = useWebLanguage();
   return {
     formatDate,
     formatMoney,
+    formatOriginalAmount,
     t,
     displayAmount: (amount: number | null | undefined, currency: string, fallback = unavailable) =>
       amount == null ? fallback : formatMoney(Math.abs(amount), currency, { signDisplay: 'never' }),

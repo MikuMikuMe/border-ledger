@@ -37,7 +37,7 @@ it.each([
  try{
   const row=tree.root.findByType('Pressable'),visible=row.findAllByType('Text').map((node:any)=>node.children.join(''));
   expect(visible.slice(2)).toEqual(expected?[expected]:[]);
-  expect(row.props.accessibilityLabel.replace(/\s/g,' ')).toBe(['Open activity: Cafe','CAD 12.00',expected].filter(Boolean).join(' · '));
+  expect(row.props.accessibilityLabel.replace(/\s/g,' ')).toBe(['Open activity: Cafe',(kind==='expense'||kind==='fee'?'−':'+')+'CAD 12.00',expected].filter(Boolean).join(' · '));
  }finally{act(()=>tree.unmount());}
 });
 it('dates a category row in the budget time zone and names its kind',()=>{

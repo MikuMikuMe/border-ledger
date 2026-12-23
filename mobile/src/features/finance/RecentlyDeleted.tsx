@@ -6,7 +6,7 @@ import NativeLedger from '../../native/specs/NativeLedger';
 import NativeSession from '../../native/specs/NativeSession';
 import {Action,Copy,DetailModal,MutationStatus} from './FinanceViews';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
-import {dayLabel,formatMoney,Resource} from './model';
+import {dayLabel,Resource,signedAmount} from './model';
 import type {FinanceController} from './FinanceController';
 import {useRetireSavedPayment} from './ManualConfirmation';
 
@@ -57,7 +57,7 @@ export function RecentlyDeleted({dark,controller,operationId,onRestored}:Props) 
 
 function DeletedRow({dark,item,blocked,onRestore}:Theme&{item:Deleted;blocked:boolean;onRestore(item:Deleted):void}) {
  const {t:translateUi,language}=useMobileLanguage();
- const amount=formatMoney(String(item.amountMinor),item.currency,'code',language);
+ const amount=signedAmount(String(item.amountMinor),item.currency,language);
  const restoreLabel=translateUi("Restore {value1}, {value2}, {value3}, {value4}", {value1: String(item.merchant), value2: dayLabel(item.date,language), value3: String(item.accountName), value4: String(amount)});
  return <View style={styles.row}>
   <Copy dark={dark}>{item.merchant} · {dayLabel(item.date,language)} · {item.accountName} · {amount} {translateUi("· Deleted")} {dayLabel(item.deletedAt,language)}</Copy>

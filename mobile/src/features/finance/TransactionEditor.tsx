@@ -8,7 +8,7 @@ import NativeSession from '../../native/specs/NativeSession';
 import {ManualEntryForm,type ManualDraft} from './ManualEntryForm';
 import {useRetireSavedPayment} from './ManualConfirmation';
 import {systemMessage} from '../../i18n/system-message';
-import {formatMoney} from './model';
+import {signedAmount} from './model';
 import {transactionDraft} from './transactionDraft';
 import type {MutationState,Transaction} from './contracts';
 import type {FinanceController} from './FinanceController';
@@ -69,7 +69,7 @@ function ConflictPreview({dark,latest,choose,controller}:Pick<Props,'dark'|'cont
  return <View style={{gap:8}} accessibilityLiveRegion="polite">
   <Copy dark={dark} heading>{text('current')}</Copy>
   <Copy dark={dark}>{[latest.merchant,latest.occurredAt.slice(0,10),accounts.find(a=>a.id===latest.accountId)?.displayName,
-   latest.category,systemMessage(t,latest.kind.charAt(0).toUpperCase()+latest.kind.slice(1)),latest.sourceAmountMinor&&formatMoney(latest.sourceAmountMinor,latest.currency,'code',language),latest.note].filter(Boolean).join(' · ')}</Copy>
+   latest.category,systemMessage(t,latest.kind.charAt(0).toUpperCase()+latest.kind.slice(1)),latest.sourceAmountMinor&&signedAmount(latest.sourceAmountMinor,latest.currency,language),latest.note].filter(Boolean).join(' · ')}</Copy>
   <Copy dark={dark}>{text('review')}</Copy>
   <Action dark={dark} label={text('keep')} onPress={()=>choose(latest,true)}/>
   <Action dark={dark} label={text('latest')} onPress={()=>choose(latest,false)}/>

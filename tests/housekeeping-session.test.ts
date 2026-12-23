@@ -61,7 +61,7 @@ it('shows the signed two-payment group total on every preview without changing s
   await session.inspect();
   for(const locale of localeTags){
     const detail=reviewPanel(session,locale,refresh).detail;
-    expect(detail?.impact.join(' ')).toMatch(/Metro.*-80[.,]00 CAD/);
+    expect(detail?.impact.join(' ')).toMatch(/Metro.*−CAD\s80[.,]00/);
   }
 });
 

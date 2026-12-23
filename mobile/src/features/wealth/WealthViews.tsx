@@ -13,7 +13,7 @@ import {wealthLabel} from '../../../../shared/i18n/wealth-pulse';
 import {pulseText} from '../../components/ui/typography';
 import { palette } from '../../components/ui/palette';
 import { DateField } from '../../components/ui/DatePicker';
-import { amountWithCode, dayLabel, transactionStatusLabel } from '../finance/model';
+import { amountWithCode, dayLabel, signedAmount, transactionStatusLabel } from '../finance/model';
 
 const money = (value: number | null | undefined, currency: string, locale?: string) =>
   value == null || !Number.isSafeInteger(value) ? 'Unavailable' : amountWithCode(String(value), currency, locale);
@@ -66,7 +66,7 @@ function bankTransactionLabel(transaction: WealthBankTransaction, locale?: strin
   const merchant = transaction.merchant?.trim() || transaction.category?.trim() || 'Bank record';
   const account = transaction.accountLabel?.trim() || 'Account unavailable';
   const amount = Number(transaction.signedMinorUnits);
-  return `${date} · ${merchant} · ${account} · ${money(Number.isFinite(amount) ? amount : null, transaction.currency, locale)}`;
+  return `${date} · ${merchant} · ${account} · ${Number.isSafeInteger(amount) ? signedAmount(String(amount), transaction.currency, locale) : 'Unavailable'}`;
 }
 
 export function Copy({ dark, children, heading, muted, error, accessibilityLiveRegion }: { dark: boolean; children: React.ReactNode; heading?: boolean; muted?: boolean; error?: boolean; accessibilityLiveRegion?: 'none' | 'polite' | 'assertive' }) {
@@ -204,7 +204,7 @@ function PreviousValuation({dark,currency,point,previous}:{dark:boolean;currency
   const delta=value!=null && preceding!=null ? BigInt(value)-BigInt(preceding) : null;
   return <>
     <Copy dark={dark} muted>{dayLabel(previous.date,language)} · {preceding == null ? t('Unavailable') : money(preceding,currency,language)} · {previous.complete ? t('Complete observation') : t('Known subtotal')}</Copy>
-    {delta!==null && <Copy dark={dark} muted>{point.complete && previous.complete ? t('Change since {date}',{date:dayLabel(previous.date,language)}) : t('Observed subtotal change')} · {amountWithCode(String(delta),currency,language)}</Copy>}
+    {delta!==null && <Copy dark={dark} muted>{point.complete && previous.complete ? t('Change since {date}',{date:dayLabel(previous.date,language)}) : t('Observed subtotal change')} · {signedAmount(String(delta),currency,language)}</Copy>}
   </>;
 }
 

@@ -5,7 +5,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {BackHandler,Pressable,TextInput,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {Copy} from '../finance/FinanceViews';
-import {amountWithCode,dayLabel} from '../finance/model';
+import {amountWithCode,dayLabel,signedAmount} from '../finance/model';
 import {getCurrencyMeta} from '../../../../src/domain/currencies';
 export type BudgetWrite=(action:string,build:(id:string)=>unknown)=>void;
 export const budgetMoney=(value:number|null,currency:string, locale?: string)=>value===null?'Unavailable':amountWithCode(String(value),currency,locale);
@@ -14,6 +14,7 @@ export function budgetDecimal(value:number,currency:string) {
  return (value<0?'-':'')+(digits?`${n/scale}.${(n%scale).toString().padStart(digits,'0')}`:n.toString());
 }
 export const budgetSpokenMoney=(value:number|null,currency:string)=>value===null?'unavailable':`${currency} ${budgetDecimal(value,currency)}`;
+const paymentMoney=(value:number|null,currency:string,locale?:string)=>value===null?budgetMoney(value,currency):signedAmount(String(value),currency,locale);
 function rateLabel({rate,rateDate}:{rate:string|null;rateDate:string|null},{t,language}:ReturnType<typeof useMobileLanguage>) {
  if(!rate)return ' · '+t("rate unavailable");
  return t(" · Approx. rate {value1} · {value2}",{value1:rate,value2:rateDate?dayLabel(rateDate,language):t("rate date unavailable")});
@@ -28,7 +29,7 @@ export function BudgetActivityRow({dark,date,merchant,category,kind,sourceCurren
  const words=activityWords({merchant,category,kind},dayLabel(date,locale));
  const rateNote=foreign?rateLabel({rate,rateDate},mobileLanguage):'';
  const original=foreign||sourceMinor!==activityMinor?` ${translateUi("Original")} ${budgetSpokenMoney(sourceMinor,sourceCurrency)}${rateNote}.`:'';
- return <View accessible accessibilityLabel={`${words.spoken}, ${budgetSpokenMoney(activityMinor,currency)}.${kind?` ${kind}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{words.title}</Copy><Copy dark={dark}>{budgetMoney(activityMinor,currency, locale)}</Copy></View><Copy dark={dark}>{words.detail}</Copy>{original?<Copy dark={dark}>{translateUi("Original")} {budgetMoney(sourceMinor,sourceCurrency, locale)}{rateNote}</Copy>:null}</View>;
+ return <View accessible accessibilityLabel={`${words.spoken}, ${budgetSpokenMoney(activityMinor,currency)}.${kind?` ${kind}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{words.title}</Copy><Copy dark={dark}>{paymentMoney(activityMinor,currency,locale)}</Copy></View><Copy dark={dark}>{words.detail}</Copy>{original?<Copy dark={dark}>{translateUi("Original")} {paymentMoney(sourceMinor,sourceCurrency,locale)}{rateNote}</Copy>:null}</View>;
 }
 export function BudgetField({dark,label,value,onChange,numeric=false}:{dark:boolean;label:string;value:string;onChange(value:string):void;numeric?:boolean}) {
  const colors=palette(dark);

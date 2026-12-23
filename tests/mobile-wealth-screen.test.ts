@@ -154,11 +154,11 @@ describe('Android Wealth views', () => {
     expect(copy('USD')).toMatch(/91\.00 USD/);
     choose('CAD','Nov 3, 2026');
     expect(copy('CAD')).toMatch(/73\.00 CAD/);
-    expect(copy('CAD')).toMatch(/Observed subtotal change · 2\.00 CAD/);
+    expect(copy('CAD')).toMatch(/Observed subtotal change · \+CAD\s2\.00/);
     expect(copy('USD')).toContain('Unavailable');
     expect(copy('USD')).not.toContain('Observed subtotal change');
     choose('CAD','Nov 2, 2026');
-    expect(copy('CAD')).toMatch(/Change since Nov 1, 2026 · 21\.00 CAD/);
+    expect(copy('CAD')).toMatch(/Change since Nov 1, 2026 · \+CAD\s21\.00/);
     expect(copy('CAD')).toContain('Nov 2, 2026 · Complete observation');
     expect(copy('USD')).toContain('Nov 3, 2026 · Known subtotal');
     choose('CAD','Nov 1, 2026');

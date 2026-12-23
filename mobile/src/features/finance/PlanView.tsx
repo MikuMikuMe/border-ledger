@@ -8,7 +8,7 @@ import type {Plan,PlanOccurrence} from '../../native/specs/NativeRecurring';
 import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
 import {Action,Copy} from './FinanceViews';
-import {dayLabel,formatMoney,transactionStatusLabel} from './model';
+import {dayLabel,formatMoney,transactionStatusLabel,signedAmount} from './model';
 import type {FocusTarget} from './accessibilityFocus';
 
 const labels:Record<string,string>={expected:'Expected',matched:'Matched',pending:'Pending',ambiguous:'Review matches',potentially_missing:'Possibly missing',not_assessable:'Unable to assess'};
@@ -31,7 +31,7 @@ function Occurrence({dark,item}:{dark:boolean;item:PlanOccurrence}){
       {item.status==='potentially_missing'?' '+t('— a provider update may still be pending.'):''}
     </Text>
     {item.candidateDetails?.map(candidate=><Copy key={candidate.id} dark={dark}>
-      {dayLabel(candidate.date,language)} · {candidate.merchant} · {[formatMoney(candidate.amountMinor,candidate.currency,'code',language),transactionStatusLabel(candidate.status,t)].filter(Boolean).join(' · ')}
+      {dayLabel(candidate.date,language)} · {candidate.merchant} · {[signedAmount(String(candidate.amountMinor),candidate.currency,language),transactionStatusLabel(candidate.status,t)].filter(Boolean).join(' · ')}
     </Copy>)}
     {item.candidateCount>2?<Copy dark={dark}>{t('· Showing two; search Activity for the payee to review the rest.')}</Copy>:null}
   </View>;

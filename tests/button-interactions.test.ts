@@ -165,7 +165,7 @@ describe('button interactions', () => {
     const review = container!.querySelector('section[aria-labelledby="ledger-review-title"]');
     const reviewText = review?.textContent ?? '';
     expect(reviewText).toContain('滴滴出行');
-    expect(reviewText).toContain('35.60 CNY');
+    expect(reviewText).toContain('−CNY\u00a035.60');
     expect(reviewText).toContain('Alert needs matching against a statement row.');
     expect(reviewText).not.toContain('盒马鲜生');
     expect(container?.textContent).not.toMatch(/rows? ready|Nothing waiting yet/);
