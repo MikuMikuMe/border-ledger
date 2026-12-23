@@ -17,6 +17,7 @@ const now=()=>Math.floor(Date.now()/1000);
 const setting=(mode:'question'|'fact'|'fewer'|'off'|'off'='question',expiresAt=now()+90*86400):PulseMemory=>({itemId:'choice',createdAt:1,expiresAt,lastUsedAt:null,revision:1,origin:'explicit',value:{type:'discoveries',mode}});
 
 type Change=Extract<Parameters<AskServices['send']>[0],{change:unknown}>['change'];
+const phase=({operation}:Parameters<AskServices['send']>[0])=>operation==='preview'?'preview':'write';
 function editOrForget(body:Parameters<AskServices['send']>[0]){
   if('change' in body){
     const {change}=body;
@@ -44,7 +45,7 @@ function service(memory:PulseMemory[]=[setting()]){
     const change=editOrForget(body);
     const current=()=>{if(change.expectedRevision!==state.settings.revision)throw Error('409');};
     current();
-    if(state.fail===(body.operation==='preview'?'preview':'write'))throw Error('409');
+    if(state.fail===phase(body))throw Error('409');
     if(body.operation==='preview')return {version:1,operation:'preview',...identity,disclosure:change,proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:now()+300}} as never;
     await state.beforeWrite?.();
     current();

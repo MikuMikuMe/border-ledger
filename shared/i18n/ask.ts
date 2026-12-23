@@ -152,11 +152,13 @@ export function understands(question:string,evidence:EvidenceScope){
 const sentFacts:readonly (readonly [keyof typeof copy,...string[]])[]=[['fQuestion'],['fEarlier','earlier'],['fTotals'],['fShops','shops','merchants'],['fPayments','payments'],
   ['fPlan','plan','budget'],['fBills','bills','income','changes','canAlsoLookUp'],['fIncome','income','canAlsoLookUp'],['fCash','canAlsoLookUp'],['fAbout','aboutThem']];
 
+type AmountText=(value:number,currency:string)=>string;
+
 export function askCopy(locale:Locale){
   const index=localeTags.indexOf(locale);
   const t=(key:keyof typeof copy)=>copy[key][index];
   const separator=locale.startsWith('zh')||locale==='ja'?'、':', ';
-  const signed=(amount:number,currency:string)=>formatSigned(amount,currency,locale);
+  const signed:AmountText=(value,currency)=>formatSigned(value,currency,locale);
   const day=(date:string)=>formatDate(date,date.slice(0,4)===String(new Date().getFullYear())?undefined:{year:'numeric'},locale);
   const period=({from,to}:{from:string;to:string})=>analysisPeriodLabel(from,to,locale);
   // What an AI question can take along, before one is written. The review card lists what one request really sends.
@@ -166,7 +168,7 @@ export function askCopy(locale:Locale){
       wide&&'fBills',wide&&'fIncome',wide&&'fCash'] as const).filter(Boolean) as (keyof typeof copy)[];
     return t('includes').replace('{fields}',parts.map(t).join(separator));
   }
-  const amount=(value:number,currency:string)=>formatMoney(value,currency,{style:'decimal'},locale)+' '+currency;
+  const amount:AmountText=(value,currency)=>formatMoney(value,currency,{style:'decimal'},locale)+' '+currency;
   const stepNames={spending:'sSpending',payments:'sPayments',income:'sIncome',bills:'sBills',cash:'sCash',plan:'sPlan',web:'sWeb'} as const;
   // What the AI really opened, in the order it did.
   function looked(reply:AskReply){
