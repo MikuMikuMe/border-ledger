@@ -9,7 +9,7 @@ import {amountPreview} from '../../../../shared/icon-chooser';
 import {systemMessage} from '../../i18n/system-message';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import React,{useRef,useState} from 'react';
-import {Alert,Pressable,Text,TextInput,View} from 'react-native';
+import {Alert,Pressable,Text,TextInput,View,type LayoutChangeEvent} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {getReportWindows} from '../../../../src/domain/reporting';
 import {parseMoneyMinor} from '../../../../src/domain/currencies';
@@ -68,26 +68,26 @@ function formTitle(mode:'add'|'edit') {return mode==='edit'?'Edit transaction':'
 type ManualEntryFormProps={owner?:PurchaseOwner|null;timeZone?:string;amountRef?:React.RefObject<React.ComponentRef<typeof TextInput>|null>;dark:boolean;accounts:Account[];history?:Transaction[];draft:ManualDraft;onDraft(value:ManualDraft):void;mutation:MutationState;onSave():void;onClose():void;mode?:'add'|'edit';recovery?:{message:string;onRefresh():void};onScan?():void;receipt?:React.ReactNode;scanFeedback?:React.ReactNode;preparing?:boolean;currencyConfirmed?:boolean;scanBusy?:boolean;onConfirmCurrency?():void;onRetry?():void};
 type Step='description'|'draft'|'category'|'account'|'currency';
 type Update=(key:keyof ManualDraft,value:string)=>void;
-type FormFields=Pick<ManualEntryFormProps,'amountRef'|'dark'|'draft'|'mutation'> & {onAmountLayout():void;update:Update;error:string;history?:Transaction[];scanFeedback?:React.ReactNode};
+type FormFields=Pick<ManualEntryFormProps,'dark'|'draft'|'mutation'> & {amount:ReturnType<typeof useAmountFocus>;update:Update;error:string;history?:Transaction[];scanFeedback?:React.ReactNode};
 function draftDay({t,language}:ReturnType<typeof useMobileLanguage>,date:string,timeZone?:string){
  const label=dayLabel(date,language),today=getReportWindows(new Date(),timeZone==='Asia/Shanghai'?timeZone:'America/Toronto')[0].end;
  return date===today?t('Today')+', '+label:label||t('Choose date');
 }
 // The amount comes first: large, centred and in the app's own colour.
-function AmountFields({timeZone,amountRef,onAmountLayout,dark,draft,mutation,update,error,scanFeedback,onStep}:FormFields&{timeZone?:string;onStep(step:Step):void}){
+function AmountFields({timeZone,amount,dark,draft,mutation,update,error,scanFeedback,onStep}:FormFields&{timeZone?:string;onStep(step:Step):void}){
  const language=useMobileLanguage(),{t}=language,colors=palette(dark);
- const [choosing,setChoosing]=useState(false),[focused,setFocused]=useState(false);
+ const [choosing,setChoosing]=useState(false);
  const trigger=useRef<React.ComponentRef<typeof View>>(null),{remember}=useAccessibilityReturnFocus(choosing);
  const issue=fieldError(error,'Enter an amount'),day=draftDay(language,draft.date,timeZone);
- return <View style={{gap:8,paddingBottom:12}}>
+ return <View onLayout={amount.onBlockLayout} style={{gap:8,paddingBottom:12}}>
   <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={day===t('Choose date')?day:day+', '+t('Choose date')} accessibilityState={{disabled:mutation.blocked,expanded:choosing}} disabled={mutation.blocked}
    onPress={()=>{remember(trigger);setChoosing(true);}} android_ripple={{color:colors.ripple}} style={{alignSelf:'center',minHeight:48,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:12}}>
    <PulseIcon name="calendar" size={18} color={colors.muted}/><Text style={[pulseText.amount,{color:colors.text}]}>{day}</Text><PulseIcon name="down" size={16} color={colors.muted}/>
   </Pressable>
   {choosing&&<DatePicker dark={dark} title={t('Choose date')} value={draft.date} onChoose={value=>update('date',value)} onClose={()=>setChoosing(false)}/>}
-  <TextInput ref={amountRef} onLayout={onAmountLayout} accessibilityLabel={t('Amount')} accessibilityHint={issue&&systemMessage(t,issue)} value={draft.amount} editable={!mutation.blocked} onChangeText={value=>update('amount',typedAmount(value,draft.currency))}
-   keyboardType="decimal-pad" placeholder={Number(0).toFixed(getCurrencyMeta(draft.currency)?.minorUnitDigits)} placeholderTextColor={colors.accent+'99'} selectionColor={colors.accent} onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}
-   numberOfLines={1} style={[pulseText.hero,{lineHeight:undefined,minHeight:84,textAlign:'center',color:colors.accent,borderWidth:2,borderRadius:12,borderColor:issue?colors.error:focused?colors.boundary:'transparent',paddingVertical:4}]}/>
+  <TextInput ref={amount.input} onLayout={amount.onLayout} accessibilityLabel={t('Amount')} accessibilityHint={issue&&systemMessage(t,issue)} value={draft.amount} editable={!mutation.blocked} onChangeText={value=>update('amount',typedAmount(value,draft.currency))}
+   keyboardType="decimal-pad" placeholder={Number(0).toFixed(getCurrencyMeta(draft.currency)?.minorUnitDigits)} placeholderTextColor={colors.accent+'99'} selectionColor={colors.accent} onFocus={()=>amount.setFocused(true)} onBlur={()=>amount.setFocused(false)}
+   numberOfLines={1} style={[pulseText.hero,{lineHeight:undefined,minHeight:84,textAlign:'center',color:colors.accent,borderWidth:2,borderRadius:12,borderColor:issue?colors.error:amount.focused?colors.boundary:'transparent',paddingVertical:4}]}/>
   {issue&&<View accessibilityLiveRegion="polite"><Copy dark={dark} error>{systemMessage(t,issue)}</Copy></View>}
   <Pressable accessibilityRole="button" accessibilityLabel={draft.currency+', '+t('Currency')} accessibilityState={{disabled:mutation.blocked}} disabled={mutation.blocked} onPress={()=>onStep('currency')} android_ripple={{color:colors.ripple}}
    style={{alignSelf:'center',minHeight:48,minWidth:80,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,paddingHorizontal:16,borderRadius:20,overflow:'hidden',backgroundColor:colors.selection}}>
@@ -154,16 +154,19 @@ function useAmountFocus({mode,amountRef}:ManualEntryFormProps){
  const fallback=useRef<React.ComponentRef<typeof TextInput>>(null);
  const input=amountRef??fallback;
  const pending=useRef(mode!=='edit');
- const onAmountLayout=()=>{
+ const [focused,setFocused]=useState(false),[blockTop,setBlockTop]=useState(0),[bottom,setBottom]=useState(0);
+ const onLayout=(event?:LayoutChangeEvent)=>{
+  if(event)setBottom(event.nativeEvent.layout.y+event.nativeEvent.layout.height);
   if(!pending.current)return;
   pending.current=false;
   input.current?.focus();
  };
- return {input,onAmountLayout};
+ const onBlockLayout=(event:LayoutChangeEvent)=>setBlockTop(event.nativeEvent.layout.y);
+ return {input,onLayout,onBlockLayout,focused,setFocused,keepVisible:focused&&bottom?blockTop+bottom:undefined};
 }
 function useEntryForm(props:ManualEntryFormProps){
  const {draft,mutation,onDraft,onSave}=props;
- const {input,onAmountLayout}=useAmountFocus(props);
+ const amount=useAmountFocus(props),{input}=amount;
  const {t}=useMobileLanguage();
  const [error,setError]=useState(''),[details,setDetails]=useState(false),[step,setStep]=useState<Step>('draft');
  const initial=useRef({...draft});
@@ -177,7 +180,7 @@ function useEntryForm(props:ManualEntryFormProps){
   setError('');setDescribed(true);acknowledge('');onDraft({...draft,...purchase});back();
  };
  const submit=()=>submitManualDraft(draft,issue=>{setError(issue);if(issue.startsWith('Enter the date'))setDetails(true);else if(issue)input.current?.focus();},onSave);
- return {apply,pending,acknowledge,described,error,details:details||!draft.date,toggleDetails:()=>setDetails(!details),step,close,back,update,submit,next:setStep,input,onAmountLayout};
+ return {apply,pending,acknowledge,described,error,details:details||!draft.date,toggleDetails:()=>setDetails(!details),step,close,back,update,submit,next:setStep,amount};
 }
 type ReviewProps={props:ManualEntryFormProps;form:ReturnType<typeof useEntryForm>;retired:boolean};
 function DuplicateReview({props,form,retired}:ReviewProps){
@@ -221,13 +224,13 @@ export function ManualEntryForm(props:ManualEntryFormProps) {
  const title=entryTitle(step,preparing,mode,language);
  const showDraft=!preparing&&step==='draft';
  const selected=accounts.find(account=>account.id===draft.accountId);
- const fields={scanFeedback:props.scanFeedback,amountRef:form.input,onAmountLayout:form.onAmountLayout,dark,draft,mutation,update,error,history};
+ const fields={scanFeedback:props.scanFeedback,amount:form.amount,dark,draft,mutation,update,error,history};
  const list=useCategoryList(!preparing);
  const retired=form.described&&!activeChoice({currentCategory:draft.category,categories:list.categories});
  const {trigger}=useAccessibilityReturnFocus(step==='category');
  const categoryProps={triggerRef:trigger,amountLabel:amountPreview(draft),list,dark,value:draft.category,disabled:mutation.blocked,history,merchant:draft.merchant,onChange:(value:string)=>update('category',value),onOpenChange:(open:boolean)=>next(open?'category':'draft')};
  const categoryStep=step==='category'?<CategoryPicker {...categoryProps} open/>:undefined;
- return <DetailModal inWindow={mode==='add'} dark={dark} title={title} fullScreen compactClose closeLabel={step==='draft'?t('Close'):t('Back')} onClose={close} footer={showDraft&&<SavePurchase {...{props,form,retired}}/>} childStep={categoryStep}>
+ return <DetailModal inWindow={mode==='add'} dark={dark} title={title} fullScreen compactClose closeLabel={step==='draft'?t('Close'):t('Back')} onClose={close} footer={showDraft&&<SavePurchase {...{props,form,retired}}/>} childStep={categoryStep} keepVisible={form.amount.keepVisible}>
   {showDraft?<><DuplicateReview {...{props,form,retired}}/><AmountFields {...fields} timeZone={props.timeZone} onStep={next}/>
    <ReceiptCurrency dark={dark} currency={draft.currency} currencyConfirmed={props.currencyConfirmed} onConfirmCurrency={props.onConfirmCurrency}/>
    <MerchantLine {...fields}/><CategoryPicker {...categoryProps} open={false}/><AccountLine dark={dark} selected={selected} disabled={mutation.blocked} onStep={next}/><DetailsFields {...fields} expanded={form.details} toggle={form.toggleDetails}/><EntryHelpers {...{dark,mutation}} scanBusy={props.scanBusy} onScan={props.onScan} onStep={next}/><DraftStatus {...{dark,mutation,recovery}} onRetry={props.onRetry}/></>:null}

@@ -24,14 +24,23 @@ function HeaderClose({dark,label,text,onClose}:{dark:boolean;label:string;text:s
  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onClose} android_ripple={{color:p.ripple}} onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}
     style={[styles.sheetClose,{borderColor:focused?p.comparison:'transparent'}]}><Text style={[styles.closeLabel,{color:p.accent}]}>{text}</Text></Pressable>;
 }
-function ModalContent({children,childStep,padding,layout}:{children:React.ReactNode;childStep?:React.ReactElement;padding:number;layout:ReturnType<typeof modalLayout>}){
+// Android scrolls to a focused field using the size it has at that instant, which can push the top away for good.
+// Go back to the top while the field still fits from there, until the person scrolls.
+function useKeptTop(keepVisible?:number){
+ const ref=useRef<React.ComponentRef<typeof ScrollView>>(null),height=useRef(0),dragged=useRef(false);
+ const toTop=()=>{if(!keepVisible||dragged.current)return;if(keepVisible<=height.current)ref.current?.scrollTo({y:0,animated:false});};
+ useEffect(toTop,[keepVisible]);
+ return {ref,onScrollBeginDrag:()=>{dragged.current=true;},onLayout:(event:Native.LayoutChangeEvent)=>{height.current=event.nativeEvent.layout.height;toTop();}};
+}
+function ModalContent({children,childStep,padding,layout,keepVisible}:{children:React.ReactNode;childStep?:React.ReactElement;padding:number;layout:ReturnType<typeof modalLayout>;keepVisible?:number}){
+ const scroll=useKeptTop(keepVisible);
  const inset={paddingHorizontal:padding};
  return <>
-  <ScrollView keyboardShouldPersistTaps="handled" style={[layout.scroll,childStep&&styles.hidden]} importantForAccessibility={childStep?'no-hide-descendants':'auto'} contentContainerStyle={[styles.sheetContent,inset]}>{children}</ScrollView>
+  <ScrollView {...scroll} keyboardShouldPersistTaps="handled" style={[layout.scroll,childStep&&styles.hidden]} importantForAccessibility={childStep?'no-hide-descendants':'auto'} contentContainerStyle={[styles.sheetContent,inset]}>{children}</ScrollView>
   {childStep?<View style={[styles.full,inset]}>{childStep}</View>:null}
  </>;
 }
-type ModalProps=Theme&{title:string;onClose():void;children:React.ReactNode;dismissOutside?:boolean;compactClose?:boolean;closeLabel?:string;inWindow?:boolean;sheet?:boolean;contentPadding?:number;fullScreen?:boolean;footer?:React.ReactNode;childStep?:React.ReactElement};
+type ModalProps=Theme&{title:string;onClose():void;children:React.ReactNode;dismissOutside?:boolean;compactClose?:boolean;closeLabel?:string;inWindow?:boolean;sheet?:boolean;contentPadding?:number;fullScreen?:boolean;footer?:React.ReactNode;childStep?:React.ReactElement;keepVisible?:number};
 type PresentedSheet=ModalProps&{owner:string};
 type Host=((sheet:PresentedSheet|null)=>void)|null;
 const SheetHost=React.createContext<Host>(null);
@@ -126,7 +135,7 @@ function sheetColor(dark:boolean,fullScreen:boolean){
 }
 
 function SheetBody({hidden,primaryHeading,...props}:ModalProps&{hidden?:boolean;primaryHeading?:Heading}){
-  const {dark,title,onClose,children,dismissOutside=false,sheet=false,contentPadding=20,fullScreen=false,footer,childStep}=props;
+  const {dark,title,onClose,children,dismissOutside=false,sheet=false,contentPadding=20,fullScreen=false,footer,childStep,keepVisible}=props;
 
   const layout=modalLayout(fullScreen,sheet,!!footer);
   const {t}=useMobileLanguage();
@@ -142,7 +151,7 @@ function SheetBody({hidden,primaryHeading,...props}:ModalProps&{hidden?:boolean;
       {!hidden&&dismissOutside?<Pressable accessibilityLabel={t('Dismiss {value1}',{value1:title})} accessible={false} focusable={false} importantForAccessibility="no" onPress={onClose} style={StyleSheet.absoluteFill}/>:null}
       <layout.Surface edges={['left','right','bottom']} accessibilityViewIsModal={!hidden} importantForAccessibility={hidden?'no-hide-descendants':'auto'} style={[layout.body,{backgroundColor:sheetColor(dark,fullScreen)},hidden&&styles.hidden]}>
         <SheetHeading {...props} heading={heading}/>
-        <ModalContent layout={layout} padding={contentPadding} childStep={childStep}>{children}</ModalContent>
+        <ModalContent layout={layout} padding={contentPadding} childStep={childStep} keepVisible={keepVisible}>{children}</ModalContent>
         {footer?<View style={[styles.footer,{borderColor:p.border}]}>{footer}</View>:null}
       </layout.Surface>
   </>;

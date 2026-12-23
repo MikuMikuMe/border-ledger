@@ -73,6 +73,27 @@ describe('manual transaction account states',()=>{
       expect(native.write).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
+  it('keeps the date in view when the amount fits above the keyboard',async()=>{
+    const scrollTo=vi.fn(),focus=vi.fn();
+    let tree:any;
+    const createNodeMock=({type,props}:any)=>type==='ScrollView'?{scrollTo}:props.accessibilityLabel==='Amount'?{focus}:null;
+    await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:categoryServices},
+      React.createElement(ManualTransactions,{dark:false,controller:makeController({phase:'ready',data:snapshot([account])}),operationId:()=> 'op',addRequest:{mode:'manual',onAccounts:vi.fn(),onClose:vi.fn()}})),{createNodeMock});});
+    const amount=()=>tree.root.findByProps({accessibilityLabel:'Amount'}),scroll=()=>tree.root.findByType('ScrollView');
+    const viewport=(height:number)=>act(()=>scroll().props.onLayout({nativeEvent:{layout:{height}}}));
+    try{
+      act(()=>amount().props.onLayout({nativeEvent:{layout:{y:56,height:84}}}));
+      act(()=>amount().props.onFocus());
+      viewport(100);
+      expect(scrollTo).not.toHaveBeenCalled();
+      viewport(270);
+      expect(scrollTo).toHaveBeenCalledWith({y:0,animated:false});
+      scrollTo.mockClear();
+      act(()=>scroll().props.onScrollBeginDrag());
+      viewport(600);
+      expect(scrollTo).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
   it('keeps an editor viewport during rotation without refocusing Amount after keyboard dismissal',async()=>{
     const {tree,focus}=await render({phase:'ready',data:snapshot([account])});
     const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
