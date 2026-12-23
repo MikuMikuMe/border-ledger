@@ -158,7 +158,7 @@ export default {
   "Discard": ["Discard", "放弃", "捨棄", "破棄", "Abandonner", "Descartar"],
   "Discard changes?": ["Discard changes?", "放弃更改?", "捨棄更改?", "変更を破棄しますか?", "Abandonner les modifications ?", "¿Descartar los cambios?"],
   "Discard plan?": ["Discard plan?", "放弃计划?", "捨棄計劃?", "計画を破棄しますか?", "Abandonner le plan ?", "¿Descartar el plan?"],
-  "Discard transaction?": ["Discard transaction?", "放弃交易?", "捨棄交易?", "取引を破棄しますか?", "Abandonner la transaction ?", "¿Descartar la transacción?"],
+  "Discard transaction?": ["Discard transaction?", "放弃交易?", "捨棄交易?", "取引を破棄しますか?", "Abandonner l’opération ?", "¿Descartar la transacción?"],
   "Dismiss actions for {value1}": ["Dismiss actions for {value1}", "关闭 {value1} 的操作菜单", "關閉 {value1} 的操作選單", "{value1} の操作メニューを閉じる", "Fermer le menu d’actions de {value1}", "Cerrar el menú de acciones de {value1}"],
   "Dismiss move menu for {value1}": ["Dismiss move menu for {value1}", "关闭 {value1} 的移动菜单", "關閉 {value1} 的移動選單", "{value1} の移動メニューを閉じる", "Fermer le menu de déplacement de {value1}", "Cerrar el menú de movimiento de {value1}"],
   "Drop after": ["Drop after", "放到之后", "放到之後", "後ろにドロップ", "Déposer après", "Soltar después"],

@@ -7,7 +7,7 @@ import {ReviewAlerts,useReviewAlerts} from './ReviewAlerts';
 import { translatePlural, type Locale } from '../../shared/i18n';
 import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
-import { ArrowUpRight, ChevronRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 
 import type { Transaction } from '../domain/types';
 import { CategoryTile } from './CategoryIcon';
@@ -124,7 +124,6 @@ export function LedgerReview({ transactions, onOpen, api, onChanged, housekeepin
   return <section className="ledger-review" aria-labelledby="ledger-review-title">
     <div className="ledger-review-heading">
       <h2 id="ledger-review-title" tabIndex={-1}>{t("Ledger review")}</h2>
-      <a className="text-button" href="#statement-import">{t("Import a statement")} <ArrowUpRight aria-hidden="true" size={15} /></a>
     </div>
     <p className="ledger-review-count">{reviewCountLabel(feed.data?.reviewCount??transactions.length, language)}</p>
     {remaining.length > 0 ? <ul className="ledger-review-list">

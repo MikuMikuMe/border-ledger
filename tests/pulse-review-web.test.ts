@@ -37,6 +37,8 @@ it('separates optional work from notices, discloses originals and cancels a deci
   const ui=await setup();
   expect(ui.el.textContent).toMatch(/1 transaction needs review[\s\S]*Fixture merchant[\s\S]*Optional housekeeping[\s\S]*Metro group/);
   expect(ui.el.querySelector('.review-number')?.textContent).toBe('-12.99 CAD');
+  // The import form sits beside this list, so the list does not link to it.
+  expect(ui.el.querySelector('a[href="#statement-import"]')).toBeNull();
   await ui.open();
   expect(ui.el.querySelector('details')?.textContent).toContain('2026-10-16T12:00:00Z');
   await ui.press('Link candidate');

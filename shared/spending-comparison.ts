@@ -18,7 +18,10 @@ function englishMonthLabel(start:Date,end:Date,fullMonth:boolean) {
   return month+' '+days+', '+year;
 }
 
-function dateRangeLabel(formatter:Intl.DateTimeFormat,start:Date,end:Date) {
+function dateRangeLabel(formatter:Intl.DateTimeFormat,start:Date,end:Date,locale:Locale) {
+  // Chinese and Japanese ranges come out as numbers only, so join the written dates as Overview does.
+  if (locale === 'ja' || locale.startsWith('zh')) return formatter.format(start) + (periodMonths(start,end).sameMonth
+    ? (locale === 'ja' ? '～' : '至') + end.getUTCDate() + '日' : ' – ' + formatter.format(end));
   if ('formatRange' in formatter && typeof formatter.formatRange === 'function') return formatter.formatRange(start, end);
   return formatter.format(start) + ' – ' + formatter.format(end);
 }
@@ -37,7 +40,7 @@ export function analysisPeriodLabel(from:string,to:string,locale:Locale='en') {
     year:'numeric', month:'short', day:fullMonth ? undefined : 'numeric', timeZone:'UTC',
   });
   if (fullMonth || from === to) return formatter.format(start);
-  return dateRangeLabel(formatter,start,end);
+  return dateRangeLabel(formatter,start,end,locale);
 }
 
 function changeText(row:Change,money:(amount:number)=>string,locale:Locale) {
