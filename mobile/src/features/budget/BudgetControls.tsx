@@ -25,10 +25,10 @@ function rateLabel({rate,rateDate}:{rate:string|null;rateDate:string|null},{t,la
  if(!rate)return ' · '+t("rate unavailable");
  return t(" · Approx. rate {value1} · {value2}",{value1:rate,value2:rateDate?dayLabel(rateDate,language):t("rate date unavailable")});
 }
-function activityWords({merchant,category}:Pick<Parameters<typeof BudgetActivityRow>[0],'merchant'|'category'>,day:string) {
- return {title:merchant||category,detail:[day,merchant&&category].filter(Boolean).join(' · '),spoken:[merchant,category,day].filter(Boolean).join(', ')};
+function activityWords({merchant,category,kind}:{merchant?:string;category:string;kind:string},day:string) {
+ return {title:merchant||category,detail:[day,merchant&&category,kind].filter(Boolean).join(' · '),spoken:[merchant,category,day].filter(Boolean).join(', ')};
 }
-function spokenKind(kind:string|undefined,t:ReturnType<typeof useMobileLanguage>['t']):string {
+function kindWord(kind:string|undefined,t:ReturnType<typeof useMobileLanguage>['t']):string {
  if(kind==='income')return t('Income');
  if(kind==='expense')return t('Expense');
  if(kind==='fee')return t('Fee');
@@ -39,10 +39,10 @@ export function BudgetActivityRow({dark,date,merchant,category,kind,sourceCurren
   const mobileLanguage=useMobileLanguage(),{t:translateUi,language:locale}=mobileLanguage;
 
  const foreign=sourceCurrency!==currency;
- const words=activityWords({merchant,category},dayLabel(date,locale));
+ const type=kindWord(kind,translateUi),words=activityWords({merchant,category,kind:type},dayLabel(date,locale));
  const rateNote=foreign?rateLabel({rate,rateDate},mobileLanguage):'';
  const original=foreign||sourceMinor!==activityMinor?` ${translateUi("Original")} ${budgetSpokenMoney(sourceMinor,sourceCurrency,translateUi)}${rateNote}.`:'';
- return <View accessible accessibilityLabel={`${words.spoken}, ${budgetSpokenMoney(activityMinor,currency,translateUi)}.${spokenKind(kind,translateUi)?` ${spokenKind(kind,translateUi)}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{words.title}</Copy><Copy dark={dark}>{paymentMoney(activityMinor,currency,locale)}</Copy></View><Copy dark={dark}>{words.detail}</Copy>{original?<Copy dark={dark}>{translateUi("Original")} {paymentMoney(sourceMinor,sourceCurrency,locale)}{rateNote}</Copy>:null}</View>;
+ return <View accessible accessibilityLabel={`${words.spoken}, ${budgetSpokenMoney(activityMinor,currency,translateUi)}.${type?` ${type}.`:''}${original}`} style={{gap:4,paddingVertical:10,borderTopWidth:1,borderColor:palette(dark).border}}><View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8}}><Copy dark={dark} heading>{words.title}</Copy><Copy dark={dark}>{paymentMoney(activityMinor,currency,locale)}</Copy></View><Copy dark={dark}>{words.detail}</Copy>{original?<Copy dark={dark}>{translateUi("Original")} {paymentMoney(sourceMinor,sourceCurrency,locale)}{rateNote}</Copy>:null}</View>;
 }
 export function BudgetField({dark,label,value,onChange,numeric=false}:{dark:boolean;label:string;value:string;onChange(value:string):void;numeric?:boolean}) {
  const colors=palette(dark);
