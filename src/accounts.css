@@ -56,3 +56,8 @@
 .account-providers .lunchflow-connection-controls .lunchflow-actions button {min-height:48px}
 .account-grid .account-options button {min-height:48px;max-width:100%;white-space:normal}
 .account-grid .account-options .disconnect-button {color:var(--danger);border-color:transparent}
+
+/* Every rule on the page ends at the same place, and no two sit together under Lunch Flow. */
+.page-content > :is(.pulse-preferences,.language-setting,.settings-layout) {max-width:54rem}
+.account-providers .lunchflow-connection-controls:last-child {margin-block-end:0;padding-block-end:0;border-block-end:0}
+.privacy-panel .text-button {min-height:var(--shape-target)}

@@ -46,7 +46,7 @@
 .preference-row > span + span { color: var(--muted); font: var(--type-body); }
 .preference-row svg { flex: none; transform: rotate(-90deg); }
 .preference-row[aria-expanded=true] svg { transform: none; }
-.preference-puzzles { padding-block: var(--space-inset) var(--space-related); }
+.preference-puzzles { padding-block: var(--space-section) var(--space-related); }
 .preference-puzzles h2 { margin-block-end: var(--space-inset); }
 .preference-puzzles label { display: flex; align-items: center; gap: var(--space-inset); min-height: 64px; cursor: pointer; }
 .preference-puzzles label > span { flex: 1; min-width: 0; }

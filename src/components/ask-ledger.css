@@ -59,7 +59,7 @@
 .budget-page .ask-sources { list-style:none; display:grid; gap:8px; font:var(--type-support); }
 .budget-page .ask-sources a { color:var(--accent); }
 .budget-page .ask-story details { inline-size:100%; }
-.budget-page .ask-reason { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 12px; inline-size:100%; }
+.budget-page .ask-reason { display:grid; justify-items:start; inline-size:100%; }
 .budget-page .pulse-ask .ask-payment { display:flex; flex-wrap:wrap; align-items:center; gap:12px; inline-size:100%; padding:12px 0; color:var(--ink); border-block-start:1px solid var(--rule); border-radius:0; }
 .budget-page .ask-payment > :nth-child(2) { flex:1 1 10rem; }
 .budget-page .ask-payment strong { margin-inline-start:auto; }
