@@ -66,11 +66,13 @@ function showsSingles({from,to}:{from:string;to:string},by?:string){
   return by==='day'||addPlanDays(from,by==='weekday'?13:6)>to;
 }
 // A month or week group cut at an end could hold only one day. Read the whole group instead, never after today.
-function groupStart(date:string,by:Grouping){return by==='week'?weekStart(date):date.slice(0,7)+'-01';}
-function groupEnd(date:string,by:Grouping){return by==='week'?addPlanDays(weekStart(date),6):monthEnd(date.slice(0,7));}
+const groupKind=(by:Grouping|undefined)=>by==='week'?'week':by==='month'||!by?'month':null;
+const groupStart=(date:string,kind:string)=>kind==='week'?weekStart(date):date.slice(0,7)+'-01';
+const groupEnd=(date:string,kind:string)=>kind==='week'?addPlanDays(weekStart(date),6):monthEnd(date.slice(0,7));
 function wholeGroups({from,to}:{from:string;to:string},by:Grouping|undefined,today:string){
-  if(by&&by!=='month'&&by!=='week')return {from,to};
-  const kind=by??'month',end=[groupEnd(to,kind),today].sort()[0],limit=addPlanDays(end,-400);
+  const kind=groupKind(by);
+  if(!kind)return {from,to};
+  const end=[groupEnd(to,kind),today].sort()[0],limit=addPlanDays(end,-400);
   return {from:[groupStart(from,kind),limit].sort()[1],to:end};
 }
 const largestFirst=new Set<Grouping>(['shop','category','weekday']);
