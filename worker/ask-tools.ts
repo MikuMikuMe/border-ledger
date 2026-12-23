@@ -31,15 +31,18 @@ export function parseLooks(input:unknown):Look[]{
   return Array.isArray(input)?input.slice(0,4).flatMap(parseLook):[];
 }
 
-function range({from,to}:Look,today:string){
+// A day as YYYY-MM-DD, in the person's own time zone.
+type Day=string;
+type Period={from:Day;to:Day};
+function range({from,to}:Look,today:Day){
   const end=to&&to<today?to:today,first=from&&from<=end?from:addPlanDays(end,-90);
   const limit=addPlanDays(end,-400);
   return {from:first<limit?limit:first,to:end};
 }
 const amountOf=(row:ReportEvidenceRow)=>row.convertedMinorUnits??row.spendingMinorUnits;
-function weekday(date:string){return new Date(date+'T00:00:00Z').getUTCDay();}
-function weekStart(date:string){return addPlanDays(date,-((weekday(date)+6)%7));}
-function monthEnd(month:string){return addPlanDays(addPlanDays(month+'-28',4).slice(0,7)+'-01',-1);}
+function weekday(date:Day){return new Date(date+'T00:00:00Z').getUTCDay();}
+function weekStart(date:Day){return addPlanDays(date,-((weekday(date)+6)%7));}
+function monthEnd(date:Day){return addPlanDays(addPlanDays(date.slice(0,7)+'-28',4).slice(0,7)+'-01',-1);}
 const labels:Record<Grouping,(row:ReportEvidenceRow)=>string>={
   month:row=>row.date.slice(0,7),
   week:row=>'week of '+weekStart(row.date),
@@ -62,14 +65,14 @@ async function matching(route:Route,look:Look,{ask,today,timeZone,currency}:Look
 const noSingles={unavailable:'They have not allowed single payments, so ask for a week or longer, for two weeks or longer by weekday, and not by day. They can switch it on under Preview fields.'};
 const noShops={unavailable:'They have not allowed shop names. They can switch it on under Preview fields.'};
 // One day, or a few, can hold a single purchase. That is what the switch for single payments is about.
-function showsSingles({from,to}:{from:string;to:string},by?:string){
+function showsSingles({from,to}:Period,by?:Grouping){
   return by==='day'||addPlanDays(from,by==='weekday'?13:6)>to;
 }
 // A month or week group cut at an end could hold only one day. Read the whole group instead, never after today.
 const groupKind=(by:Grouping|undefined)=>by==='week'?'week':by==='month'||!by?'month':null;
-const groupStart=(date:string,kind:string)=>kind==='week'?weekStart(date):date.slice(0,7)+'-01';
-const groupEnd=(date:string,kind:string)=>kind==='week'?addPlanDays(weekStart(date),6):monthEnd(date.slice(0,7));
-function wholeGroups({from,to}:{from:string;to:string},by:Grouping|undefined,today:string){
+const groupStart=(date:Day,kind:Grouping)=>kind==='week'?weekStart(date):date.slice(0,7)+'-01';
+const groupEnd=(date:Day,kind:Grouping)=>kind==='week'?addPlanDays(weekStart(date),6):monthEnd(date);
+function wholeGroups({from,to}:Period,by:Grouping|undefined,today:Day){
   const kind=groupKind(by);
   if(!kind)return {from,to};
   const end=[groupEnd(to,kind),today].sort()[0],limit=addPlanDays(end,-400);
@@ -112,7 +115,7 @@ async function payments(route:Route,look:Look,scope:LookScope){
 }
 
 // The usual gap between pay days says when the next pay will probably come.
-function nextPay(days:readonly string[],today:string){
+function nextPay(days:readonly Day[],today:Day){
   const gaps=days.slice(1).map((day,i)=>(Date.parse(day)-Date.parse(days[i]))/86400000).sort((a,b)=>a-b);
   const gap=gaps.length>1?gaps[Math.floor(gaps.length/2)]:null,next=gap&&gap>=6?addPlanDays(days.at(-1)!,Math.round(gap)):null;
   return next&&next>today?{nextPayProbably:next}:{};
@@ -149,10 +152,10 @@ async function cash({db,context}:Route,now:Date,timeZone:string){
 }
 
 // The day that says how much of the asked month is left.
-function dayIn(month:string|undefined,today:string){
+function dayIn(month:string|undefined,today:Day){
   const current=today.slice(0,7);
   if(!month||month===current)return today;
-  return month<current?addPlanDays(addPlanDays(month+'-28',4).slice(0,7)+'-01',-1):month+'-01';
+  return month<current?monthEnd(month+'-01'):month+'-01';
 }
 
 const readers:Record<Look['what'],(route:Route,look:Look,scope:LookScope)=>Promise<unknown>>={

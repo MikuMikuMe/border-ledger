@@ -23,9 +23,10 @@ const space='[ \u00a0\u202f]';
 const amounts=new RegExp(`((?:\\b[A-Z]{3}|[$€£¥])${space}?)?(\\d{1,3}(?:${space}\\d{3})+(?:[.,]\\d{1,3})?(?!\\d)|\\d[\\d.,]*\\d|\\d)(${space}?(?:[A-Z]{3}\\b|[$€£¥元円]))?`,'g');
 const digits=(text:string)=>text.replace(/\D/g,'').replace(/^0+(?=\d)/,'');
 // “1,234.56”, “1.234,56” and “1 234,56” are the same amount. “1,234,567” and “1.234.567” have no decimals.
+const thousands=/^\d{1,3}([.,])\d{3}(?:\1\d{3})*$/;
 function plainNumber(value:string){
+  if(!/[.,]\d{1,3}$/.test(value)||thousands.test(value))return digits(value);
   const last=Math.max(value.lastIndexOf('.'),value.lastIndexOf(',')),tail=value.slice(last+1);
-  if(last<0||tail.length>3||/^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$/.test(value))return digits(value);
   const cents=tail.replace(/0+$/,'');
   return digits(value.slice(0,last))+(cents?'.'+cents:'');
 }
