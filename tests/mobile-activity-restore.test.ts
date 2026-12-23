@@ -85,13 +85,20 @@ it.each(['wrong-id','wrong-kind','revision_conflict'])('does not renew a scope f
   expect(reload).not.toHaveBeenCalled();
   expect(api.readReportEvidence).toHaveBeenCalledOnce();
 });
+// What differs for each reason: the page that opened Activity, or the report that comes back.
+const closedCases:Record<string,{scope?:EvidenceScope;changed?:Partial<ReportScope>}>={
+  account:{changed:{accountIds:['other']}},
+  owner:{changed:{ownerId:'other'}},
+  ledger:{changed:{ledgerId:'other'}},
+  filters:{changed:{filters:{currency:'CNY',category:null}}},
+  analysis:{scope:{returnKey:'analysis'}},
+  budget:{scope:{budgetRevision:1}},
+};
 it.each(['account','owner','ledger','filters','analysis','budget','failure'])('keeps invalid or pinned evidence closed on %s',async(reason)=>{
-  const {view,restore,reload}=await setup({...evidence,returnKey:reason==='analysis'?'analysis':'overview',
-    budgetRevision:reason==='budget'?1:undefined});
-  const changed={...fresh,ledgerId:reason==='ledger'?'other':fresh.ledgerId,accountIds:reason==='account'?['other']:fresh.accountIds,
-    ownerId:reason==='owner'?'other':fresh.ownerId,filters:reason==='filters'?{currency:'CNY',category:null}:fresh.filters};
+  const {scope,changed}=closedCases[reason]??{};
+  const {view,restore,reload}=await setup({...evidence,...scope});
   if(reason==='failure')api.readReportEvidence.mockRejectedValueOnce(Error('offline'));
-  else api.readReportEvidence.mockResolvedValueOnce(wire(changed));
+  else api.readReportEvidence.mockResolvedValueOnce(wire({...fresh,...changed}));
   await restore();
   expect(api.readReportEvidence).toHaveBeenCalledTimes(2);
   expect(view().state.data).toBeNull();

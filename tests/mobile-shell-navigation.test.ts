@@ -191,12 +191,12 @@ describe('Android shell navigation', () => {
     expect(wrapper().props.enabled).toBe(false);
     expect(tree.root.findByType('ConditionalRead')).toBe(before);
   });
-  it.each([
+  for (const [initialDestination, title, width, fontScale, place] of [
     ['capture', 'Notification capture', 360, 2, 'below'],
     ['devices', 'Connected devices', 320, 1, 'beside'],
     ['files', 'Import and export', 411, 1, 'beside'],
     ['accounts', 'Accounts', 360, 2, 'below'],
-  ] as const)('gives %s an uncut title with Back and refresh at %s, %idp × %i, %s Back', (initialDestination, title, width, fontScale, place) => {
+  ] as const) it(`gives ${initialDestination} an uncut title with Back and refresh at ${title}, ${width}dp × ${fontScale}, ${place} Back`, () => {
     device.width = width;
     device.fontScale = fontScale;
     function Readable() {

@@ -250,20 +250,28 @@ it('moves a root beside a nested category using its stored name',async()=>{
   act(()=>tree.unmount());
 });
 
-it.each(['arrives','is lost'])('reviews the original icon and impact before reversing a merge whose reply %s',async reply=>{
- const {CategoriesScreen}=await import('../mobile/src/screens/CategoriesScreen');
+// A merge of Food into Travel that the server keeps even when its reply is lost.
+function mergeService(reply:string){
  const categories=[{name:'Food',archived:false},{name:'Travel',archived:false}];
  const impact={transactions:2,budget:{targets:1},conflicts:[],from:'Food',to:'Travel',version:'a'};
  let merged=false;
  const readCategories=vi.fn(async()=>JSON.stringify({categories,treeVersion:merged?'after':'before',...(merged&&{undoMergeId:'op'})}));
  const categoryAction=vi.fn(async(action:string)=>{
-  if(action==='cleanup'||action==='reverse')merged=action==='cleanup';
-  if(action==='cleanup'&&reply==='is lost')throw Error('offline');
+  if(action==='reverse')merged=false;
+  if(action==='cleanup'){
+   merged=true;
+   if(reply==='is lost')throw Error('offline');
+  }
   return JSON.stringify({
    preview:{...impact,survivor:categories[1]},cleanup:{operationId:'op'},
    'reversal-preview':{...impact,version:'b',operationId:'op',source:categories[0]},reverse:{ok:true},
   }[action]);
  });
+ return {readCategories,categoryAction};
+}
+it.each(['arrives','is lost'])('reviews the original icon and impact before reversing a merge whose reply %s',async reply=>{
+ const {CategoriesScreen}=await import('../mobile/src/screens/CategoriesScreen');
+ const {readCategories,categoryAction}=mergeService(reply);
  let tree:any;
  await act(async()=>{tree=create(React.createElement(CategoriesScreen,{dark:false,service:{...api,readCategories,categoryAction}}));});
  const press=(label:string)=>act(async()=>tree.root.findByProps({accessibilityLabel:label}).props.onPress());
