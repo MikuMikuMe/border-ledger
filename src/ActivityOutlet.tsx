@@ -226,11 +226,12 @@ function useDeletedPayment(entry:Props['entry']){
 
 async function undoDelete(args:{payment:DeletedPayment;api:LedgerApi;onChanged:()=>Promise<void>;refreshScope?:()=>Promise<void>;showNotice:(notice:PaymentNotice)=>void;clear:(payment:undefined)=>void}){
   const {payment,api,onChanged,refreshScope,showNotice,clear}=args;
+  // One press only. After a lost reply the payment may already be back.
+  clear(undefined);
   try{
     await api('/api/transactions/by-id/restore',{method:'POST',body:JSON.stringify({transactionId:payment.id,expectedRevision:payment.revision,requestId:crypto.randomUUID()})});
-    clear(undefined);
     await onChanged();showNotice('restoredDone');await refreshScope?.();
-  }catch{/* Keep the deleted message and its Undo, so the person can try again. */}
+  }catch{showNotice('undoFailed');}
 }
 
 function PageNotice({notice,deletedPayment,onUndo}:{notice?:PaymentNotice;deletedPayment?:DeletedPayment;onUndo?:(payment:DeletedPayment)=>void}){

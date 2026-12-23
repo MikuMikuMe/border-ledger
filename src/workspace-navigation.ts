@@ -14,7 +14,7 @@ export type ActivityFilters = {
   expanded: boolean;
 };
 export type PaymentChange = 'edit' | 'delete';
-export type PaymentNotice = 'deletedDone' | 'restoredDone';
+export type PaymentNotice = 'deletedDone' | 'restoredDone' | 'undoFailed';
 export type DeletedPayment = {id: string; revision: number};
 type Entry = {
   key: string; view: View; home: HomeState; evidence?: EvidenceScope; visit?: AskVisit;
