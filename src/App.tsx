@@ -754,12 +754,15 @@ function LandingLedgerSnapshot({
   reviewCount: number;
   onOpen: (transaction: Transaction) => void;
 }) {
-  const { formatMoney } = useWebFormats();
+  const { formatMoney, formatDate } = useWebFormats();
   const { t, language } = useWebLanguage();
   const [expanded, setExpanded] = useState(false);
   const statusLabel = includeProvisional ? 'Provisional included' : 'Confirmed only';
   const visible = expanded ? windowTransactions : windowTransactions.slice(0, 3);
   const hasMore = windowTransactions.length > 3;
+  // The sample is fixed, so "Today" needs its date beside it.
+  const { start, end } = selectedWindow;
+  const dates = [...new Set([start, end])].map(date => formatDate(date, { year: 'numeric' })).join(' – ');
 
   return (
     <section className="landing-snapshot" aria-label={t("Interactive ledger snapshot")}>
@@ -775,7 +778,7 @@ function LandingLedgerSnapshot({
         <div className="landing-currency-cell"><span>CAD</span><strong>{formatMoney(summary.CAD, 'CAD', { style: 'decimal' })}</strong></div>
         <div className="landing-currency-cell"><span>CNY</span><strong>{formatMoney(summary.CNY, 'CNY', { style: 'decimal' })}</strong></div>
       </div>
-      <p className="landing-snapshot-basis">{t(statusLabel)} · {t('Transfers excluded, refunds netted')}</p>
+      <p className="landing-snapshot-basis">{dates} · {t(statusLabel)} · {t('Transfers excluded, refunds netted')}</p>
       <div className="landing-snapshot-controls">
         <button type="button" className="landing-toggle" onClick={onToggleProvisional} aria-pressed={includeProvisional}><span className={`landing-toggle-track ${includeProvisional ? 'is-on' : ''}`} aria-hidden="true"><span /></span>{t("Include provisional alerts")}</button>
         <span>{reviewCountLabel(reviewCount, language)}</span>

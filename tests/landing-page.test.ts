@@ -149,5 +149,13 @@ describe('public landing page', () => {
     expect(brand?.querySelector('svg.brand-mark[aria-hidden="true"]')).not.toBeNull();
     expect(brand?.textContent).toContain('Border Ledger');
   });
+  it('dates each sample window', () => {
+    renderLandingPage();
+    const basis = () => container!.querySelector('.landing-snapshot-basis')!.textContent;
+    expect(basis()).toContain('Oct 1, 2026 – Oct 12, 2026');
+    clickButton('Today');
+    expect(basis()).toContain('Oct 12, 2026');
+    expect(basis()).not.toContain('–');
+  });
 });
 

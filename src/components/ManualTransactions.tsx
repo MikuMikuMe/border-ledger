@@ -30,6 +30,7 @@ type Account = {id:string;name:string;institution:string;currency:string;currenc
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
 const accountUnavailable='Account unavailable' satisfies MessageKey;
 const unknownOutcome='Save status is unknown. Retry this same entry to check safely.' satisfies MessageKey;
+const matchesError='Could not load possible duplicates.';
 const amountErrorText='Enter a positive amount with the correct decimal places for the currency.';
 const matchStatus={open:'Needs review',confirmed:'Duplicate confirmed',dismissed:'Not a duplicate',stale:'Bank entry changed; both records count'} as const;
 
@@ -424,8 +425,14 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
   const [matches,setMatches]=useState<Match[]>([]);
   const identity=ledgerSession.snapshot().identity;
   const pendingKey=identity?'manual-pending:'+JSON.stringify([identity.userId,identity.ledgerId]):null;
-  const loadMatches=async()=>{try {setMatches(await readMatches(api));}catch {setMessage('Could not load possible duplicates.');}};
+  const loadMatches=async()=>{try {setMatches(await readMatches(api));setMessage(current=>current===matchesError?'':current);}catch {setMessage(matchesError);}};
   useEffect(()=>{if(activity!==false)void loadMatches();},[activity]);
+  useEffect(()=>{
+    if(message!==matchesError)return;
+    const retry=()=>void loadMatches();
+    window.addEventListener('online',retry);
+    return ()=>window.removeEventListener('online',retry);
+  },[message]);
   useEffect(()=>{restorePendingEntry(pendingKey,{setEntry,setUncertain,setMessage});},[pendingKey]);
   const savedAgainst=useRef<HistoryProps['history']>(undefined);
   useEffect(()=>{

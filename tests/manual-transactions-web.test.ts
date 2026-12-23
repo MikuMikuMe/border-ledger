@@ -10,6 +10,19 @@ import type { LedgerApi } from '../src/domain/api';
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 
 describe('manual transaction form',()=>{
+  it('clears the duplicate-check failure once the connection returns',async()=>{
+    let offline=true;
+    const api:LedgerApi=async <T>()=>{if(offline)throw new Error('offline');return {matches:[]} as T;};
+    const container=document.createElement('div');document.body.append(container);const root=createRoot(container);
+    try {
+      await act(async()=>root.render(createElement(ManualTransactions,{accounts:[],api,onChanged:async()=>{}})));
+      expect(container.textContent).toContain('Could not load possible duplicates.');
+      offline=false;
+      await act(async()=>{window.dispatchEvent(new Event('online'));});
+      expect(container.textContent).not.toContain('Could not load possible duplicates.');
+    } finally {act(()=>root.unmount());container.remove();}
+  });
+
   it('refreshes activity after category cleanup even when the entry is canceled',async()=>{
     let writes=0;
     const api:LedgerApi=async <T>(path:string)=>{
