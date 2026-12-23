@@ -33,10 +33,17 @@ function usePaymentAmount(dark:boolean){
     fontScale>=1.3&&{width:'100%' as const}];
 }
 
+type Focus=Turn['answer']['focus'];
+const isPuzzle=(focus:Focus)=>focus?.kind==='sum'||focus?.kind==='busiest';
+// A puzzle needs all its payments in view. Another focused answer starts with three.
+function listedCount(focus:Focus,length:number){
+  if(!focus)return 0;
+  return isPuzzle(focus)?length:3;
+}
+
 function usePaymentDisclosure(thread:AskThread,turn:Turn,rows:Turn['answer']['rows']){
   const restored=thread.returned?.index===thread.turns.indexOf(turn)?thread.returned.paymentId:null;
-  const {focus}=turn.answer;
-  const listed=!focus?0:focus.kind==='sum'||focus.kind==='busiest'?rows.length:3;
+  const listed=listedCount(turn.answer.focus,rows.length);
   const [count,setCount]=useState(()=>restored?Math.max(6,rows.findIndex(item=>item.id===restored)+1):listed);
   const target=useRef<React.ComponentRef<typeof View>>(null);
   const route=React.useContext(RouteScroll);
@@ -84,7 +91,7 @@ function Payments({turn,dark,onEvidence,thread}:ResultProps){
       <PaymentRow row={row} selection={scope} dark={dark} restored={restored} target={target} thread={thread} turn={turn} onEvidence={onEvidence} amountStyle={amountStyle}/>
     </React.Fragment>)}
     {count>0&&count<rows.length&&<Action dark={dark} label={t('more')} onPress={()=>setCount(count+20)}/>}
-    {(answer.focus?.kind==='sum'||answer.focus?.kind==='busiest')&&<TextLink dark={dark} label={t('categories')} disabled={thread.busy} onPress={()=>void thread.ask(t('highest'))}/>}
+    {isPuzzle(answer.focus)&&<TextLink dark={dark} label={t('categories')} disabled={thread.busy} onPress={()=>void thread.ask(t('highest'))}/>}
   </View>;
 }
 
@@ -168,7 +175,7 @@ function BudgetAnswer({dark,turn}:ResultProps){
 function AnswerBody(props:ResultProps){
   const {budget,focus}=props.turn.answer;
   if(budget)return <BudgetAnswer {...props}/>;
-  return focus&&(focus.kind==='sum'||focus.kind==='busiest')?<PuzzleAnswer {...props}/>:<TotalAnswer {...props}/>;
+  return isPuzzle(focus)?<PuzzleAnswer {...props}/>:<TotalAnswer {...props}/>;
 }
 
 // The person's question gets a person's answer first. The ledger's own figures stay one tap away.
@@ -246,19 +253,23 @@ function Memory({dark,turn,thread}:Omit<ResultProps,'onEvidence'>){
   </View>;
 }
 
+function canExplain(thread:AskThread,turn:Turn){
+  if(thread.turns.at(-1)!==turn||turn.answer.budget)return false;
+  return Boolean(thread.context.config);
+}
+
 function Answer(props:ResultProps){
   const {dark,turn,thread}=props;
   const {t,limit}=askCopy(useMobileLanguage().language);
   const {question,explanation}=turn;
   const note=limit(turn,thread.context.evidence);
-  const last=thread.turns.at(-1)===turn;
   return <View style={{gap:12}}>
     <Bubble dark={dark} question={question}/>
     {explanation?<SpokenAnswer {...props}/>:<>
       {note!==''&&<Text style={[pulseText.body,{color:palette(dark).ink}]}>{note}</Text>}
       <AnswerBody {...props}/>
       <Payments {...props}/>
-      {last&&thread.context.config&&!turn.answer.budget&&<TextLink dark={dark} label={t('explain')} disabled={thread.sharingLocked} onPress={()=>void thread.explain(question)}/>}
+      {canExplain(thread,turn)&&<TextLink dark={dark} label={t('explain')} disabled={thread.sharingLocked} onPress={()=>void thread.explain(question)}/>}
     </>}
   </View>;
 }
@@ -281,9 +292,17 @@ function ScopeButton({dark,label,icon,expanded,onPress,chevron}:{dark:boolean;la
   </Pressable>;
 }
 
+function PeriodChoices({dark,thread,periods,close}:{dark:boolean;thread:AskThread;periods?:AskPeriod[];close():void}){
+  const {t,details}=askCopy(useMobileLanguage().language);
+  return <View style={{gap:8,paddingBottom:12}}>
+    {periods?.map(item=><Action key={item.key} radio dark={dark} label={t(item.label)} selected={item.selected} disabled={thread.busy} onPress={()=>{close();item.onSelect();}}/>)}
+    <Text style={[pulseText.support,{color:palette(dark).muted}]}>{details(thread.context.evidence)}</Text>
+  </View>;
+}
+
 function ScopeRow({dark,thread,periods}:{dark:boolean;thread:AskThread;periods?:AskPeriod[]}){
   const [open,setOpen]=useState<'period'|'fields'|null>(null);
-  const {t,scope,details}=askCopy(useMobileLanguage().language);
+  const {t,scope}=askCopy(useMobileLanguage().language);
   const colors=palette(dark),{evidence}=thread.context;
   // A budget question needs its amounts switched on before it can go to a provider.
   const shown=thread.sharingReview?'fields':open;
@@ -293,10 +312,7 @@ function ScopeRow({dark,thread,periods}:{dark:boolean;thread:AskThread;periods?:
       <ScopeButton dark={dark} icon="calendar" chevron label={scope(evidence)} expanded={shown==='period'} onPress={()=>toggle('period')}/>
       <ScopeButton dark={dark} icon="fields" label={t(shown==='fields'?'hideFields':'fields')} expanded={shown==='fields'} onPress={()=>toggle('fields')}/>
     </View>
-    {shown==='period'&&<View style={{gap:8,paddingBottom:12}}>
-      {periods?.map(item=><Action key={item.key} radio dark={dark} label={t(item.label)} selected={item.selected} disabled={thread.busy} onPress={()=>{setOpen(null);item.onSelect();}}/>)}
-      <Text style={[pulseText.support,{color:colors.muted}]}>{details(evidence)}</Text>
-    </View>}
+    {shown==='period'&&<PeriodChoices dark={dark} thread={thread} periods={periods} close={()=>setOpen(null)}/>}
     {shown==='fields'&&<Fields dark={dark} thread={thread}/>}
   </View>;
 }
@@ -337,15 +353,20 @@ function PuzzleCard({dark,thread}:{dark:boolean;thread:AskThread}){
   return <InviteCard dark={dark} title={question} note={t('puzzleNote')} disabled={thread.busy} onPress={()=>void thread.solve(question)}/>;
 }
 
-function ThreadStatus({thread,dark}:{thread:AskThread;dark:boolean}){
+function Unanswered({thread,dark}:{thread:AskThread;dark:boolean}){
   const {t,unanswered}=askCopy(useMobileLanguage().language);
-  const status=thread.status;
-  if(!status||status==='done')return null;
-  if(status==='waiting')return <Text accessibilityLiveRegion="polite" style={[pulseText.support,{color:palette(dark).accent}]}>{t('thinking')}</Text>;
-  if(status==='unanswered')return <View style={{gap:4}}>
+  return <View style={{gap:4}}>
     <Text accessibilityLiveRegion="polite" style={[pulseText.body,{color:palette(dark).ink}]}>{unanswered(thread.context)}</Text>
     {thread.context.config&&thread.canPreview&&<TextLink dark={dark} label={t('preview')} onPress={()=>void thread.preview()}/>}
   </View>;
+}
+
+function ThreadStatus({thread,dark}:{thread:AskThread;dark:boolean}){
+  const {t}=askCopy(useMobileLanguage().language);
+  const status=thread.status;
+  if(!status||status==='done')return null;
+  if(status==='waiting')return <Text accessibilityLiveRegion="polite" style={[pulseText.support,{color:palette(dark).accent}]}>{t('thinking')}</Text>;
+  if(status==='unanswered')return <Unanswered thread={thread} dark={dark}/>;
   const message=status==='provider'?t(thread.notice??'provider')+' '+t('unknown'):t(status);
   return <Text accessibilityLiveRegion="polite" style={[pulseText.support,{color:palette(dark).muted}]}>{message}</Text>;
 }
@@ -367,6 +388,14 @@ function useThread(context:AskContext){
   return {thread,approvalScope};
 }
 
+function BudgetSharing({thread,dark}:{thread:AskThread;dark:boolean}){
+  const {t}=askCopy(useMobileLanguage().language);
+  return <View style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:8}}>
+    <Text style={[pulseText.body,{color:palette(dark).ink},{flex:1}]}>{t('shareBudget')}</Text>
+    <PulseSwitch dark={dark} accessibilityLabel={t('shareBudget')} value={thread.shareBudget} disabled={!thread.draft.trim()||thread.sharingLocked} onValueChange={()=>thread.toggleBudget()}/>
+  </View>;
+}
+
 function SharingFields({thread,dark}:{thread:AskThread;dark:boolean}){
   const {t}=askCopy(useMobileLanguage().language);
   const body=[pulseText.body,{color:palette(dark).ink}];
@@ -377,10 +406,7 @@ function SharingFields({thread,dark}:{thread:AskThread;dark:boolean}){
       <PulseSwitch dark={dark} accessibilityLabel={label} value={thread.fields[field]} disabled={thread.sharingLocked} onValueChange={()=>thread.toggle(field)}/>
     </View>;
   })}
-  {thread.context.evidence.budgetMode&&<View style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:8}}>
-    <Text style={[...body,{flex:1}]}>{t('shareBudget')}</Text>
-    <PulseSwitch dark={dark} accessibilityLabel={t('shareBudget')} value={thread.shareBudget} disabled={!thread.draft.trim()||thread.sharingLocked} onValueChange={()=>thread.toggleBudget()}/>
-  </View>}</>;
+  {thread.context.evidence.budgetMode&&<BudgetSharing thread={thread} dark={dark}/>}</>;
 }
 
 function SharingGrant({dark,thread}:{dark:boolean;thread:AskThread}){

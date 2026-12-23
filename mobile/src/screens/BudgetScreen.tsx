@@ -25,13 +25,14 @@ function BudgetNotice({dark,mutation,editor}:{dark:boolean;mutation:State['mutat
   if(editor&&mutation===onOpen)return null;
   return <View accessibilityLiveRegion="polite"><Copy dark={dark}>{guideCopy(language).text('saved')}</Copy></View>;
 }
+const canRecover=({mutation}:State)=>mutation.blocked&&mutation.status!=='saving';
 function BudgetStatus({dark,state,editor=false}:{dark:boolean;state:State;editor?:boolean}) {
   const {t}=useMobileLanguage();
   return <>
     {state.error&&<View accessibilityRole="alert"><Copy dark={dark} error>{state.error}</Copy></View>}
     {state.loading&&<Copy dark={dark}>{t("Loading budget…")}</Copy>}
     <BudgetNotice dark={dark} mutation={state.mutation} editor={editor}/>
-    {state.mutation.blocked&&state.mutation.status!=='saving'&&<Action dark={dark} label={t("Refresh submitted operation status")} onPress={()=>void state.recover()}/>}
+    {canRecover(state)&&<Action dark={dark} label={t("Refresh submitted operation status")} onPress={()=>void state.recover()}/>}
   </>;
 }
 function BudgetSetup({dark,state}:{dark:boolean;state:State}) {
@@ -41,10 +42,11 @@ function BudgetSetup({dark,state}:{dark:boolean;state:State}) {
   return <View style={{gap:8}}><Copy dark={dark} heading>{translateUi("Choose your budget currency")}</Copy><Copy dark={dark}>{translateUi("Transactions retain their original currency and use dated exchange rates.")}</Copy><TextInput accessibilityLabel={translateUi("Budget currency")} value={state.currency} autoCapitalize="characters" onChangeText={value=>state.setCurrency(value.toUpperCase())} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:10,borderColor:colors.inputBorder,color:colors.text,...pulseText.body}}/><Action dark={dark} label={translateUi("Create budget")} disabled={state.mutation.blocked||!getCurrencyMeta(state.currency)} onPress={()=>state.write('settings',()=>({currency:state.currency,startMonth:state.month}))}/></View>;
 }
 function budgetBusy(state:State){return [state.loading,state.mutation.blocked,state.previewLoading].some(Boolean);}
+function monthView({view,month}:State){return view?.summary.month===month?view:null;}
 function BudgetBody({dark,state}:{dark:boolean;state:State}) {
   if(state.configured===false) return <BudgetSetup dark={dark} state={state}/>;
-  if(!state.view || state.view.summary.month!==state.month) return null;
-  const view=state.view,busy=budgetBusy(state);
+  const view=monthView(state),busy=budgetBusy(state);
+  if(!view)return null;
   if(view.mode==='tracking')return <TrackingContent key={`${state.month}:tracking`} dark={dark} view={view} busy={busy} onWrite={state.write} onCopy={state.previewCopy} status={<BudgetStatus dark={dark} state={state} editor/>}/>;
   return <BudgetContent key={`${state.month}:envelope`} dark={dark} currency={view.settings.currency} view={view} busy={busy} onWrite={state.write} onRollover={state.previewRollover} onPreviewChange={state.cancelPreview} status={<BudgetStatus dark={dark} state={state} editor/>}/>;
 }
@@ -56,6 +58,9 @@ function BudgetResult({dark,state,kind,close}:{dark:boolean;state:State;kind:'co
     <Action dark={dark} label={t("Close budget result")} onPress={close}/>
   </DetailModal>;
 }
+function PreviewModal({dark,state,title,close,children}:{dark:boolean;state:State;title:string;close():void;children:React.ReactNode}){
+  return <DetailModal dark={dark} title={title} onClose={close}><BudgetStatus dark={dark} state={state} editor/>{children}</DetailModal>;
+}
 function BudgetPreviews({dark,state}:{dark:boolean;state:State}) {
   const {t:translateUi}=useMobileLanguage();
 
@@ -65,7 +70,7 @@ function BudgetPreviews({dark,state}:{dark:boolean;state:State}) {
  useEffect(()=>{if(!hasPreview&&!submitted)return;const subscription=BackHandler?.addEventListener('hardwareBackPress',()=>{close();return true;});return()=>subscription?.remove();},[hasPreview,state.cancelPreview,submitted]);
  const currency=state.view?.settings.currency??state.currency;
  const write=(kind:'copy'|'rollover'):State['write']=>(action,build)=>{setSubmitted(kind);state.write(action,build);};
- return <>{state.previewLoading?<Copy dark={dark}>{translateUi("Preparing change preview…")}</Copy>:null}{state.copyPreview?<DetailModal dark={dark} title={translateUi("Review plan copy")} onClose={close}><BudgetStatus dark={dark} state={state} editor/><CopyPlanPreview dark={dark} currency={currency} preview={state.copyPreview} busy={state.mutation.blocked} onWrite={write('copy')} onCancel={close}/></DetailModal>:null}{state.rolloverPreview?<DetailModal dark={dark} title={translateUi("Review rollover change")} onClose={close}><BudgetStatus dark={dark} state={state} editor/><RolloverChangePreview dark={dark} currency={currency} preview={state.rolloverPreview} busy={state.mutation.blocked} onWrite={write('rollover')} onCancel={close}/></DetailModal>:null}{submitted&&!hasPreview?<BudgetResult dark={dark} state={state} kind={submitted} close={close}/>:null}</>;
+ return <>{state.previewLoading?<Copy dark={dark}>{translateUi("Preparing change preview…")}</Copy>:null}{state.copyPreview?<PreviewModal dark={dark} state={state} title={translateUi("Review plan copy")} close={close}><CopyPlanPreview dark={dark} currency={currency} preview={state.copyPreview} busy={state.mutation.blocked} onWrite={write('copy')} onCancel={close}/></PreviewModal>:null}{state.rolloverPreview?<PreviewModal dark={dark} state={state} title={translateUi("Review rollover change")} close={close}><RolloverChangePreview dark={dark} currency={currency} preview={state.rolloverPreview} busy={state.mutation.blocked} onWrite={write('rollover')} onCancel={close}/></PreviewModal>:null}{submitted&&!hasPreview?<BudgetResult dark={dark} state={state} kind={submitted} close={close}/>:null}</>;
 }
 function useBudgetRefresh(state:State,pickingMonth:boolean,refreshLedger?:()=>Promise<unknown>) {
  const editing=[state.previewLoading,pickingMonth,state.copyPreview,state.rolloverPreview,state.mutation.blocked].some(Boolean);
