@@ -150,7 +150,7 @@ async function entry(page, ctx, state) {
   await page.locator('.landing-primary-action').press('Enter');
   await page.getByRole('slider').waitFor();
   check('converted hero',await page.locator('.home-primary .pulse-hero').innerText(),'846.20 CAD');
-  check('equal elapsed change',await page.locator('.home-delta strong').innerText(),'+CAD 120.00');
+  check('equal elapsed change',await page.locator('.home-delta strong').innerText(),'+CAD\u00a0120.00');
   check('private mark',await page.locator('.app-nav .brand-mark').isVisible(),true);
   check('sample absent in private workspace',await page.locator('.landing-snapshot').count(),0);
   check('no sample write',state.requests.filter(r=>r.method!=='GET').every(r=>r.path==='/api/analysis/pulse'&&r.operation==='read'),true);
