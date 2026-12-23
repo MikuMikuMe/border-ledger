@@ -5,9 +5,13 @@ import type {HomeNavigation} from '../../../../shared/pulse-navigation';
 import {motion} from '../../../../shared/ui/pulse';
 import {ReducedMotionContext} from '../auth/presentationPolicy';
 
+export function hasPayments(data?:HomeData|null){
+  return !!data?.current.lanes[0]?.rows.length;
+}
+
 export function useChartExchange({state,update,visible}:HomeNavigation,data?:HomeData|null){
   const reduced=useContext(ReducedMotionContext);
-  const enabled=visible&&!reduced&&!!data?.current.lanes[0]?.rows.length;
+  const enabled=visible&&!reduced&&hasPayments(data);
   const [opacity]=useState(()=>new Animated.Value(1));
   // A saved default can arrive after the first chart. Animate only explicit swaps.
   const requested=useRef(false);

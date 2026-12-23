@@ -11,7 +11,7 @@ import {errorState,reportView} from '../features/finance/model';
 import {isEvidenceUnsupported,readMobileChart} from '../features/finance/spendingGroups';
 import {HomeChart} from '../features/pulse/HomeChart';
 import {useBack} from '../features/pulse/useBack';
-import {useChartExchange} from '../features/pulse/useChartExchange';
+import {hasPayments,useChartExchange} from '../features/pulse/useChartExchange';
 import {Link,PaymentEvidence} from '../features/pulse/PaymentEvidence';
 import {DoneForNow,QuickLook,Sparkline,WhatChanged} from '../features/pulse/MainChange';
 import {mobilePulsePreferences} from '../features/pulse/preferences';
@@ -120,6 +120,16 @@ function useEarlyRead({home,controller}:Pick<Props,'home'|'controller'>,shown:Ch
   };
 }
 
+function sameRead(read:HomeRead,cached:HomeData|null,totals:ChartRead['totals']){
+  return read.data===cached&&JSON.stringify(read.totals)===JSON.stringify(totals);
+}
+
+// A failed read keeps the chart that is shown. A server without evidence has no chart to keep.
+function failedRead(error:unknown,current?:ChartRead){
+  const summaryOnly=isEvidenceUnsupported(error);
+  return {data:summaryOnly?null:current?.data??null,totals:current?.totals,failed:!summaryOnly,summaryOnly};
+}
+
 function useReport({home,controller}:Props){
   const state=controller.report.current();
   const selection=currentSelection(home,controller);
@@ -136,12 +146,9 @@ function useReport({home,controller}:Props){
     if(!ready)return;
     let cancelled=false;
     void (takeEarly()??readHome(controller,selection,preset,cached)).then(read=>{
-      const same=read.data===cached&&JSON.stringify(read.totals)===JSON.stringify(current?.totals);
-      if(!cancelled&&!same)set({controller,key,revision,...read});
+      if(!cancelled&&!sameRead(read,cached,current?.totals))set({controller,key,revision,...read});
     },error=>{
-      if(cancelled)return;
-      const summaryOnly=isEvidenceUnsupported(error);
-      set({controller,key,revision,data:summaryOnly?null:current?.data??null,totals:current?.totals,failed:!summaryOnly,summaryOnly});
+      if(!cancelled)set({controller,key,revision,...failedRead(error,current)});
     });
     return ()=>{cancelled=true;};
   },[home.visible,key,controller,revision,ready]);
@@ -220,7 +227,7 @@ function SummaryHome(props:Context){
 
 // Quick look answers one question. The chart keeps every detail and filter.
 function quickLook({state}:HomeNavigation,data?:HomeData|null){
-  return state.mode==='quick_look'&&!!data?.current.lanes[0]?.rows.length;
+  return state.mode==='quick_look'&&hasPayments(data);
 }
 
 // A filter changes the total, so Quick look must say that one is on.
@@ -252,6 +259,10 @@ function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{re
   </>;
 }
 
+function LoadingText({dark,copy}:{dark:boolean;copy:HomeCopy}){
+  return <Text style={[pulseText.body,{color:palette(dark).muted}]}>{copy.text('loading')}</Text>;
+}
+
 function ReportContent(props:Context&{current?:ChartRead;ready:boolean;awaitingDefault:boolean}){
   const {current,dark,copy,reload,ready,controller,home,currencies,awaitingDefault}=props;
   const data=current?.data;
@@ -260,9 +271,9 @@ function ReportContent(props:Context&{current?:ChartRead;ready:boolean;awaitingD
     [data,current?.totals,dark,copy,controller,home,home.state.day,home.state.dayOnly,home.state.mode,home.state.grouping,currencies.join(),awaitingDefault]);
   if(current)return <>
     {current.failed&&<Link dark={dark} label={copy.text('error')+' · '+copy.text('retry')} onPress={reload}/>}
-    {awaitingDefault?<Text style={[pulseText.body,{color:palette(dark).muted}]}>{copy.text('loading')}</Text>:overview}
+    {awaitingDefault?<LoadingText dark={dark} copy={copy}/>:overview}
   </>;
-  return ready?<Text style={[pulseText.body,{color:palette(dark).muted}]}>{copy.text('loading')}</Text>:null;
+  return ready?<LoadingText dark={dark} copy={copy}/>:null;
 }
 
 function changeLens({controller,home,copy}:Context,lens:Lens){
@@ -293,13 +304,15 @@ function AskButton({dark,ask,onPress}:{dark:boolean;ask:string;onPress(ref:Focus
   </Link>;
 }
 
+function spendingLabel({text,compactPeriod}:HomeCopy,report:Report|null){
+  return text('spending')+(report?.from&&report.to?' · '+compactPeriod(report.from,report.to):'');
+}
+
 function Controls(props:Context&{report:Report|null;scope?:ChartSelection}){
   const {controller,dark,home,copy,report,scope,remember}=props;
-  const {text,compactPeriod}=copy;
   const {day,throughDay,label:ask}=chartAsk(home.state,scope,copy);
-  const label=text('spending')+(report?.from&&report.to?' · '+compactPeriod(report.from,report.to):'');
   return <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',columnGap:8,marginBottom:4}}>
-    <ReportPeriodPicker dark={dark} report={report} compactLabel={label} lens={controller.lens} onLens={lens=>changeLens(props,lens)}/>
+    <ReportPeriodPicker dark={dark} report={report} compactLabel={spendingLabel(copy,report)} lens={controller.lens} onLens={lens=>changeLens(props,lens)}/>
     <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',columnGap:12,maxWidth:'100%'}}>
       <ModeToggle dark={dark} copy={copy} chart={home.state.mode==='chart'} onToggle={props.exchange.toggle}/>
       {scope&&home.state.mode==='chart'&&<AskButton dark={dark} ask={ask} onPress={ref=>{remember(ref);home.ask(scope,{day,throughDay,periodKey:home.state.preset});}}/>}
@@ -364,7 +377,7 @@ function Explanation({shown,...props}:Context&{data:HomeData;change:ReturnType<t
 
 function Overview(props:Context&{data:HomeData;totals?:LaneTotals|null}){
   const {dark,home,data,copy}=props;
-  const series=React.useMemo(()=>data.current.lanes[0]?.rows.length?chartPresentation(data,home.state):null,
+  const series=React.useMemo(()=>hasPayments(data)?chartPresentation(data,home.state):null,
     [data,home.state.grouping,home.state.day,home.state.dayOnly]);
   const change=React.useMemo(()=>mainChange(data),[data]);
   const [explained,explain]=useState(false);
@@ -409,17 +422,21 @@ function ChartDates({dark,copy,home,series}:Context&{series:ReturnType<typeof ch
   </>;
 }
 
+function GapRow({dark,copy,row,named,onOpen}:{dark:boolean;copy:HomeCopy;row:Series['pending'][number];named:boolean;onOpen():void}){
+  const amount=copy.signed(amountForPayment(row),row.currency);
+  return <Link dark={dark} label={row.merchant+' · '+amount+(named?' · '+copy.text('gap'):'')} onPress={onOpen}/>;
+}
+
 function GapNotice({dark,data,copy,series,home,reload}:Pick<Context,'dark'|'copy'|'home'|'reload'>&{data:HomeData;series:ReturnType<typeof chartPresentation>}){
   const {lane,pending}=series;
-  const {text,signed}=copy,p=palette(dark);
+  const {text}=copy,p=palette(dark);
   const [open,setOpen]=useState(false),many=pending.length>2;
   useBack(open&&home.visible,()=>setOpen(false));
   return <View accessibilityRole="alert">
     <Text style={[pulseText.amount,{color:p.attention}]}>{text(lane.coveredMinor===null?'unavailable':'partial')}</Text>
     {many&&<Action dark={dark} variant="disclosure" expanded={open} label={text('gap')+' · '+pending.length} onPress={()=>setOpen(!open)}/>}
-    {(!many||open)&&pending.slice(0,5).map(row=><Link key={row.id} dark={dark}
-      label={row.merchant+' · '+signed(amountForPayment(row),row.currency)+(many?'':' · '+text('gap'))}
-      onPress={()=>home.openActivity({selection:data.current.scope,paymentId:row.id})}/>)}
+    {(!many||open)&&pending.slice(0,5).map(row=><GapRow key={row.id} dark={dark} copy={copy} row={row} named={!many}
+      onOpen={()=>home.openActivity({selection:data.current.scope,paymentId:row.id})}/>)}
     {open&&pending.length>5&&<Link dark={dark} label={text('all')} onPress={()=>home.openActivity({selection:data.current.scope})}/>}
     <View style={{flexDirection:'row',flexWrap:'wrap',columnGap:20}}>
       <Link dark={dark} label={text('original')} onPress={()=>home.update({original:true,day:undefined})}/>
@@ -428,15 +445,19 @@ function GapNotice({dark,data,copy,series,home,reload}:Pick<Context,'dark'|'copy
   </View>;
 }
 
+function ComparisonAmount({dark,copy,comparison,currency}:{dark:boolean;copy:HomeCopy;comparison:NonNullable<HomeData['comparison']>;currency:string}){
+  const {text,compactPeriod,signed}=copy,p=palette(dark),{from,to}=comparison.previousScope;
+  return <><Text style={[pulseText.amount,{color:p.accent}]}>{signed(comparison.deltaMinor,currency)}</Text>
+    <View style={{flexDirection:'row',alignItems:'center',gap:8,maxWidth:'100%'}}>
+      <View style={{flexDirection:'row',gap:3}}>{[1,2,3].map(i=><View key={i} style={{width:5,height:2,backgroundColor:p.comparison}}/>)}</View>
+      <Text style={[pulseText.support,{color:p.muted,flexShrink:1}]}>{text('previous',compactPeriod(from,to))}</Text>
+    </View></>;
+}
+
 function ComparisonRow({dark,copy,comparison,missed,currency}:Pick<HomeData,'comparison'|'missed'>&{dark:boolean;copy:HomeCopy;currency:string}){
-  const {text,compactPeriod,signed}=copy,p=palette(dark);
   return <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:8,marginTop:4,marginBottom:8}}>
-    {comparison?<><Text style={[pulseText.amount,{color:p.accent}]}>{signed(comparison.deltaMinor,currency)}</Text>
-      <View style={{flexDirection:'row',alignItems:'center',gap:8,maxWidth:'100%'}}>
-        <View style={{flexDirection:'row',gap:3}}>{[1,2,3].map(i=><View key={i} style={{width:5,height:2,backgroundColor:p.comparison}}/>)}</View>
-        <Text style={[pulseText.support,{color:p.muted,flexShrink:1}]}>{text('previous',compactPeriod(comparison.previousScope.from,comparison.previousScope.to))}</Text>
-      </View></>:
-      <Text style={[pulseText.support,{color:p.muted}]}>{text(missed?'missedComparison':'noComparison')}</Text>}
+    {comparison?<ComparisonAmount dark={dark} copy={copy} comparison={comparison} currency={currency}/>:
+      <Text style={[pulseText.support,{color:palette(dark).muted}]}>{copy.text(missed?'missedComparison':'noComparison')}</Text>}
   </View>;
 }
 
@@ -453,11 +474,14 @@ function Total({dark,data,copy,series,home,reload}:Context&{data:HomeData;series
 }
 
 type TableProps=Context&{series:ReturnType<typeof chartPresentation>};
+function tableLabel({text,summary,money}:HomeCopy,{points,prior,lane}:Series,index:number){
+  const label=summary(points[index],lane.currency).join(' · '),earlier=prior[index];
+  return earlier?label+' · '+text('previous',money(earlier.throughMinor,lane.currency)):label;
+}
+
 function TableRow({dark,copy,series,index,onSelect}:TableProps&{index:number;onSelect(day:string):void}){
-  const {text,summary,money}=copy;
-  const point=series.points[index],prior=series.prior[index];
-  const label=summary(point,series.lane.currency).join(' · ');
-  return <Link dark={dark} label={prior?label+' · '+text('previous',money(prior.throughMinor,series.lane.currency)):label}
+  const point=series.points[index];
+  return <Link dark={dark} label={tableLabel(copy,series,index)}
     selected={series.activity.day===point.date&&series.day.end===point.end} onPress={()=>onSelect(point.end)}/>;
 }
 
@@ -514,6 +538,11 @@ function GroupingFilter({dark,copy:{text},home}:{dark:boolean;copy:HomeCopy;home
   </View>;
 }
 
+function OriginalFilter({dark,copy:{text},home,currency}:{dark:boolean;copy:HomeCopy;home:HomeNavigation;currency:string}){
+  return <Link dark={dark} label={home.state.original?text('convert',currency):text('original')}
+    onPress={()=>home.update({original:!home.state.original,day:undefined})}/>;
+}
+
 function FilterOptions(props:Context&{report:Report|null}){
   const {dark,copy,home,controller,report}=props;
   const {text}=copy,lens=controller.lens;
@@ -521,8 +550,7 @@ function FilterOptions(props:Context&{report:Report|null}){
       <Link dark={dark} label={text('provisional')} selected={lens.include} onPress={()=>changeLens(props,{...lens,include:!lens.include})}/>
       <Text style={[pulseText.support,{color:palette(dark).muted}]}>{text('source')}</Text>
       <SourceFilter {...props}/>
-      {report?.reportingCurrency&&<Link dark={dark} label={home.state.original?text('convert',report.reportingCurrency):text('original')}
-        onPress={()=>home.update({original:!home.state.original,day:undefined})}/>}
+      {report?.reportingCurrency&&<OriginalFilter dark={dark} copy={copy} home={home} currency={report.reportingCurrency}/>}
       <GroupingFilter dark={dark} copy={copy} home={home}/>
   </>;
 }
