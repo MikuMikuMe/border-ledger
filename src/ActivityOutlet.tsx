@@ -279,11 +279,27 @@ function useAvailableAccounts(accounts:AppAccount[], evidence?:EvidenceScope) {
   return useMemo(() => ids ? accounts.filter(account => ids.includes(account.id)) : accounts, [accounts, ids]);
 }
 
-function ActivityPage({status='ready',scope,refreshScope,onAsk,accounts,transactions,onExport,cancelExport,api,onChanged,entry,openPayment,closePayment}:Props&{scope:ActivityRows;refreshScope?:()=>Promise<void>}) {
+function useCategoryIcons(api:LedgerApi){
+  const {snapshot}=useCategorySnapshot(api);
+  return useMemo(()=>new Map(snapshot?.categories.map(category=>[category.name,category])),[snapshot]);
+}
+
+function ScopeNote({evidence}:{evidence?:EvidenceScope}){
+  const {language}=useWebLanguage();
+  if(!evidence?.selection||evidence.paymentId)return null;
+  return <p className="activity-scope">{scopeLabel(language,evidence)}</p>;
+}
+
+function PageRecords({status='ready',...records}:Pick<Props,'status'>&ComponentProps<typeof ActivityRecords>){
+  const text=activityCopy(useWebLanguage().language);
+  if(status==='ready')return <ActivityRecords {...records}/>;
+  return <p role="status">{text(status==='loading'?'loading':'notLoaded')}</p>;
+}
+
+function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onExport,cancelExport,api,onChanged,entry,openPayment,closePayment}:Props&{scope:ActivityRows;refreshScope?:()=>Promise<void>}) {
   const {t,language}=useWebLanguage(),text=activityCopy(language);
   const [deleted,setDeleted]=useState(false);
-  const {snapshot}=useCategorySnapshot(api);
-  const icons=useMemo(()=>new Map(snapshot?.categories.map(category=>[category.name,category])),[snapshot]);
+  const icons=useCategoryIcons(api);
   const pages=usePages(api,transactions,entry.filters?.more);
   const scoped=useMemo(()=>pages.rows.filter(row=>matchesPayment(row,scope)),[pages.rows,scope]);
 
@@ -295,15 +311,14 @@ function ActivityPage({status='ready',scope,refreshScope,onAsk,accounts,transact
   const onOpen = useCallback((row: Transaction) => openPayment(row.id), [openPayment]);
   return <div className="transactions-page">
     <h1 className="compact-page-title">{t("Transactions")}</h1>
-    {!paymentId&&entry.evidence?.selection&&<p className="activity-scope">{scopeLabel(language,entry.evidence)}</p>}
+    <ScopeNote evidence={entry.evidence}/>
     <section className="transaction-entry" aria-label={t('Transaction records')}>
       <ActivityToolbar accounts={available} filters={filters} setFilters={setFilters} scoped={scoped} onExport={onExport} cancelExport={cancelExport}
         filtered={()=>onExport(list=>select(list.filter(row=>matchesPayment(row,scope))))}
         hasScope={scope instanceof Map}
         ask={paymentId?undefined:ask} showDeleted={()=>setDeleted(true)}/>
       {selectedTransaction===null&&<p role="alert">{text('stale')}</p>}
-      {status==='ready'?<ActivityRecords hasMore={pages.hasMore} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen} />
-        :<p role="status">{text(status==='loading'?'loading':'notLoaded')}</p>}
+      <PageRecords status={status} hasMore={pages.hasMore} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen}/>
       <ActivityFooter failed={pages.failed && canLoad} unavailableText={text('pageFailed')} canLoad={canLoad} busy={pages.busy} moreText={text('more')} onLoad={()=>void pages.load()}/>
     </section>
     <ActivityDialogs deleted={deleted} api={api} onChanged={onChanged} onRestored={async()=>{await onChanged();await refreshScope?.();}} closeDeleted={()=>setDeleted(false)}
