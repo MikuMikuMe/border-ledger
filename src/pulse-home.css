@@ -1,4 +1,4 @@
-.home-pulse { min-width:0; color:var(--ink); overflow-wrap:anywhere; font:var(--type-body); font-variant-numeric:tabular-nums; }
+.home-pulse { min-width:0; color:var(--ink); overflow-wrap:anywhere; font:var(--type-body); font-variant-numeric:tabular-nums; container-type:inline-size; }
 .page-content { position:relative; touch-action:pan-y; }
 .pull-to-refresh-indicator { position:absolute; inset-inline:0; bottom:100%; display:grid; place-items:center; overflow:hidden; color:var(--accent); pointer-events:none; }
 .home-pulse :where(.home-layout button,.home-quick button,.home-changed button,.home-done button,.home-controls > button,.home-refresh-button,.home-actions > button,.home-empty button,.home-wait button,[role="alert"] > button) {
@@ -119,6 +119,10 @@
   .home-mode span { padding-inline:var(--space-related); }
   .home-pulse .home-mode { font:var(--type-support); font-weight:700; }
   .home-plot svg { height:8.5rem; }
+}
+/* Below this width the period and the actions each get their own row, in both modes alike. */
+@container (max-width: 24rem) {
+  .home-actions { flex-basis:100%; }
 }
 @container (min-width:20rem) and (max-width:36rem) {
   .home-point[aria-live] { display:grid; grid-template-columns:1fr auto; row-gap:0; }
