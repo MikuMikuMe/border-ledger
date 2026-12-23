@@ -26,6 +26,7 @@ export function checkSchema(state) {
 const featureMigrations = [
   '0036-categories.sql', '0039-category-tree.sql', '0040-ai-provider-consent.sql', '0041-account-language.sql',
   '0042-ai-analysis-preferences.sql', '0043-merchant-aliases.sql', '0044-pulse-storage.sql', '0045-pulse-sharing.sql',
+  '0046-pulse-provider-nonces.sql', '0047-pulse-sharing-microsoft.sql', '0048-receipt-items.sql', '0049-receipt-items-search-and-follow.sql',
 ];
 const projections = {
   account_languages: 'user_id,language,revision',
@@ -43,6 +44,12 @@ const projections = {
   pulse_settings: 'ledger_id,user_id,default_screen,learning_paused,reminders_disabled,forget_generation,revision',
   pulse_memory: 'ledger_id,user_id,item_id,kind,origin,value_json,created_at,last_used_at,expires_at,revision',
   pulse_permissions: 'ledger_id,user_id,provider,configuration_revision,purpose,decision_hash,expires_at,consumed_at',
+  pulse_provider_nonces: 'ledger_id,user_id,provider,nonce,preview_hash,expires_at,consumed_at',
+  payment_receipts: 'ledger_id,transaction_id,request_id,content_digest,shop,shop_key,currency,naming_request_id,naming_until,created_at',
+  receipt_items: 'ledger_id,transaction_id,position,printed,printed_key,name,kind,food_group,quantity,unit,amount_minor,currency,name_source,sure',
+  receipt_names: 'ledger_id,shop_key,printed_key,name,kind,food_group,source,sure,updated_at',
+  receipt_search_counts: 'ledger_id,transaction_id,search_count',
+  receipt_search_lines: 'ledger_id,transaction_id,printed_key',
   pulse_review_operations: 'ledger_id,user_id,operation_id,kind,preview_hash,before_revision,after_revision,undo_json,applied_at,undone_at',
 };
 const featureIndexes = [
@@ -54,12 +61,19 @@ const featureIndexes = [
 ];
 
 function requiredDefinitions() {
-  const migration = featureMigrations.filter(name => name.includes('-pulse-'))
-    .map(name => readFileSync(new URL('../worker/migrations/' + name, import.meta.url), 'utf8')).join('\n');
-  const triggers = [...migration.matchAll(/^CREATE TRIGGER (\w+) [^\n]+ ON (\w+)\s+[\s\S]*? END(?=;)/gm)];
-  requireGate(triggers.length === 8, 'feature_trigger_contract');
-  const sharing = migration.match(/^CREATE TABLE pulse_sharing [^;]+(?=;)/m)?.[0];
+  // pulse_sharing is rebuilt by 0047 (azure providers), so its contract comes
+  // from that migration renamed to the final table name, and its triggers from
+  // the final set (0044 pulse triggers + the 0047 set, duplicates dropped).
+  const sharingFile = readFileSync(new URL('../worker/migrations/0047-pulse-sharing-microsoft.sql', import.meta.url), 'utf8');
+  const sharing = sharingFile.match(/^CREATE TABLE pulse_sharing_v46 [^;]+(?=;)/m)?.[0].replace('pulse_sharing_v46', '"pulse_sharing"');
   requireGate(sharing, 'feature_sharing_contract');
+  const byName = new Map();
+  for (const name of featureMigrations.filter(name => name.includes('-pulse-'))) {
+    const text = readFileSync(new URL('../worker/migrations/' + name, import.meta.url), 'utf8');
+    for (const trigger of text.matchAll(/^CREATE TRIGGER (\w+) [^\n]+ ON (\w+)\s+[\s\S]*? END(?=;)/gm)) byName.set(trigger[1], trigger);
+  }
+  const triggers = [...byName.values()];
+  requireGate(triggers.length === 13, 'feature_trigger_contract');
   return { triggers, sharing };
 }
 
@@ -157,7 +171,9 @@ export function checkMigrationWriter(state, health, bridgeRevision) {
     requireGate(health.deploymentRevision === bridgeRevision, 'writer_unreviewed');
     return;
   }
-  requireGate(state.migrations.includes('0045-pulse-sharing.sql')
+  requireGate(state.migrations.includes('0045-pulse-sharing.sql') && state.migrations.includes('0046-pulse-provider-nonces.sql')
+    && state.migrations.includes('0047-pulse-sharing-microsoft.sql') && state.migrations.includes('0048-receipt-items.sql')
+    && state.migrations.includes('0049-receipt-items-search-and-follow.sql')
     && ['active', 'recovery'].includes(health.pulseMode), 'writer_incompatible');
 }
 

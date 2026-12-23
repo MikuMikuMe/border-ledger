@@ -9,11 +9,13 @@ import {type PulseRequest} from '../../../../shared/pulse-operations';
 import React,{useRef,useState,useLayoutEffect,useReducer} from 'react';
 import {pulseText} from '../../components/ui/typography';
 import {DetailModal} from '../../components/ui/DetailModal';
-import {Image,Keyboard,Pressable,Text,TextInput,View,useWindowDimensions} from 'react-native';
+import {Alert,Image,Keyboard,Pressable,Text,TextInput,View,useWindowDimensions} from 'react-native';
 import {categoryIconAssets} from './categoryIconAssets';
 import {resolveIcon,type IconCategory} from '../../../../shared/category-symbols';
 import {iconSections,iconSelection,saveChoice,type IconEditorProps} from '../../../../shared/icon-chooser';
 import {dark as night,light,icon,shape,space,focus} from '../../../../shared/ui/pulse';
+import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
+import {mobilePulsePreferences} from '../pulse/preferences';
 
 type Theme={dark:boolean};
 const heading={...pulseText.section,lineHeight:undefined};
@@ -105,11 +107,12 @@ function useChooserSave({props,choice,close}:{props:Props;choice:string|null|und
 }
 
 function Chooser(props:Props&{close():void}){
-  const text=iconCopy(useMobileLanguage().language);
+  const {t,language}=useMobileLanguage();
+  const text=iconCopy(language);
   const {dark,parent,close,category}=props;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
   const [,notify]=useReducer(n=>n+1,0);
-  const [editor]=useState(()=>new IconGeneration({...props,notify,setChoice,send:nativeTool}));
+  const [editor]=useState(()=>new IconGeneration({...props,notify,setChoice,send:nativeTool,consent:{store:createAiConsentStore(mobilePulsePreferences({executePulse:async(body:string)=>{const sent=JSON.parse(body);return JSON.stringify(await nativeTool(sent,new AbortController().signal));}})),prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')}}}));
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
   const {busy,error,confirm}=useChooserSave({props,choice,close});

@@ -4,9 +4,11 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { LoginDemo } from './login-demo/LoginDemo';
 import { applyTheme, installPulse, readTheme } from './theme';
+import { installFocusModality } from './workspace-navigation';
 import './styles.css';
 
 installPulse();
+installFocusModality();
 applyTheme(readTheme());
 
 const location = new URL(window.location.href);

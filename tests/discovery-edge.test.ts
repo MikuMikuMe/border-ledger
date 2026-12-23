@@ -59,7 +59,7 @@ function service(memory:PulseMemory[]=[setting()]){
 }
 function thread(store:ReturnType<typeof service>,items:ReportEvidenceRow[]|(()=>ReportEvidenceRow[])=rows,scope:Partial<typeof march>|Record<string,unknown>={},periodKey:'week'|'month'='month'){
   const selection={...march,revision:undefined,...scope} as typeof march;
-  return new AskThread({identity,detailsAllowed:false,evidence:{selection,periodKey}},{send:store.send,read:async query=>{
+  return new AskThread({identity,evidence:{selection,periodKey}},{send:store.send,read:async query=>{
     const list=typeof items==='function'?items():items;
     const full={...march,...query,revision:'rev'+JSON.stringify(list.map(row=>[row.id,row.convertedMinorUnits]))};
     return chartSeries(report(full,list),query);
@@ -150,14 +150,14 @@ describe('fun facts in less common ledgers',()=>{
     for(const [at,timeZone,period,end] of cases){
       vi.setSystemTime(new Date(at));
       const {start,end:to}=getReportWindows(new Date(),timeZone).find(item=>item.key===period)!;
-      const scope=discoveryScope({identity,detailsAllowed:false,evidence:{selection:{...march,timeZone,from:start,to} as never,periodKey:period}});
+      const scope=discoveryScope({identity,evidence:{selection:{...march,timeZone,from:start,to} as never,periodKey:period}});
       expect(new Date(scope!.expiresAt*1000).toISOString(),at+timeZone+period).toBe(end.replace('Z','.000Z'));
     }
     vi.setSystemTime(new Date('2026-11-01T06:30:00Z'));
     const week=getReportWindows(new Date(),'America/Toronto','sunday')[1];
-    const scope=discoveryScope({identity,detailsAllowed:false,evidence:{selection:{...march,from:week.start,to:week.end} as never,periodKey:'week'}});
+    const scope=discoveryScope({identity,evidence:{selection:{...march,from:week.start,to:week.end} as never,periodKey:'week'}});
     expect(new Date(scope!.expiresAt*1000).toISOString()).toBe('2026-11-08T05:00:00.000Z');
-    expect(discoveryScope({identity,detailsAllowed:false,evidence:{selection:{...march,from:'2026-02-01',to:'2026-02-28'} as never,periodKey:'month'}})).toBeUndefined();
+    expect(discoveryScope({identity,evidence:{selection:{...march,from:'2026-02-01',to:'2026-02-28'} as never,periodKey:'month'}})).toBeUndefined();
   });
   it('honours off, fewer and an expired choice',async()=>{
     for(const memory of [[setting('off')],[setting('fewer')]]){

@@ -66,6 +66,9 @@ beforeEach(async()=>{
   vi.stubGlobal('fetch',outgoing);
   outgoing.mockClear();
   expect((await call(config,'configuration')).status).toBe(200);
+  // The saved one-time consent for this provider (the preview also confirms it).
+  await fixture.db.prepare("INSERT OR IGNORE INTO pulse_settings(ledger_id,user_id) SELECT DISTINCT ledger_id,user_id FROM ai_credentials").run();
+  await fixture.db.prepare("INSERT OR REPLACE INTO pulse_sharing SELECT ledger_id,user_id,provider,revision,1,1 FROM ai_credentials").run();
 });
 afterEach(()=>{fixture.close();vi.unstubAllGlobals();vi.restoreAllMocks();});
 

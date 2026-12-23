@@ -110,7 +110,7 @@ Use sp-equivalent text on Android and rem on web. Respect font scaling. Move the
 
 ## Intelligence without extra work
 
-- **Ask your ledger** opens from the graph, category, budget, transaction or full analysis destination. Carry scope into a chronological conversation with one composer. Show evidence and the next useful question. Remember merchant summary and transaction detail preferences within their authorized scope. A saved preference never sends a request by itself.
+- **Ask your ledger** opens from the graph, category, budget, transaction or full analysis destination. Carry scope into a chronological conversation with one composer. Show evidence and the next useful question. Ask once before the first question goes to an AI company, then send questions directly until the person switches it off in Settings.
 - **Intelligent housekeeping** offers selectable proposals in Review. Group grocery variants Metro and Metro Inc without merging payments or absorbing Metro Transit. Preview category fixes and possible duplicates separately. Apply only reviewed changes, retain originals and support undo across sessions.
 - **Discoveries** belong inside Ask. A real question about the curve takes priority over trivia. Offer at most one optional discovery. An answer can offer *See if it holds*. Revisit a chosen question when evidence changes, expire it at the agreed boundary and offer Forget. Leave the space empty if there is nothing useful.
 - **Reminders** are distinct from bank notification capture. Offer an opt-in Android reminder after 72 hours away, once per absence. Returning cancels it. Keep financial details, ads and guilt off the lock screen.

@@ -1,8 +1,9 @@
-import {memo, useLayoutEffect, useRef, type ReactNode} from 'react';
+import {createElement, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {activityCopy} from '../../shared/activity-copy';
 import type {LedgerApi} from '../domain/api';
 import {reviewCopy} from '../../shared/i18n/pulse-review';
-import {Housekeeping} from './Housekeeping';
+import {local as housekeepingLocal} from '../../shared/i18n/housekeeping';
+import {lazyView} from '../lazy-view';
 import {ReviewAlerts,useReviewAlerts} from './ReviewAlerts';
 import { translatePlural, type Locale } from '../../shared/i18n';
 import { useWebFormats } from '../i18n/web-formats';
@@ -13,7 +14,16 @@ import type { Transaction } from '../domain/types';
 import { CategoryTile } from './CategoryIcon';
 import type {IconCategory} from '../../shared/category-symbols';
 import { StateBadge, transactionKinds } from './TransactionTable';
+import {ArrivalAnnouncement, useRowArrivals} from './RowArrivals';
+import type {ArrivalReason} from '../../shared/arrivals';
 import './transaction-records.css';
+
+function HousekeepingPlaceholder({api,onChanged}:{api:LedgerApi;onChanged():Promise<void>}){
+  const {language}=useWebLanguage();
+  return <button type="button" className="review-alert"><strong>{housekeepingLocal(language,'list')}</strong><ChevronRight size={20} aria-hidden="true"/></button>;
+}
+
+const Housekeeping=lazyView(async()=>(await import('./Housekeeping')).Housekeeping,HousekeepingPlaceholder);
 
 type Props = { icons?:Map<string,IconCategory>; transactions: Transaction[]; onOpen(transaction: Transaction): void };
 
@@ -46,19 +56,23 @@ const ActivityRow = memo(function ActivityRow({ transaction, onOpen, icons }: Pi
   const {category, parent} = categoryIcon(transaction, icons);
   const { formatOriginalAmount } = useWebFormats();
   const { t } = useWebLanguage();
-  return <tr className="activity-record" onClick={(event) => {
+  return <tr className="activity-record" data-row-id={transaction.id} onClick={(event) => {
     event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
     onOpen(transaction);
   }}>
     <td>
-      <button type="button" className="transaction-open" data-focus={'payment:'+transaction.id}>
-        <CategoryTile category={category} parent={parent}/>
-        <span className="activity-identity"><bdi>{transaction.merchant}</bdi>
-          <ActivityMeta transaction={transaction} t={t} />
-        </span>
-      </button>
+      <div className="activity-cell-fit" data-row-fit="">
+        <button type="button" className="transaction-open" data-focus={'payment:'+transaction.id}>
+          <CategoryTile category={category} parent={parent}/>
+          <span className="activity-identity"><bdi>{transaction.merchant}</bdi>
+            <ActivityMeta transaction={transaction} t={t} />
+          </span>
+        </button>
+      </div>
     </td>
-    <td className="record-amount"><bdi>{formatOriginalAmount(transaction.amountMinor, transaction.currency)}</bdi></td>
+    <td className="record-amount">
+      <div className="activity-cell-fit" data-row-fit=""><bdi>{formatOriginalAmount(transaction.amountMinor, transaction.currency)}</bdi></div>
+    </td>
   </tr>;
 });
 
@@ -73,17 +87,18 @@ function observeMore(button: HTMLButtonElement | null, rows: RowWindow) {
   return () => observer.disconnect();
 }
 
-function RecordCount({count, hasMore}: {count: number; hasMore?: boolean}) {
+function RecordCount({count, hasMore, extra}: {count: number; hasMore?: boolean; extra?: ReactNode}) {
   const {t, language} = useWebLanguage();
   const label = !count && hasMore ? activityCopy(language)('noLoadedMatches')
     : translatePlural(language, {one: '{count} record', other: '{count} records'}, count);
   return <>
     <p className="activity-record-count" role="status" tabIndex={-1}>{label}</p>
+    {extra}
     {!count && !hasMore && <div className="activity-record-empty"><strong>{t("No records match that filter.")}</strong><p>{t("Try a wider search or clear a filter.")}</p></div>}
   </>;
 }
 
-export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore }: Props & {rows?: RowWindow; hasMore?: boolean}) {
+export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore, reason = 'refresh', viewKey = 'activity' }: Props & {rows?: RowWindow; hasMore?: boolean; reason?: ArrivalReason; viewKey?: string}) {
   const table = useRef<HTMLTableElement>(null);
   const focus = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -93,13 +108,17 @@ export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore }: 
   });
   const { formatDate } = useWebFormats();
   const { t, language } = useWebLanguage();
-  return <section className="activity-records" aria-label={t("Ledger transactions")}>
-    <RecordCount count={transactions.length} hasMore={hasMore} />
-    {transactions.length > 0 && (
+  const ordered = useMemo(() => [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, rows?.limit ?? transactions.length), [transactions, rows?.limit]);
+  const dateOf = (row: Transaction) => row.date;
+  // The visible table is the one scrolled list; opening rows use its own dates.
+  const arrivals = useRowArrivals({rows: ordered, viewKey, reason, heading: dateOf, locale: language, same: (a, b) => a.amountMinor === b.amountMinor && a.merchant === b.merchant && a.category === b.category && a.date === b.date && a.status === b.status});
+  return <section ref={arrivals.hostRef} className="activity-records" aria-label={t("Ledger transactions")}>
+    <RecordCount count={transactions.length} hasMore={hasMore} extra={<ArrivalAnnouncement announcement={arrivals.announcement}/>} />
+    {arrivals.rows.length > 0 && (
       <table ref={table} className="activity-record-table">
         <thead><tr><th scope="col">{t("Merchant")}</th><th scope="col">{t("Amount")}</th></tr></thead>
-        {groupByDate(transactions, rows?.limit ?? transactions.length).map(([date, records]) => <tbody key={date}>
-          <tr className="activity-date"><th scope="rowgroup" colSpan={2}><time dateTime={date}>{formatDate(date, { year: 'numeric', weekday: 'short' })}</time></th></tr>
+        {groupByDate(arrivals.rows, arrivals.rows.length).map(([date, records]) => <tbody key={date}>
+          <tr className="activity-date" data-row-heading={date}><th scope="rowgroup" colSpan={2}><div className="activity-cell-fit" data-row-fit=""><time dateTime={date}>{formatDate(date, { year: 'numeric', weekday: 'short' })}</time></div></th></tr>
           {records.map((transaction) => <ActivityRow icons={icons} key={transaction.id} transaction={transaction} onOpen={onOpen} />)}
         </tbody>)}
       </table>
@@ -116,6 +135,8 @@ export function reviewCountLabel(count: number, language: Locale = 'en') {
 export function LedgerReview({ transactions, onOpen, api, onChanged, housekeeping }: Props & {
   api:LedgerApi;onChanged():Promise<void>;housekeeping?:ReactNode;
 }) {
+  const [openSignal,setOpenSignal]=useState(0);
+  useEffect(()=>{void Housekeeping.preload().catch(()=>{});},[]);
   const feed=useReviewAlerts(api,transactions);
   const represented=new Set(feed.data?.items.map(item=>item.transactionId));
   const remaining=transactions.filter(row=>!represented.has(row.id));
@@ -139,7 +160,8 @@ export function LedgerReview({ transactions, onOpen, api, onChanged, housekeepin
     <ReviewAlerts api={api} feed={feed} onChanged={onChanged} transactions={transactions} onOpen={onOpen}/>
     <section className="review-optional" aria-labelledby="review-optional-title">
       <h3 id="review-optional-title">{reviewCopy(language,'optional')}</h3>
-      {housekeeping??<Housekeeping api={api} onChanged={onChanged}/>}
+      {housekeeping??createElement(Housekeeping,{api,onChanged,openSignal})}
     </section>
   </section>;
 }
+

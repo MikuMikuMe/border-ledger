@@ -1,4 +1,4 @@
-import type {ReviewDisclosure,ReviewHistory,ReviewPayment} from '../shared/housekeeping';
+import type {HousekeepingProposal,ReviewChoice,ReviewDisclosure,ReviewHistory,ReviewPayment} from '../shared/housekeeping';
 import type {PulseProof} from '../shared/pulse-operations';
 import type {Route} from './ai-http-common';
 import {analysisInputError} from './ai-input-error';
@@ -29,6 +29,77 @@ function restore(payload:string,{userId,ledgerId}:Route['context']):ReviewDisclo
   const review:ReviewDisclosure=JSON.parse(payload);
   for(const row of review.proposal.rows) row.originalMerchant??=row.merchant;
   return {...review,userId,ledgerId};
+}
+
+const allowedKinds:Record<ReviewChoice['decision'],readonly HousekeepingProposal['kind'][]>={
+  selected:['alias','category'],
+  link:['duplicate'],
+  future:['alias'],
+  keep_separate:['alias','category','duplicate'],
+  undo:[],
+};
+function allowed(kind:HousekeepingProposal['kind'],choice:ReviewChoice) {
+  return allowedKinds[choice.decision].includes(kind);
+}
+
+function futureScope(proposal:Extract<HousekeepingProposal,{kind:'alias'}>,{facts}:Evidence) {
+  const key=merchantKey(proposal.alias);
+  if(facts.excludedNames.some(name=>merchantKey(name)===key)) return;
+  const visible=new Set(proposal.rows.map(row=>row.id));
+  if(facts.payments.some(row=>merchantKey(row.merchant)===key && !visible.has(row.id))) return;
+  return proposal;
+}
+
+function selectedRows(proposal:Extract<HousekeepingProposal,{kind:'alias'}>,rowIds:string[]) {
+  const chosen=new Set(rowIds);
+  const isAlias=(merchant:string)=>merchantKey(merchant)===merchantKey(proposal.alias);
+  const selected=proposal.rows.filter(row=>isAlias(row.merchant) && chosen.has(row.id));
+  if(chosen.size!==selected.length) throw analysisInputError('Invalid request body');
+  return {...proposal,rows:proposal.rows.filter(row=>!isAlias(row.merchant) || chosen.has(row.id))};
+}
+
+export function reviewRows(proposal:HousekeepingProposal,choice:ReviewChoice,evidence:Evidence) {
+  if(!allowed(proposal.kind,choice)) throw analysisInputError('Invalid request body');
+  if(choice.decision==='future' && proposal.kind==='alias') return futureScope(proposal,evidence);
+  if(choice.decision!=='selected') return proposal;
+  return grouping(proposal,choice);
+}
+
+function grouping(proposal:HousekeepingProposal,choice:Extract<ReviewChoice,{decision:'selected'}>){
+  if(!choice.rowIds && !choice.reverse) return proposal;
+  if(proposal.kind!=='alias') throw analysisInputError('Invalid request body');
+  const group=choice.reverse?{...proposal,canonical:proposal.alias,alias:proposal.canonical}:proposal;
+  return choice.rowIds?selectedRows(group,choice.rowIds):group;
+}
+
+function categoryImpact(proposal:HousekeepingProposal,decision:string,undo:boolean) {
+  if(proposal.kind!=='category' || decision!=='selected') return {fromCategory:null,toCategory:null};
+  const original=proposal.rows[0].category;
+  return undo?{fromCategory:proposal.category,toCategory:original}:{fromCategory:original,toCategory:proposal.category};
+}
+
+function spendingDeltaMinor(row:HousekeepingProposal['rows'][number],decision:string,undo:boolean,currencyCovered:boolean) {
+  if(!currencyCovered) return null;
+  if(decision!=='link') return 0;
+  return Math.abs(row.amountMinor)*(undo?1:-1);
+}
+
+export function disclosure(evidence:Evidence,proposal:HousekeepingProposal,choice:ReviewChoice,prior?:ReviewDisclosure):ReviewDisclosure {
+  const {revision,facts}=evidence;
+  const {mode,currency,reportingTimezone}=facts;
+  const row=proposal.rows[0], undo=Boolean(prior);
+  const decision=prior?.choice.decision??choice.decision;
+  const currencyCovered=currency===row.currency;
+  return {proposal,choice,...evidence.scope,reportingTimezone,revision,budget:{mode,currency,revision:facts.revision,
+    ...categoryImpact(proposal,decision,undo),startMonth:facts.startMonth,
+    spendingDeltaMinor:spendingDeltaMinor(row,decision,undo,currencyCovered),currencyCovered}};
+}
+
+/** Preview for one entry of an undo_many: fresh evidence, original single choice, undo direction from `prior`. */
+export function undoManyDisclosure(
+  evidence:Evidence,proposal:HousekeepingProposal,prior:ReviewDisclosure,
+):ReviewDisclosure {
+  return disclosure(evidence,proposal,prior.choice,prior);
 }
 
 export async function previous({db,context}:Route,id:string):Promise<Journal|null> {
@@ -71,26 +142,26 @@ async function authorFor(context:Route['context']) {
 async function categoryStatements({db,context}:Route,review:ReviewDisclosure,undo:boolean) {
   const {proposal}=review;
   if(proposal.kind!=='category') throw analysisInputError('Invalid request body');
-  const row=proposal.rows[0];
-  const category=undo?row.category:proposal.category;
   const author=await authorFor(context);
-  const revision=row.annotationRevision+(undo?2:1);
-  return [
-    db.prepare(`INSERT INTO annotation_revisions(id,ledger_id,transaction_id,author_subject_hash,revision,category,note)
-      SELECT ?,ledger_id,id,?,?,?,note FROM effective_transactions WHERE ledger_id=? AND id=?`)
-      .bind(crypto.randomUUID(),author,revision,category,context.ledgerId,row.id),
-    db.prepare('UPDATE transactions SET category=?,updated_at=CURRENT_TIMESTAMP WHERE ledger_id=? AND id=?')
-      .bind(category,context.ledgerId,row.id),
-  ];
+  return proposal.rows.flatMap(row=>{
+    const category=undo?row.category:proposal.category;
+    const revision=row.annotationRevision+(undo?2:1);
+    return [
+      db.prepare(`INSERT INTO annotation_revisions(id,ledger_id,transaction_id,author_subject_hash,revision,category,note)
+        SELECT ?,ledger_id,id,?,?,?,note FROM effective_transactions WHERE ledger_id=? AND id=?`)
+        .bind(crypto.randomUUID(),author,revision,category,context.ledgerId,row.id),
+      db.prepare('UPDATE transactions SET category=?,updated_at=CURRENT_TIMESTAMP WHERE ledger_id=? AND id=?')
+        .bind(category,context.ledgerId,row.id),
+    ];
+  });
 }
 
-function changes(route:Route,{review,undoId}:Publication,stamp:string) {
-  const undo=Boolean(undoId);
+export async function changeStatements(route:Route,review:ReviewDisclosure,undo:boolean,stamp:string):Promise<D1Statement[]> {
   if(review.choice.decision==='keep_separate') return [];
   const {proposal}=review;
   switch(proposal.kind){
     case 'alias': return aliasStatements(route,review,undo,stamp);
-    case 'category': return categoryStatements(route,review,undo);
+    case 'category': return await categoryStatements(route,review,undo);
     case 'duplicate': return manualMatchStatements(route.db,route.context,{
       manualId:proposal.manualId,bankId:proposal.bankId,decision:undo?'dismissed':'confirmed',revision:undo?1:0,
     });
@@ -132,39 +203,60 @@ export async function reversible(prior:Journal,evidence:Evidence) {
   }
 }
 
-type Publication={
+export type Publication={
   guard:ReturnType<typeof financialAuthorityPredicate>;evidence:Evidence;proof:PulseProof;
   review:ReviewDisclosure;retryKey:string;undoId?:string;signal:AbortSignal;
+};
+
+type JournalEntry={
+  review:ReviewDisclosure;proof:PulseProof;retryKey:string;operationId:string;stamp:string;
 };
 
 function assertCheckpointSize(checkpointJson:string) {
   if(new TextEncoder().encode(checkpointJson).byteLength>65400) throw analysisInputError('Invalid request body');
 }
 
-async function journalStatements({db,context}:Route,{review,proof,retryKey,undoId}:Publication,stamp:string):Promise<D1Statement[]> {
-  const {ledgerId,userId}=context;
+export function undoJournalFor(route:Route,review:ReviewDisclosure,retryKey:string,undoId:string) {
+  const {db,context}=route;
   const checkpointJson=checkpoint(review);
   assertCheckpointSize(checkpointJson);
-  if(undoId) return [
+  const {ledgerId,userId}=context;
+  return [
     reviewStateGuard(db,context,`EXISTS(SELECT 1 FROM pulse_review_operations
       WHERE ledger_id=? AND user_id=? AND operation_id=? AND undone_at IS NULL AND undo_json=?)`,
       [ledgerId,userId,undoId,checkpointJson]),
     db.prepare(`UPDATE pulse_review_operations SET undone_at=unixepoch(),undo_json=json_set(undo_json,'$.undoKey',?)
       WHERE ledger_id=? AND user_id=? AND operation_id=?`).bind(retryKey,ledgerId,userId,undoId),
   ];
+}
+
+export async function insertJournal(route:Route,{review,proof,retryKey,operationId,stamp}:JournalEntry):Promise<D1Statement> {
+  const {db,context}=route;
+  const checkpointJson=checkpoint(review);
+  assertCheckpointSize(checkpointJson);
   const rowHash=await categoryDigest(review.proposal.rows.map(row=>expectedRow(row,review)));
   const after=JSON.stringify({rowHash,retryKey,stamp});
   const kind=review.choice.decision==='keep_separate'?'keep_separate':review.proposal.kind;
-  return [db.prepare(`INSERT INTO pulse_review_operations
+  return db.prepare(`INSERT INTO pulse_review_operations
     (ledger_id,user_id,operation_id,kind,preview_hash,before_revision,after_revision,undo_json) VALUES(?,?,?,?,?,?,?,?)`)
-    .bind(ledgerId,userId,proof.nonce,kind,proof.previewHash,review.revision,after,checkpointJson)];
+    .bind(context.ledgerId,context.userId,operationId,kind,proof.previewHash,review.revision,after,checkpointJson);
+}
+
+async function undoJournalStatements(route:Route,{review,retryKey,undoId}:Publication):Promise<D1Statement[]> {
+  return undoJournalFor(route,review,retryKey,undoId!);
+}
+
+async function journalStatements(route:Route,publication:Publication,stamp:string):Promise<D1Statement[]> {
+  const {review,proof,retryKey,undoId}=publication;
+  if(undoId) return undoJournalStatements(route,publication);
+  return [await insertJournal(route,{review,proof,retryKey,operationId:proof.nonce,stamp})];
 }
 
 export async function publishHousekeeping(route:Route,publication:Publication) {
-  const {guard,evidence,proof}=publication;
+  const {guard,evidence,proof,review,undoId}=publication;
   const {db,context}=route;
   const stamp=new Date().toISOString();
-  const writes=await changes(route,publication,stamp);
+  const writes=await changeStatements(route,review,Boolean(undoId),stamp);
   const journal=await journalStatements(route,publication,stamp);
   publication.signal.throwIfAborted();
   await publishReview(db,context,[

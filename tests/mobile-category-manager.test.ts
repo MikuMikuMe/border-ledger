@@ -42,7 +42,10 @@ async function removedSheet(categoryAction=vi.fn().mockResolvedValue(JSON.string
  let tree:any;
  const focused:string[]=[];
  const createNodeMock=({props}:any)=>({tag:props.accessibilityLabel,
-  setNativeProps:({hasTVPreferredFocus}:any)=>{if(hasTVPreferredFocus)focused.push(props.accessibilityLabel);}});
+  // Screen-reader focus now arrives via the native module (nativeFocus above);
+  // the touch-mode TV focus prop must never be set (stuck ripple), so record
+  // failures only: a pushed entry means the old buggy path ran.
+  setNativeProps:(props:any)=>{focused.push(JSON.stringify(props));}});
  await act(async()=>{tree=create(render(treeVersion),{createNodeMock});});
  const find=(accessibilityLabel:string)=>tree.root.findByProps({accessibilityLabel});
  const has=(accessibilityLabel:string)=>tree.root.findAllByProps({accessibilityLabel}).length>0;
@@ -81,12 +84,12 @@ describe('permanent deletion of a removed category',()=>{
   const stale=ui.find(confirm).props.onPress;
   expect(nativeFocus).toHaveBeenLastCalledWith('Delete “Old” permanently?');
   await ui.press('Cancel');
-  expect(ui.focused.at(-1)).toBe(action);
+  expect(ui.focused).toEqual([]);
   expect(nativeFocus).toHaveBeenLastCalledWith(action);
   await act(async()=>{stale();});
   expect(ui.categoryAction).toHaveBeenCalledOnce();
   act(()=>ui.tree.root.findByType('Modal').props.onRequestClose());
-  expect(ui.focused.at(-1)).toBe('Actions for Old');
+  expect(ui.focused).toEqual([]);
   expect(nativeFocus).toHaveBeenLastCalledWith('Actions for Old');
   act(()=>ui.tree.root.findByType('Modal').props.onRequestClose());
   expect(ui.tree.root.findAllByType('Modal')).toHaveLength(0);

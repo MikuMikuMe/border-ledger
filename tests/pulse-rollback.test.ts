@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {applyMigrations, createD1Fixture, currentMigrationNames} from './helpers/d1';
 import {provisionWebOwner, VERIFIED_WEB_ENV} from './helpers/web-identity';
+import {sealAiCredential} from '../worker/ai-crypto';
 import {callRoute, routeRequest, seedRouteTenants} from './helpers/tenant-routes';
 
 const configuration = {provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'original',credential:'synthetic'};
@@ -32,7 +33,11 @@ beforeEach(async () => {
   snapshot = await createD1Fixture(currentMigrationNames.filter(name => name < '0044'));
   tenants = await seedRouteTenants(snapshot.db);
   await provisionWebOwner(snapshot.db);
-  expect((await active().send(configuration, '/configuration', 'PUT')).status).toBe(200);
+  // As the Worker of that time saved it.
+  const {credential, ...saved} = configuration;
+  const {ciphertext, iv} = await sealAiCredential(credential, 'ab'.repeat(32), {userId:'owner', ledgerId:'personal', provider:'openai'});
+  await snapshot.db.prepare(`INSERT INTO ai_credentials(ledger_id,user_id,provider,endpoint,model,ciphertext,iv,revision,sharing_confirmed)
+    VALUES('personal','owner',?,?,?,?,?,?,0)`).bind(saved.provider, saved.endpoint, saved.model, ciphertext, iv, crypto.randomUUID()).run();
   await applyMigrations(snapshot.db, currentMigrationNames);
   vi.stubGlobal('fetch', outgoing);
 }, 30000);
@@ -64,6 +69,10 @@ describe('Migration happy', () => {
 
 describe('Migration failure', () => {
   it('suspends provider sends on both clients without suspending local reads', async () => {
+    // A non-Ask purchase send needs the saved one-time consent now.
+    await snapshot.db.prepare("INSERT INTO pulse_settings(ledger_id,user_id) VALUES('personal','owner') ON CONFLICT DO NOTHING").run();
+    const revision = await snapshot.db.prepare("SELECT revision FROM ai_credentials WHERE ledger_id='personal'").first('revision');
+    await snapshot.db.prepare("INSERT INTO pulse_sharing VALUES('personal','owner','openai',?,1,1)").bind(revision).run();
     for (const mobile of [true,false]) {
       const approved = await service('active', mobile).approve(purchase);
       const recovery = service('paused', mobile);
@@ -78,7 +87,7 @@ describe('Migration failure', () => {
   it('rejects consumed and pending approvals after restoring the exact provider configuration', async () => {
     const {send,approve} = active();
     const saved = await snapshot.db.prepare("SELECT revision FROM ai_credentials WHERE ledger_id='personal'").first('revision');
-    const sharing = {provider:'openai',configurationRevision:saved,merchantSummary:true,transactionDetails:false};
+    const sharing = {provider:'openai',configurationRevision:saved,merchantSummary:true,transactionDetails:true};
     const change = {kind:'edit',sharing,expectedRevision:1,expectedGeneration:0};
     expect((await send(await approve(change))).status).toBe(200);
     const consumed = await approve(purchase);
@@ -86,14 +95,42 @@ describe('Migration failure', () => {
     expect((await send(consumed)).status).toBe(200);
     expect(outgoing).toHaveBeenCalledOnce();
     expect(await permissionCount()).toBe(1);
+    // The spent nonce stays even though the provider update below deletes the receipt.
+    expect((await snapshot.db.prepare('SELECT COUNT(*) AS n FROM pulse_provider_nonces').first('n'))).toBe(1);
     outgoing.mockClear();
     for (const model of ['replacement','original']) {
       await snapshot.db.prepare("UPDATE ai_credentials SET model=? WHERE ledger_id='personal'").bind(model).run();
     }
     expect(await profile()).toEqual({revision:4,forget_generation:0});
-    for (const approval of [consumed,pending]) expect((await send(approval)).status).toBe(409);
+    // The provider update also deleted the saved consent, so the confirm refuses the send.
+    for (const approval of [consumed,pending]) expect((await send(approval)).status).toBe(400);
     expect(await permissionCount()).toBe(0);
+    expect((await snapshot.db.prepare('SELECT COUNT(*) AS n FROM pulse_provider_nonces').first('n'))).toBe(1);
     expect(await snapshot.db.prepare('SELECT COUNT(*) AS n FROM pulse_sharing').first('n')).toBe(0);
     expect(outgoing).not.toHaveBeenCalled();
+  });
+
+  it('rejects a replayed proof after a provider restore that only changes the model back, never a fresh one', async () => {
+    // A non-Ask purchase send needs the saved one-time consent now.
+    await snapshot.db.prepare("INSERT INTO pulse_settings(ledger_id,user_id) VALUES('personal','owner') ON CONFLICT DO NOTHING").run();
+    const revision = await snapshot.db.prepare("SELECT revision FROM ai_credentials WHERE ledger_id='personal'").first('revision');
+    await snapshot.db.prepare("INSERT INTO pulse_sharing VALUES('personal','owner','openai',?,1,1)").bind(revision).run();
+    const {send,approve} = active();
+    const spent = await approve(purchase);
+    expect((await send(spent)).status).toBe(200);
+    expect(outgoing).toHaveBeenCalledOnce();
+    outgoing.mockClear();
+    for (const model of ['replacement','original']) {
+      await snapshot.db.prepare("UPDATE ai_credentials SET model=? WHERE ledger_id='personal'").bind(model).run();
+    }
+    expect((await send(spent)).status).not.toBe(200);
+    expect(outgoing).not.toHaveBeenCalled();
+    // The provider update deleted the saved consent; give it again before a fresh send.
+    await snapshot.db.prepare("INSERT INTO pulse_settings(ledger_id,user_id) VALUES('personal','owner') ON CONFLICT DO NOTHING").run();
+    const restored = await snapshot.db.prepare("SELECT revision FROM ai_credentials WHERE ledger_id='personal'").first('revision');
+    await snapshot.db.prepare("INSERT INTO pulse_sharing VALUES('personal','owner','openai',?,1,1)").bind(restored).run();
+    const fresh = await approve(purchase);
+    expect((await send(fresh)).status).toBe(200);
+    expect(outgoing).toHaveBeenCalledOnce();
   });
 });

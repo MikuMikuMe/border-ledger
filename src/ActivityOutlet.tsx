@@ -323,9 +323,17 @@ function ScopeNote({evidence}:{evidence?:EvidenceScope}){
   return <p className="activity-scope">{scopeLabel(language,evidence)}</p>;
 }
 
-function PageRecords({status='ready',...records}:Pick<Props,'status'>&ComponentProps<typeof ActivityRecords>){
+function recordReason(entry:Props['entry']){
+  // A hand edit or delete of a payment, an add, a delete undo and a refresh are arrivals.
+  // A filter, search, period, scope or page change is not; the list's own ids and view key say which one it is.
+  const byHand=entry.notice!==undefined||entry.deletedPayment!==undefined;
+  return byHand?'mutation' as const:'refresh' as const;
+}
+
+function PageRecords({status='ready',entry,...records}:Pick<Props,'status'>&ComponentProps<typeof ActivityRecords>&{entry:Props['entry']}){
   const text=activityCopy(useWebLanguage().language);
-  if(status==='ready')return <ActivityRecords {...records}/>;
+  const reason=recordReason(entry);
+  if(status==='ready')return <ActivityRecords {...records} reason={reason}/>;
   return <p role="status">{text(status==='loading'?'loading':'notLoaded')}</p>;
 }
 
@@ -354,7 +362,7 @@ function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onE
         ask={paymentId?undefined:ask} showDeleted={()=>setDeleted(true)}/>
       <PageNotice notice={notice} deletedPayment={deletedPayment} onUndo={payment=>void undoDelete({payment,api,onChanged,refreshScope,showNotice,clear:setDeletedPayment})}/>
       {selectedTransaction===null&&<p role="alert">{text('stale')}</p>}
-      <PageRecords status={status} hasMore={pages.hasMore} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen}/>
+      <PageRecords status={status} entry={entry} hasMore={pages.hasMore} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen} viewKey={JSON.stringify([entry.evidence?.selection,entry.evidence?.day,filters.query,filters.currency,filters.category,filters.status,filters.source,filters.accountId,filters.dateRange??null])}/>
       <ActivityFooter failed={pages.failed && canLoad} unavailableText={text('pageFailed')} canLoad={canLoad} busy={pages.busy} moreText={text('more')} onLoad={()=>void pages.load()}/>
     </section>
     <ActivityDialogs notice={notice} deleted={deleted} api={api} onChanged={onChanged} onRestored={async()=>{await onChanged();showNotice('restoredDone');await refreshScope?.();}} closeDeleted={()=>setDeleted(false)}

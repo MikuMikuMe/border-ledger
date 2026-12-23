@@ -106,6 +106,7 @@ export class WealthController {
   message() {
     const state = this.state.current();
     if (state.phase === 'locked') return 'Renew your owner session to continue.';
+    if (state.phase === 'loading') return state.data ? '' : state.message ?? '';
     if (state.phase !== 'ready') return state.message ?? '';
     if (state.data?.stale) return 'Showing the last confirmed Wealth report; refresh to check for newer observations.';
     if (state.data?.missingData?.length) return 'Some balances or prices are missing. Add dated values to complete this view.';

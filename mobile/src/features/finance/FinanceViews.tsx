@@ -18,13 +18,15 @@ import {DateField} from '../../components/ui/DatePicker';
 import {DetailModal,hideKeyboard} from '../../components/ui/DetailModal';
 import {Copy,copyStyle} from '../../components/ui/FinanceCopy';
 import {RefreshMenu} from '../../components/ui/RouteRefresh';
+import {ReducedMotionContext} from '../auth/presentationPolicy';
+import {ActivityArrivalList,ArrivalAnnouncement,ArrivalRow,arrivalMotionModule,useArrivalRows} from './Arrivals';
 import {ReportDetails} from './ReportDetails';
 import {reportSourceLabel,reportTimestamp} from './reportDetailCopy';
 import {GroupedSpendingTrend} from './GroupedSpendingTrend';
 import {DailyRows,ScrubMarks,TrendSummary,type TrendLane,type TrendPoint} from './SpendingTrend';
 import {spendingGrouping} from './spendingGroups';
 import type {ActivityQuery,Report,Snapshot,Transaction,Transactions,Lens,MutationState} from './contracts';
-import {transactionStatusLabel,comparableTotals,detailAmounts,displayTransactionAmount,filterActivity,formatMoney,formatReportAmount,periodDate,reportChartLanes,reportView,shortDate,type LoadState} from './model';
+import {transactionStatusLabel,comparableTotals,detailAmounts,displayTransactionAmount,filterActivity,formatMoney,formatReportAmount,periodDate,reloading,reportChartLanes,reportView,shortDate,usable,type LoadState} from './model';
 import type {ReportEvidenceRow} from '../../../../shared/report-evidence';
 
 export {Copy,DetailModal};
@@ -115,15 +117,26 @@ export function FilterDisclosure({dark,label,summary,children,modal=false,chips}
   </View>;
 }
 
-/** New data is on its way and the old data is still on screen. The first load has nothing on screen yet. */
-export const reloading=({phase,data}:LoadState<unknown>)=>phase==='loading'&&data!==null;
+export {reloading,usable};
+function StatusNotice({dark,state,message,onRetry,label}:{dark:boolean;state:LoadState<unknown>;message:string;onRetry():void;label:string}) {
+  const {t:translateUi}=useMobileLanguage();
+  // A failed reload keeps the old data; the message and its retry appear above it without pushing it down.
+  const refresh = translateUi("Refresh {value1}", {value1: label});
+  return <View style={styles.status} accessibilityLiveRegion="polite" accessibilityRole="alert">
+    <Copy dark={dark} error>{systemMessage(translateUi,message)}</Copy>
+    <Action dark={dark} label={refresh} onPress={onRetry}/>
+  </View>;
+}
+
 export function Status({dark,state,onRetry,label,showReadyRefresh=true}:Theme&{state:LoadState<unknown>;onRetry():void;label:string;showReadyRefresh?:boolean}) {
   const {t:translateUi}=useMobileLanguage();
 
   const refresh = translateUi("Refresh {value1}", {value1: label});
-  if(state.phase==='ready'&&!state.message)return showReadyRefresh?<Pressable accessibilityRole="button" accessibilityLabel={refresh} accessibilityState={{disabled:false}} disabled={false} onPress={onRetry} android_ripple={{color:palette(dark).ripple}} style={styles.quietRefresh}><Text key={refresh} style={[styles.disclosureLabel,{color:palette(dark).accent}]}>{refresh}</Text></Pressable>:null;
-  // While it loads there is nothing to press and nothing to read. The button comes with a failure.
+  const quiet=state.phase==='ready'&&!state.message||reloading(state);
+  // A reload with data on screen keeps exactly the ready appearance; only the first load shows the circle.
+  if(quiet)return showReadyRefresh?<Pressable accessibilityRole="button" accessibilityLabel={refresh} accessibilityState={{disabled:false}} disabled={false} onPress={onRetry} android_ripple={{color:palette(dark).ripple}} style={styles.quietRefresh}><Text key={refresh} style={[styles.disclosureLabel,{color:palette(dark).accent}]}>{refresh}</Text></Pressable>:null;
   if(state.phase==='loading')return <ActivityIndicator accessibilityLiveRegion="polite" accessibilityLabel={translateUi("Loading {value1}", {value1: String(label)})} color={palette(dark).accent} style={styles.status}/>;
+  if(state.message&&state.data!==null)return <StatusNotice dark={dark} state={state} message={state.message} onRetry={onRetry} label={label}/>;
   return <View style={styles.status} accessibilityLiveRegion="polite" accessibilityRole={state.message?'alert':undefined}>
     {state.message?<Copy dark={dark} error>{systemMessage(translateUi,state.message)}</Copy>:null}
     <Action dark={dark} label={refresh} onPress={onRetry}/>
@@ -583,21 +596,29 @@ function useScrollPagination(cursor:string|null,ready:boolean,onLoadMore:()=>voi
   };
   return {onScrollBeginDrag:()=>{dragged.current=true;},onEndReached:cursor&&ready?reachEnd:undefined};
 }
-function ActivityResults({icons,dark,state,rows,timeZone,onLoadMore,onOpen,onActivate,header,onRefresh,refreshing}:{icons:Map<string,IconCategory>;refreshing:boolean;dark:boolean;state:LoadState<Transactions>;rows:Transaction[];timeZone:string;onLoadMore():void;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;header:React.ReactElement;onRefresh():void}){
+function sameActivityRow(a:Transaction,b:Transaction){
+  return a.occurredAt===b.occurredAt&&a.signedMinorUnits===b.signedMinorUnits&&a.merchant===b.merchant&&a.category===b.category&&a.status===b.status&&a.currency===b.currency;
+}
+function ActivityResults({icons,dark,state,rows,timeZone,onLoadMore,onOpen,onActivate,header,onRefresh,refreshing,filters}:{icons:Map<string,IconCategory>;refreshing:boolean;dark:boolean;state:LoadState<Transactions>;rows:Transaction[];timeZone:string;onLoadMore():void;onOpen(id:string):void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void;header:React.ReactElement;onRefresh():void;filters?:unknown}){
   const {t,language:locale}=useMobileLanguage(),p=palette(dark);
+  const reduced=React.useContext(ReducedMotionContext);
+  const arrivals=useArrivalRows({rows,viewKey:JSON.stringify(filters??{}),same:sameActivityRow});
+  const shown=arrivals.rows;
   const formatter=React.useMemo(()=>new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeZone}),[timeZone,locale]);
-  const dates=React.useMemo(()=>rows.map(row=>activityDate(row.occurredAt,formatter,locale)),[rows,formatter,locale]);
+  const dates=React.useMemo(()=>shown.map(row=>activityDate(row.occurredAt,formatter,locale)),[shown,formatter,locale]);
   const cursor=state.data?.nextCursor??null;
-  const pagination=useScrollPagination(cursor,state.phase==='ready',onLoadMore);
-  return <FlatList data={rows} keyboardShouldPersistTaps="handled" keyExtractor={item=>item.id} contentContainerStyle={{paddingHorizontal:20,paddingBottom:32}}
-    {...pagination} onEndReachedThreshold={0.35}
+  const pagination=useScrollPagination(cursor,usable(state),onLoadMore);
+  const List=ActivityArrivalList;
+  return <><ArrivalAnnouncement announcement={arrivals.announcement}/><List data={shown} keyboardShouldPersistTaps="handled" keyExtractor={(item:Transaction)=>item.id} contentContainerStyle={{paddingHorizontal:20,paddingBottom:32}}
+    {...pagination} {...arrivals.handlers} onScrollBeginDrag={()=>{pagination.onScrollBeginDrag();arrivals.handlers.onScrollBeginDrag();}} onViewableItemsChanged={arrivals.onViewableItemsChanged} viewabilityConfig={arrivals.viewabilityConfig} itemLayoutAnimation={arrivals.animateLayout?arrivalMotionModule()?.gliding:undefined}
+    maintainVisibleContentPosition={{minIndexForVisible:0}} onEndReachedThreshold={0.35}
     ListHeaderComponent={header} onRefresh={onRefresh} refreshing={refreshing&&Boolean(state.data)}
     ListEmptyComponent={state.data&&!cursor?<Copy dark={dark}>{t('No activity matches this search.')}</Copy>:undefined}
-    ListFooterComponent={state.data?.nextCursor?<Action dark={dark} label={t('Load more Activity')} disabled={state.phase==='loading'} onPress={onLoadMore}/>:undefined}
-    renderItem={({item,index})=><>
+    ListFooterComponent={state.data?.nextCursor?<Action dark={dark} label={t('Load more Activity')} disabled={!usable(state)} onPress={onLoadMore}/>:undefined}
+    renderItem={({item,index}:{item:Transaction;index:number})=><ArrivalRow motion={arrivals.motion(item.id)} layout={arrivals.animateLayout} reduced={reduced} dark={dark}>
       {dates[index]!==dates[index-1]?<Text accessibilityRole="header" style={[styles.activityDay,{color:p.muted}]}>{dates[index]}</Text>:null}
       <ActivityRow icons={icons} dark={dark} transaction={item} date={dates[index]} onOpen={onOpen} onActivate={onActivate}/>
-    </>}/>;
+    </ArrivalRow>}/></>;
 }
 export function confirmDiscardChanges(translateUi:ReturnType<typeof useMobileLanguage>['t'],onClose:()=>void){
   Alert.alert(translateUi('Discard changes?'),translateUi('Your local category and note changes may be lost. Check the operation status before trying again.'),[{text:translateUi('Keep editing'),style:'cancel'},{text:translateUi('Discard'),style:'destructive',onPress:onClose}]);
@@ -706,12 +727,11 @@ export function ActivityView({dateLocked,accounts=[],icons=new Map(),comparison,
 
   const visibleRows=React.useMemo(()=>filterActivity(state.data?.items??[],filters),[state.data,filters]);
   const {remember:rememberOpener}=useAccessibilityReturnFocus(Boolean(selected));
-  const status=<Status dark={dark} state={state} onRetry={onRetry} label={translateUi("Activity")}/>;
-  // Payments that are already there stay as they are during a reload. The circle at the top of the list says enough.
-  const quiet=state.phase==='ready'&&!state.message||reloading(state);
-  const header=<ActivityFilters accounts={accounts} dateLocked={dateLocked} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} actions={actions} status={quiet?null:status} onRetry={onRetry}/>;
+  // The list header has no refresh button of its own at rest, so Status shows nothing there until a load fails.
+  const status=<Status dark={dark} state={state} onRetry={onRetry} label={translateUi("Activity")} showReadyRefresh={false}/>;
+  const header=<ActivityFilters accounts={accounts} dateLocked={dateLocked} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} actions={actions} status={status} onRetry={onRetry}/>;
   return <View style={{flex:1}}>
-    <ActivityResults icons={icons} dark={dark} state={state} rows={visibleRows} timeZone={timeZone} onLoadMore={onLoadMore} onOpen={onOpen} onActivate={rememberOpener} header={header} refreshing={refreshing} onRefresh={onRetry}/>
+    <ActivityResults icons={icons} dark={dark} state={state} rows={visibleRows} timeZone={timeZone} onLoadMore={onLoadMore} onOpen={onOpen} onActivate={rememberOpener} header={header} refreshing={refreshing} onRefresh={onRetry} filters={filters}/>
     {selected?<ActivityDetail comparison={comparison} dark={dark} selected={selected} timeZone={timeZone} evidence={evidenceById?.get(selected.id)} reportingCurrency={reportingCurrency} draft={draft} mutation={mutation} onDraft={onDraft} onSave={onSave} onClose={onClose} onCategoryCleanup={onCategoryCleanup} onEdit={onEdit} onDelete={onDelete}/>:null}
   </View>;
 }
@@ -785,3 +805,5 @@ const styles=StyleSheet.create({
   collapsedIndicator:{transform:[{rotate:'45deg'}],marginBottom:3},
   input:{minHeight:48,borderWidth:1,borderRadius:10,paddingHorizontal:12,paddingVertical:8,fontFamily:'Manrope-500',fontSize:16},
 });
+
+

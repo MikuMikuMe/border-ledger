@@ -19,6 +19,8 @@ const renderer=require('react-test-renderer');
 const permission=vi.hoisted(()=>vi.fn());
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Keyboard:{addListener:()=>({remove(){}})},NativeModules:{NativeReminders:{read:async()=>false,begin:async()=>'test',permitted:permission}},Platform:{OS:'android'},
+  TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>body,execute:async()=>'{}'})},
+  Alert:{alert:(_t:string,_m:string,buttons:{text?:string;onPress?:()=>void}[])=>{buttons?.find(b=>b.text==='Allow')?.onPress?.();}},
   Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',StyleSheet:{create:(v:unknown)=>v},
 }));
 const probePath='../mobile/qa/public-pulse.js';

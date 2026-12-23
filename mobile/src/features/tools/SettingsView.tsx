@@ -40,7 +40,7 @@ function AppearanceChoices({dark,controller,display}:DevicePreferenceProps){
   const {t:translateUi}=useMobileLanguage();
 
  const value=display.data;if(!value)return null;
- return <SettingsChoices>{(['System','Light','Dark'] as const).map(appearanceMode=><Action dark={dark} key={appearanceMode} label={translateUi("Appearance: {value1}", {value1: translateUi(appearanceMode)})} text={translateUi(appearanceMode)} radio selected={value.appearanceMode===appearanceMode} disabled={!ready(display.phase)} onPress={()=>{void controller.updateDisplay({...value,appearanceMode});}}/>)}</SettingsChoices>;
+ return <SettingsChoices>{(['System','Light','Dark'] as const).map(appearanceMode=><Action dark={dark} key={appearanceMode} label={translateUi("Appearance: {value1}", {value1: translateUi(appearanceMode)})} text={translateUi(appearanceMode)} radio selected={value.appearanceMode===appearanceMode} disabled={!ready(display)} onPress={()=>{void controller.updateDisplay({...value,appearanceMode});}}/>)}</SettingsChoices>;
 }
 
 function DevicePreferenceChoices({dark,controller,display}:DevicePreferenceProps){
@@ -50,8 +50,8 @@ function DevicePreferenceChoices({dark,controller,display}:DevicePreferenceProps
  return <ToolSection dark={dark} title={translateUi("Other device preferences")}>
   <ToolLabel dark={dark}>{translateUi("Default filter")}</ToolLabel>
   <Copy dark={dark}>{translateUi("Activity opens showing only these payments. You can clear the filter there.")}</Copy>
-  <SettingsChoices>{(['All','NeedsReview','Provisional'] as const).map(filter=><Action dark={dark} key={filter} label={translateUi("Device filter: {value1}", {value1: translateUi(filter==='NeedsReview'?'Needs review':filter)})} text={filter==='NeedsReview'?translateUi("Needs review"):translateUi(filter)} radio selected={value.filter===filter} disabled={!ready(display.phase)} onPress={()=>{void controller.updateDisplay({...value,filter});}}/>)}</SettingsChoices>
-  <Check dark={dark} label={translateUi("Reduce motion")} checked={value.reducedMotion} disabled={!ready(display.phase)} onPress={()=>{void controller.updateDisplay({...value,reducedMotion:!value.reducedMotion});}}/>
+  <SettingsChoices>{(['All','NeedsReview','Provisional'] as const).map(filter=><Action dark={dark} key={filter} label={translateUi("Device filter: {value1}", {value1: translateUi(filter==='NeedsReview'?'Needs review':filter)})} text={filter==='NeedsReview'?translateUi("Needs review"):translateUi(filter)} radio selected={value.filter===filter} disabled={!ready(display)} onPress={()=>{void controller.updateDisplay({...value,filter});}}/>)}</SettingsChoices>
+  <Check dark={dark} label={translateUi("Reduce motion")} checked={value.reducedMotion} disabled={!ready(display)} onPress={()=>{void controller.updateDisplay({...value,reducedMotion:!value.reducedMotion});}}/>
  </ToolSection>;
 }
 
@@ -104,7 +104,7 @@ function ReportingForm({dark,controller,operationId,expanded}:Props&{expanded:bo
     <WeekStartChoices dark={dark} weekStart={draft.weekStart} onChange={weekStart=>setDraft({...draft,weekStart})}/>
     <ToolLabel dark={dark}>{translateUi("Currency for totals")}</ToolLabel>
     <Action dark={dark} variant="selector" label={translateUi("Choose currency")} text={draft.preferredCurrency??translateUi("No conversion")} onActivate={rememberCurrency} onPress={openCurrency}/>
-    <Action dark={dark} variant="primary" label={translateUi("Save changes")} disabled={blocked(controller)||!ready(state.phase)||!draft.reportingTimezone.trim()} onPress={()=>{void controller.saveReporting(operationId(),draft);}}/>
+    <Action dark={dark} variant="primary" label={translateUi("Save changes")} disabled={blocked(controller)||!ready(state)||!draft.reportingTimezone.trim()} onPress={()=>{void controller.saveReporting(operationId(),draft);}}/>
   {chooseCurrency?<CurrencyChooser dark={dark} draft={draft} setDraft={setDraft} search={search} setSearch={setSearch} onClose={()=>setChooseCurrency(false)}/>:null}
   </>;
 }

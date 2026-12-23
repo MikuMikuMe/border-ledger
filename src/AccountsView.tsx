@@ -136,7 +136,6 @@ export function AccountsView({
     {pendingConnection ? <PlaidAccountSelectionDialog connection={pendingConnection} busy={connectionBusy} onConfirm={onConfirmConnection} onCancel={onCancelConnection} /> : null}
     <section className="panel add-account-card">
       <h2>{t("Plaid bank connection")}</h2>
-      <p>{t("Connect a supported bank through Plaid. Bank credentials stay with your bank or Plaid.")}</p>
       {connectionNotice ? <div className={`connection-notice ${connectionNoticeError ? 'is-error' : ''}`} role="status">{connectionNotice}</div> : null}
       <div className="account-connection-actions">
         <button type="button" className="outline-button" onClick={onConnect} disabled={connectionBusy||!!pendingConnection}><Landmark size={16} />{connectionBusy ? t("Opening secure link…") : t("Start bank connection")}</button>

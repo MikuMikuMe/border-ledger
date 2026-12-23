@@ -40,7 +40,7 @@ export function ReceiptOcrSettings({dark,disabled,execute,onConfiguration}:Props
     {text:translateUi("Remove OCR settings"),style:'destructive',onPress:remove},
   ],{cancelable:true});
   return <View style={{gap:8}}><Action dark={dark} label={translateUi("Receipt OCR provider settings")} disabled={unavailable} onPress={()=>setExpanded(!expanded)}/>
-    {expanded?<View style={{gap:8}}><Copy dark={dark}>{translateUi("These settings are separate from spending analysis. Your provider may charge for use.")}</Copy>
+    {expanded?<View style={{gap:8}}>
       <Action dark={dark} label={translateUi("Use Microsoft Document Intelligence")} radio selected={provider==='azure'} onPress={()=>select('azure')}/>
       <Action dark={dark} label={translateUi("Use OpenAI")} radio selected={provider==='openai'} onPress={()=>select('openai')}/>
       <Action dark={dark} label={translateUi("Use Anthropic")} radio selected={provider==='anthropic'} onPress={()=>select('anthropic')}/>

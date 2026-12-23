@@ -65,7 +65,9 @@
   border: 2px solid transparent;
   color: var(--ink);
 }
-.category-chooser .category-icon-options button[aria-pressed=true], .category-chooser .category-icon-options button:hover {
+.category-chooser .category-icon-options button[aria-pressed=true] { background: var(--selection); color: var(--accent); }
+@media (hover: hover) { .category-chooser .category-icon-options button:hover { background: var(--selection); color: var(--accent); } }
+.category-chooser .category-icon-options button[aria-pressed=true], .category-chooser .category-icon-options button:focus-visible {
   background: var(--selection);
   color: var(--accent);
 }
@@ -80,7 +82,7 @@
 .pulse-sheet .category-icon-panel button { text-align: start; }
 .pulse-sheet .category-icon-panel .icon-primary { width: 100%; padding: 16px; background: var(--selection); border-radius: 14px; display: flex; align-items: center; gap: 12px; }
 .pulse-sheet .category-icon-panel .icon-primary .category-generate-copy { flex: 1; }
-.pulse-sheet .category-icon-panel button:hover:enabled { color: var(--ink); }
+@media (hover: hover) { .pulse-sheet .category-icon-panel button:hover:enabled { color: var(--ink); } }
 .pulse-sheet .category-icon-panel button:active:enabled { background: var(--selection); }
 .pulse-sheet .category-icon-panel button:disabled { opacity: 1; color: var(--muted); }
 .category-mask-samples, .category-mask-samples > span, .category-icon-check { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }

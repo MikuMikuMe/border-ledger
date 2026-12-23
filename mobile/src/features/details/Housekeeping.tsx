@@ -43,16 +43,85 @@ function Evidence({dark,detail}:{dark:boolean;detail:Detail}){
   </>;
 }
 
-function ReviewBody({dark,panel,send}:{dark:boolean;panel:Panel;send:Props['send']}){
+type BrowseRow={key?:string;label:string;meta?:string;checked?:boolean;note?:string;run():unknown;longPress?:()=>void};
+
+function BrowseRowButton({dark,row}:{dark:boolean;row:BrowseRow}){
+  const p=palette(dark);
+  const selecting=row.checked!==undefined;
+  const content=<View style={{gap:4,paddingVertical:12,borderTopWidth:1,borderColor:p.rule,minHeight:48,justifyContent:'center'}}>
+    <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+      {selecting?<Text style={[pulseText.section,{color:p.accent}]}>{row.checked?'☑':'☐'}</Text>:null}
+      <Text style={[pulseText.body,{color:p.ink,flexShrink:1}]}>{row.label}</Text>
+    </View>
+    {row.meta?<Copy dark={dark} muted>{row.meta}</Copy>:null}
+    {row.note?<Copy dark={dark} muted>{row.note}</Copy>:null}
+  </View>;
+  return <Pressable accessibilityRole={selecting?'checkbox':'button'}
+    accessibilityState={selecting?{checked:!!row.checked}:undefined}
+    accessibilityLabel={[row.label,row.meta,row.note].filter(Boolean).join(' · ')}
+    onPress={row.run} onLongPress={row.longPress}
+    android_ripple={{color:p.ripple}} style={{minHeight:48}}>{content}</Pressable>;
+}
+
+function BrowseRows({dark,panel}:{dark:boolean;panel:Panel}){
+  const rows=panel.options as BrowseRow[];
+  if(!rows.length||!rows[0]?.meta)return null;
+  return <>{rows.map(row=><BrowseRowButton key={row.key??row.label} dark={dark} row={row}/>)}</>;
+}
+
+function SelectionBar({dark,panel}:{dark:boolean;panel:Panel}){
+  const bar=panel.bar??[];
+  if(!bar.length)return null;
+  return <View style={{gap:8}}>
+    {bar.map(item=><Action key={item.label} dark={dark} label={item.label} disabled={item.disabled}
+      variant={item.primary?'primary':'row'} onPress={item.run}/>)}
+  </View>;
+}
+
+function ManyLines({dark,panel}:{dark:boolean;panel:Panel}){
+  const p=palette(dark);
+  const lines=panel.lines??[];
+  if(!lines.length)return null;
+  return <View>
+    {lines.map(line=><View key={line.proposalId} style={{gap:4,paddingVertical:12,borderTopWidth:1,borderColor:p.rule,minHeight:48}}>
+      <Copy dark={dark}>{line.shop}</Copy>
+      <Copy dark={dark} muted>{line.detail}</Copy>
+      <Action dark={dark} label={panel.t('remove')} variant="disclosure" onPress={line.remove??(()=>{})}/>
+    </View>)}
+  </View>;
+}
+
+function SavedBar({dark,panel}:{dark:boolean;panel:Panel}){
+  const saved=panel.saved;
+  if(!saved)return null;
+  return <View style={{gap:8,minHeight:48}}>
+    <Copy dark={dark}>{saved.text}</Copy>
+    {saved.options.map(item=><Action key={item.label} dark={dark} label={item.label} disabled={item.disabled}
+      variant={item.primary?'primary':'row'} onPress={item.run}/>)}
+  </View>;
+}
+
+function PagedActions({dark,panel}:{dark:boolean;panel:Panel}){
   const [limit,setLimit]=useState(20);
+  const options=panel.options;
+  return <>
+    {options.slice(0,limit).map(item=><Action key={item.key??item.label} dark={dark} label={item.label}
+      disabled={item.disabled} variant={item.primary?'primary':'disclosure'} onPress={item.run}/>)}
+    {options.length>limit&&<Action dark={dark} variant="disclosure" label={panel.t('more')} onPress={()=>setLimit(limit+20)}/>}
+  </>;
+}
+
+function ReviewBody({dark,panel,send}:{dark:boolean;panel:Panel;send:Props['send']}){
+  const isBrowse=panel.options.some(item=>Object.hasOwn(item,'meta'));
   return <>
     {panel.status?<Text accessibilityLiveRegion="polite" style={[pulseText.body,{color:palette(dark).error}]}>{panel.status}</Text>:null}
     {panel.notice?<Copy dark={dark}>{panel.notice}</Copy>:null}
     {panel.detail&&<Evidence dark={dark} detail={panel.detail}/>}
+    <ManyLines dark={dark} panel={panel}/>
+    <SavedBar dark={dark} panel={panel}/>
+    {isBrowse?<BrowseRows dark={dark} panel={panel}/>:<PagedActions dark={dark} panel={panel}/>}
+    <SelectionBar dark={dark} panel={panel}/>
     {panel.detail?.spelling.length?<PublicShop dark={dark} send={send} identityOnly/>:null}
-    {panel.options.slice(0,limit).map(item=><Action key={item.key??item.label} dark={dark} label={item.label}
-      disabled={item.disabled} variant={item.primary?'primary':'disclosure'} onPress={item.run}/>)}
-    {panel.options.length>limit&&<Action dark={dark} variant="disclosure" label={panel.t('more')} onPress={()=>setLimit(limit+20)}/>}
   </>;
 }
 
@@ -63,10 +132,15 @@ export function Housekeeping({dark,send,refresh}:Props){
   useEffect(()=>()=>session.dispose(),[session]);
   const {remember}=useAccessibilityReturnFocus(!!session.page);
   const panel=reviewPanel(session,language,refresh);
+  const closeSheet=()=>{
+    if(session.back())return;
+    session.close();
+  };
   return <>
     {panel.launch.map(item=><Action key={item.label} dark={dark} label={item.label} variant="disclosure" onPress={item.run} onActivate={remember}/>)}
     {!session.page&&panel.status?<Text accessibilityLiveRegion="polite" style={[pulseText.body,{color:palette(dark).ink}]}>{panel.status}</Text>:null}
-    {session.page&&<DetailModal dark={dark} sheet title={panel.t(session.page)} compactClose onClose={()=>session.close()}>
+    {!session.page&&panel.saved?<SavedBar dark={dark} panel={panel}/>:null}
+    {session.page&&<DetailModal dark={dark} sheet title={panel.t(session.page)} compactClose onClose={closeSheet}>
       {panel.detail&&<Copy dark={dark} heading>{panel.label}</Copy>}
       <ReviewBody dark={dark} panel={panel} send={send}/>
     </DetailModal>}

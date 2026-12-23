@@ -8,15 +8,17 @@ import { useWebLanguage } from '../i18n/web-language';
 import {useCallback,useEffect,useId,useRef,useState} from 'react';
 import { DateField } from './DateField';
 import type {AnalysisRun} from '../../shared/analysis-report';
-import {providerSharingNotice} from '../../shared/analysis-review';
-import {requireBudgetPreview} from '../../shared/analysis-compatibility';
+import {mayAnalyze,requireBudgetPreview} from '../../shared/analysis-compatibility';
 import type {MerchantPatterns} from '../../shared/merchant-patterns';
 import {AnalysisContext} from './AnalysisContext';
 import type {LedgerApi} from '../domain/api';
 import {AnalysisError,AnalysisResult,SpendingChanges,type AnalysisPreview} from './AnalysisReview';
 import {AnalysisSettings,type Config,type Provider} from './AnalysisSettings';
 import {useRouteRevision} from '../workspace-refresh';
-type Settings={configurations:Config[];detailedTransactions:boolean};
+import {webPulsePreferences} from '../pulse-preferences';
+import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
+import {ensureAiConsent} from '../../shared/ai-consent-ui';
+type Settings={configurations:Config[]};
 type Preview=AnalysisPreview & {budgetRevision?:number};
 const focusResult=(node:HTMLElement|null)=>node?.focus();
 const send=(api:LedgerApi,path:string,method:string,body?:unknown)=>api<unknown>(`/api/analysis${path}`,{method,body:JSON.stringify(body)});
@@ -28,9 +30,10 @@ type AnalysisSelection=Pick<Preview,'provider'|'from'|'to'|'detail'|'mode'> & {
   comparePreviousMonth:boolean;usePreferredCurrency:boolean;merchantPatterns:MerchantPatterns;
 };
 
-async function approveProvider(confirmProvider:ConfirmProvider,api:LedgerApi,configuration:Config,onConsent:(configuration:Config)=>void) {
-  if(configuration.sharingConfirmed)return true;
-  if(!confirmProvider(configuration.provider))return false;
+async function approveProvider(api:LedgerApi,{configuration,detail}:{configuration:Config;detail:boolean},onConsent:(configuration:Config)=>void,prompt:ConfirmProvider) {
+  if(mayAnalyze(configuration,detail))return true;
+  const allowed=await ensureAiConsent(createAiConsentStore(webPulsePreferences(api)),{provider:configuration.provider,revision:configuration.revision},async question=>prompt(configuration.provider),{title:'Allow AI?',message:aiConsentMessage(configuration.provider,'en'),allow:'Allow',cancel:'Cancel'}).catch(()=>false);
+  if(!allowed)return false;
   await send(api,'/consent','POST',{provider:configuration.provider,configurationRevision:configuration.revision});
   onConsent(configuration);
   return true;
@@ -62,7 +65,7 @@ function useAnalysisRequest(api:LedgerApi,confirmProvider:ConfirmProvider) {
     const version=++requestVersion.current;
     const current=()=>version===requestVersion.current;
     try {
-      const authorized=await approveProvider(confirmProvider,api,configuration,onConsent);
+      const authorized=await approveProvider(api,{configuration,detail:selection.detail},onConsent,confirmProvider);
       if(!authorized||!current())return;
       const request=await send(api,'/preview','POST',selection) as Preview;
       if(!current())return;
@@ -78,14 +81,12 @@ function useAnalysisRequest(api:LedgerApi,confirmProvider:ConfirmProvider) {
 }
 
 function providerControls(settings:Settings|null,provider:Provider,busy:boolean) {
-  const {configurations,detailedTransactions}=settings??{configurations:[],detailedTransactions:false};
+  const {configurations}=settings??{configurations:[]};
   const configuration=configurations.find(item=>item.provider===provider);
   return {
     configurations,
     configuration,
     canRun:!busy&&Boolean(configuration),
-    detailsAllowed:detailedTransactions,
-    sharingDisabled:busy||!settings,
   };
 }
 
@@ -138,7 +139,7 @@ function useAnalysisSettings(api:LedgerApi) {
   },[refresh,revision]);
   function rememberConsent(confirmed:Config) {
     setSettings(current=>current&&({...current,configurations:current.configurations.map(item=>
-      item.provider===confirmed.provider&&item.revision===confirmed.revision?{...item,sharingConfirmed:true}:item)}));
+      item.provider===confirmed.provider&&item.revision===confirmed.revision?{...item,sharingConfirmed:true,detailsAllowed:true}:item)}));
   }
   return {settings:resolved??null,pending:resolved===undefined,unavailable:resolved===null,refresh,rememberConsent};
 }
@@ -176,7 +177,7 @@ function useAskScope(props:PanelProps,{start,end}:ReturnType<typeof periodBounds
 
 function AnalysisIntro(){
   const { t } = useWebLanguage();
-  return <><h2>{t("Prepare an analysis")}</h2><p>{t("Compare confirmed spending with the previous month. Your provider may charge for requests.")}</p></>;
+  return <><h2>{t("Prepare an analysis")}</h2><p>{t("Compare confirmed spending with the previous month.")}</p></>;
 }
 
 function MerchantSharing({checked,busy,onChange}:{checked:boolean;busy:boolean;onChange(value:boolean):void}){
@@ -203,7 +204,7 @@ function AnalysisSetupBody({context,onEvidence,api,periods}:{periods?:AskPeriod[
 export function AnalysisPanel(props:PanelProps) {
   const {api,month,through,period,identity,evidence}=props;
   const { t, language } = useWebLanguage();
-  const confirmProvider:ConfirmProvider = provider => window.confirm(`${t('Allow AI analysis?')}\n\n${providerSharingNotice(provider, language)}`);
+  const confirmProvider:ConfirmProvider = provider => window.confirm(`${t('Allow AI?')}\n\n${aiConsentMessage(provider,language)}`);
   const {start,end}=periodBounds(month,period,through);
   const {preview,answer,invalidate,run}=useAnalysisRequest(api,confirmProvider);
   const {operation,error,action}=useAnalysisAction();
@@ -214,20 +215,19 @@ export function AnalysisPanel(props:PanelProps) {
   const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger');
   const {scope,setChosen,open}=useAskScope(props,{start,end},pending);
   const busy=operation!==null;
-  const {configurations,configuration,canRun,detailsAllowed,sharingDisabled}=providerControls(settings,provider,busy);
+  const {configurations,configuration,canRun}=providerControls(settings,provider,busy);
   useEffect(()=>{setFrom(start);setTo(end);invalidate();},[start,end,invalidate]);
-  const sharing=(enabled:boolean)=>void action(async()=>{await send(api,'/sharing','PUT',{enabled});setDetail(false);invalidate();await refresh();});
   const merchantPatterns:MerchantPatterns=shareMerchants?'share':'local';
   const selection={provider,from,to,detail,mode,comparePreviousMonth:true,usePreferredCurrency:true,merchantPatterns};
   const newAnalysis=()=>{setShareMerchants(false);invalidate();};
   if(answer)return <AnalysisResults preview={preview} answer={answer} onNew={newAnalysis}/>;
-  const context=askContext(identity,scope,configuration,detailsAllowed);
+  const context=askContext(identity,scope,configuration);
   const hasSelection=Boolean(evidence?.selection);
   return <section className="budget-section analysis-setup">
     <AnalysisSetupBody context={context} onEvidence={open} api={api} periods={askPeriods(scope,setChosen)}/>
     <AnalysisError message={settingsError(error,unavailable)}/>
     <AnalysisSettings provider={provider} setProvider={next=>{setProvider(next);invalidate();}} configurations={configurations}
-      busy={busy} detailsAllowed={detailsAllowed} sharingDisabled={sharingDisabled} sharing={sharing}
+      busy={busy}
       onSave={(input,clear)=>void action(async()=>{
         if(!await saveProviderKey(confirmProvider,api,input,configuration))return;
         clear();invalidate();await refresh();
@@ -237,7 +237,7 @@ export function AnalysisPanel(props:PanelProps) {
       <label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label>
       <DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/>
       <DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/>
-      <label className="analysis-check"><input type="checkbox" checked={detail} disabled={!detailsAllowed} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label>
+      <label className="analysis-check"><input type="checkbox" checked={detail} disabled={busy} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label>
       <MerchantSharing checked={shareMerchants} busy={busy} onChange={value=>{setShareMerchants(value);invalidate();}}/>
       <button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button>
     </div></details>}

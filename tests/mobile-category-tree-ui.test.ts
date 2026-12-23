@@ -5,6 +5,7 @@ const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');
 const {create,act}=require('react-test-renderer');
 const alert=vi.hoisted(()=>vi.fn<(title:string,message:string,choices:{text:string;onPress?():void}[])=>void>());
+const nativeFocus=vi.hoisted(()=>vi.fn());
 
 // CategoryOrganizer loads the optional native module with require, outside Vitest's ESM mocks.
 const gesturePath=require.resolve('react-native-gesture-handler');
@@ -16,9 +17,9 @@ require.cache[gesturePath]={exports:{
 }} as NodeModule;
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Platform:{OS:'android'},Alert:{alert},Image:'Image',
-  FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),NativeModules:{},
+  FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},
   Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ScrollView:'ScrollView',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',
-  AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,
+  AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:any)=>node?.tag??null,
   StyleSheet:{create:(v:unknown)=>v,absoluteFill:{},hairlineWidth:1},
 }));
 
@@ -329,15 +330,25 @@ it.each([true,false])('recovers focus on the current branch by ID after a stale 
   .mockResolvedValueOnce(JSON.stringify({treeVersion:'new',categories:latest}));
  const categoryAction=vi.fn().mockRejectedValue(new Error('Revision conflict'));
  const focused:string[]=[];
- const createNodeMock=({props}:any)=>({focus:()=>focused.push(props.accessibilityLabel),
-  setNativeProps:({hasTVPreferredFocus}:any)=>{if(hasTVPreferredFocus)focused.push(props.accessibilityLabel);}});
+ nativeFocus.mockClear();
+ const createNodeMock=({props}:any)=>({tag:props.accessibilityLabel,focus:()=>focused.push(props.accessibilityLabel),
+  setNativeProps:(p:any)=>{focused.push('setNativeProps:'+JSON.stringify(p));}});
  let tree:any;
  await act(async()=>{tree=create(React.createElement(CategoriesScreen,{dark:false,service:{...api,readCategories,categoryAction}}),{createNodeMock});});
  try{
   await act(async()=>tree.root.findByProps({accessibilityLabel:'Manage Food'}).props.onAccessibilityAction({nativeEvent:{actionName:'moveDown'}}));
   expect(categoryAction).toHaveBeenCalledTimes(1);
   expect(readCategories).toHaveBeenCalledTimes(2);
-  expect(focused).toEqual([survives?'Manage Dining':'Search categories']);
+  // Focus return goes through the native module (plain requestFocus:
+  // refused in touch mode, accepted for a hardware keyboard; accessibility
+  // focus always runs for TalkBack). When the source survives, assert the
+  // surviving label is the native target; when it does not, recovery goes to
+  // the search field via its own .focus() (TextInput focus is not the stuck
+  // ripple path), which the createNodeMock records. Either way,
+  // hasTVPreferredFocus must never be set (that stuck the ripple).
+  if(survives)expect(nativeFocus).toHaveBeenCalledWith('Manage Dining');
+  else expect(focused).toContain('Search categories');
+  expect(focused.filter((f:string)=>f.startsWith('setNativeProps'))).toEqual([]);
   if(survives)expect(tree.root.findByProps({accessibilityLabel:'Collapse Paris'})).toBeTruthy();
  }finally{act(()=>tree.unmount());}
 });

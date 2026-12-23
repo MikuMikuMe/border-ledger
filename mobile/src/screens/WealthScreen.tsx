@@ -447,7 +447,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const mutation = controller.mutation.current();
   useRouteRefresh(isFocused && !detailOpen && !investmentOperation && !mutation.blocked ? ()=>controller.load() : undefined);
   const message = controller.message();
-  const overviewCoverage = selected === 'overview' && state.phase === 'ready' && (data?.stale || data?.missingData?.length);
+  const overviewCoverage = selected === 'overview' && (state.phase === 'ready' || (state.phase === 'loading' && data !== null)) && (data?.stale || data?.missingData?.length);
   const retry = () => { void controller.load(); };
 
   return <View style={styles.root}>

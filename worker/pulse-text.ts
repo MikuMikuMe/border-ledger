@@ -12,6 +12,7 @@ import type {Route} from './ai-http-common';
 import {openAiCredential,type SealedAiCredential} from './ai-crypto';
 import {requestAiAnalysis} from './ai-provider';
 import {readAiLedgerSummary} from './ai-summary';
+import {aiAllowed} from '../shared/ai-consent';
 
 type Configuration=SealedAiCredential & {endpoint:string;model:string;revision:string};
 export type Guard={sql:string;bindings:unknown[]};
@@ -38,6 +39,7 @@ async function readyConfiguration(route:Route,{provider,ask}:PulseText){
 
 export async function preparePulseText(route:Route,change:PulseText,current:PulseSettings) {
   const config=await readyConfiguration(route,change);
+  if(!change.ask&&!aiAllowed(current,{provider:change.provider,revision:config.revision}))throw analysisInputError('Confirm sharing with this provider before sending');
   const {prompt,priorRevision}=change.ask
     ?await questionPrompt(route,change.ask,change.provider,config.revision,current)
     :{prompt:await basePrompt(route,change),priorRevision:undefined};
@@ -49,12 +51,20 @@ export async function preparePulseText(route:Route,change:PulseText,current:Puls
 type PreparedText=Awaited<ReturnType<typeof preparePulseText>>;
 
 type PreparedProvider=PreparedText | {disclosure:PulseToolDisclosure;fingerprint:SealedAiCredential & {configured:string}};
+function isAskDisclosure(text:PreparedProvider){
+  if(text.disclosure.kind!=='text')return false;
+  if(!('ask' in text.disclosure))return false;
+  return Boolean(text.disclosure.ask);
+}
 export function providerGuard({context:{ledgerId,userId}}:Route,text:PreparedProvider,guard:Guard):Guard {
   const {provider,configurationRevision,endpoint,model}=text.disclosure;
+  const isAsk=isAskDisclosure(text);
+  const consented=isAsk?'1=1':`EXISTS (SELECT 1 FROM pulse_sharing WHERE ledger_id=? AND user_id=? AND provider=? AND configuration_revision=? AND merchant_summary=1 AND transaction_details=1)`;
+  const consentBindings=isAsk?[]:[ledgerId,userId,provider,configurationRevision];
   const sql=`EXISTS (SELECT 1 FROM ai_credentials WHERE ledger_id=? AND user_id=? AND provider=?
-    AND revision=? AND endpoint=? AND model=? AND ciphertext=? AND iv=?) AND ${guard.sql}`;
+    AND revision=? AND endpoint=? AND model=? AND ciphertext=? AND iv=?) AND ${consented} AND ${guard.sql}`;
   const configured='configured' in text.fingerprint?text.fingerprint.configured:endpoint;
-  const bindings=[ledgerId,userId,provider,configurationRevision,configured,model,text.fingerprint.ciphertext,text.fingerprint.iv,...guard.bindings];
+  const bindings=[ledgerId,userId,provider,configurationRevision,configured,model,text.fingerprint.ciphertext,text.fingerprint.iv,...consentBindings,...guard.bindings];
   return {sql,bindings};
 }
 
@@ -69,6 +79,14 @@ async function consumePermission(route:Route,text:PreparedProvider,review:Provid
   const {db,context:{ledgerId,userId}}=route;
   const {provider,configurationRevision}=text.disclosure;
   const receipt=[ledgerId,userId,provider,configurationRevision,purpose,proof.previewHash,proof.expiresAt];
+  // The nonce is spent before the receipt below. Restoring the provider row deletes the receipt,
+  // and this row is not on that path, so the same proof cannot be spent a second time.
+  const nonceReceipt=[ledgerId,userId,provider,proof.nonce,proof.previewHash,proof.expiresAt];
+  const spent=await db.prepare(`INSERT INTO pulse_provider_nonces(ledger_id,user_id,provider,nonce,preview_hash,expires_at)
+    SELECT ?,?,?,?,?,? WHERE ${sql}
+    ON CONFLICT(ledger_id,user_id,nonce) DO NOTHING`)
+    .bind(...nonceReceipt,...bindings).run();
+  if(spent.meta?.changes!==1) return null;
   const consumed=await db.prepare(`INSERT INTO pulse_permissions(ledger_id,user_id,provider,configuration_revision,purpose,decision_hash,expires_at,consumed_at)
     SELECT ?,?,?,?,?,?,?,unixepoch() WHERE ${sql}
     ON CONFLICT(ledger_id,user_id,decision_hash,purpose) DO NOTHING`)

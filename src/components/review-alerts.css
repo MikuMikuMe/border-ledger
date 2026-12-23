@@ -13,7 +13,8 @@
   font: inherit;
 }
 .review-alert > svg { flex: none; color: var(--accent); }
-.review-alert:hover, .review-alert:active, .review-options button[aria-pressed="true"] { background: var(--selection); }
+.review-alert:active, .review-options button[aria-pressed="true"] { background: var(--selection); }
+@media (hover: hover) { .review-alert:hover { background: var(--selection); } }
 .review-payment, .review-facts { flex-wrap: wrap; min-width: 0; flex: 1; gap: .25rem .75rem; }
 .review-payment strong, .review-number { overflow-wrap: anywhere; min-width: 0; }
 .review-payment small, .review-facts span, .review-optional p { color: var(--muted); font-size: .875rem; }
@@ -39,7 +40,7 @@
   padding: .5rem .75rem;
 }
 .review-options button[aria-pressed="true"] { font-weight: 720; color: var(--accent); }
-.review-options button:hover { background: var(--selection); }
+@media (hover: hover) { .review-options button:hover { background: var(--selection); } }
 .review-options button:active { border-color: var(--accent); }
 .review-impact { border-radius: var(--shape-control); background: var(--selection); padding: 1rem; margin: 0; }
 .review-originals summary { cursor: pointer; color: var(--accent); padding-block: .75rem; }

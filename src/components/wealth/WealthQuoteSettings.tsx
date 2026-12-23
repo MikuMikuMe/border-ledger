@@ -128,7 +128,7 @@ export function WealthQuoteSettings({ api, instruments = [], onNotice, onRefresh
   };
 
   return <section className="wealth-quote-panel" aria-labelledby="wealth-quotes-title">
-    <div className="wealth-section-heading"><div><h3 id="wealth-quotes-title">{t("Optional price refresh")}</h3><p>{t("Alpha Vantage is optional. The credential is saved per ledger and is never displayed back here.")}</p></div><KeyRound size={18} aria-hidden="true" /></div>
+    <div className="wealth-section-heading"><div><h3 id="wealth-quotes-title">{t("Optional price refresh")}</h3><p>{t("Alpha Vantage is optional.")}</p></div><KeyRound size={18} aria-hidden="true" /></div>
     <div className="wealth-quote-form">
       <label>{t("Provider credential")}<input name="quote-secret" type="password" autoComplete="new-password" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder={t("Enter only when changing it")} /></label>
       <label>{t("Instrument to refresh")}<select value={selected ? quoteInstrumentKey(selected) : ''} onChange={(event) => {setSelectedKey(event.target.value); setRefreshStatus('No quote refresh requested yet.');}} disabled={busy || !instruments.length}><option value="">{instruments.length ? t("Choose a holding") : t("No brokerage holdings yet")}</option>{instruments.map((option) => <option key={quoteInstrumentKey(option)} value={quoteInstrumentKey(option)}>{quoteInstrumentLabel(option)}</option>)}</select></label>

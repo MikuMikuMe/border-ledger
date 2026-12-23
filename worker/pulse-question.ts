@@ -9,7 +9,6 @@ import {askContext} from './ask-context';
 import {askRules} from './ask-rules';
 import {publicSearch} from './public-search';
 import {analysisInputError} from './ai-input-error';
-import {readAiSharing} from './ai-store';
 import {readLedgerReport} from './ledger-reports';
 import {validateMode} from './budget-planning-store';
 import {readTrackingView} from './budget-planning-view';
@@ -87,7 +86,7 @@ async function checkedProfile(route:Route,ask:PulseQuestion,provider:PulseText['
   const profile=current??await settings(route,financialAuthorityPredicate(route.context,'ledger:read'));
   const saved=profile.sharing.find(item=>item.provider===provider && item.configurationRevision===revision);
   if(ask.merchantSummary && !saved?.merchantSummary)invalidPreference();
-  if(ask.transactionDetails && (!saved?.transactionDetails || !await readAiSharing(route.db,route.context)))invalidPreference();
+  if(ask.transactionDetails && !saved?.transactionDetails)invalidPreference();
   return profile;
 }
 
@@ -119,6 +118,15 @@ function scopedReader({db,context}:Route):AskReader{
   };
 }
 
+// A long list of payments is left out when the AI can look them up. The totals always stay.
+function fitting(full:string,shorter?:()=>string){
+  const fits=(text:string)=>new TextEncoder().encode(text).length<=48000;
+  if(fits(full))return full;
+  const short=shorter?.();
+  if(!short||!fits(short))throw analysisInputError('Select a shorter period');
+  return short;
+}
+
 export async function questionPrompt(route:Route,ask:PulseQuestion,provider:PulseText['provider'],revision:string,current?:PulseSettings){
   const profile=await checkedProfile(route,ask,provider,revision,current);
   // Canonicalize merchant names per saved aliases (e.g. Metro Inc -> Metro) before grouping.
@@ -133,13 +141,13 @@ export async function questionPrompt(route:Route,ask:PulseQuestion,provider:Puls
   const budget=answer.budget;
   if(ask.budgetAmounts&&(!budget||!matches(budget,ask.budgetAmounts)))invalidPreference();
   const known=await askContext(route,ask,{from,to,timeZone,currency:answer.currency},profile);
-  const prompt=JSON.stringify(readableAmounts({
+  const lists={merchants:known.shops?undefined:reviewedMerchants(answer.rows,ask,aliases),payments:reviewedRows(answer.rows,ask,aliases),
+    previous:prior&&{from:prior.from,to:prior.to,merchants:reviewedMerchants(answer.previousRows,ask,aliases),payments:reviewedRows(answer.previousRows,ask,aliases)}};
+  const written=(listed:object)=>JSON.stringify(readableAmounts({
     earlier:ask.history,
     question:ask.question,...known,from,to,timeZone,lens,filters,transferPolicy,day:ask.day,throughDay:ask.throughDay,singlePayment:Boolean(ask.paymentId),webSearch:ask.web,
-    currency:answer.currency,budget:budget??undefined,total:answer.total,delta:answer.delta,scenario:Boolean(answer.scenario),
-    merchants:known.shops?undefined:reviewedMerchants(answer.rows,ask,aliases),payments:reviewedRows(answer.rows,ask,aliases),
-    previous:prior&&{from:prior.from,to:prior.to,merchants:reviewedMerchants(answer.previousRows,ask,aliases),payments:reviewedRows(answer.previousRows,ask,aliases)},
+    currency:answer.currency,budget:budget??undefined,total:answer.total,delta:answer.delta,scenario:Boolean(answer.scenario),...listed,
   },answer.currency));
-  if(new TextEncoder().encode(prompt).length>48000)throw analysisInputError('Select a shorter period');
+  const prompt=fitting(written(lists),ask.lookups?()=>written({paymentsNotListed:answer.rows.length}):undefined);
   return {priorRevision:prior?.revision,prompt:askRules(Boolean(ask.lookups),provider==='openai')+'\n'+prompt};
 }

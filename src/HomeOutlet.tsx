@@ -251,7 +251,8 @@ function HomeBody(props:Props&{explanation:boolean;explain(open:boolean):void;cu
   if(!props.accounts.length&&!hasPayments(report.data))return <FirstUse onNavigate={props.onNavigate}/>;
   return <PulseOverview home={home} totals={report.totals} data={report.data} api={props.ledgerApi} refresh={retry}
     currencies={props.currencies}
-    explanation={props.explanation} explain={props.explain} target={props.preferredCurrency}/>;
+    explanation={props.explanation} explain={props.explain} target={props.preferredCurrency}
+    onChanged={()=>props.refreshWorkspace(true)}/>;
 }
 
 function FirstUse({onNavigate}:{onNavigate:Props['onNavigate']}){

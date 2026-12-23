@@ -5,6 +5,8 @@ import {regions,type PublicEvidence} from '../../shared/public-shop';
 import {shopCopy} from '../../shared/i18n/public-shop';
 import type {LedgerApi} from '../domain/api';
 import {useWebLanguage} from '../i18n/web-language';
+import {webPulsePreferences} from '../pulse-preferences';
+import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
 import './public-shop.css';
 
 type Props={api:LedgerApi;owner?:{userId:string;ledgerId:string};identityOnly?:boolean;approvalScope?:string};
@@ -81,11 +83,12 @@ function useShopFocus(){
 
 export function PublicShop({api,owner,identityOnly,approvalScope}:Props){
   const {root,render}=useShopFocus();
+  const {t,language}=useWebLanguage();
   const [expanded,setExpanded]=useState(false);
   const toggle=useRef<HTMLButtonElement>(null);
-  const [session]=useState(()=>new PublicShopSession((request,signal)=>api('/api/analysis/pulse',{
+  const [session]=useState(()=>{const created=new PublicShopSession((request,signal)=>api('/api/analysis/pulse',{
     method:'POST',body:JSON.stringify(request),signal,
-  }),render,owner,identityOnly));
+  }),render,owner,identityOnly);created.setConsent({store:createAiConsentStore(webPulsePreferences(api)),prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')}});return created;});
   useLayoutEffect(()=>{
     if(approvalScope)session.edit({});
     return ()=>session.dispose();

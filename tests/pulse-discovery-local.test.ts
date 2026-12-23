@@ -23,7 +23,7 @@ function thread(items=rows,scope={},evidence={},settings:PulseSettings=profile,r
     return {version:1,operation:'read',settings};
   };
   const viewer={userId:selection.ownerId,ledgerId:selection.ledgerId};
-  return new AskThread({identity:viewer,detailsAllowed:false,evidence:{selection,periodKey:'month',...evidence}},{read:reader??read,send},()=>{});
+  return new AskThread({identity:viewer,evidence:{selection,periodKey:'month',...evidence}},{read:reader??read,send},()=>{});
 }
 async function visit(userId:string,currency='CAD',dismiss=false,to:string=march.to){
   const scope={ownerId:userId,reportingCurrency:currency,to};

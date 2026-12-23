@@ -673,7 +673,6 @@ function LandingPage() {
               <a className="primary-button landing-primary-action" href="/app">{t("Enter private ledger")} <ArrowUpRight size={16} /></a>
               <a className="text-button landing-fx-link" href="#currency-explorer">{t("Try the currency explorer")}</a>
             </div>
-            <div className="landing-trust-note"><ShieldCheck size={16} /><span>{t("Bank passwords never enter the ledger.")}</span></div>
           </div>
 
           <LandingLedgerSnapshot

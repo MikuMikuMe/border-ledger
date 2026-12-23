@@ -1,7 +1,8 @@
 .language-picker { position: relative; min-width: 0; }
 .language-trigger, .language-list button, .language-sync button { min-height: 44px; font: inherit; color: var(--ink); }
 .language-trigger { display: flex; align-items: center; gap: .55rem; padding: .45rem .65rem; border: 0; border-radius: .45rem; background: transparent; }
-.language-trigger:hover, .language-list button:hover, .language-list button:focus-visible { background: var(--action-soft); color: var(--action); }
+.language-list button:focus-visible { background: var(--action-soft); color: var(--action); }
+@media (hover: hover) { .language-trigger:hover, .language-list button:hover { background: var(--action-soft); color: var(--action); } }
 .language-trigger svg, .language-list svg { flex-shrink: 0; }
 .language-setting { border-bottom: 1px solid var(--rule); }
 .language-setting .language-trigger { width: 100%; text-align: start; padding-inline: 0; scroll-margin-block: 8px; }

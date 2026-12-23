@@ -41,8 +41,10 @@
 }
 .receipt-picker:has(:disabled) { opacity: .58; cursor: not-allowed; }
 .receipt-scan summary { padding: var(--space-related) 0; align-content: center; }
-.receipt-scan :is(button, summary):is(:hover,:active) { background: var(--selection); }
-.receipt-scan label.receipt-picker:is(:hover,:active) { background: color-mix(in srgb, var(--accent) 10%,var(--selection)); }
+.receipt-scan :is(button, summary):active { background: var(--selection); }
+@media (hover: hover) { .receipt-scan :is(button, summary):hover { background: var(--selection); } }
+.receipt-scan label.receipt-picker:active { background: color-mix(in srgb, var(--accent) 10%,var(--selection)); }
+@media (hover: hover) { .receipt-scan label.receipt-picker:hover { background: color-mix(in srgb, var(--accent) 10%,var(--selection)); } }
 .receipt-scan :is(button,details,select) { max-width: 100%; }
 .receipt-scan details[open] { display: grid; gap: var(--space-related); }
 .receipt-scan .receipt-preview { color: var(--ink); font: var(--type-body); }
@@ -68,6 +70,12 @@
   accent-color: var(--accent);
 }
 .receipt-scan[data-conflict] [role=status] { color: var(--attention); font: var(--type-amount); }
+.receipt-items-list { min-width: 0; }
+.receipt-items-list h3 { margin: 0 0 var(--space-related); font: var(--type-section); color: var(--ink); }
+.receipt-items-list ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-related); }
+.receipt-items-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-related); min-width: 0; color: var(--ink); }
+.receipt-item-amount { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.receipt-item-notsure, .receipt-item-printed, .receipt-item-quantity { color: var(--muted); }
 @media (forced-colors: active) {
   .receipt-scan label.receipt-picker { border: 1px solid ButtonText; }
 }

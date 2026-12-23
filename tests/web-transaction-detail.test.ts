@@ -190,25 +190,25 @@ describe('web transaction detail',()=>{
   act(()=>root.unmount());
  });
  it('saves the category and note with the displayed revision',async()=>{
-  const calls:unknown[]=[];const api=async <T>(path:string,init?:RequestInit)=>{if(path==='/api/categories')return categories as T;calls.push([path,init]);return {revision:1} as T;};
+  const calls:unknown[]=[];const api=async <T>(path:string,init?:RequestInit)=>{if(path.startsWith('/api/analysis/receipt-items'))return {receipt:null} as T;if(path==='/api/categories')return categories as T;calls.push([path,init]);return {revision:1} as T;};
   const onChanged=vi.fn(async()=>{}),onClose=vi.fn();const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
   await act(async()=>root.render(createElement(TransactionDetail,{transaction,api,onChanged,onClose})));
   const category=el.querySelector('select[aria-label="Category"]') as HTMLSelectElement;
   act(()=>{category.value='Dining';category.dispatchEvent(new Event('change',{bubbles:true}));});
   await act(async()=>el.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
-  expect(calls).toHaveLength(1);expect(calls[0]).toMatchObject(['/api/transactions/tx/annotation',{method:'PATCH',body:expect.stringContaining('Dining')}]);expect(onChanged).toHaveBeenCalled();
+  expect((calls as [string][]).filter(([p])=>String(p).includes('/annotation'))).toHaveLength(1);expect((calls as [string][]).find(([p])=>String(p).includes('/annotation'))).toMatchObject(['/api/transactions/tx/annotation',{method:'PATCH',body:expect.stringContaining('Dining')}]);expect(onChanged).toHaveBeenCalled();
   act(()=>root.unmount());
  });
  it('preserves an existing whitespace-bearing category during a note save',async()=>{
   const category=' Food ',writes:RequestInit[]=[];
-  const api=async <T,>(path:string,init?:RequestInit):Promise<T>=>{if(path==='/api/categories')return {categories:[{name:category,archived:false}]} as T;writes.push(init!);return {} as T;};
+  const api=async <T,>(path:string,init?:RequestInit):Promise<T>=>{if(path.startsWith('/api/analysis/receipt-items'))return {receipt:null} as T;if(path==='/api/categories')return {categories:[{name:category,archived:false}]} as T;if(init?.body)writes.push(init);return {} as T;};
   const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
   await act(async()=>root.render(createElement(TransactionDetail,{transaction:{...transaction,category},api,onChanged:async()=>{},onClose:()=>{}})));
   await act(async()=>el.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
   expect(JSON.parse(String(writes[0].body)).category).toBe(category);act(()=>root.unmount());
  });
  it('refreshes and locks the editor after a category cleanup',async()=>{
-  const api=vi.fn(async(path:string)=>path==='/api/categories'?categories:path.endsWith('/preview')?{from:'Food',to:'Dining',transactions:1,budget:{},conflicts:[],version:'a'.repeat(64)}:{ok:true});
+  const api=vi.fn(async(path:string)=>path.startsWith('/api/analysis/receipt-items')?{receipt:null}:path==='/api/categories'?categories:path.endsWith('/preview')?{from:'Food',to:'Dining',transactions:1,budget:{},conflicts:[],version:'a'.repeat(64)}:{ok:true});
   const onChanged=vi.fn(async()=>{}),el=document.createElement('div');document.body.append(el);const root=createRoot(el);
   await act(async()=>root.render(createElement(TransactionDetail,{transaction,api:api as never,onChanged,onClose:()=>{}})));
   act(()=>el.querySelector<HTMLElement>('.category-picker-manage summary')!.click());
@@ -235,11 +235,11 @@ describe('web transaction detail',()=>{
   expect(onClose).toHaveBeenCalledTimes(1);expect(onClose).toHaveReturnedWith(false);act(()=>root.unmount());
  });
  it('prevents automatic retry when save outcome is unknown',async()=>{
-  const api=vi.fn(async<T,>(path:string):Promise<T>=>{if(path==='/api/categories')return categories as T;throw new Error('offline');});const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+  const api=vi.fn(async<T,>(path:string):Promise<T>=>{if(path.startsWith('/api/analysis/receipt-items'))return {receipt:null} as T;if(path==='/api/categories')return categories as T;throw new Error('offline');});const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
   await act(async()=>root.render(createElement(TransactionDetail,{transaction,api:api as never,onChanged:async()=>{},onClose:()=>{}})));
   await act(async()=>el.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
   expect(el.textContent).toContain('Save status is unknown');expect((el.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(true);
-  await act(async()=>el.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));expect(api).toHaveBeenCalledTimes(2);act(()=>root.unmount());
+  await act(async()=>el.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));expect(api.mock.calls.filter(([p])=>String(p).includes('/annotation')).length).toBe(1);act(()=>root.unmount());
  });
  it('does not mistake a refresh failure for an uncertain save',async()=>{
   const api=async <T,>(path:string)=>(path==='/api/categories'?categories:{revision:1}) as T;const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);const onClose=vi.fn();const el=document.createElement('div');document.body.append(el);const root=createRoot(el);

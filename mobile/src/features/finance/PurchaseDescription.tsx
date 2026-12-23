@@ -1,5 +1,5 @@
 import React,{useLayoutEffect,useReducer,useState} from 'react';
-import {TextInput,View} from 'react-native';
+import {Alert,TextInput,View} from 'react-native';
 import {describePurchase,type Purchase,type PurchaseOwner} from '../../../../shared/purchase-description';
 import {PurchaseReview,proposalText} from '../../../../shared/purchase-review';
 import {purchaseCopy} from '../../../../shared/i18n/purchase';
@@ -9,6 +9,8 @@ import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
 import {Action,Copy} from './FinanceViews';
 import type {Category} from './categoryServices';
+import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
+import {mobilePulsePreferences} from '../pulse/preferences';
 import type {Snapshot,Transaction} from './contracts';
 
 type Props={dark:boolean;currentCategory:string;owner?:PurchaseOwner|null;timeZone?:string;account?:Snapshot['accounts'][number];
@@ -22,13 +24,8 @@ async function send(body:PulseRequest,signal:AbortSignal){
 
 function MerchantReview({review,fragment,dark}:{review:PurchaseReview;fragment:string;dark:boolean}){
   const copy=purchaseCopy(useMobileLanguage().language);
-  const plan=review.preview?.plan;
   if(review.busy)return <Action dark={dark} label={copy('stop')} onPress={()=>review.stop()}/>;
-  return <>
-    {plan&&<><Copy dark={dark}>{plan.endpoint+' · '+plan.model}</Copy><Copy dark={dark}>{plan.prompt}</Copy>
-      <Copy dark={dark}>{copy('cost')}</Copy></>}
-    <Action dark={dark} label={copy(plan?'send':'preview')} onPress={()=>void review.request(fragment)}/>
-  </>;
+  return <Action dark={dark} label={copy('send')} onPress={()=>void review.request(fragment)}/>;
 }
 
 function accountDetails(account:Props['account']){
@@ -38,7 +35,7 @@ function accountDetails(account:Props['account']){
 export function PurchaseDescription({dark,currentCategory,owner,timeZone,account,categories,history=[],onUse}:Props){
   const {t,language}=useMobileLanguage(),copy=purchaseCopy(language),colors=palette(dark);
   const [,render]=useReducer(count=>count+1,0);
-  const [review]=useState(()=>new PurchaseReview(send,render,owner));
+  const [review]=useState(()=>new PurchaseReview(send,render,owner,{store:createAiConsentStore(mobilePulsePreferences({executePulse:async(body:string)=>JSON.stringify(await send(JSON.parse(body) as never,new AbortController().signal))})),prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')}}));
   useLayoutEffect(()=>()=>review.dispose(),[review]);
   const {accountId,label}=accountDetails(account);
   const scope={currentCategory,timeZone,accountId,categories,history};

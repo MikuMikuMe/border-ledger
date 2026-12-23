@@ -8,7 +8,7 @@ import {HomeOutlet} from '../src/HomeOutlet';
 import {ChartSelection} from '../src/components/PulseControls';
 import {freshHome,type HomeNavigation} from '../shared/pulse-navigation';
 import {march,february,report,purchase,today,prior,mixed,unconverted} from './fixtures/pulse-chart';
-import {chartAsk,plot,pointIndex} from '../shared/pulse-home';
+import {chartAsk,isPartial,plot,pointIndex} from '../shared/pulse-home';
 import {homeCopy} from '../shared/i18n/pulse-home';
 import {webChart} from '../src/workspace-report-chart';
 import type {LedgerApi} from '../src/domain/api';
@@ -185,6 +185,22 @@ it('folds a long list of payments without a rate into one line, so the chart sta
   expect([...notice().querySelectorAll('button')].filter(b=>b.textContent!.includes('Shop'))).toHaveLength(5);
   await act(async()=>[...notice().querySelectorAll('button')].find(b=>b.textContent==='See all')!.click());
   expect(openActivity).toHaveBeenLastCalledWith({selection:expect.objectContaining({from:march.from})});
+});
+
+it('does not draw a continuous curve that silently ends under partial conversion',async()=>{
+  const points=(through:(number|null)[])=>through.map((throughMinor,i)=>({date:`2026-03-0${i+1}`,end:`2026-03-0${i+1}`,throughMinor})) as never;
+  expect(isPartial(points([100,200,null,null]))).toBe(true);
+  expect(plot(points([100,200,null,null]),[],360,150).current).toBe('');
+  expect(plot(points([100,200,300]),[],360,150).current).not.toBe('');
+  const covered=purchase('covered',10000,{date:march.from});
+  const missing=purchase('Page One',8800,{currency:'CNY',convertedMinorUnits:null,reason:'rate_unavailable',date:'2026-03-05'});
+  const later=purchase('later',5000,{date:march.to});
+  await render(url=>url.searchParams.get('from')===march.from?report({...march,coverage:'partial'},[covered,missing,later]):previous);
+  expect(div.querySelector('.home-missing')?.textContent).toContain('Total is not complete');
+  expect(div.querySelector('[data-trace="current"]')).toBeNull();
+  expect(div.querySelector('[data-trace="prior"]')).toBeNull();
+  expect(div.querySelector('.home-axis')).toBeTruthy();
+  expect(div.querySelector('.home-table tbody tr')).toBeTruthy();
 });
 
 it('ignores a stale lens response and rejects a foreign ledger before displaying evidence',async()=>{

@@ -27,8 +27,11 @@ function parseText(value:unknown):PulseText {
     return {kind:'text',provider,purchase};
   }
   const {provider,from,to,ask}=fields(value,['kind','provider','from','to','ask']);
-  if(typeof from!=='string' || typeof to!=='string') invalidPreference();
-  return {kind:'text',provider:pulseProvider(provider),from,to,...(ask===undefined?{}:{ask:parseQuestion(ask,from,to)})};
+  if(typeof from!=='string')invalidPreference();
+  if(typeof to!=='string')invalidPreference();
+  const chat=pulseProvider(provider);
+  if(chat==='azure')invalidPreference();
+  return {kind:'text',provider:chat,from,to,...(ask===undefined?{}:{ask:parseQuestion(ask,from,to)})};
 }
 const changeParsers:Record<string,(value:unknown)=>PulseChange>={
   tool:parsePulseTool,

@@ -1,5 +1,5 @@
 import React,{useLayoutEffect,useReducer,useState} from 'react';
-import {Dimensions,Keyboard,Linking,Pressable,Switch,Text,TextInput,View} from 'react-native';
+import {Alert,Dimensions,Keyboard,Linking,Pressable,Switch,Text,TextInput,View} from 'react-native';
 import {PublicShopSession} from '../../../../shared/public-shop-session';
 import {regions,type PublicEvidence} from '../../../../shared/public-shop';
 import {shopCopy} from '../../../../shared/i18n/public-shop';
@@ -8,6 +8,9 @@ import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {Action,Copy} from '../finance/FinanceViews';
+import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
+import {mobilePulsePreferences} from '../pulse/preferences';
+import NativeAnalysis from '../../native/specs/NativeAnalysis';
 
 type Props={dark:boolean;owner?:{userId:string;ledgerId:string};send(body:string):Promise<string>;identityOnly?:boolean;approvalScope?:string};
 type Content={dark:boolean;copy:ReturnType<typeof shopCopy>;session:PublicShopSession};
@@ -125,12 +128,11 @@ function ReviewPlan({dark,copy:{t},plan}:{dark:boolean;copy:Content['copy'];plan
 
 function Decision({session,dark,copy}:Content){
   const {t}=copy;
-  const plan=session.review?.plan;
   if(session.busy)return <Action dark={dark} label={t('stop')} onPress={()=>session.stop()}/>;
+  const plan=session.review?.plan;
   return <>
     {plan&&<ReviewPlan dark={dark} copy={copy} plan={plan}/>}
     {!session.result&&<Action dark={dark} variant="primary" disabled={!session.ready} label={t(plan?'send':'review')} onPress={()=>void session.submit()}/>}
-    {plan&&<Action dark={dark} label={t('cancel')} onPress={()=>session.stop()}/>}
   </>;
 }
 
@@ -146,7 +148,8 @@ function ShopPanel(props:ShopFields){
 
 function useShopSession({owner,send,identityOnly,approvalScope}:Props){
   const [,render]=useReducer(n=>n+1,0);
-  const [session]=useState(()=>new PublicShopSession(async body=>JSON.parse(await send(JSON.stringify(body))),render,owner,identityOnly));
+  const {t,language}=useMobileLanguage();
+  const [session]=useState(()=>{const created=new PublicShopSession(async body=>JSON.parse(await send(JSON.stringify(body))),render,owner,identityOnly);created.setConsent({store:createAiConsentStore(mobilePulsePreferences(NativeAnalysis)),prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')}});return created;});
   useLayoutEffect(()=>{
     if(approvalScope)session.edit({});
     return ()=>session.dispose();

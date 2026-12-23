@@ -13,6 +13,8 @@ import {amountForPayment,type HomeData,type chartPresentation} from '../../../..
 import type {ReportEvidenceRow} from '../../../../shared/report-evidence';
 import type {HomeNavigation} from '../../../../shared/pulse-navigation';
 import type {ChartSelection} from '../../../../shared/chart-evidence';
+import {ReducedMotionContext} from '../auth/presentationPolicy';
+import {ArrivalAnnouncement,ArrivalRow,useArrivalRows} from '../finance/Arrivals';
 
 type Base={dark:boolean;home:HomeNavigation;copy:HomeCopy;remember(ref:FocusTarget):void};
 type Rows=Base&{compare?:boolean;categories:IconCategory[];scope:ChartSelection;rows:readonly ReportEvidenceRow[]};
@@ -67,13 +69,29 @@ function WhyRow({home,dark,copy,data,explain}:Props){
 export function PaymentRows(props:Rows){
   const {rows,dark,copy}=props;
   const [limit,set]=useState(props.compare?3:8);
+  const reduced=React.useContext(ReducedMotionContext);
+  const shown=React.useMemo(()=>rows.slice(0,limit).map(row=>({...row,id:row.id})),[rows,limit]);
+  // The latest payments on Pulse open new rows; a comparison keeps its two fixed lists.
+  const arrivals=useArrivalRows({
+    rows:props.compare?[]:shown,
+    viewKey:props.compare?'comparison':JSON.stringify([props.scope.from,props.scope.to,limit]),
+    reason:props.compare?'initial':'refresh',
+    same:(a,b)=>a.spendingMinorUnits===b.spendingMinorUnits&&a.sourceMinorUnits===b.sourceMinorUnits&&a.category===b.category&&a.status===b.status&&a.date===b.date,
+  });
   if(!rows.length){
     const period=props.compare?copy.period(props.scope.from,props.scope.to)+' · ':'';
     return <Text style={[pulseText.support,{color:palette(dark).muted,paddingVertical:8}]}>{period}{copy.text('noPayment')}</Text>;
   }
+  // A leaving row stays only to close its space; it is no longer a payment to open.
+  const current=new Set(shown.map(row=>row.id));
+  const visible=props.compare?shown:arrivals.rows.filter(row=>current.has(row.id));
   return <>
-    {/* Keyed by place, so another day changes the words in these rows instead of building new ones. */
-    rows.slice(0,limit).map((row,index)=><Payment key={index} {...props} row={row}/>)}
+    {!props.compare&&<ArrivalAnnouncement announcement={arrivals.announcement}/>}
+    {/* Without arrivals the row's stable key was its place in the list, so pressing a row opened that place's payment after a refresh. */}
+    {visible.map((row,index)=><ArrivalRow key={props.compare?index:row.id} motion={props.compare?null:arrivals.motion(row.id)} layout={props.compare?false:arrivals.animateLayout} reduced={reduced} dark={dark}>
+      {/* Keyed by place, so another day changes the words in these rows instead of building new ones. */}
+      <Payment key={props.compare?index:row.id} {...props} row={row}/>
+    </ArrivalRow>)}
     {rows.length>limit&&<Link dark={dark} label={copy.text('more')} onPress={()=>set(limit+20)}/>}
   </>;
 }
@@ -104,3 +122,5 @@ function Payment({row,scope,categories,home,copy,dark,remember}:Rows&{row:Report
     </View>
   </Pressable>;
 }
+
+

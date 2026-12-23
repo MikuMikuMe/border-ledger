@@ -4,7 +4,8 @@ import {budgetSum} from '../../src/domain/budget-tracking';
 import {reviewCopy} from './pulse-review';
 import {formatOriginalAmount} from '../../src/domain/format';
 import type {HousekeepingProposal,ReviewChoice,ReviewDisclosure,ReviewHistory} from '../housekeeping';
-import type {HousekeepingSession} from '../housekeeping-session';
+import type {HousekeepingSession,Message} from '../housekeeping-session';
+import {MANY_LIMIT} from '../housekeeping-session';
 
 const copy={
   list:['Find suggestions','查看建议','查看建議','提案を確認','Voir les suggestions','Ver sugerencias'],
@@ -15,6 +16,7 @@ const copy={
   duplicate:['Possible duplicate','可能重复','可能重複','重複の可能性','Doublon possible','Posible duplicado'],
   same_account_currency_category:['Same account, currency and category. Check that both names belong to one business.','账户、币种和类别相同。请确认是同一商户。','帳戶、幣別和類別相同。請確認是同一商戶。','口座、通貨、分類が一致。同じお店か確認してください。','Même compte, devise et catégorie. Vérifiez qu’il s’agit du même commerce.','Misma cuenta, moneda y categoría. Comprueba que sea el mismo comercio.'],
   previous_correction:['Based on a past correction. Check what you bought this time.','根据以前的更正建议。请核实本次购买内容。','依過往更正建議。請核實本次購買內容。','以前の修正に基づきます。今回の購入内容をご確認ください。','Selon une correction passée. Vérifiez cet achat.','Basado en una corrección anterior. Comprueba esta compra.'],
+  shared_category:['Same shop and amount as payments in another category.','与另一类别中的付款商户和金额相同。','與另一類別中的付款商戶和金額相同。','別の分類の支払いと、お店も金額も同じです。','Même commerce et même montant que des paiements d’une autre catégorie.','Mismo comercio e importe que pagos de otra categoría.'],
   same_payment_details:['Same account, date, name and amount. Link only if you paid once.','账户、日期、名称和金额相同。仅在付款一次时关联。','帳戶、日期、名稱和金額相同。僅在付款一次時關聯。','口座、日付、名前、金額が一致。支払いが1回の場合だけ紐づけてください。','Même compte, date, nom et montant. Associez uniquement en cas de paiement unique.','Misma cuenta, fecha, nombre e importe. Vincula solo si pagaste una vez.'],
   selected:['Only these payments','仅限这些付款','僅限這些付款','この支払いのみ','Ces paiements seulement','Solo estos pagos'],
   future:['Save for future matches too','也用于未来的匹配','也用於未來的相符項目','今後の一致にも適用','Appliquer aussi aux futurs paiements','Aplicar también a pagos futuros'],
@@ -42,9 +44,31 @@ const copy={
   records:['Records','记录','記錄','記録','Opérations','Registros'],
   back:['Back','返回','返回','戻る','Retour','Atrás'],
   close:['Close','关闭','關閉','閉じる','Fermer','Cerrar'],
+  select:['Select','选择','選擇','選択','Sélectionner','Seleccionar'],
+  selectTogether:['Select suggestions to apply together','选择要一起应用的建议','選擇要一起套用的建議','一緒に適用する提案を選択','Sélectionner les suggestions à appliquer ensemble','Seleccionar sugerencias para aplicar juntas'],
+  selectAll:['Select all','全选','全選','すべて選択','Tout sélectionner','Seleccionar todo'],
+  cancel:['Cancel','取消','取消','キャンセル','Annuler','Cancelar'],
+  remove:['Remove','移除','移除','削除','Supprimer','Eliminar'],
+  reviewChanges:['Review changes','核对更改','核對變更','変更を確認','Vérifier les modifications','Revisar cambios'],
+  applyChanges:['Apply changes','应用更改','套用變更','変更を適用','Appliquer les modifications','Aplicar cambios'],
+  paymentsOne:['{count} payment','{count} 笔付款','{count} 筆付款','支払い {count} 件','{count} paiement','{count} pago'],
+  paymentsOther:['{count} payments','{count} 笔付款','{count} 筆付款','支払い {count} 件','{count} paiements','{count} pagos'],
+  alreadySelected:['Already selected','已包含一笔相同的付款','已包含一筆相同的付款','同じ支払いが選択中です','Paiement déjà sélectionné','Pago ya seleccionado'],
+  atMostTwenty:['You can change at most 20 at once.','一次最多可更改 20 项。','一次最多可變更 20 項。','一度に最大20件まで変更できます。','Vous pouvez modifier au maximum 20 éléments à la fois.','Puedes cambiar como máximo 20 a la vez.'],
+  savedOneChange:['1 change saved.','已保存 1 项更改。','已儲存 1 項變更。','1 件の変更を保存しました。','1 modification enregistrée.','1 cambio guardado.'],
+  savedOtherChanges:['{count} changes saved.','已保存 {count} 项更改。','已儲存 {count} 項變更。','{count} 件の変更を保存しました。','{count} modifications enregistrées.','{count} cambios guardados.'],
+  undoneMany:['Changes undone.','已撤销更改。','已復原變更。','変更を取り消しました。','Modifications annulées.','Cambios deshechos.'],
+  undoAll:['Undo','撤销','復原','元に戻す','Annuler','Deshacer'],
+  selectedCount:['{count} selected','已选 {count} 项','已選 {count} 項','{count} 件選択中','{count} sélectionné(s)','{count} seleccionado(s)'],
+  reviewOneChange:['Review 1 change','核对 1 项更改','核對 1 項變更','変更 1 件を確認','Vérifier 1 modification','Revisar 1 cambio'],
+  reviewOtherChanges:['Review {count} changes','核对 {count} 项更改','核對 {count} 項變更','変更 {count} 件を確認','Vérifier {count} modifications','Revisar {count} cambios'],
+  applyOneChange:['Apply 1 change','应用 1 项更改','套用 1 項變更','変更 1 件を適用','Appliquer 1 modification','Aplicar 1 cambio'],
+  applyOtherChanges:['Apply {count} changes','应用 {count} 项更改','套用 {count} 項變更','変更 {count} 件を適用','Appliquer {count} modifications','Aplicar {count} cambios'],
 } as const;
 type Key=keyof typeof copy|'reload'|'conflict'|'saved'|'unknown'|'confirm'|'empty';
-function local(locale:Locale,key:Key){
+export function local(locale:Locale,key:Key|Message){
+  if(key==='savedMany')return copy.savedOtherChanges[localeTags.indexOf(locale)];
+  if(key==='undoneMany')return copy.undoneMany[localeTags.indexOf(locale)];
   if(Object.hasOwn(copy,key))return copy[key as keyof typeof copy][localeTags.indexOf(locale)];
   return reviewCopy(locale,key as Parameters<typeof reviewCopy>[1]);
 }
@@ -119,15 +143,99 @@ function housekeepingCopy(locale:Locale){
 
 type Option={label:string;run():unknown;primary?:boolean;disabled?:boolean;checked?:boolean;key?:string};
 
-function browse(session:HousekeepingSession,copy:ReturnType<typeof housekeepingCopy>):Option[]{
-  if(session.page==='list')return session.proposals.map(item=>({
-    key:item.id,label:copy.title(item),run:()=>session.select(item),
-  }));
+type BrowseRow=Option&{meta?:string;checked?:boolean;note?:string;proposalId?:string;longPress?:()=>void};
+
+function proposalMeta(session:HousekeepingSession,copy:Copy,proposal:HousekeepingProposal){
+  const first=proposal.rows[0];
+  const amount=copy.money(first.amountMinor,first.currency);
+  if(proposal.rows.length>1){
+    const count=proposal.rows.length;
+    const form=count===1?copy.t('paymentsOne'):copy.t('paymentsOther');
+    const text=form.replace('{count}',String(new Intl.NumberFormat(copy.locale).format(count)));
+    return [first.date,text,amount].join(' · ');
+  }
+  return [first.date,amount].join(' · ');
+}
+
+function browse(session:HousekeepingSession,copy:ReturnType<typeof housekeepingCopy>):BrowseRow[]{
+  if(session.page==='list')return session.proposals.map(item=>{
+    const blocked=session.isBlocked(item);
+    return {
+      key:item.id,label:copy.title(item),meta:proposalMeta(session,copy,item),
+      checked:session.selecting?session.chosen.has(item.id):undefined,
+      note:session.selecting&&blocked?copy.t('alreadySelected'):'',
+      proposalId:item.id,
+      run:()=>{ if(session.selecting)session.toggleProposal(item); else session.select(item); },
+      longPress:()=>session.startSelecting(item),
+    };
+  });
   const records:Option[]=session.history.map(item=>({
     key:item.operationId,label:copy.entry(item),run:()=>session.select(item.disclosure.proposal,item),
   }));
   if(session.more)records.push({label:copy.t('more'),run:()=>session.load('history',true)});
   return records;
+}
+
+function selectionBar(session:HousekeepingSession,copy:Copy):Option[]{
+  if(session.page!=='list' || !session.proposals.length)return [];
+  if(!session.selecting){
+    if(session.proposals.length<2)return [];
+    return [{label:copy.t('select'),run:()=>session.startSelecting()}];
+  }
+  const count=session.chosen.size;
+  const countText=copy.t('selectedCount').replace('{count}',String(new Intl.NumberFormat(copy.locale).format(count)));
+  return [
+    {label:copy.t('selectAll'),run:()=>session.selectAll()},
+    {label:countText,disabled:true,run:()=>{}},
+    {label:copy.t('cancel'),run:()=>session.cancelSelecting()},
+  ];
+}
+
+function changeLine(locale:Locale,copy:Copy,disclosure:ReviewDisclosure){
+  const {proposal}=disclosure;
+  const shop=proposal.kind==='alias'?description(proposal):proposal.rows[0].merchant;
+  const first=proposal.rows[0];
+  const amount=copy.money(first.amountMinor,first.currency);
+  let what='';
+  if(proposal.kind==='alias')what=proposal.alias+' → '+proposal.canonical;
+  else if(proposal.kind==='category')what=proposal.rows[0].category+' → '+proposal.category;
+  else what=local(locale,'link');
+  const when=proposal.rows.length>1?first.date+' · '+copy.t('paymentsOther').replace('{count}',String(new Intl.NumberFormat(locale).format(proposal.rows.length))):first.date;
+  return {proposalId:proposal.id,shop,detail:[when,amount,what].join(' · '),what};
+}
+
+function reviewManyView(session:HousekeepingSession,copy:Copy,refresh:()=>Promise<unknown>){
+  const {preview}=session;
+  const disclosures=preview?.disclosures?.length?preview.disclosures:session.chosenProposals.map(proposal=>({proposal,choice:({decision:proposal.kind==='duplicate'?'link':'selected',proposalId:proposal.id} as ReviewChoice)} as ReviewDisclosure));
+  const lines=disclosures.map(item=>changeLine(copy.locale,copy,item));
+  const count=lines.length;
+  const reviewLabel=(count===1?copy.t('reviewOneChange'):copy.t('reviewOtherChanges').replace('{count}',String(new Intl.NumberFormat(copy.locale).format(count))));
+  const applyLabel=(count===1?copy.t('applyOneChange'):copy.t('applyOtherChanges').replace('{count}',String(new Intl.NumberFormat(copy.locale).format(count))));
+  const options:Option[]=[];
+  if(!preview){
+    // Previewing the set binds the proof; the page itself is the review. Apply is next.
+    options.push({label:reviewLabel,primary:true,disabled:count<2,run:()=>session.inspectMany()});
+  }else{
+    options.push({label:applyLabel,primary:true,run:()=>session.apply(refresh)});
+  }
+  options.push({label:copy.t('back'),run:()=>session.backFromReview()});
+  const withRemove=lines.map(line=>({...line,remove:()=>session.removeChosen(line.proposalId)}));
+  return {label:reviewLabel,notice:'',detail:undefined,options,lines:withRemove,title:reviewLabel};
+}
+
+function savedManyBar(session:HousekeepingSession,copy:Copy,refresh:()=>Promise<unknown>){
+  const ids=session.savedManyIds;
+  const count=ids.length;
+  const text=(count===1?copy.t('savedOneChange'):copy.t('savedOtherChanges').replace('{count}',String(new Intl.NumberFormat(copy.locale).format(count))));
+  const undoLabel=copy.t('undoAll');
+  // Undo of all goes through its own preview, then apply; the primary action is that confirm.
+  const options:Option[]=[];
+  if(session.previewChoice?.decision==='undo_many'){
+    options.push({label:copy.t('confirm'),primary:true,run:()=>session.apply(refresh)});
+  }else if(count>=2){
+    options.push({label:undoLabel,run:()=>session.inspectUndoMany()});
+  }
+  return {text,options};
 }
 
 function decision(session:HousekeepingSession,proposal:HousekeepingProposal,t:ReturnType<typeof housekeepingCopy>['t']):Option[]{
@@ -150,6 +258,11 @@ function spellingOptions(session:HousekeepingSession,proposal:HousekeepingPropos
   }));
 }
 
+// Older apps know only the first reason, so the saved record keeps that one.
+function reasonKey({kind,reason,rows}:HousekeepingProposal):Key{
+  return kind==='category'&&rows[0].category!=='Uncategorized'?'shared_category':reason;
+}
+
 function detailRows(session:HousekeepingSession,proposal:HousekeepingProposal,copy:Copy){
   const editable=session.preview?[]:session.editable;
   const spelling=editable.length?spellingOptions(session,proposal,copy):[];
@@ -159,7 +272,7 @@ function detailRows(session:HousekeepingSession,proposal:HousekeepingProposal,co
     checked:editable.includes(row.id)?!session.excluded.has(row.id):undefined,
     toggle:()=>session.toggle(row.id),
   }));
-  return {rows,spelling,reason:copy.t(proposal.reason),count:copy.t('records')+' · '+rows.length};
+  return {rows,spelling,reason:copy.t(reasonKey(proposal)),count:copy.t('records')+' · '+rows.length};
 }
 
 function detailView(session:HousekeepingSession,proposal:HousekeepingProposal,copy:Copy,refresh:()=>Promise<unknown>){
@@ -175,18 +288,77 @@ function detailView(session:HousekeepingSession,proposal:HousekeepingProposal,co
 function browseView(session:HousekeepingSession,copy:Copy){
   const options=browse(session,copy);
   const empty=session.page==='history'?'emptyHistory':'empty';
-  return {options,notice:options.length?'':copy.t(empty)};
+  const bar=selectionBar(session,copy);
+  const notice=options.length?'':copy.t(empty);
+  const limitNote=session.selecting&&session.chosen.size>=MANY_LIMIT?copy.t('atMostTwenty'):'';
+  return {options,notice:limitNote||notice,bar};
+}
+
+function messageText(locale:Locale,t:Copy['t'],message:Message|undefined,count=0){
+  if(!message)return '';
+  if(message==='savedMany')return (count===1?t('savedOneChange'):t('savedOtherChanges').replace('{count}',String(new Intl.NumberFormat(locale).format(count||1))));
+  if(message==='undoneMany')return t('undoneMany');
+  return t(message as Key);
+}
+
+type PanelBase={
+  t:Copy['t'];detail:undefined;launch:{label:string;run():unknown}[];label:string;status:string;notice:string;
+  bar:Option[];lines:Array<ReturnType<typeof changeLine>&{remove?:()=>void}>;saved?:ReturnType<typeof savedManyBar>;
+};
+
+function reviewBar(session:HousekeepingSession,copy:Copy,locale:Locale,bar:Option[]){
+  const options=[...bar];
+  if(session.selecting&&session.chosen.size>=2){
+    const n=new Intl.NumberFormat(locale).format(session.chosen.size);
+    options.push({label:copy.t('reviewOtherChanges').replace('{count}',n),primary:true,run:()=>session.openReview()});
+  }
+  return options;
+}
+
+function closedPanel(session:HousekeepingSession,copy:Copy,refresh:()=>Promise<unknown>,base:PanelBase):PanelBase&{options:Option[]}{
+  const {message}=session;
+  if(message==='savedMany'&&session.savedManyIds.length)return {...base,options:[],saved:savedManyBar(session,copy,refresh)};
+  if(message==='undoneMany')return {...base,options:[{label:copy.t('reload'),run:()=>session.load('list')} as Option]};
+  return {...base,options:[]};
+}
+
+type PanelArgs={session:HousekeepingSession;copy:Copy;locale:Locale;refresh:()=>Promise<unknown>;base:PanelBase};
+
+function savedPanel({session,copy,refresh,base}:PanelArgs){
+  const bar=session.message==='savedMany'&&session.savedManyIds.length?savedManyBar(session,copy,refresh):undefined;
+  if(!bar)return undefined;
+  return {...base,options:[],saved:bar,notice:session.busy?copy.t('checking'):''};
+}
+
+function browsePanel({session,copy,locale,refresh,base}:PanelArgs){
+  if(session.reviewing){
+    const view=reviewManyView(session,copy,refresh);
+    return {...base,...view,options:view.options};
+  }
+  if(session.selected)return undefined;
+  const view=browseView(session,copy);
+  return {...base,...view,options:view.options as Option[],bar:reviewBar(session,copy,locale,view.bar)};
+}
+
+function openPanel(args:PanelArgs){
+  const {session,copy,base}=args;
+  const saved=savedPanel(args);
+  if(saved)return saved;
+  if(session.busy)return {...base,notice:copy.t('checking'),options:[]};
+  if(session.message)return {...base,options:[{label:copy.t('reload'),run:()=>session.load(session.message==='unknown'?'history':session.page!)}] as Option[]};
+  const browse=browsePanel(args);
+  if(browse)return browse;
+  return {...base,...detailView(session,session.preview?.disclosure.proposal??session.selected!,copy,args.refresh)};
 }
 
 export function reviewPanel(session:HousekeepingSession,locale:Locale,refresh:()=>Promise<unknown>){
   const copy=housekeepingCopy(locale);
   const {t}=copy;
-  const {selected,preview,page,busy,message}=session;
+  const {page,message}=session;
   const launch=(['list','history'] as const).map(key=>({label:t(key),run:()=>session.load(key)}));
-  const base={t,detail:undefined,launch,label:t(page??'list'),status:message?t(message):'',notice:''};
-  if(!page)return {...base,options:[]};
-  if(busy)return {...base,notice:t('checking'),options:[]};
-  if(message)return {...base,options:[{label:t('reload'),run:()=>session.load(message==='unknown'?'history':page)}] as Option[]};
-  if(!selected)return {...base,...browseView(session,copy)};
-  return {...base,...detailView(session,preview?.disclosure.proposal??selected,copy,refresh)};
+  const count=session.savedManyIds.length;
+  const savedText=message==='savedMany'?messageText(locale,t,'savedMany',count):messageText(locale,t,message,count);
+  const base:PanelBase={t,detail:undefined,launch,label:t(page??'list'),status:savedText,notice:'',bar:[],lines:[]};
+  if(!page)return closedPanel(session,copy,refresh,base);
+  return openPanel({session,copy,locale,refresh,base});
 }

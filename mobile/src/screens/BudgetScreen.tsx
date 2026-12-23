@@ -30,7 +30,7 @@ function BudgetStatus({dark,state,editor=false}:{dark:boolean;state:State;editor
   const {t}=useMobileLanguage();
   return <>
     {state.error&&<View accessibilityRole="alert"><Copy dark={dark} error>{state.error}</Copy></View>}
-    {state.loading&&<Copy dark={dark}>{t("Loading budget…")}</Copy>}
+    {state.loading&&!state.view&&<Copy dark={dark}>{t("Loading budget…")}</Copy>}
     <BudgetNotice dark={dark} mutation={state.mutation} editor={editor}/>
     {canRecover(state)&&<Action dark={dark} label={t("Check if my last change was saved")} onPress={()=>void state.recover()}/>}
   </>;
@@ -41,7 +41,8 @@ function BudgetSetup({dark,state}:{dark:boolean;state:State}) {
   const colors=palette(dark);
   return <View style={{gap:8}}><Copy dark={dark} heading>{translateUi("Choose your budget currency")}</Copy><Copy dark={dark}>{translateUi("Transactions retain their original currency and use dated exchange rates.")}</Copy><TextInput accessibilityLabel={translateUi("Budget currency")} value={state.currency} autoCapitalize="characters" onChangeText={value=>state.setCurrency(value.toUpperCase())} style={{minHeight:48,borderWidth:1,borderRadius:8,padding:10,borderColor:colors.inputBorder,color:colors.text,...pulseText.body}}/><Action dark={dark} label={translateUi("Create budget")} disabled={state.mutation.blocked||!getCurrencyMeta(state.currency)} onPress={()=>state.write('settings',()=>({currency:state.currency,startMonth:state.month}))}/></View>;
 }
-function budgetBusy(state:State){return [state.loading,state.mutation.blocked,state.previewLoading].some(Boolean);}
+// Reloading the month already on screen does not block its controls; only the first load or nothing to show does.
+function budgetBusy(state:State){return [state.loading&&!state.view,state.mutation.blocked,state.previewLoading].some(Boolean);}
 function monthView({view,month}:State){return view?.summary.month===month?view:null;}
 function BudgetBody({dark,state}:{dark:boolean;state:State}) {
   if(state.configured===false) return <BudgetSetup dark={dark} state={state}/>;
@@ -108,7 +109,7 @@ export function BudgetScreen({dark,service,renderPlan,initialMonth,refreshLedger
     <BudgetMonth dark={dark} state={state} busy={busy} refreshLedger={refreshLedger}/>
     {state.configured?<BudgetModes dark={dark} state={state} busy={busy}/>:null}
     <BudgetStatus dark={dark} state={state}/>
-    {state.error?<Action dark={dark} label={translateUi("Refresh budget")} disabled={state.loading||state.mutation.blocked} onPress={()=>void state.load()}/>:null}
+    {state.error?<Action dark={dark} label={translateUi("Refresh budget")} disabled={(state.loading&&!state.view)||state.mutation.blocked} onPress={()=>void state.load()}/>:null}
     <BudgetPreviews dark={dark} state={state}/>
     {state.view&&renderPlan?renderPlan(state.view,body):body}
   </View>;

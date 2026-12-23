@@ -8,6 +8,7 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Text:'Text',Image:'Image',View:'View',Pressable:'Pressable',TextInput:'TextInput',Modal:'Modal',ScrollView:'ScrollView',
   ActivityIndicator:'ActivityIndicator',KeyboardAvoidingView:'KeyboardAvoidingView',StyleSheet:{create:(v:unknown)=>v},
   AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,
+  TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>body,execute:async()=>'{}'})},
 }));
 const {ReviewView}=await import('../mobile/src/features/details/DetailsViews');
 const view=(overrides:object={})=>React.createElement(ReviewView,{

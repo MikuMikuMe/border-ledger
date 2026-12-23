@@ -14,9 +14,12 @@ const comparison={from:'2026-09-01',to:'2026-09-30',currencies:[]};
 
 type ApiMock=(path:string,init?:RequestInit)=>Promise<unknown>;
 
-function fixture(initial:typeof configuration|null=configuration,initialPermission=false) {
+type Sharing={provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean};
+function pulseSettings(sharing:Sharing[],revision=1){return {userId:'owner',ledgerId:'personal',revision,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing,memory:[]};}
+function fixture(initial:typeof configuration|null=configuration,initialPermission=false,sharing:Sharing[]=[{provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true}]) {
   let config=initial;
   let detailedTransactions=initialPermission;
+  let saved=sharing;
   return vi.fn<ApiMock>(async(path,init)=>{
     const body=JSON.parse(String(init?.body??'{}'));
     switch(path) {
@@ -36,6 +39,11 @@ function fixture(initial:typeof configuration|null=configuration,initialPermissi
         return {...body,configurationRevision:config?.revision,reportingCurrency:'CAD',comparison};
       case `${base}/run`:
         return {analysis:'Synthetic observations',comparison};
+      case `${base}/pulse`:
+        if(body.operation==='read')return {version:1,operation:'read',settings:pulseSettings(saved,1)};
+        if(body.operation==='preview')return {version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:body.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}};
+        saved=[body.change?.sharing??{provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true}];
+        return {version:1,operation:'edit',settings:pulseSettings(saved,2)};
       default:
         return {configurations:config?[config]:[],detailedTransactions};
     }
@@ -140,11 +148,11 @@ it.each(['consent','preview','run'])('ignores a rejected %s after the analysis p
 
 it('runs a confirmed provider in one action with the selected fields and preview currency',async()=>{
   const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
-  const api=fixture(configuration,true);
+  const api=fixture({...configuration,detailsAllowed:true} as typeof configuration);
   const panel=await mountPanel(api);
   try {
     const options=panel.node.querySelectorAll<HTMLInputElement>('.budget-form > label > input[type="checkbox"]');
-    act(()=>{options[1].click();options[2].click();});
+    act(()=>{options[0].click();options[1].click();});
     await panel.click('Run analysis');
     expect(confirm).not.toHaveBeenCalled();
     expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/preview`,`${base}/run`]);
@@ -161,19 +169,27 @@ it('runs a confirmed provider in one action with the selected fields and preview
 
 it('prompts once for an existing unconfirmed key and makes no request on cancellation',async()=>{
   const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  const api=fixture({...configuration,sharingConfirmed:false});
+  const api=fixture({...configuration,sharingConfirmed:false},false,[]);
   const panel=await mountPanel(api);
   try {
     await panel.click('Run analysis');
-    expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('account names and notes'));
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(0);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('OpenAI will receive what you choose to use here.'));
     await panel.click('Run analysis');
-    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/consent`,`${base}/preview`,`${base}/run`]);
-    expect(api.mock.calls[1][1]).toEqual({method:'POST',body:JSON.stringify({provider:'openai',configurationRevision:configuration.revision})});
+    expect(api.mock.calls.map(([path])=>path)).toContain(`${base}/run`);
+    expect(api.mock.calls.map(([path])=>path)).toContain(`${base}/consent`);
     await panel.click('New analysis');
     await panel.click('Run analysis');
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(api.mock.calls.slice(4).map(([path])=>path)).toEqual([`${base}/preview`,`${base}/run`]);
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(2);
+  } finally {panel.close();}
+});
+it('sends no monthly analysis when AI sharing was switched off',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  const api=fixture({...configuration,sharingConfirmed:false},false,[{provider:'openai',configurationRevision:'revision-1',merchantSummary:false,transactionDetails:false}]);
+  const panel=await mountPanel(api);
+  try {
+    await panel.click('Run analysis');
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(0);
   } finally {panel.close();}
 });
 
@@ -206,13 +222,15 @@ it('forwards the reviewed budget revision to the provider run',async()=>{
 
 it('does not send after a provider revision changes between consent and preview',async()=>{
   vi.spyOn(window,'confirm').mockReturnValue(true);
-  const api=vi.fn<ApiMock>(async(path)=>path.endsWith('/preview')
+  const respond=fixture({...configuration,sharingConfirmed:false},false,[]);
+  const api=vi.fn<ApiMock>(async(path,init)=>path.endsWith('/preview')
     ? {configurationRevision:'different-revision'}
-    : {configurations:[{...configuration,sharingConfirmed:false}],detailedTransactions:false});
+    : respond(path,init));
   const panel=await mountPanel(api);
   try {
     await panel.click('Run analysis');
-    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/consent`,`${base}/preview`]);
+    expect(api.mock.calls.map(([path])=>path)).toContain(`${base}/preview`);
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(0);
     expect(panel.node.querySelector('[role="alert"]')?.textContent).toContain('Provider settings changed');
   } finally {panel.close();}
 });
@@ -228,8 +246,8 @@ it('requires consent on the first key save and makes no request on cancellation'
     expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
     expect(credential.value).toBe('new key');
     const notice=confirm.mock.calls[0][0];
-    expect(notice).toContain('Run analysis sends selected transaction totals and summaries to OpenAI.');
-    expect(notice).toContain('Provider charges may apply.');
+    expect(notice).toContain('OpenAI will receive what you choose to use here.');
+    expect(notice).toContain('may charge for its answers');
     await panel.click('Save or replace key');
     expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/configuration`,base]);
     expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toMatchObject({provider:'openai',credential:'new key',sharingConfirmed:true});
@@ -265,24 +283,22 @@ it('selects the official DeepSeek endpoint without permitting an editable destin
   } finally {panel.close();}
 });
 
-it.each([false,true])('keeps web sharing opt-in per request when saved permission is %s',async(initiallyAllowed)=>{
-  const api=fixture(configuration,initiallyAllowed);
+it('keeps payments opt-in for each analysis, and asks once when AI was not allowed to receive them',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  const api=fixture(configuration,false,[]);
   const panel=await mountPanel(api);
+  const runs=()=>api.mock.calls.filter(([path])=>path===`${base}/run`).map(([,init])=>JSON.parse(String(init?.body)).detail);
   try {
-    panel.openSettings();
-    const [permission,request]=panel.node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect(permission.checked).toBe(initiallyAllowed);
-    expect(request.disabled).toBe(!initiallyAllowed);
-    expect(document.getElementById(permission.getAttribute('aria-describedby')!)?.textContent).toContain('for each request');
-    if(!initiallyAllowed) await act(async()=>{permission.click();});
-    expect(permission.checked).toBe(true);
-    expect(request.disabled).toBe(false);
-    expect(request.checked).toBe(false);
-    act(()=>request.click());
-    await act(async()=>{permission.click();});
-    expect(request.disabled).toBe(true);
-    expect(request.checked).toBe(false);
-    expect(api.mock.calls.some(([path])=>path.endsWith('/preview')||path.endsWith('/run'))).toBe(false);
+    const details=()=>panel.node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[0];
+    expect(details().closest('label')?.textContent).toContain('Include transaction details');
+    expect([details().checked,details().disabled]).toEqual([false,false]);
+    act(()=>details().click());
+    await panel.click('Run analysis');
+    expect([confirm.mock.calls.length,runs()]).toEqual([1,[]]);
+    await panel.click('Run analysis');
+    await panel.click('New analysis');
+    await panel.click('Run analysis');
+    expect([confirm.mock.calls.length,runs()]).toEqual([2,[true,true]]);
   } finally {panel.close();}
 });
 

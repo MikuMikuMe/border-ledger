@@ -11,7 +11,7 @@ import {notSupersededAlertTransactionPredicate,readLedgerReport} from './ledger-
 import {readPlanOccurrences} from './recurring-plan-projection';
 import {listPlans} from './recurring-plans';
 import {readRecurringSummary} from './recurring-store';
-import {readIncome} from './ask-tools';
+import {readIncome,weekdayName,wholeLedgerAllowed} from './ask-tools';
 
 // Leave out what is empty, so the person reviewing the request reads only what is really sent.
 function filled(value:unknown):unknown{
@@ -187,10 +187,10 @@ export async function askContext(route:Route,ask:PulseQuestion,scope:Scope,profi
   const known=await knownRows(route,ask,scope,today),current=askedRows(ask,known.rows,scope);
   const [plan,whole]=await Promise.all([readPlan(route,today,category),wide?wholeLedgerFacts(route,today,currency,ask.merchantSummary):undefined]);
   return filled({
-    today,currency,ratesMissing:known.missing,
+    today,weekday:weekdayName(today),currency,ratesMissing:known.missing,
     months:narrow?undefined:monthTotals(known),
     ...groupFacts(ask,current,known),
-    plan:plan??noPlan(wide||Boolean(category)),canAlsoLookUp:moreLooks(wide&&Boolean(ask.lookups)),...moneyFacts(whole),
+    plan:plan??noPlan(wide||Boolean(category)),canAlsoLookUp:moreLooks(Boolean(ask.lookups)&&(wide||wholeLedgerAllowed(ask))),...moneyFacts(whole),
     aboutThem:remembered(profile),
   }) as Record<string,unknown>;
 }

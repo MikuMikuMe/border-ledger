@@ -1,9 +1,10 @@
 import {useEffect,useRef} from 'react';
+import {focusElement} from '../workspace-navigation';
 
 export function useDismissible(open:boolean|string|null,onClose:()=>void){
   const container=useRef<HTMLDivElement>(null),close=useRef(onClose),opener=useRef<HTMLElement|null>(null);
   close.current=onClose;
-  const dismiss=()=>{close.current();opener.current?.focus();};
+  const dismiss=()=>{close.current();if(opener.current)focusElement(opener.current);};
   useEffect(()=>{
     if(!open)return;
     opener.current=document.activeElement as HTMLElement|null;

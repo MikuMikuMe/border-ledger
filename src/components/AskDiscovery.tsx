@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef,useState} from 'react';
 import {ArrowUpRight} from 'lucide-react';
 import type {AskDiscoveries} from '../../shared/ask-discovery-session';
 import type {DiscoveryResult} from '../../shared/ask-discovery';
-import {discoveryCopy,discoveryModes} from '../../shared/i18n/discovery';
+import {discoveryCopy} from '../../shared/i18n/discovery';
 import {useWebLanguage} from '../i18n/web-language';
 import {askCopy} from '../../shared/i18n/ask';
 import {CategoryTile} from './CategoryIcon';
@@ -47,21 +47,6 @@ export function InviteCard({title,note,disabled,onClick}:{title:string;note:stri
   return <button type="button" className="ask-invite" disabled={disabled} onClick={onClick}>
     <span className="ask-invite-art" aria-hidden="true"><i/><i/><i/></span><span>{title}<small>{note}</small></span><ArrowUpRight aria-hidden="true" size={18}/>
   </button>;
-}
-
-export function DiscoveryChoices({model}:Props){
-  const {label,text}=useCopy();
-  const menu=useRef<HTMLDetailsElement>(null);
-  return <details className="discovery-choices" ref={menu}>
-    <summary>{text('discoveries')} · {text(model.mode)}</summary>
-    <p>{label('help')}</p>
-    <div>{discoveryModes.map(mode=><button type="button" key={mode} aria-pressed={mode===model.mode} disabled={model.busy}
-      onClick={()=>{
-        menu.current!.open=false;
-        menu.current!.querySelector('summary')!.focus();
-        void model.choose(mode);
-      }}>{text(mode)}</button>)}</div>
-  </details>;
 }
 
 function Saved({model,onForget,focus}:Props&{onForget():void;focus:boolean}){

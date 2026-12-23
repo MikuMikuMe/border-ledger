@@ -12,6 +12,7 @@ import type {Route} from './ai-http-common';
 import {dispatchPulseProvider,pulseConfiguration,type ProviderReview} from './pulse-text';
 import {ToolFailure} from './pulse-tool-error';
 import {readToolResult} from './pulse-tool-result';
+import {aiAllowed} from '../shared/ai-consent';
 
 const capabilities={text:true,imageInput:true,directImageOutput:false,image_generation:true,web_search:true,structuredResults:true};
 const invalid=()=>analysisInputError('Review the public fields for this tool.');
@@ -84,6 +85,7 @@ async function toolConfiguration(route:Route,change:PulseTool) {
 
 export async function preparePulseTool(route:Route,change:PulseTool,current:PulseSettings) {
   const {model,configurationRevision,ciphertext,iv,configured,endpoint}=await toolConfiguration(route,change);
+  if(!aiAllowed(current,{provider:change.provider,revision:configurationRevision}))throw analysisInputError('Confirm sharing with this provider before sending');
   const disclosure:PulseToolDisclosure={...change,...toolPlan(change),endpoint,model,configurationRevision,
     capabilities,maxToolCalls:1,maxOutputTokens:1024,mayCharge:true,accountAccess:'unverified'};
   const target=await iconSnapshot(route,change);

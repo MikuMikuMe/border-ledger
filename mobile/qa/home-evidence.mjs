@@ -4,17 +4,17 @@ export const homeOwner={userId:'ux-user',ledgerId:'ux-ledger'};
 const entries=[
   ['Market',10000,'Groceries'],['Page One',8800,'Books','CNY'],['Page One',-1000,'Books','CNY'],
   ['Bakery',3138,'Food'],['Harbour Hotel',25000,'Travel'],['Union Rail',18000,'Transport'],
-  ['Paper Lantern',13000,'Dining'],['Maple Kitchen',11000,'Dining'],['Sephora',3000,'Skin Care'],
+  ['Paper Lantern',13000,'Dining'],['Maple Kitchen',11000,'Dining'],['Sephora',3000,'Skin Care'],['Northwind Mobile',3500,'Subscription'],
 ];
 const prior=[['Market',12000,'Groceries'],...entries.slice(1,5),['Union Rail',2000,'Transport'],
-  ...entries.slice(6,8),['City Taxi',5000,'Taxi']];
+  ...entries.slice(6,8),['City Taxi',5000,'Taxi'],['Northwind Mobile',3500,'Bill']];
 
 export function comparisonSeed(day,missing=false){
   const base=seedLedger(50,day);
   const start=new Date(day+'T16:00:00Z');
   const rows=(data,offset)=>data.map(([merchant,amount,category,currency='CAD'],i)=>{
     const date=new Date(start);
-    date.setUTCDate(1+Math.round(i*(start.getUTCDate()-1)/8));
+    date.setUTCDate(i===9?Math.min(10,start.getUTCDate()):1+Math.round(i*(start.getUTCDate()-1)/8));
     date.setUTCMonth(start.getUTCMonth()+offset);
     return {...base.transactions[0],id:'pulse-'+offset+'-'+i,merchant,category,currency,occurredAt:date.toISOString(),
       signedMinorUnits:String(amount),sourceAmountMinor:String(-amount),kind:amount<0?'refund':'expense'};

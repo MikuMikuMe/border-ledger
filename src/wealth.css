@@ -21,7 +21,7 @@
 .wealth-management-heading .quiet-button { justify-self: start; }
 .wealth-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); }
 .wealth-tools button { min-height: 48px; padding: 9px 13px; border: 1px solid var(--boundary); border-radius: 12px; background: var(--canvas); color: var(--ink); font-size: .875rem; font-weight: 600; }
-.wealth-tools button:hover { border-color: var(--cad); color: var(--cad); }
+@media (hover: hover) { .wealth-tools button:hover { border-color: var(--cad); color: var(--cad); } }
 .wealth-state { max-width: 700px; margin: 36px auto; padding: 34px; border: 1px solid var(--rule); border-radius: 20px; background: var(--panel); text-align: center; }
 .wealth-state.is-error { border-color: var(--danger); background: var(--danger-soft); }
 .wealth-state-mark { width: 42px; height: 42px; display: grid; place-items: center; margin: 0 auto 18px; border: 1px solid var(--cad); border-radius: 50%; color: var(--cad); }
@@ -97,7 +97,7 @@
 .wealth-account-breakdown { min-width: 0; }
 .wealth-account-list { display: grid; gap: 0; margin-top: 18px; }
 .wealth-account-row, .wealth-holding-row { width: 100%; min-height: 68px; display: flex; align-items: center; gap: 12px; padding: 13px 0; border: 0; border-bottom: 1px solid var(--rule); background: transparent; color: var(--ink); text-align: left; }
-.wealth-account-row:hover, .wealth-holding-row:hover { color: var(--cad); }
+@media (hover: hover) { .wealth-account-row:hover, .wealth-holding-row:hover { color: var(--cad); } }
 .wealth-account-row.is-selected { color: var(--cad); }
 .wealth-account-row-main, .wealth-account-row-value, .wealth-holding-row > span { min-width: 0; display: grid; gap: 4px; }
 .wealth-account-row-main, .wealth-holding-row > span:first-child { flex: 1; }
@@ -157,7 +157,6 @@
 .wealth-quote-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); align-items: end; gap: 16px; }
 .wealth-quote-form > label { min-width: 0; display: grid; gap: 6px; color: var(--muted); font: var(--type-support);  }
 .wealth-quote-form :is(input,select), .wealth-import-mapping-field select { width: 100%; min-width: 0; min-height: 48px; padding: 9px 11px; border: 1px solid var(--boundary); border-radius: 12px; background: var(--canvas); color: var(--ink); font-size: .875rem; letter-spacing: 0; text-transform: none; }
-.wealth-boundary-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--muted); font: var(--type-support); }
 .wealth-form { display: grid; gap: 17px; padding: 22px 25px; border: 1px solid var(--cad); border-radius: 20px; background: var(--panel); }
 .wealth-form-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; }
 .wealth-form-heading h3 { margin: 0; font: 600 17px var(--font-body); }
@@ -227,7 +226,7 @@
 .wealth-period-fields { display: flex; flex-wrap: wrap; gap: 12px; }
 .wealth-period, .wealth-period-fields > * { min-width: 0; max-width: 100%; }
 .wealth-page .quiet-button { border: 0; background: transparent; color: var(--accent); }
-.wealth-page .quiet-button:hover { background: var(--selection); }
+@media (hover: hover) { .wealth-page .quiet-button:hover { background: var(--selection); } }
 .wealth-page .wealth-account-row-value { max-width: 48%; }
 .wealth-page .wealth-account-row-value small { white-space: normal; overflow-wrap: anywhere; }
 .wealth-page .wealth-account-row-main { flex: 1; }

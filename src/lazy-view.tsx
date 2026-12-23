@@ -2,13 +2,14 @@ import {useEffect,useLayoutEffect,useRef,useState,type ComponentType} from 'reac
 import {useWebLanguage} from './i18n/web-language';
 
 /** Loads a screen on demand. Once loaded it renders in the same commit as the tab change. */
-export function lazyView<P extends object>(load:()=>Promise<ComponentType<P>>){
-  let View:ComponentType<P>|undefined;
+export function lazyView<P extends object>(load:()=>Promise<ComponentType<P>>,placeholder?:ComponentType<P>){
+  let View:ComponentType<P>|undefined=placeholder;
   let pending:Promise<void>|undefined;
   function preload(){
     // A failed file must not stay cached, or Retry could never succeed.
     return pending??=load().then(view=>{View=view;},error=>{pending=undefined;throw error;});
   }
+  function isLoaded(){return Boolean(View)&&View!==placeholder;}
   function LazyView({onLoaded,...props}:P&{onLoaded?():void}){
     const {t}=useWebLanguage();
     const [attempt,retry]=useState(0);
@@ -37,5 +38,5 @@ export function lazyView<P extends object>(load:()=>Promise<ComponentType<P>>){
         :<button type="button" className="outline-button" onClick={()=>window.location.reload()}>{t('Reload page')}</button>}
     </div>;
   }
-  return Object.assign(LazyView,{preload});
+  return Object.assign(LazyView,{preload,isLoaded});
 }

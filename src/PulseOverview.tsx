@@ -14,9 +14,10 @@ import {ChartSelection,Money} from './components/PulseControls';
 import {CategoryTile} from './components/CategoryIcon';
 import {useWebLanguage} from './i18n/web-language';
 import {useCategorySnapshot} from './components/useCategorySnapshot';
+import {ArrivalAnnouncement,useRowArrivals} from './components/RowArrivals';
 
 type Props={totals?:LaneTotals|null;home:HomeNavigation;data:HomeData;api:LedgerApi;refresh():void;target:string|null;currencies:string[];
-  explanation:boolean;explain(open:boolean):void};
+  explanation:boolean;explain(open:boolean):void;onChanged():Promise<void>};
 type Series=ReturnType<typeof chartPresentation>;
 export type Rows={comparison?:boolean;scope:Scope;rows:readonly ReportEvidenceRow[];home:HomeNavigation;copy:HomeCopy;categories:IconCategory[]};
 
@@ -307,7 +308,7 @@ function PaymentRow({row,scope,home,copy,categories,prefix}:{
   const category=categories.find(item=>item.name===row.category)??{name:row.category};
   const converted=row.reason==='converted'&&evidenceAmount(row)!==null;
   const currency=converted?scope.reportingCurrency!:row.currency;
-  return <button className="home-payment" data-focus={prefix+row.id}
+  return <button className="home-payment" data-focus={prefix+row.id} data-row-id={row.id}
     onClick={()=>home.openActivity({selection:scope,paymentId:row.id,periodKey:home.state.preset})}>
     <CategoryTile category={category} parent={categories.find(item=>item.name===category.parent)}/>
     <span><strong>{row.merchant}</strong><small>{row.category} · <time dateTime={row.date}>{copy.date(row.date)}</time>{paymentStatus(row,copy)}</small></span>
@@ -319,9 +320,18 @@ function PaymentRow({row,scope,home,copy,categories,prefix}:{
 export function Payments({scope,home,copy,rows,categories,comparison}:Rows){
   const {prefix,period}=paymentPrefixInfo(comparison,scope,copy);
   const [limit,show]=useState(()=>Math.max(comparison?3:8,rows.findIndex(row=>prefix+row.id===home.state.focus)+1));
+  const {language}=useWebLanguage();
+  const shown=useMemo(()=>rows.slice(0,limit),[rows,limit]);
+  // Only the latest payments on the home page open new rows; an explanation keeps its two fixed lists.
+  const arrivals=useRowArrivals({rows:comparison?[]:shown,viewKey:comparison?'comparison':JSON.stringify([scope,limit]),reason:comparison?'initial':'refresh',locale:language,
+    same:(a,b)=>a.spendingMinorUnits===b.spendingMinorUnits&&a.sourceMinorUnits===b.sourceMinorUnits&&a.category===b.category&&a.status===b.status&&a.date===b.date});
+  const list=comparison?shown:arrivals.rows;
   if(!rows.length)return <p>{period}{copy.text('noPayment')}</p>;
-  return <>
-    {rows.slice(0,limit).map(row=><PaymentRow key={row.id} row={row} scope={scope} home={home} copy={copy} categories={categories} prefix={prefix}/>)}
+  return <div ref={arrivals.hostRef as React.RefObject<HTMLDivElement>} className="home-payments">
+    {comparison?null:<ArrivalAnnouncement announcement={arrivals.announcement}/>}
+    {list.map(row=><PaymentRow key={row.id} row={row} scope={scope} home={home} copy={copy} categories={categories} prefix={prefix}/>)}
     {rows.length>limit&&<button onClick={()=>show(limit+20)}>{copy.text('more')}</button>}
-  </>;
+  </div>;
 }
+
+

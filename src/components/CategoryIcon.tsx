@@ -10,6 +10,8 @@ import {ledgerSession} from '../domain/api';
 import {getSymbol} from '../../shared/category-symbols';
 import {dark,light,icon} from '../../shared/ui/pulse';
 import {Search} from 'lucide-react';
+import {webPulsePreferences} from '../pulse-preferences';
+import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
 import {PulseSheet} from './PulseControls';
 import './category-icon.css';
 
@@ -72,10 +74,11 @@ function ChooserActions({editor,busy,changed,error,back,confirm}:{
   </div>;
 }
 
-function createIconEditor(props:IconEditorProps&{close():void},setChoice:(key:string|null)=>void,notify:()=>void){
+function createIconEditor(props:IconEditorProps&{close():void},setChoice:(key:string|null)=>void,notify:()=>void,labels:{title:string;message:string;allow:string;cancel:string}){
   const api=ledgerSession.bind();
   return new IconGeneration({...props,setChoice,notify,
-    send:(body,signal)=>api('/api/analysis/pulse',{method:'POST',body:JSON.stringify(body),signal})});
+    send:(body,signal)=>api('/api/analysis/pulse',{method:'POST',body:JSON.stringify(body),signal}),
+    consent:{store:createAiConsentStore(webPulsePreferences(api)),prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),labels}});
 }
 
 function ChooserBody({props,editor,busy,error,selection,setChoice,query,setQuery}:{
@@ -90,12 +93,14 @@ function ChooserBody({props,editor,busy,error,selection,setChoice,query,setQuery
 }
 
 function Chooser(props:IconEditorProps&{close():void}){
-  const text=iconCopy(useWebLanguage().language);
+  const {t,language}=useWebLanguage();
+  const text=iconCopy(language);
   const {category,parent,close}=props;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(false),pending=useRef(false);
   const [,notify]=useReducer(n=>n+1,0);
-  const [editor]=useState(()=>createIconEditor(props,setChoice,notify));
+  const labels={title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')};
+  const [editor]=useState(()=>createIconEditor(props,setChoice,notify,labels));
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
   async function confirm(){

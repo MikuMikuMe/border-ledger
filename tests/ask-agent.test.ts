@@ -2,7 +2,6 @@
 import {converse} from '../worker/ask-agent';
 import {askReply} from '../worker/ask-reply';
 import {fundingInputs,readCashAccounts} from '../worker/budget-funding';
-import {askCopy} from '../shared/i18n/ask';
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {usePulseFixture} from './helpers/pulse-preferences';
 import {VERIFIED_WEB_ENV} from './helpers/web-identity';
@@ -12,7 +11,7 @@ import {getReportWindows} from '../src/domain/reporting';
 import {AskThread,type AskContext} from '../shared/ask-thread';
 import type {ChartSelection} from '../shared/chart-evidence';
 import type {EvidenceScope} from '../shared/pulse-navigation';
-import type {PulseRequest,PulseText} from '../shared/pulse-operations';
+import {askRequests,type PulseRequest,type PulseText} from '../shared/pulse-operations';
 import {chartSeries} from '../shared/spending-series';
 import {configureBudget} from '../worker/budget-store';
 import {readBudgetState,saveBudgetMode,saveTrackingPlan} from '../worker/budget-planning-store';
@@ -76,10 +75,17 @@ async function send(request:PulseRequest){
 const whole={ownerId:'owner',ledgerId:'personal',accountIds:['owner-account'],timeZone:'America/Toronto',from:month.start,to:month.end,lens:'confirmed',
   timeBasis:'accounting_date',transferPolicy:'exclude',reportingCurrency:'CAD',filters:{category:null,currency:null}} as const satisfies ChartSelection;
 const inside=(category:string)=>({selection:{...whole,filters:{category,currency:null}},periodKey:'month'}) satisfies EvidenceScope;
-async function visit(evidence:Partial<EvidenceScope>={},detailsAllowed=false){
-  const revision=(await fixture.db.prepare("SELECT revision FROM ai_credentials WHERE ledger_id='personal'").first<string>('revision'))!;
+const keyRevision=async(provider='openai')=>(await fixture.db.prepare("SELECT revision FROM ai_credentials WHERE ledger_id='personal' AND provider=?").bind(provider).first<string>('revision'))!;
+async function consent(on=true,provider:'openai'|'deepseek'='openai'){
+  const {web}=fixture.clients();
+  await web.read();
+  await (await web.review({sharing:{provider,configurationRevision:await keyRevision(provider),merchantSummary:on,transactionDetails:on}})).approve();
+}
+async function visit(evidence:Partial<EvidenceScope>={},allowed=true){
+  if(allowed)await consent();
+  const revision=await keyRevision();
   const sent:PulseRequest[]=[];
-  const context:AskContext={identity:OWNER_LEDGER,detailsAllowed,evidence:{selection:whole,periodKey:'month',...evidence},config:{provider:'openai',revision,model:'fixture'}};
+  const context:AskContext={identity:OWNER_LEDGER,evidence:{selection:whole,periodKey:'month',...evidence},config:{provider:'openai',revision,model:'fixture'}};
   const thread=new AskThread(context,{
     read:async scope=>chartSeries(await readLedgerReport(fixture.db,OWNER_LEDGER,{...scope,...scope.filters}),scope),
     budget:async when=>readTrackingView(fixture.db,OWNER_LEDGER,when),
@@ -90,20 +96,22 @@ async function visit(evidence:Partial<EvidenceScope>={},detailsAllowed=false){
 }
 type Visit=Awaited<ReturnType<typeof visit>>;
 async function ask(thread:Visit,text=question){
-  thread.edit(text);
-  await thread.preview();
-  expect(thread.status,'review').toBeNull();
-  expect(thread.review?.change.ask?.question).toBe(text);
-  await thread.confirm();
-  return thread.turns.at(-1)?.reply;
+  await thread.send(text);
+  return thread.turns.at(-1)?.explanation?thread.turns.at(-1)!.reply:undefined;
 }
-async function allow(thread:Visit,field:'merchantSummary'|'transactionDetails'){
-  thread.toggle(field);
-  await vi.waitFor(()=>expect(thread.sharingReview?.field).toBe(field));
-  await vi.waitFor(()=>expect(thread.busy).toBe(false));
-  thread.confirmSharing();
-  await vi.waitFor(()=>expect(thread.busy).toBe(false));
-  expect(thread.fields[field]).toBe(true);
+// The Android version from before the one consent sends its two switches with each question, and shows the text first.
+type Switches={merchantSummary:boolean;transactionDetails:boolean};
+const off:Switches={merchantSummary:false,transactionDetails:false};
+async function askOld(switches:Switches,{category=null as string|null,more={} as object}={}){
+  const {scope}=await readLedgerReport(fixture.db,OWNER_LEDGER,{...whole,category});
+  const change={kind:'text',provider:'openai',from:month.start,to:month.end,ask:{selection:{...whole,...scope},periodKey:'month',question,lookups:true,...switches,...more}} as PulseText;
+  const {proof}=await send({version:1,operation:'preview',change}) as {proof:never};
+  return await send({version:1,operation:'confirm',change,proof,consent:true}) as {analysis:string;reply:NonNullable<NonNullable<Visit['turns'][number]>['reply']>};
+}
+async function allowOld(switches:Switches){
+  const {web}=fixture.clients();
+  await web.read();
+  await (await web.review({sharing:{provider:'openai',configurationRevision:await keyRevision(),...switches}})).approve();
 }
 const facts=(prompt:string)=>JSON.parse(prompt.split('\n').find(line=>line.startsWith('{')&&line.includes('"question"'))!);
 type Found={asked:Record<string,string>;found:Record<string,any>};
@@ -131,22 +139,22 @@ describe('Ask looks things up',()=>{
     expect(asked[1]).not.toMatch(/Minor|7777|15277/);
     expect(reply).toMatchObject({answer:'Food was 77.77 CAD then.',next:['Why?'],unchecked:[],sources:[],steps:[{what:'spending',about:'Food',from:longAgo,to:today}]});
   });
-  it('sends the first request exactly as it was reviewed',async()=>{
+  it('sends exactly the text that the server prepared and signed, straight after it',async()=>{
     replies=[says('Yes.')];
     const thread=await visit();
-    thread.edit(question);
-    await thread.preview();
-    expect(asked).toEqual([]);
-    const {prompt}=thread.review!;
-    await thread.confirm();
-    expect(asked).toEqual([prompt]);
+    let prepared='';
+    const {services}=thread as unknown as {services:{send(request:PulseRequest):Promise<{disclosure?:{prompt:string}}>}},through=services.send;
+    services.send=async request=>{const reply=await through(request);prepared=reply.disclosure?.prompt??prepared;return reply;};
+    await ask(thread);
+    expect(asked).toEqual([prepared]);
+    expect(thread.sent.map(item=>item.operation)).toEqual(['read','preview','confirm']);
   });
   it('stops after three rounds and gives no answer rather than an invented one',async()=>{
     replies=[look({what:'spending'})];
     const thread=await visit();
     vi.spyOn(console,'error').mockImplementation(()=>{});
     expect(await ask(thread)).toBeUndefined();
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(askRequests);
     expect(asked.map(prompt=>prompt.includes('That was the last look-up. Answer now.'))).toEqual([false,false,false,true]);
     expect(thread).toMatchObject({turns:[],status:'unknown',draft:question});
   });
@@ -171,9 +179,8 @@ describe('Ask looks things up',()=>{
     await createPlan(fixture.db,OWNER_LEDGER,'rent',{accountId:'owner-account',currency:'CAD',merchant:'Landlord',direction:'expense',amountMinor:90000,frequency:'monthly',startDate:after(10),endDate:null});
     replies=[says('Yes.')];
     await ask(await visit());
-    expect(facts(asked[0])).toMatchObject({plan:'none set',bills:[{date:after(10),currency:'CAD',amount:'900.00'}],
+    expect(facts(asked[0])).toMatchObject({plan:'none set',bills:[{name:'Landlord',date:after(10),currency:'CAD',amount:'900.00'}],
       income:{received:[{month:monthsAgo(1).slice(0,7),total:'2100.00'}],lastPaid:monthsAgo(1)}});
-    expect(asked[0]).not.toMatch(/Landlord|Employer/);
   });
   it('tells the AI how many days are really left when it looks at this month’s plan',async()=>{
     await budget({Food:20000});
@@ -186,36 +193,85 @@ describe('Ask looks things up',()=>{
   });
 });
 
-describe('Ask stays inside what was allowed',()=>{
-  const private_=/Union Rail|Corner Shop|Landlord/;
-  it('refuses shop names and single payments until they are switched on',async()=>{
-    replies=[look({what:'spending',by:'shop'},{what:'spending',shop:'Corner Shop'},{what:'payments'},{what:'bills'}),says('Yes.')];
-    await createPlan(fixture.db,OWNER_LEDGER,'rent',{accountId:'owner-account',currency:'CAD',merchant:'Landlord',direction:'expense',amountMinor:90000,frequency:'monthly',startDate:after(10),endDate:null});
-    const thread=await visit({},true);
-    await configure('/sharing','PUT',{enabled:true});
-    await ask(thread);
-    const found=lookedUp(asked[1]).map(item=>item.found);
-    expect(found.slice(0,3)).toEqual([{unavailable:expect.stringContaining('shop names')},{unavailable:expect.stringContaining('shop names')},{unavailable:expect.stringContaining('single payments')}]);
-    expect(found[3].bills).toEqual([{date:after(10),currency:'CAD',amount:'900.00'}]);
-    expect(asked[0]).not.toMatch(private_);
-    expect(JSON.stringify(found)).not.toMatch(private_);
+describe('Ask knows the dates that a question means',()=>{
+  const day=(back:number)=>new Date(Date.parse(today)-back*86400000).toISOString().slice(0,10);
+  it('gives the AI today and its weekday, and answers a look-up for one single day',async()=>{
+    await fixture.db.prepare("DELETE FROM transactions WHERE ledger_id='personal'").run();
+    await pay({id:'y',merchant:'Corner Shop',amount:2000,category:'Food',date:day(1)});
+    replies=[look({what:'spending',from:day(1),to:day(1),by:'category'}),says('You spent 20.00 CAD.')];
+    await ask(await visit(),'And what was yesterday like?');
+    expect(facts(asked[0])).toMatchObject({today,weekday:new Date(today+'T00:00:00Z').toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'})});
+    expect(asked[0]).toMatch(/also a single day/);
+    expect(lookedUp(asked[1])[0].found).toMatchObject({from:day(1),to:day(1),total:'20.00',groups:[{label:'Food',total:'20.00',payments:1}]});
+  });
+  it('still answers when the payments of a long period do not fit in one request',async()=>{
+    const long='A shop with a rather long name for the list ';
+    await fixture.db.batch(Array.from({length:300},(_,i)=>fixture.db.prepare(`INSERT INTO transactions(id,ledger_id,account_id,date,merchant,amount_minor,currency,category,kind,status,source,fingerprint)
+      VALUES(?1,'personal','owner-account',?2,?3,-100,'CAD','Food','expense','confirmed','manual',?1)`).bind('many-'+i,month.start,long+i%40)));
+    replies=[says('Yes.')];
+    expect((await ask(await visit()))?.answer).toBe('Yes.');
+    expect(facts(asked[0])).toMatchObject({paymentsNotListed:302,total:'495.00'});
+    expect(facts(asked[0]).payments).toBeUndefined();
+  });
+});
 
-    asked=[];
-    await allow(thread,'merchantSummary');
-    await allow(thread,'transactionDetails');
+describe('Ask with the one consent',()=>{
+  it('looks up shops, single payments and bills by name',async()=>{
+    await createPlan(fixture.db,OWNER_LEDGER,'rent',{accountId:'owner-account',currency:'CAD',merchant:'Landlord',direction:'expense',amountMinor:90000,frequency:'monthly',startDate:after(10),endDate:null});
     replies=[look({what:'spending',by:'shop'},{what:'payments'},{what:'bills'}),says('Yes.')];
-    await ask(thread,'And by shop?');
+    await ask(await visit());
     const [shops,payments,bills]=lookedUp(asked[1]).map(item=>item.found);
     expect(shops.groups[0]).toEqual({label:'Union Rail',total:'150.00',payments:1});
     expect(payments.payments[0]).toEqual({date:month.start,category:'Travel',shop:'Union Rail',amount:'150.00'});
     expect(bills.bills[0].name).toBe('Landlord');
   });
-  it('does not tell which payments were at a shop when only single payments are allowed',async()=>{
-    await configure('/sharing','PUT',{enabled:true});
-    const thread=await visit({},true);
-    await allow(thread,'transactionDetails');
-    replies=[look({what:'payments'},{what:'payments',shop:'Union Rail'}),says('Yes.')];
+  it('may look at the whole ledger from the page of one category',async()=>{
+    await pay({id:'wage',merchant:'Employer',amount:210000,category:'Salary',date:monthsAgo(1),kind:'income'});
+    replies=[look({what:'income'},{what:'spending'},{what:'spending',category:'Travel'},{what:'spending',by:'category'}),says('Yes.')];
+    await ask(await visit(inside('Food')));
+    const [income,page,travel,every]=lookedUp(asked[1]).map(item=>item.found);
+    expect(income.received).toEqual([{month:monthsAgo(1).slice(0,7),total:'2100.00'}]);
+    expect([page.category,page.total,travel.category,travel.total]).toEqual(['Food','75.00','Travel','150.00']);
+    expect(every.groups.map((row:{label:string})=>row.label)).toEqual(['Travel','Food']);
+  });
+  it('sends nothing before it was given, also when a page claims that it was',async()=>{
+    const thread=await visit({},false);
+    await thread.send(question);
+    expect(thread.card).not.toBeNull();
+    await expect(askOld({merchantSummary:true,transactionDetails:true})).rejects.toThrow();
+    expect(asked).toEqual([]);
+    replies=[says('Yes.')];
+    await thread.allow();
+    expect(thread.turns[0].explanation).toBe('Yes.');
+  });
+  it('goes on without a card after a new key, also from a page that was opened before it',async()=>{
+    await visit();
+    await configure('/configuration','PUT',{provider:'openai',endpoint:'https://api.openai.com/v1/chat/completions',model:'fixture',credential:'another-key'});
+    replies=[says('Yes.')];
+    const thread=await visit({},false);
     await ask(thread);
+    expect([thread.card,thread.turns[0].explanation]).toEqual([null,'Yes.']);
+  });
+});
+
+describe('an older Android app that still sends its two switches',()=>{
+  const private_=/Union Rail|Corner Shop|Landlord/;
+  const rent=()=>createPlan(fixture.db,OWNER_LEDGER,'rent',{accountId:'owner-account',currency:'CAD',merchant:'Landlord',direction:'expense',amountMinor:90000,frequency:'monthly',startDate:after(10),endDate:null});
+  it('gets totals of any period, but no shop names and no single payments while they are off',async()=>{
+    replies=[look({what:'spending',by:'shop'},{what:'spending',by:'day',from:month.start,to:month.start},{what:'payments'},{what:'bills'}),says('Yes.')];
+    await rent();
+    expect((await askOld(off)).analysis).toBe('Yes.');
+    const [shops,oneDay,payments,bills]=lookedUp(asked[1]).map(item=>item.found);
+    expect([shops,oneDay,payments]).toEqual([{unavailable:expect.stringContaining('shop names')},{unavailable:expect.stringContaining('single payments')},{unavailable:expect.stringContaining('single payments')}]);
+    expect(bills.bills).toEqual([{date:after(10),currency:'CAD',amount:'900.00'}]);
+    expect(asked.join('')).not.toMatch(private_);
+    for(const item of facts(asked[0]).categories){expect(item).not.toHaveProperty('largest');expect(item).not.toHaveProperty('usualPayment');}
+  });
+  it('is not told which payments were at a shop when only single payments are on',async()=>{
+    const switches={merchantSummary:false,transactionDetails:true};
+    await allowOld(switches);
+    replies=[look({what:'payments'},{what:'payments',shop:'Union Rail'}),says('Yes.')];
+    await askOld(switches);
     const [all,one]=lookedUp(asked[1]).map(item=>item.found);
     expect(all.payments).toHaveLength(3);
     expect(JSON.stringify(all)).not.toMatch(private_);
@@ -226,7 +282,7 @@ describe('Ask stays inside what was allowed',()=>{
     await budget({Food:20000,Travel:60000});
     await fixture.db.prepare("INSERT INTO budget_manual_cash(ledger_id,id,name,currency,amount_minor) VALUES('personal','c','Wallet','CAD',123400)").run();
     replies=[look({what:'income'},{what:'cash'},{what:'bills'},{what:'plan'}),look({what:'spending',by:'category'},{what:'spending',category:'Travel'}),says('Yes.')];
-    await ask(await visit(inside('Food')));
+    await askOld(off,{category:'Food'});
     const first=lookedUp(asked[1]).map(item=>item.found),second=lookedUp(asked[2]).map(item=>item.found);
     expect(first.slice(0,3)).toEqual(Array(3).fill({unavailable:'This question is only about Food.'}));
     expect(first[3].categories.map((item:{name:string})=>item.name)).toEqual(['Food']);
@@ -234,6 +290,14 @@ describe('Ask stays inside what was allowed',()=>{
     expect(second[1]).toEqual({unavailable:'This question is only about Food.'});
     expect(asked[0]+JSON.stringify([first,second])).not.toMatch(/150\.00|600\.00|2100\.00|1234\.00|Salary|Wallet/);
   });
+  it('reads no cash, income or bills for one payment',async()=>{
+    replies=[look({what:'cash'},{what:'income'},{what:'bills'}),says('Yes.')];
+    await askOld(off,{more:{paymentId:'now'}});
+    expect(lookedUp(asked.at(-1)!).map(item=>Object.keys(item.found))).toEqual(Array(3).fill(['unavailable']));
+  });
+});
+
+describe('Ask stops when it is no longer allowed',()=>{
   it('reads cash and income for a question about everything',async()=>{
     await pay({id:'wage',merchant:'Employer',amount:210000,category:'Salary',date:monthsAgo(1),kind:'income'});
     await budget({Food:20000});
@@ -247,17 +311,10 @@ describe('Ask stays inside what was allowed',()=>{
 
   const revoke:Record<string,()=>Promise<unknown>>={
     'the key is removed':()=>configure('/configuration/openai','DELETE',undefined),
-    'sharing with the provider is switched off':async()=>{
-      const {web}=fixture.clients();
-      const {sharing}=await web.read();
-      await (await web.review({sharing:{...sharing[0],merchantSummary:false,transactionDetails:false}})).approve();
-    },
-    'transaction details are switched off in provider settings':()=>configure('/sharing','PUT',{enabled:false}),
+    'the consent is withdrawn in Settings':()=>consent(false),
   };
   it.each(Object.keys(revoke))('stops between two rounds and shows nothing when %s',async name=>{
-    await configure('/sharing','PUT',{enabled:true});
-    const thread=await visit({},true);
-    await allow(thread,'transactionDetails');
+    const thread=await visit();
     replies=[async()=>{await revoke[name]();return look({what:'payments'});},says('Private answer')];
     expect(await ask(thread)).toBeUndefined();
     expect(thread.turns).toEqual([]);
@@ -331,32 +388,20 @@ describe('Ask searches the web only with approved words',()=>{
       expect(asked.at(-1)).not.toMatch(/Trust me|Nine\./);
       expect(thread.turns.at(-1)?.reply).toMatchObject({answer:'I could not check.',sources:[]});
     });
-  const refused=['rent for 120.50','normal rent 1200,00','CAD 900 rent','card 12345678','usual price near my home','is mine normal','ab','x'.repeat(121),'https://example.org','me@example.org','$40 lunch','a\u202eb hours',''];
-  it('accepts only short public words from the app and from the AI',async()=>{
+  const refused=['card 12345678','4111 1111 1111 1111','ab','x'.repeat(121),'https://example.org','me@example.org','a\u202eb hours',''];
+  it('takes the words from the app and from the AI only when they hold no card, account or web address',async()=>{
     const thread=await visit();
-    thread.edit(question);
-    await thread.preview();
-    const {change}=thread.review!;
+    replies=[says('Yes.')];
+    await ask(thread);
+    const {change}=thread.sent.find(item=>item.operation==='preview') as {change:PulseText};
     const preview=(web:unknown)=>fixture.request('web',{version:1,operation:'preview',change:{...change,ask:{...change.ask!,web}}});
     expect((await preview(words)).status).toBe(200);
     for(const web of [...refused,7,null,[words]])expect((await preview(web)).status,String(web)).toBe(400);
     for(const search of refused)expect((await offer(await visit(),search)).reply?.search,search).toBeNull();
     expect(searches).toEqual([]);
   });
-  it('takes no amount without cents or in another currency either',async()=>{
-    const taken=[];
-    for(const search of ['normal rent 1,200 a month','is 12,500 a fair price','JPY 5000 dinner'])taken.push((await offer(await visit(),search)).reply?.search);
-    expect(taken).toEqual([null,null,null]);
-  });
-  it('sends again only the kinds of facts that the reviewed request had',async()=>{
-    const thread=await visit();
-    const turn=await offer(thread);
-    expect(asked[0]).not.toContain('Union Rail');
-    await allow(thread,'merchantSummary');
-    replies=[says('It opens at nine.')];
-    await thread.search(turn);
-    expect(thread.turns).toHaveLength(2);
-    expect(asked.at(-1)).not.toContain('Union Rail');
+  it.each(['normal rent 1,200 a month','M5V 3L9 coffee','$40 lunch near Union Station'])('offers "%s", with a price or a place in it',async search=>{
+    expect((await offer(await visit(),search)).reply?.search).toBe(search);
   });
   it('sends no ledger facts when permission is withdrawn during the search',async()=>{
     const thread=await visit();
@@ -402,13 +447,12 @@ describe('Ask checks what the AI said',()=>{
   });
   it('does not claim to have looked at something that was refused',async()=>{
     replies=[look({what:'payments'},{what:'spending'}),says('Yes.')];
-    expect((await ask(await visit()))?.steps.map(step=>step.what)).toEqual(['spending']);
+    expect((await askOld(off)).reply.steps.map(step=>step.what)).toEqual(['spending']);
   });
   it('uses the shop names a person grouped, in the facts and in a look-up',async()=>{
     await pay({id:'grouped',merchant:'CORNER SHOP #12',amount:500,category:'Food',date:month.start});
     await saveMerchantAlias(fixture.db,OWNER_LEDGER,{alias:'CORNER SHOP #12',canonical:'Corner Shop'});
     const thread=await visit();
-    await allow(thread,'merchantSummary');
     replies=[look({what:'spending',shop:'Corner Shop',from:month.start}),says('Yes.')];
     await ask(thread);
     expect(lookedUp(asked[1])[0].found.total).toBe('50.00');
@@ -468,13 +512,10 @@ describe('the page accepts the server’s own preview of what it asked for',()=>
   // The server repeats the request field by field and the page compares it in the same order.
   const accepted=async(thread:Visit)=>{
     replies=[says('Fine.',{search:'Union Station opening hours'})];
-    if(thread.context.evidence.budgetMode){thread.edit(question);thread.toggleBudget();await thread.preview();}
-    else{thread.edit(question);await thread.preview();}
-    expect(thread.status).toBeNull();
-    const request=thread.sent.at(-1)!;
-    expect(request.operation).toBe('preview');
-    expect(thread.review?.change).toEqual('change' in request?request.change:null);
-    await thread.confirm();
+    await thread.send(question);
+    expect(thread.status).toBe('done');
+    const [preview,confirm]=thread.sent.slice(-2) as {change:PulseText}[];
+    expect(confirm.change).toEqual(preview.change);
     expect(thread.turns.at(-1)?.explanation).toBe('Fine.');
     return thread.sent.at(-1)! as Extract<PulseRequest,{operation:'confirm'}>;
   };
@@ -494,12 +535,9 @@ describe('the page accepts the server’s own preview of what it asked for',()=>
     const third=thread.sent.at(-1) as Extract<PulseRequest,{operation:'confirm'}>;
     expect((third.change as PulseText).ask).toMatchObject({...cases[name].day?{day:month.start}:{},web:'Union Station opening hours'});
   });
-  it('for a budget question, whose amounts go only after they were switched on',async()=>{
+  it('for a budget question, with its amounts',async()=>{
     const budgetRevision=await budget({Food:20000});
     const thread=await visit({...inside('Food'),budgetMode:'tracking',budgetRevision});
-    thread.edit(question);
-    await thread.preview();
-    expect(thread.review).toBeNull();
     const request=await accepted(thread);
     expect((request.change as PulseText).ask).toMatchObject({budgetMode:'tracking',budgetRevision,budgetAmounts:{planned:20000,remaining:15500}});
     replies=[says('It opens at nine.')];
@@ -507,26 +545,19 @@ describe('the page accepts the server’s own preview of what it asked for',()=>
     expect(thread.turns.at(-1)?.explanation).toBe('It opens at nine.');
   });
   it('for shop names and single payments',async()=>{
-    await configure('/sharing','PUT',{enabled:true});
-    const thread=await visit({},true);
-    await allow(thread,'merchantSummary');
-    await allow(thread,'transactionDetails');
-    const request=await accepted(thread);
+    const request=await accepted(await visit());
     expect((request.change as PulseText).ask).toMatchObject({merchantSummary:true,transactionDetails:true});
     expect(asked.at(-1)).toContain('Union Rail');
   });
 });
 
 describe('Ask after the last review',()=>{
-  const cash=()=>fixture.db.prepare("INSERT INTO budget_manual_cash(ledger_id,id,name,currency,amount_minor) VALUES('personal','c','Wallet','CAD',123400)").run();
-  const card=async(thread:Visit)=>{
-    thread.edit(question);
-    await thread.preview();
-    return askCopy('en').outgoing('OpenAI',thread.review!.prompt);
-  };
+  // What the AI receives first for one question.
+  const sentFor=async(thread:Visit)=>{replies=[says('Yes.')];await ask(thread);return facts(asked.at(-1)!);};
   it('never sends another company’s key to the search',async()=>{
     await configure('/configuration','PUT',{provider:'deepseek',endpoint:'https://api.deepseek.com/chat/completions',model:'fixture',credential:'other-key'});
-    const revision=(await fixture.db.prepare("SELECT revision FROM ai_credentials WHERE provider='deepseek'").first<string>('revision'))!;
+    const revision=await keyRevision('deepseek');
+    await consent(true,'deepseek');
     const sentTo:string[]=[];
     vi.stubGlobal('fetch',async(url:unknown)=>{
       sentTo.push(new URL(String(url)).hostname);
@@ -539,17 +570,6 @@ describe('Ask after the last review',()=>{
     change.ask={...change.ask!,web:'Union Station opening hours'};
     await expect(send({version:1,operation:'preview',change})).rejects.toThrow();
     expect(sentTo).toEqual(['api.deepseek.com']);
-  });
-  it('names cash and received income on the card before they can be read',async()=>{
-    await budget({Food:20000});
-    await cash();
-    await pay({id:'wage',merchant:'Employer',amount:210000,category:'Salary',date:monthsAgo(1),kind:'income'});
-    expect(await card(await visit())).toMatch(/income you received.*your cash balances/);
-    const narrow=await visit({paymentId:'now'});
-    expect(await card(narrow)).not.toMatch(/cash|income/);
-    replies=[look({what:'cash'},{what:'income'},{what:'bills'}),says('Yes.')];
-    await narrow.confirm();
-    expect(lookedUp(asked.at(-1)!).map(item=>Object.keys(item.found))).toEqual(Array(3).fill(['unavailable']));
   });
   it('counts one account once, and a credit card not at all',async()=>{
     const account=(id:string)=>({id,name:id,currency:'CAD'}),observedAt=new Date().toISOString();
@@ -564,8 +584,7 @@ describe('Ask after the last review',()=>{
     await pay({id:'y',merchant:'Corner Shop',amount:2000,category:'Food',date:day(1)});
     await pay({id:'t',merchant:'Corner Shop',amount:100,category:'Food',date:today});
     const thread=await visit({selection:{...whole,from:today,to:today},periodKey:'today'});
-    await card(thread);
-    const food=facts(thread.review!.prompt).categories.find((item:{name:string})=>item.name==='Food');
+    const food=(await sentFor(thread)).categories.find((item:{name:string})=>item.name==='Food');
     expect(Number(food.last7Days)).toBeGreaterThanOrEqual(21);
     expect(food.total).toBe('1.00');
   });
@@ -582,31 +601,10 @@ describe('Ask after the last review',()=>{
   it('says that bills could not be read instead of sending none',async()=>{
     await fixture.db.prepare('DROP TABLE recurring_plans').run();
     const thread=await visit();
-    await card(thread);
-    expect(facts(thread.review!.prompt).bills).toMatch(/could not be read/);
+    expect((await sentFor(thread)).bills).toMatch(/could not be read/);
   });
   it.each([['You have CAD 450 left.',['450']],['Il reste 1\u202f234,56 $.',['1234.56']],['Il reste 45,00 $.',[]],['Quedan 1.234,56 CAD.',['1234.56']],['Quedan 1.234 CAD.',['1234']],['You have 45,000 CAD.',[]],['In 2026 you paid 2 bills.',[]]])('reads the amounts in “%s”',(answer,unchecked)=>{
     expect(askReply(JSON.stringify({answer}),'{"total":"45.00"}').unchecked).toEqual(unchecked);
-  });
-});
-
-describe('Single payments stay behind their switch',()=>{
-  it('tells no day, no short period and no single amount while the switch is off',async()=>{
-    replies=[look({what:'spending',by:'day',category:'Travel',from:month.start},{what:'spending',by:'category',from:month.start,to:month.start},{what:'spending',by:'month',from:longAgo}),says('Yes.')];
-    await ask(await visit());
-    const [byDay,oneDay,byMonth]=lookedUp(asked[1]).map(item=>item.found);
-    expect([byDay,oneDay]).toEqual(Array(2).fill({unavailable:expect.stringContaining('single payments')}));
-    expect(byMonth.groups.length).toBeGreaterThan(0);
-    for(const item of facts(asked[0]).categories){expect(item).not.toHaveProperty('largest');expect(item).not.toHaveProperty('usualPayment');}
-  });
-  it('tells them once the person has switched it on',async()=>{
-    await configure('/sharing','PUT',{enabled:true});
-    const thread=await visit({},true);
-    await allow(thread,'transactionDetails');
-    replies=[look({what:'spending',by:'day',category:'Travel',from:month.start}),says('Yes.')];
-    await ask(thread);
-    expect(lookedUp(asked[1])[0].found.groups).toEqual([{label:month.start,total:'150.00',payments:1}]);
-    expect(facts(asked[0]).categories[0].largest).toBe('150.00');
   });
 });
 

@@ -7,7 +7,7 @@ import {Pressable,StyleSheet,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {Action,Copy,DetailModal,LedgerRow,MutationStatus,Status} from '../finance/FinanceViews';
 import {useAccessibilityReturnFocus,type FocusTarget} from '../finance/accessibilityFocus';
-import type {LoadState} from '../finance/model';
+import {usable,type LoadState} from '../finance/model';
 import type {MutationState} from '../finance/contracts';
 import type {Account,AccountsData,Connection,LinkSnapshot,LunchFlowBinding,LunchFlowSelection} from './contracts';
 import type {LunchFlowActions} from './LunchFlowControls';
@@ -81,7 +81,7 @@ function AccountModals({dark,state,account,disconnect,disabled,onCloseAccount,on
 function AccountPagination({dark,data,state,onLoadMore}:{dark:boolean;data:AccountsData;state:LoadState<AccountsData>;onLoadMore():void}){
   const {t:translateUi}=useMobileLanguage();
 
-  return data.page.nextCursor?<Action dark={dark} label={translateUi("Load more accounts")} disabled={state.phase==='loading'} onPress={onLoadMore}/>:null;
+  return data.page.nextCursor?<Action dark={dark} label={translateUi("Load more accounts")} disabled={!usable(state)} onPress={onLoadMore}/>:null;
 }
 
 function ConnectionFlow({dark,link,disabled,selected,setSelected,onSelect,onCancel,onConnect}:{dark:boolean;link:LinkSnapshot|undefined;disabled:boolean;selected:string[];setSelected:React.Dispatch<React.SetStateAction<string[]>>;onSelect(ids:string[]):void;onCancel():void;onConnect(reconnect:string|null):void}){
@@ -111,7 +111,7 @@ function AccountsBody({lunchFlowActions,dark,state,data,link,disabled,lunchFlowD
   const {t:translateUi}=useMobileLanguage();
 
   const canCancel=link?.state==='linking'&&!!link.canCancel;
-  return <><Status dark={dark} state={state} onRetry={onRetry} label={translateUi("bank status")} showReadyRefresh={false}/>{message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{systemMessage(translateUi,message)}</Copy></View>:null}{canCancel?<View><Copy dark={dark}>{translateUi("Authorization has not opened yet. You can safely cancel this handoff.")}</Copy><Action dark={dark} label={translateUi("Cancel bank authorization")} disabled={state.phase!=='ready'} onPress={onCancelConnect}/></View>:null}{data?<AccountsDataSection lunchFlowActions={lunchFlowActions} dark={dark} state={state} data={data} link={link} disabled={disabled} lunchFlowDisabled={lunchFlowDisabled} selected={selected} setSelected={setSelected} onLoadMore={onLoadMore} onConnect={onConnect} onSelect={onSelect} onCancel={onCancel} onSync={onSync} onDisconnect={onDisconnect} onDisconnectActivate={onDisconnectActivate} onOpenAccount={onOpenAccount} onAccountActivate={onAccountActivate} onLunchFlowSelection={onLunchFlowSelection} onLunchFlowSync={onLunchFlowSync}/>:null}</>;
+  return <><Status dark={dark} state={state} onRetry={onRetry} label={translateUi("bank status")} showReadyRefresh={false}/>{message?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{systemMessage(translateUi,message)}</Copy></View>:null}{canCancel?<View><Copy dark={dark}>{translateUi("Authorization has not opened yet. You can safely cancel this handoff.")}</Copy><Action dark={dark} label={translateUi("Cancel bank authorization")} disabled={!usable(state)} onPress={onCancelConnect}/></View>:null}{data?<AccountsDataSection lunchFlowActions={lunchFlowActions} dark={dark} state={state} data={data} link={link} disabled={disabled} lunchFlowDisabled={lunchFlowDisabled} selected={selected} setSelected={setSelected} onLoadMore={onLoadMore} onConnect={onConnect} onSelect={onSelect} onCancel={onCancel} onSync={onSync} onDisconnect={onDisconnect} onDisconnectActivate={onDisconnectActivate} onOpenAccount={onOpenAccount} onAccountActivate={onAccountActivate} onLunchFlowSelection={onLunchFlowSelection} onLunchFlowSync={onLunchFlowSync}/>:null}</>;
 }
 
 function useAccountInteractions(state:LoadState<AccountsData>,onDisconnect:(id:string)=>void){
@@ -141,7 +141,7 @@ export function AccountsView(props:AccountsProps) {
   const {selected,setSelected,account,setAccount,disconnect,setDisconnect,confirmDisconnect}=useAccountInteractions(state,onDisconnect);
   const {remember:rememberAccount}=useAccessibilityReturnFocus(!!account&&state.phase!=='locked');
   const {remember:rememberDisconnect}=useAccessibilityReturnFocus(!!disconnect&&state.phase!=='locked');
-  const disabled=state.phase!=='ready'||mutation.blocked||mutation.status==='revision_conflict'||link?.state==='reconciliation_required';
+  const disabled=!usable(state)||mutation.blocked||mutation.status==='revision_conflict'||link?.state==='reconciliation_required';
   const lunchFlowDisabled=disabled||lunchFlow.busy;
   const message=linkMessage(link);
   return <View style={styles.section}>

@@ -59,10 +59,10 @@ function ImportRows({dark,controller,rows,draftReady}:{dark:boolean;controller:T
  const {t}=useMobileLanguage();
  const data=rows.data;
  if(!data)return null;
- const disabled=!draftReady||!ready(rows.phase);
+ const disabled=!draftReady||!ready(rows);
  return <>
   {data.items.map(row=><ImportRow key={row.rowId} dark={dark} controller={controller} row={row} disabled={disabled}/>)}
-  {data.items.length<data.total?<Action dark={dark} label={t("Load more import rows")} disabled={rows.phase==='loading'} onPress={()=>{void controller.loadRows(true);}}/>:null}
+  {data.items.length<data.total?<Action dark={dark} label={t("Load more import rows")} disabled={!ready(rows)} onPress={()=>{void controller.loadRows(true);}}/>:null}
  </>;
 }
 
@@ -95,7 +95,7 @@ function PreviewSummary({dark,controller,snapshot,rows}:Pick<PreviewProps,'dark'
     <Text style={[pulseText.amount,{color:p.accent}]}>{snapshot.selectedRowCount} {translateUi("selected")} · {snapshot.rowCount} {translateUi(snapshot.rowCount===1?'row':'rows')}</Text>
     {snapshot.expiresAt?<PreviewExpiry dark={dark} expiresAt={snapshot.expiresAt}/>:null}
   </View>
-  {!destination&&ready(rows.phase)&&ready(controller.accounts.current().phase)?<Copy dark={dark} error>{fileCopy(language,'stale')}</Copy>:null}
+  {!destination&&ready(rows)&&ready(controller.accounts.current())?<Copy dark={dark} error>{fileCopy(language,'stale')}</Copy>:null}
  </>;
 }
 
@@ -221,7 +221,7 @@ export function FilesView({dark,controller,operationId,onReview}:Props&{onReview
  const state=controller.files.current(),snapshot=state.data;
  const rows=controller.rows.current(),accounts=controller.accounts.current();
  const [account,setAccount]=useState(''),[confirm,setConfirm]=useState(false);
- const canUse=ready(state.phase)&&!blocked(controller);
+ const canUse=ready(state)&&!blocked(controller);
  const draftReady=canUse&&snapshot?.importState==='ready';
  const [importing,setImporting]=useState(true);
  const showReadyRefresh=!useToolsRefresh(controller,confirm,()=>Promise.all([controller.loadFiles(true),controller.loadAccounts(true)]));

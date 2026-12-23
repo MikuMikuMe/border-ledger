@@ -63,7 +63,7 @@
   font: inherit;
   text-align: start;
 }
-.ledger-review-record:hover { background: var(--action-soft); }
+@media (hover: hover) { .ledger-review-record:hover { background: var(--action-soft); } }
 .ledger-review-merchant { font-weight: 600; overflow-wrap: anywhere; }
 .ledger-review-reason { grid-column: 1 / 3; grid-row: 2; color: var(--review); font-size: .875rem; overflow-wrap: anywhere; }
 .ledger-review-record svg { grid-column: 3; grid-row: 1; margin-top: .15rem; color: var(--action); }
@@ -119,7 +119,8 @@
   .transaction-entry > .section-heading .filter-search { flex-basis: 100%; }
 }
 
-.activity-record:hover, .activity-record:focus-within { background: var(--action-soft); }
+.activity-record:focus-within { background: var(--action-soft); }
+@media (hover: hover) { .activity-record:hover { background: var(--action-soft); } }
 .activity-record .category-tile { flex: 0 0 44px; }
 .activity-actions, .activity-payment { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .activity-actions { justify-content: space-between; }

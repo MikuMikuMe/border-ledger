@@ -40,11 +40,11 @@ const textStyle=(tree:any,label:string)=>{
 };
 
 describe('About screen light theme typography',()=>{
-  it('keeps section headings and body copy at their intended hierarchy',()=>{
+  it('keeps the single consent paragraph without repeated heading or lead text',()=>{
     const tree=render();
-    expect(textStyle(tree,'Designed around consent')).toMatchObject({
-      color:'#092324',fontFamily:'Manrope-700',fontSize:20,marginTop:18,
-    });
+    const labels=tree.root.findAllByType('Text').map((item:any)=>item.props.children);
+    expect(labels).not.toContain('Designed around consent');
+    expect(labels).not.toContain('A private workspace for understanding cross-border spending without turning every decision into a dashboard.');
     const consentCopy='Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. '
       +'Financial data stays locked whenever the owner session is unavailable.';
     expect(textStyle(tree,consentCopy)).toMatchObject({

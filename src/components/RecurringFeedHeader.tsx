@@ -29,6 +29,8 @@ const sourceNotices: Partial<Record<RecurringPage['state'], Notice>> = {
 };
 
 function providerMessage({ status, page, hasSnapshot }: HeaderProps): Notice | undefined {
+  // A reload with a snapshot already on screen keeps the ready notice; only a first load speaks.
+  if (status === 'loading' && hasSnapshot) return undefined;
   if (status !== 'ready') return feedNotices[status];
   const state = page?.state ?? 'unavailable';
   if (state !== 'error') return sourceNotices[state];

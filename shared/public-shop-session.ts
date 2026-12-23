@@ -2,6 +2,8 @@ import {isPreview,matches,parseProof,type PulseBridgeResponse,type PulseRequest}
 import {invalidPreference} from './pulse-preferences';
 import {publicEvidence,publicName,publicPrompt,purposes,regions,validUntil,type PublicEvidence,type PublicQuery,type Topic} from './public-shop';
 import {toolMessages,type PulseToolDisclosure} from './pulse-tools';
+import type {AiConsentStore} from './ai-consent';
+import {mayUseAi,type AiConsentQuestion} from './ai-consent-ui';
 
 type Send=(body:PulseRequest,signal:AbortSignal)=>Promise<PulseBridgeResponse>;
 type Owner={userId:string;ledgerId:string};
@@ -63,9 +65,11 @@ export class PublicShopSession {
   private cache?:{key:string;evidence:PublicEvidence};
   private pending?:{controller:AbortController;paid:boolean};
   private timer?:ReturnType<typeof setTimeout>;
+  private consent?:{store:AiConsentStore;prompt:AiConsentQuestion['prompt'];labels:AiConsentQuestion['labels']};
   constructor(private send:Send,private render:()=>void,private owner?:Owner,identityOnly=false){
     if(identityOnly)this.input.topic='identity';
   }
+  setConsent(consent:NonNullable<PublicShopSession['consent']>){this.consent=consent;}
   get busy(){return Boolean(this.pending);}
   get ready(){
     const {name,region,topic,offerConsent}=this.input;
@@ -132,9 +136,28 @@ export class PublicShopSession {
     if(review)this.display(review.key,finding(reply,review));
     else this.preview(reply,change);
   }
+  private async allowed(review:Review|undefined){
+    if(!this.consent)return true;
+    // Preview carries the real revision; without one there is nothing to save
+    // a yes against, so ask after the preview instead of guessing.
+    if(!review)return true;
+    try{
+      const ok=await mayUseAi(this.consent.store,{provider:review.plan.provider,revision:review.plan.configurationRevision,prompt:this.consent.prompt,labels:this.consent.labels});
+      return ok&&this.review===review;
+    }catch{
+      if(this.review===review)this.status='unavailable';
+      return false;
+    }
+  }
+  private async granted(review:Review){
+    if(!this.consent)return true;
+    return this.allowed(review);
+  }
   async submit(){
     if(this.busy||!this.ready)return;
     const review=this.review;
+    // Gate first (sync when no consent is wired), then preview-or-confirm.
+    if(this.consent&&review&&!await this.granted(review))return;
     this.dispose();
     const change=review?.change??this.change();
     const controller=new AbortController();

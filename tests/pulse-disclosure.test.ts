@@ -26,13 +26,16 @@ describe('Pulse authority failure',()=>{
     ['web owner disabled',"UPDATE users SET status='disabled' WHERE id='second'"],
     ['mobile grant removed',"UPDATE owner_session_families SET scope_json='[]' WHERE id='second-family'"],
     ['web provider changed',"UPDATE ai_credentials SET revision='changed' WHERE user_id='second'"],
-    ['mobile settings changed',"INSERT INTO pulse_settings(ledger_id,user_id,revision) VALUES('second-ledger','second',2)"],
+    ['mobile settings changed',"UPDATE pulse_settings SET revision=2 WHERE ledger_id='second-ledger'"],
   ])('withholds the disclosure after %s',async (scenario,change)=>{
     const {db,close}=createSqliteD1Fixture();
     try {
       const {env,tokens}=await seedRouteTenants(db);
       await db.prepare(`INSERT INTO ai_credentials(ledger_id,user_id,provider,revision,endpoint,model,ciphertext,iv)
         VALUES('second-ledger','second','openai','test','https://api.openai.com/v1/chat/completions','test','sealed','iv')`).run();
+      // The saved one-time consent, so the preview reaches the summary read.
+      await db.prepare("INSERT INTO pulse_settings(ledger_id,user_id) VALUES('second-ledger','second') ON CONFLICT DO NOTHING").run();
+      await db.prepare("INSERT INTO pulse_sharing VALUES('second-ledger','second','openai','test',1,1)").run();
       let fired=false;
       const DB=afterSummaryRead(db,async()=>{await db.prepare(change).run();fired=true;});
       const web=scenario.startsWith('web');

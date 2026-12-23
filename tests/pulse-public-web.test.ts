@@ -9,17 +9,23 @@ import {march,february,report,prior,today} from './fixtures/pulse-chart';
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 const identity={userId:march.ownerId,ledgerId:march.ledgerId};
 const context={identity,evidence:{selection:march},detailsAllowed:false};
-const settings={...identity,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,memory:[],sharing:[]};
+const sharing=[{provider:'openai',configurationRevision:'synthetic-revision',merchantSummary:true,transactionDetails:true}];
+const settings={...identity,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,memory:[],sharing};
 const rootEl=document.createElement('div');
 document.body.append(rootEl);
 let root:ReturnType<typeof createRoot>;
-afterEach(()=>{act(()=>root?.unmount());vi.useRealTimers();});
-async function openShop(send?:(body:string)=>Promise<string>){
+afterEach(()=>{act(()=>root?.unmount());vi.useRealTimers();vi.restoreAllMocks();});
+async function openShop(send?:(body:string)=>Promise<string>,options:{consent?:boolean;answer?:boolean}={}){
   const requests:{operation:string}[]=[];
+  const consented=options.consent??true;
+  const activeSharing=consented?sharing:[];
+  const activeSettings={...settings,sharing:activeSharing};
   const api=async(path:string,init?:RequestInit)=>{
     if(path.startsWith('/api/reports/'))return path.includes(march.from)?report(march,today):report(february,prior);
     const req=JSON.parse(String(init?.body));
-    if(req.operation==='read')return {version:1,operation:'read',settings};
+    if(req.operation==='read')return {version:1,operation:'read',settings:activeSettings};
+    if(req.operation==='preview'&&req.change.kind==='edit')return {version:1,operation:'preview',...identity,proof:{previewHash:'a'.repeat(64),nonce:'b'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+60},disclosure:req.change};
+    if(req.operation==='edit')return {version:1,operation:'edit',settings:{...activeSettings,revision:2,sharing:[req.change.sharing]}};
     requests.push(req);
     if(send)return {...JSON.parse(await send(String(init?.body))),...identity};
     throw Error('offline');
@@ -97,6 +103,7 @@ it('keeps Stop reachable, then focuses the disclosure without arming a paid acti
   expect(document.activeElement?.textContent).toBe('Stop');
   await release();
   expect(document.activeElement).toBe(rootEl.querySelector('.public-finding strong'));
+  expect(rootEl.querySelector('.public-shop details pre')?.textContent).toBeTruthy();
   await press('Cancel');
   expect(document.activeElement?.textContent).toBe('Review search');
   expect(name.value).toBe('Page One');
@@ -147,4 +154,34 @@ it('returns to the result title after explicit confirmation and on a cache hit',
   await press('Review search');
   expect(document.activeElement?.textContent).toBe('Founded · 1976');
   expect(requests.map(r=>r.operation)).toEqual(['preview','confirm','preview']);
+});
+
+it('asks once before a paid request when provider consent is not saved, and sends nothing on no',async()=>{
+  vi.spyOn(window,'confirm').mockImplementation(()=>false);
+  const probePath='../mobile/qa/public-pulse.js';
+  const {createPublicProbe}=await import(probePath);
+  const reply=createPublicProbe({id:'comparison-focus'});
+  const shop=await openShop(async body=>reply(body),{consent:false});
+  shop.type('Page One');
+  shop.chooseRegion();
+  await shop.press('Review search');
+  expect(shop.requests.map(r=>r.operation)).toEqual(['preview']);
+  await shop.press('Search once');
+  expect(shop.requests.map(r=>r.operation)).toEqual(['preview']);
+  expect(window.confirm).toHaveBeenCalledTimes(1);
+});
+
+it('asks once, saves the yes, then sends; a second search asks no question',async()=>{
+  vi.spyOn(window,'confirm').mockImplementation(()=>true);
+  const probePath='../mobile/qa/public-pulse.js';
+  const {createPublicProbe}=await import(probePath);
+  const reply=createPublicProbe({id:'comparison-focus'});
+  const shop=await openShop(async body=>reply(body),{consent:false});
+  shop.type('Page One');
+  shop.chooseRegion();
+  await shop.press('Review search');
+  await shop.press('Search once');
+  expect(shop.requests.map(r=>r.operation)).toEqual(['preview','confirm']);
+  expect(window.confirm).toHaveBeenCalledTimes(1);
+  expect(document.activeElement?.textContent).toBe('Founded · 1976');
 });

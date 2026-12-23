@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Check,ChevronRight} from 'lucide-react';
 import {alertImpact,linkImpact,reviewCopy} from '../../shared/i18n/pulse-review';
 import type {readWebReview} from '../../worker/web-review';
@@ -11,6 +11,7 @@ import {CategoryTile} from './CategoryIcon';
 import {PulseSheet} from './PulseControls';
 import './review-alerts.css';
 import {useRouteRevision} from '../workspace-refresh';
+import {ArrivalAnnouncement,useRowArrivals} from './RowArrivals';
 
 type Page=Awaited<ReturnType<typeof readWebReview>>;
 type Alert=Page['items'][number];
@@ -101,7 +102,7 @@ function usePayment(item:Alert) {
 function AlertRow({item,open}:{item:Alert;open():void}){
   const payment=usePayment(item);
   const {language}=useWebLanguage();
-  return <li><button type="button" className="review-alert" onClick={open}>
+  return <li data-row-id={item.eventId}><button type="button" className="review-alert" onClick={open}>
     <CategoryTile category={{name:item.annotation?.category??reviewCopy(language,'alert')}}/>
     <span className="review-payment"><strong><bdi>{payment.merchant}</bdi></strong>
       <span className="review-number"><bdi>{payment.amount}</bdi></span>
@@ -292,14 +293,26 @@ function EvidenceSheet(props:SheetProps) {
 function FeedStatus({feed}:{feed:Feed}){
   const {language}=useWebLanguage();
   const {data,phase,load}=feed;
-  if(phase==='loading')return <p role="status">{reviewCopy(language,'waiting')}</p>;
+  // A reload with alerts already on screen adds no line above them.
+  if(phase==='loading'&&!data)return <p role="status">{reviewCopy(language,'waiting')}</p>;
+  if(phase==='loading')return null;
   if(phase==='unavailable')return <div role="alert">{reviewCopy(language,'unavailable')}
     <button type="button" className="text-button" onClick={()=>void load()}>{reviewCopy(language,'reload')}</button></div>;
   return data?.page.nextCursor?<button type="button" className="text-button" onClick={()=>void load(data.page.nextCursor)}>{reviewCopy(language,'more')}</button>:null;
 }
 
-function AlertList({items,onSelect}:{items:Alert[];onSelect(item:Alert):void}){
-  return <ul className="ledger-review-list">{items.map(item=><AlertRow key={item.eventId} item={item} open={()=>onSelect(item)}/>)}</ul>;
+function AlertList({items,onSelect,kinds}:{items:Alert[];onSelect(item:Alert):void;kinds?:'live'|'history'}){
+  const {language}=useWebLanguage();
+  const rows=useMemo(()=>items.map(item=>({id:item.eventId,item})),[items]);
+  // Alerts open rows on a refresh, like payments. History and the first load never animate.
+  const arrivals=useRowArrivals({rows:kinds==='live'?rows:[],viewKey:kinds??'plain',reason:kinds==='live'?'refresh':'initial',locale:language,
+    same:(a,b)=>a.item.revision===b.item.revision&&a.item.state===b.item.state});
+  if(!kinds)return <ul className="ledger-review-list">{items.map(item=><AlertRow key={item.eventId} item={item} open={()=>onSelect(item)}/>)}</ul>;
+  const shown=kinds==='live'?arrivals.rows:rows;
+  return <>
+    {kinds==='live'&&<ArrivalAnnouncement announcement={arrivals.announcement}/>}
+    <ul ref={kinds==='live'?arrivals.hostRef as React.RefObject<HTMLUListElement>:undefined} className="ledger-review-list">{shown.map(({item})=><AlertRow key={item.eventId} item={item} open={()=>onSelect(item)}/>)}</ul>
+  </>;
 }
 
 function openRecordHandler(record:Transaction|undefined,close:()=>void,onOpen:(row:Transaction)=>void){
@@ -315,10 +328,11 @@ export function ReviewAlerts({api,feed,onChanged,transactions,onOpen}:Actions&{t
   const record=transactions.find(row=>row.id===selected?.transactionId);
   const close=()=>setSelected(undefined);
   return <>
-    <AlertList items={items.filter(item=>item.state==='needs_review')} onSelect={setSelected}/>
-    {history.length>0&&<><h3>{reviewCopy(language,'history')}</h3><AlertList items={history} onSelect={setSelected}/></>}
+    <AlertList items={items.filter(item=>item.state==='needs_review')} onSelect={setSelected} kinds="live"/>
+    {history.length>0&&<><h3>{reviewCopy(language,'history')}</h3><AlertList items={history} onSelect={setSelected} kinds="history"/></>}
     <FeedStatus feed={feed}/>
     {selected&&<EvidenceSheet selected={selected} api={api} feed={feed} onChanged={onChanged} close={close}
       openRecord={openRecordHandler(record,close,onOpen)}/>}
   </>;
 }
+

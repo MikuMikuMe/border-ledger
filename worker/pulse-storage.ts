@@ -14,6 +14,7 @@ export const pulseSchemaProjections = [
   'SELECT ledger_id,user_id,default_screen,learning_paused,reminders_disabled,forget_generation,revision FROM pulse_settings LIMIT 0',
   'SELECT ledger_id,user_id,item_id,kind,origin,value_json,created_at,last_used_at,expires_at,revision FROM pulse_memory LIMIT 0',
   'SELECT ledger_id,user_id,provider,configuration_revision,purpose,decision_hash,expires_at,consumed_at FROM pulse_permissions LIMIT 0',
+  'SELECT ledger_id,user_id,provider,nonce,preview_hash,expires_at,consumed_at FROM pulse_provider_nonces LIMIT 0',
   'SELECT ledger_id,user_id,operation_id,kind,preview_hash,before_revision,after_revision,undo_json,applied_at,undone_at FROM pulse_review_operations LIMIT 0',
 ] as const;
 

@@ -1,19 +1,24 @@
 import { systemMessage } from '../../shared/i18n';
 import { useWebLanguage } from '../i18n/web-language';
+import {receiptItemsLabel} from '../../shared/i18n/receipt-items';
+import type {ReceiptReading,ReadItem} from '../../shared/receipt-items';
 import {useEffect,useRef,useState} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {ScanLine} from 'lucide-react';
 import {receiptLabel} from '../../shared/i18n/receipt';
 import {localReceipt,receiptReview} from '../domain/receipt-review';
 import './receipt-scan.css';
-import {receiptImageConsentMessage,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../domain/receipt';
+import {receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../domain/receipt';
 import workerUrl from 'tesseract.js/dist/worker.min.js?url';
 import coreUrl from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url';
 import languageUrl from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url';
 import {ReceiptOcrSettings,type OcrConfiguration} from './ReceiptOcrSettings';
+import {webPulsePreferences} from '../pulse-preferences';
+import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
+import {mayUseAi} from '../../shared/ai-consent-ui';
 
 type Configuration={provider:string;model:string;revision:string};
-type Props={api:LedgerApi;disabled:boolean;onBegin():void;onBusy(value:boolean):void;onResult(value:ReceiptSuggestion,clearMissingDate?:boolean,clearMissingAmount?:boolean):void};
+type Props={api:LedgerApi;disabled:boolean;onBegin():void;onBusy(value:boolean):void;onResult(value:ReceiptSuggestion,clearMissingDate?:boolean,clearMissingAmount?:boolean,reading?:ReceiptReading):void;onItems?(reading:ReceiptReading):void};
 async function recognize(file:File,signal:AbortSignal) {
   const {createWorker}=await import('tesseract.js');
   signal.throwIfAborted();
@@ -48,10 +53,22 @@ function validConfigurations(value:unknown):Configuration[] {
   return Array.isArray(value.configurations)?value.configurations.filter(validConfiguration):[];
 }
 function validImage(file:File) {return file.type.startsWith('image/') && file.size<=10*1024*1024;}
-function confirmedProvider(configurations:Configuration[],provider:string,text:string,t:ReturnType<typeof useWebLanguage>["t"]) {
+async function confirmedProvider(api:Props['api'],configurations:Configuration[],provider:string,text:string,language:ReturnType<typeof useWebLanguage>['language'],t:ReturnType<typeof useWebLanguage>["t"]) {
   const chosen=configurations.find(item=>item.provider===provider);
   if(!chosen || !text)return null;
-  return window.confirm(t("Send the recognized receipt text and your active category names to {provider} ({model}) for interpretation? The text may contain sensitive information.", chosen))?chosen:null;
+  const allowed=await mayUseAi(createAiConsentStore(webPulsePreferences(api)),{
+    provider:chosen.provider,revision:chosen.revision,
+    prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),
+    labels:{title:t('Allow AI?'),message:aiConsentMessage(chosen.provider,language),allow:t('Allow'),cancel:t('Cancel')},
+  });
+  return allowed?chosen:null;
+}
+async function allowedToSend(api:Props['api'],chosen:{provider:string;revision:string},language:ReturnType<typeof useWebLanguage>['language'],t:ReturnType<typeof useWebLanguage>["t"]) {
+  return mayUseAi(createAiConsentStore(webPulsePreferences(api)),{
+    provider:chosen.provider,revision:chosen.revision,
+    prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),
+    labels:{title:t('Allow AI?'),message:aiConsentMessage(chosen.provider,language),allow:t('Allow'),cancel:t('Cancel')},
+  });
 }
 function ScanPicker({disabled,again,onSelect,onCancel}:{disabled:boolean;again:boolean;onSelect(file:File):void;onCancel():void}) {
   const { t,language } = useWebLanguage();
@@ -78,11 +95,12 @@ function hasAiOptions(text:string,configurations:Configuration[]) {return !!text
 function imageBase64(file:File):Promise<string> {
   return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error());reader.onload=()=>{const value=reader.result;if(typeof value!=='string' || !value.includes(','))reject(new Error());else resolve(value.slice(value.indexOf(',')+1));};reader.readAsDataURL(file);});
 }
-export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
+export function ReceiptScan({api,disabled,onBegin,onBusy,onResult,onItems}:Props) {
   const { t, language } = useWebLanguage();
   const [text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState<ScanMessage>('');
   const [configurations,setConfigurations]=useState<Configuration[]>([]),[provider,setProvider]=useState('');
   const [ocrConfiguration,setOcrConfiguration]=useState<OcrConfiguration|null>(null);
+  const [reading,setReading]=useState<ReceiptReading|null>(null);
   const image=useRef<File|null>(null);
   const ocrConfigurationRef=useRef<OcrConfiguration|null>(null);
   const active=useRef(0),recognition=useRef<AbortController|null>(null);
@@ -91,7 +109,10 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
   const conflict=typeof message!=='string' && message.amountConflict;
   function clearScan() {
     active.current++;recognition.current?.abort();recognition.current=null;image.current=null;
-    setText('');setPreview(null);setConfigurations([]);setMessage('');setBusy(false);
+    setText('');setPreview(null);setReading(null);setConfigurations([]);setMessage('');setBusy(false);
+  }
+  function acceptReading(value:ReceiptReading|undefined) {
+    if(value){setReading(value);onItems?.(value);}
   }
   function enterManually() {
     clearScan();
@@ -124,21 +145,27 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
     if(!image.current && !options.length)setText('');
   }
   async function improve() {
-    const chosen=confirmedProvider(configurations,provider,text,t);if(!chosen)return;
+    let chosen:Configuration|null=null;
+    try {chosen=await confirmedProvider(api,configurations,provider,text,language,t);}
+    catch {setMessage('Your AI settings could not be read, so nothing was sent. Check the connection and try again.');return;}
+    if(!chosen)return;
     const token=++active.current;setBusy(true);setMessage('');
-    try {const result=receiptReview(await api<{suggestion:ReceiptSuggestion;amountConflict:boolean}>('/api/analysis/receipt',{method:'POST',body:JSON.stringify({provider:chosen.provider,configurationRevision:chosen.revision,text,confirmed:true})}));if(token===active.current){onResult(result.suggestion,false,result.amountConflict);setMessage({amountConflict:result.amountConflict,deletionRequested:null});}}
+    try {const result=receiptReview(await api<{suggestion:ReceiptSuggestion;amountConflict:boolean;receipt?:ReceiptReading}>('/api/analysis/receipt',{method:'POST',body:JSON.stringify({provider:chosen.provider,configurationRevision:chosen.revision,text,confirmed:true,items:true})}));if(token===active.current){acceptReading(result.receipt);onResult(result.suggestion,false,result.amountConflict,result.receipt);setMessage({amountConflict:result.amountConflict,deletionRequested:null});}}
     catch {if(token===active.current)setMessage('AI interpretation was unavailable. Your local suggestions are still here.');}
     finally {if(token===active.current){setConfigurations([]);if(!image.current)setText('');setBusy(false);}}
   }
   async function analyzeImage() {
     const chosen=ocrConfiguration,file=image.current;if(!chosen || !file)return;
     if(!['image/jpeg','image/png'].includes(file.type) || file.size>Math.floor(5*1024*1024*3/4)){setMessage('Choose a JPEG or PNG under 3.75 MB for provider analysis.');return;}
-    if(!window.confirm(`${t('Send receipt image?')}\n\n${receiptImageConsentMessage(chosen,language)}`))return;
+    let allowed=false;
+    try {allowed=await allowedToSend(api,chosen,language,t);}
+    catch {setMessage('Your AI settings could not be read, so nothing was sent. Check the connection and try again.');return;}
+    if(!allowed)return;
     const token=++active.current;setBusy(true);setMessage('');
     try {
       const encoded=await imageBase64(file);if(token!==active.current)return;
-      const result=receiptReview(await api<{suggestion:ReceiptSuggestion;deletionRequested:boolean|null;amountConflict:boolean}>('/api/analysis/ocr/scan',{method:'POST',body:JSON.stringify({configurationRevision:chosen.revision,image:encoded,contentType:file.type,text,confirmed:true})}));
-      if(token===active.current){onResult(result.suggestion,false,result.amountConflict);setMessage({amountConflict:result.amountConflict,deletionRequested:result.deletionRequested});}
+      const result=receiptReview(await api<{suggestion:ReceiptSuggestion;deletionRequested:boolean|null;amountConflict:boolean;receipt?:ReceiptReading}>('/api/analysis/ocr/scan',{method:'POST',body:JSON.stringify({configurationRevision:chosen.revision,image:encoded,contentType:file.type,text,confirmed:true,items:true})}));
+      if(token===active.current){acceptReading(result.receipt);onResult(result.suggestion,false,result.amountConflict,result.receipt);setMessage({amountConflict:result.amountConflict,deletionRequested:result.deletionRequested});}
     } catch {if(token===active.current)setMessage(chosen.provider==='azure'?'Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.':'Provider analysis was unavailable. Your local suggestions are still here.');}
     finally {if(token===active.current){image.current=null;if(!configurations.length)setText('');setBusy(false);}}
   }
@@ -152,12 +179,27 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult}:Props) {
   return <div className="receipt-scan" data-conflict={conflict||undefined} ref={form}>
     <ScanPicker disabled={disabled||busy} again={!!preview} onSelect={file=>{void scan(file);}} onCancel={enterManually}/>
     {preview?<p className="receipt-preview"><strong>{receiptLabel(language,'review')}</strong> { [preview.merchant,preview.date,preview.amount,preview.currency].filter(Boolean).join(' · ') }</p>:null}
+    {reading&&reading.items.length?<ReceiptItemsList items={reading.items} language={language}/>:null}
     <ScanStatus busy={busy} message={message}/>
     {busy||message?<button type="button" className="receipt-manual" disabled={disabled} onClick={enterManually}>
       {conflict?receiptLabel(language,'verify'):t('Enter manually')}
-    </button>:<p>{t('For a clearer scan, keep the receipt flat, in focus, and evenly lit.')} {receiptLabel(language,'privacy')}</p>}
+    </button>:<p>{t('For a clearer scan, keep the receipt flat, in focus, and evenly lit.')}</p>}
     <ReceiptOcrSettings api={api} disabled={disabled||busy} onConfiguration={updateOcrConfiguration}/>
     {image.current && ocrConfiguration?<button type="button" disabled={disabled||busy} onClick={()=>{void analyzeImage();}}>{t("Analyze receipt image")}</button>:null}
     {hasAiOptions(text,configurations)?<AiControls configurations={configurations} provider={provider} disabled={disabled||busy} onProvider={setProvider} onImprove={()=>{void improve();}}/>:null}
+  </div>;
+}
+function ReceiptItemsList({items,language}:{items:ReadItem[];language:ReturnType<typeof useWebLanguage>['language']}) {
+  return <div className="receipt-items-list">
+    <h3>{receiptItemsLabel(language,'Items')}</h3>
+    <ul>
+      {items.map((item,index)=><li key={index}>
+        <span className="receipt-item-name">{item.name}</span>
+        {!item.sure?<span className="receipt-item-notsure"> · {receiptItemsLabel(language,'Not sure')}</span>:null}
+        {item.printed!==item.name?<span className="receipt-item-printed"> · {receiptItemsLabel(language,'Printed as')} {item.printed}</span>:null}
+        {item.quantity!==null?<span className="receipt-item-quantity"> · {item.quantity} {item.unit??''}</span>:null}
+        <span className="receipt-item-amount">{item.amount??receiptItemsLabel(language,'No amount printed')}</span>
+      </li>)}
+    </ul>
   </div>;
 }
