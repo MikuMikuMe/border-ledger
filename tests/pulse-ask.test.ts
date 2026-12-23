@@ -285,6 +285,19 @@ describe('Pulse Ask field',()=>{
     await done;
     expect([thread.draft,thread.outgoing]).toEqual(['And next month?','Why the increase?']);
   });
+  it('shows a failed question once, in the field, when nothing new was typed',async()=>{
+    const {thread,done,answer}=await approved();
+    answer(Error('offline'));
+    await done;
+    expect([thread.draft,thread.outgoing]).toEqual(['Why the increase?','']);
+  });
+  it('does not show a stopped question twice either',async()=>{
+    const {thread,done,answer}=await approved();
+    thread.stop();
+    answer(Error('offline'));
+    await done;
+    expect([thread.draft,thread.outgoing]).toEqual(['Why the increase?','']);
+  });
 });
 describe('Pulse Ask declined notes',()=>{
   async function answered(notes:string[]){

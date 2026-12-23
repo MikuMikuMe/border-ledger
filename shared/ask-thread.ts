@@ -268,10 +268,11 @@ export class AskThread {
     this.giveBack();
   }
   // Never over a next question that was typed meanwhile. The unanswered one then stays above the field.
+  // If the field already holds this same question, the bubble above it would say it twice.
   private giveBack(){
-    if(!this.outgoing||this.draft)return;
-    this.draft=this.outgoing;
-    this.outgoing='';
+    if(!this.outgoing)return;
+    if(this.draft===this.outgoing)this.outgoing='';
+    else if(!this.draft){this.draft=this.outgoing;this.outgoing='';}
   }
   edit(value:string){
     returns.delete(this.context.evidence);
