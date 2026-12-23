@@ -122,7 +122,7 @@ describe('wealth web view', () => {
       await clickButton(view.node, 'Save event');
       await clickButton(view.node, 'Cash flow');
       expect(view.node.textContent).toContain('Money inUS$25.00 USD');
-      expect(view.node.textContent).toContain('+US$25.00 USD');
+      expect(view.node.textContent).toMatch(/\+USD\s25\.00/);
       expect(view.node.querySelectorAll('.wealth-cashflow-panel tbody tr')).toHaveLength(1);
     } finally { view.close(); }
   });

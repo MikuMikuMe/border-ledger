@@ -32,7 +32,7 @@ async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unkno
     .map((node:{props:{accessibilityLabel:string}})=>node.props.accessibilityLabel);
   const focus=(active:boolean)=>act(async()=>{tree.update(element(active));});
   // The monthly analysis starts folded under the conversation, on first opening and after a result.
-  const monthly=()=>act(async()=>{const opening=labels().find(label=>label===fold||label.includes('月次'));if(opening)control(opening).props.onPress();});
+  const monthly=()=>act(async()=>{const opening=labels().find((label:string)=>label===fold||label.includes('月次'));if(opening)control(opening).props.onPress();});
   if(unfold)await monthly();
   return {control,enter,press,text,labels,focus,monthly,unmount:()=>act(()=>tree.unmount())};
 }
