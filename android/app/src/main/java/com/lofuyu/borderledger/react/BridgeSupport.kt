@@ -36,7 +36,7 @@ internal class BridgeSupport(private val runtime: NativeServiceRuntime) {
                 if (owner) check(runtime.currentGeneration() == generation && runtime.container.ownerSessionManager.state.value is OwnerSessionState.SignedIn)
                 promise.resolve(nativeValue(result))
             } catch (_: CancellationException) {
-                promise.reject("interrupted", "The native operation was interrupted. Query its operation ID before continuing.")
+                promise.reject("interrupted", "The action was interrupted. Check whether your change was saved before you continue.")
             } catch (error: Exception) { rejectFailure(promise, error) }
         }
     }
@@ -63,9 +63,9 @@ internal class BridgeSupport(private val runtime: NativeServiceRuntime) {
             is com.lofuyu.borderledger.review.ReviewRevisionConflict,
             is com.lofuyu.borderledger.wealth.WealthRevisionConflict -> "revision_conflict|Refresh before saving."
             is com.lofuyu.borderledger.wealth.WealthAuthorizationRequired -> "wealth_scope_required|Wealth access changed. Sign in again to continue."
-            is com.lofuyu.borderledger.accounts.AccountRequestRejected -> "request_rejected|The server rejected this request. Refresh the data and review before trying again."
-            is com.lofuyu.borderledger.wealth.WealthRequestRejected -> "request_rejected|The server rejected this request. Refresh the data and review before trying again."
-            else -> "native_unavailable|The native service could not complete the request. Reconcile submitted operations before continuing."
+            is com.lofuyu.borderledger.accounts.AccountRequestRejected -> "request_rejected|This change was not accepted. Refresh, check the details, then try again."
+            is com.lofuyu.borderledger.wealth.WealthRequestRejected -> "request_rejected|This change was not accepted. Refresh, check the details, then try again."
+            else -> "native_unavailable|The request could not be completed. Check whether your change was saved before you continue."
         }
         val separator = failure.indexOf('|')
         promise.reject(failure.substring(0, separator), failure.substring(separator + 1))

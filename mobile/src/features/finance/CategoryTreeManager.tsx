@@ -189,7 +189,7 @@ function CleanupPreview({dark,preview,busy,onApply}:{dark:boolean;preview:Previe
   {choice&&<CategoryTile dark={dark} category={choice}/>}
   {!!preview.aliases?.length&&<Copy dark={dark}>{copy('aliases')} · {preview.aliases.join(', ')}</Copy>}
   {!!preview.children?.length&&<Copy dark={dark}>{copy('children')} · {preview.children.map(child=>child.name).join(', ')}</Copy>}
-  <Copy dark={dark}>{preview.transactions} {translateUi("transactions ·")} {count} {translateUi("budget records will move from")} {preview.from} {translateUi("to")} {preview.to}.</Copy>
+  <Copy dark={dark}>{translateUi('Transactions: {transactions} · Budget entries: {budget}. They will move from {from} to {to}.',{transactions:preview.transactions,budget:count,from:preview.from,to:preview.to})}</Copy>
   {preview.conflicts.length?<Copy dark={dark} error>{translateUi("Budget conflicts:")} {preview.conflicts.join(', ')}{translateUi(". Resolve these before merging.")}</Copy>:<Action dark={dark} label={translateUi("Confirm changes")} disabled={busy} onPress={onApply}/>}
  </View>;
 }

@@ -177,7 +177,7 @@ export function AccountsView({
         </button>
         {policyOpen ? <div id="data-policy-details" className="policy-details" role="region" aria-label={t("Data policy")}>
           <strong>{t("This browser never receives bank passwords.")}</strong>
-          <span>{t("Statements are parsed locally before review. Cloudflare Access protects the private workspace.")}</span>
+          <span>{t("Bank statements are read on this device before you check them. Cloudflare Access protects your private workspace.")}</span>
         </div> : null}
       </section>
       <div id="category-settings" className="panel category-settings-panel" tabIndex={-1}><CategoryManager api={api} onChanged={() => { void onWorkspaceRefresh(); }} /></div>

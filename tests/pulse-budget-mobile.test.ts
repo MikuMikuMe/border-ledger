@@ -94,7 +94,7 @@ describe('Pulse Budget happy',()=>{
     let tree:any;
     await act(async()=>{tree=create(React.createElement(BudgetScreen,{dark:false}));});
     try{
-      expect(JSON.stringify(tree.toJSON())).not.toContain('Refresh to read the current server revision');
+      expect(JSON.stringify(tree.toJSON())).not.toContain('Refresh to see the latest data');
       expect(JSON.stringify(tree.toJSON())).toContain('Saved');
     }finally{act(()=>tree.unmount());}
   });

@@ -71,7 +71,7 @@ export default {
   "Recurring": ["Recurring", "定期交易", "定期交易", "定期取引", "Opérations récurrentes", "Movimientos recurrentes"],
   "Refresh budget": ["Refresh budget", "刷新预算", "重新整理預算", "予算を更新", "Actualiser le budget", "Actualizar presupuesto"],
   "Refresh categories": ["Refresh categories", "刷新类别", "重新整理類別", "カテゴリーを更新", "Actualiser les catégories", "Actualizar categorías"],
-  "Refresh submitted operation status": ["Refresh submitted operation status", "刷新已提交操作的状态", "重新整理已提交操作的狀態", "送信した操作の状態を更新", "Actualiser l’état de l’opération envoyée", "Actualizar el estado de la operación enviada"],
+  "Check if my last change was saved": ["Check if my last change was saved", "检查上次更改是否已保存", "檢查上次變更是否已儲存", "前回の変更が保存されたか確認", "Vérifier si ma dernière modification est enregistrée", "Comprobar si se guardó mi último cambio"],
   "Review plan copy": ["Review plan copy", "审查计划副本", "審查計劃副本", "プランのコピーを確認", "Vérifier la copie du plan", "Revisar la copia del plan"],
   "Review rollover change": ["Review rollover change", "检查结转变更", "檢查結轉變更", "繰り越しの変更を確認", "Vérifier la modification du report", "Revisar el cambio del traspaso"],
   "Rollover change": ["Rollover change", "结转方式变更", "結轉方式變更", "繰り越し方法の変更", "Modification du report", "Cambio del traspaso"],

@@ -77,7 +77,7 @@ describe('manual transaction account states',()=>{
     const {tree,focus}=await render({phase:'ready',data:snapshot([account])});
     const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
     try{
-      const amount=field('Amount'),description=field('Description');
+      const amount=field('Amount'),description=field('Merchant');
       act(()=>amount.props.onLayout());
       act(()=>amount.props.onChangeText('42'));
       act(()=>description.props.onChangeText('Coffee'));
@@ -87,7 +87,7 @@ describe('manual transaction account states',()=>{
       act(()=>amount.props.onLayout());
       expect(focus).toHaveBeenCalledOnce();
       expect(field('Amount')).toBe(amount);
-      expect(field('Description')).toBe(description);
+      expect(field('Merchant')).toBe(description);
       expect(amount.props.value).toBe('42');
       expect(description.props.value).toBe('Coffee');
       const scroll=tree.root.findByType('ScrollView');
@@ -109,7 +109,7 @@ describe('manual transaction account states',()=>{
       act(()=>field('Purchase description').props.onChangeText('Lunch at Metro yesterday CAD 23.50'));
       act(()=>field('Use details').props.onPress());
       expect(field('Amount').props.value).toBe('23.50');
-      expect(field('Description').props.value).toBe('Metro');
+      expect(field('Merchant').props.value).toBe('Metro');
       expect(native.write).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
@@ -200,7 +200,7 @@ describe('manual transaction account states',()=>{
   });
   it('opens the form with accounts without visiting Accounts',async()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
-    expect(tree.root.findByProps({accessibilityLabel:'Description'})).toBeTruthy();
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'})).toBeTruthy();
     expect(JSON.stringify(tree.toJSON())).not.toContain('Add an account before');
     act(()=>tree.unmount());
   });
@@ -225,7 +225,7 @@ describe('manual transaction account states',()=>{
     const {MutationGate}=await import('../mobile/src/features/finance/model');
     const gate=new MutationGate(update);Object.assign(controller,{mutation:gate});
     await act(async()=>gate.recover(async()=>[]));
-    for(const [label,value] of [['Description','Coffee'],['Amount','12.34']]){
+    for(const [label,value] of [['Merchant','Coffee'],['Amount','12.34']]){
       act(()=>tree.root.findByProps({accessibilityLabel:label}).props.onChangeText(value));
     }
     act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
@@ -237,12 +237,12 @@ describe('manual transaction account states',()=>{
   });
   it('prefills a receipt draft and requires currency confirmation before saving',async()=>{
     native.write.mockClear();const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
-    expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('COFFEE SHOP');
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'}).props.value).toBe('COFFEE SHOP');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('12.50');
     act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='Type').props.onPress());
     expect(tree.root.findByProps({accessibilityLabel:'Date (YYYY-MM-DD)'}).props.value).toBe('2026-11-20');
     expect(tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.disabled).toBe(true);
-    act(()=>tree.root.findByProps({accessibilityLabel:'Confirm receipt currency'}).props.onPress());
+    act(()=>tree.root.findByProps({accessibilityLabel:'Yes, this receipt is in CNY'}).props.onPress());
     expect(native.write).not.toHaveBeenCalled();act(()=>tree.unmount());
   });
   it('keeps the account currency for an unsupported receipt currency until the user chooses and confirms',async()=>{
@@ -250,12 +250,12 @@ describe('manual transaction account states',()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
     expect(field('Currency').props.accessibilityValue.text).toBe('CNY');
-    expect(field('Confirm receipt currency')).toBeTruthy();
+    expect(field('Yes, this receipt is in CNY')).toBeTruthy();
     act(()=>field('Currency').props.onPress());act(()=>field('More currencies').props.onPress());
     act(()=>field('Search currencies').props.onChangeText('EUR'));act(()=>field('EUR').props.onPress());
     expect(field('Currency').props.accessibilityValue.text).toBe('EUR');
-    act(()=>field('Confirm receipt currency').props.onPress());
-    expect(tree.root.findAllByProps({accessibilityLabel:'Confirm receipt currency'})).toHaveLength(0);
+    act(()=>field('Yes, this receipt is in EUR').props.onPress());
+    expect(tree.root.findAllByProps({accessibilityLabel:'Yes, this receipt is in EUR'})).toHaveLength(0);
     expect(native.write).not.toHaveBeenCalled();act(()=>tree.unmount());
   });
   it('finishes local scanning while optional AI settings remain unavailable',async()=>{
@@ -266,10 +266,10 @@ describe('manual transaction account states',()=>{
   });
   it('preserves edits after local OCR while applying untouched AI suggestions',async()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
-    act(()=>tree.root.findByProps({accessibilityLabel:'Description'}).props.onChangeText('My edit'));
+    act(()=>tree.root.findByProps({accessibilityLabel:'Merchant'}).props.onChangeText('My edit'));
     const {ReceiptScan}=await import('../mobile/src/features/finance/ReceiptScan');
     act(()=>tree.root.findByType(ReceiptScan).props.onResult({merchant:'AI Shop',date:'2026-11-20',amount:'13.50',currency:null},false));
-    expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('My edit');
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'}).props.value).toBe('My edit');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('13.50');act(()=>tree.unmount());
   });
   it('fills an AI category in the draft without saving it',async()=>{
@@ -283,9 +283,9 @@ describe('manual transaction account states',()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
     let complete!:(value:string)=>void;native.scan.mockImplementationOnce(()=>new Promise<string>(resolve=>{complete=resolve;}));
     act(()=>tree.root.findByProps({accessibilityLabel:'Scan again'}).props.onPress());
-    act(()=>tree.root.findByProps({accessibilityLabel:'Description'}).props.onChangeText('My own description'));
+    act(()=>tree.root.findByProps({accessibilityLabel:'Merchant'}).props.onChangeText('My own description'));
     await act(async()=>{complete('SHOP\n2026-11-20\nTOTAL 12.50');await new Promise(resolve=>setTimeout(resolve,0));});
-    expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('My own description');
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'}).props.value).toBe('My own description');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('12.50');act(()=>tree.unmount());
   });
   it('drops a scanner result when a new manual form session starts',async()=>{
@@ -299,7 +299,7 @@ describe('manual transaction account states',()=>{
     expect(tree.root.findAllByProps(calendar)).toHaveLength(0);
     await act(async()=>{complete('OLD RECEIPT\n2026-11-20\nTOTAL 12.50');await new Promise(resolve=>setTimeout(resolve,0));});
     expect(tree.root.findAllByType('Text').map((item:any)=>item.children.join('')).join(' ')).not.toContain('OLD RECEIPT');
-    expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('');
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'}).props.value).toBe('');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('');
     act(()=>tree.unmount());
   });
@@ -308,7 +308,7 @@ describe('manual transaction account states',()=>{
     const {tree,update}=await render(state);
     state.phase='ready';state.data=snapshot([account]);
     await act(async()=>{update();});
-    expect(tree.root.findByProps({accessibilityLabel:'Description'})).toBeTruthy();act(()=>tree.unmount());
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'})).toBeTruthy();act(()=>tree.unmount());
   });
   it.each(['loading','offline','error'])('does not call %s state an empty account list',async phase=>{
     const {tree,controller}=await render({phase,data:null,message:null});
@@ -359,7 +359,7 @@ describe('manual transaction account states',()=>{
     const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
     try{
       act(()=>field('Amount').props.onChangeText('30'));
-      act(()=>field('Description').props.onChangeText('Sephora'));
+      act(()=>field('Merchant').props.onChangeText('Sephora'));
       let cancel!:()=>void;
       native.scan.mockRejectedValueOnce(Object.assign(Error('offline'),{code:'scanner_offline'}))
         .mockImplementationOnce(()=>new Promise(resolve=>{cancel=()=>resolve(null);}));
@@ -376,7 +376,7 @@ describe('manual transaction account states',()=>{
       await act(async()=>cancel());
       expect(content()).not.toContain('Reading receipt…');
       expect(field('Amount').props.value).toBe('30');
-      expect(field('Description').props.value).toBe('Sephora');
+      expect(field('Merchant').props.value).toBe('Sephora');
       expect(native.write).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
@@ -398,14 +398,14 @@ describe('manual transaction account states',()=>{
   });
   it('keeps edited receipt fields and currency confirmation when a rescan is canceled',async()=>{
     const {tree}=await render({phase:'ready',data:snapshot([account]),message:null},undefined,'scan');
-    act(()=>tree.root.findByProps({accessibilityLabel:'Description'}).props.onChangeText('My edited merchant'));
+    act(()=>tree.root.findByProps({accessibilityLabel:'Merchant'}).props.onChangeText('My edited merchant'));
     act(()=>tree.root.findByProps({accessibilityLabel:'Amount'}).props.onChangeText('14.25'));
-    act(()=>tree.root.findByProps({accessibilityLabel:'Confirm receipt currency'}).props.onPress());
+    act(()=>tree.root.findByProps({accessibilityLabel:'Yes, this receipt is in CNY'}).props.onPress());
     native.scan.mockResolvedValueOnce(null);
     await act(async()=>{tree.root.findByProps({accessibilityLabel:'Scan again'}).props.onPress();});
-    expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.value).toBe('My edited merchant');
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'}).props.value).toBe('My edited merchant');
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.value).toBe('14.25');
-    expect(tree.root.findAllByProps({accessibilityLabel:'Confirm receipt currency'})).toHaveLength(0);
+    expect(tree.root.findAllByProps({accessibilityLabel:'Yes, this receipt is in CNY'})).toHaveLength(0);
     expect(native.write).not.toHaveBeenCalled();
     act(()=>tree.unmount());
   });
@@ -437,9 +437,9 @@ it('offers an explicit local merchant match, saves and undoes exactly the return
   const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
   try{
     act(()=>field('Amount').props.onChangeText('30'));
-    act(()=>field('Description').props.onChangeText('Seph'));
+    act(()=>field('Merchant').props.onChangeText('Seph'));
     act(()=>field('Sephora').props.onPress());
-    expect(field('Description').props.value).toBe('Sephora');
+    expect(field('Merchant').props.value).toBe('Sephora');
     act(()=>field('Food').props.onPress());
     expect(native.write).not.toHaveBeenCalled();
     await act(async()=>field('Save transaction').props.onPress());
@@ -488,7 +488,7 @@ it.each(['completed','rejected'])('retains a draft after a lost response and res
   try{
     await act(async()=>gate.recover(async()=>[]));
     act(()=>field('Amount').props.onChangeText('30'));
-    act(()=>field('Description').props.onChangeText('Sephora'));
+    act(()=>field('Merchant').props.onChangeText('Sephora'));
     act(()=>field('Choose category').props.onPress());
     act(()=>field('Food').props.onPress());
     await act(async()=>field('Save transaction').props.onPress());
@@ -525,7 +525,7 @@ it.each([true,false])('keeps an unresolved save in sight after closing and never
   const open=()=>act(async()=>{request={mode:'manual',onAccounts:vi.fn(),onClose:()=>{request=null;tree.update(element());}};tree.update(element());});
   const fill=(amount:string)=>{
     act(()=>field('Amount').props.onChangeText(amount));
-    act(()=>field('Description').props.onChangeText('Sephora'));
+    act(()=>field('Merchant').props.onChangeText('Sephora'));
     act(()=>field('Choose category').props.onPress());
     act(()=>field('Food').props.onPress());
   };
@@ -568,7 +568,7 @@ it.each(['open','reopened'])('closes the %s form when the journal says the save 
     await act(async()=>{tree=create(element());await gate.recover(async()=>[]);});
     const close=()=>{request=null;tree.update(element());},open=()=>act(async()=>{request={mode:'manual',onAccounts:vi.fn(),onClose:close};tree.update(element());});
     await open();
-    act(()=>all('Amount')[0].props.onChangeText('30'));act(()=>all('Description')[0].props.onChangeText('Sephora'));
+    act(()=>all('Amount')[0].props.onChangeText('30'));act(()=>all('Merchant')[0].props.onChangeText('Sephora'));
     await press('Choose category');await press('Food');
     native.operations=[{operationId:'op',kind:'manual_create',status:'reconciliation_required'}];
     await press('Save transaction');
@@ -608,7 +608,7 @@ it('does not confirm or undo a response for a different operation',async()=>{
   try{
     await act(async()=>gate.recover(async()=>[]));
     act(()=>field('Amount').props.onChangeText('30'));
-    act(()=>field('Description').props.onChangeText('Sephora'));
+    act(()=>field('Merchant').props.onChangeText('Sephora'));
     act(()=>field('Choose category').props.onPress());
     act(()=>field('Food').props.onPress());
     await act(async()=>field('Save transaction').props.onPress());

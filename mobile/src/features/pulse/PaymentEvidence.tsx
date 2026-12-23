@@ -43,7 +43,7 @@ export function PaymentEvidence(props:Props){
       <Link dark={dark} label={text('all')} onPress={ref=>{remember(ref);home.openActivity(series.activity);}}/>
     </View>
     <PaymentRows {...options} rows={series.rows}/>
-    {series.activity.day&&<Link dark={dark} label={text('everything')} onPress={ref=>{remember(ref);home.openActivity({day:series.day.date,throughDay:series.day.end});}}/>}
+    {series.activity.day&&<Link dark={dark} label={text(series.day.end&&series.day.end!==series.day.date?'everythingRange':'everything')} onPress={ref=>{remember(ref);home.openActivity({day:series.day.date,throughDay:series.day.end});}}/>}
     {series.activity.day&&<Link dark={dark} label={text('latest')} onPress={()=>home.update({day:undefined})}/>}
   </>;
 }

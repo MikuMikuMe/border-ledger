@@ -151,7 +151,7 @@ it('loads an authorized default, never invents a zero or delta and keeps source 
   await render(url=>url.searchParams.get('from')===march.from
     ?report({...march,coverage:'unavailable'},[missing]):previous,'quick_look');
   expect(find('Chart')).toBeTruthy();
-  expect(div.textContent).toContain('Conversion unavailable');
+  expect(div.textContent).toContain('Can’t convert these amounts yet');
   expect(div.querySelector('.home-missing')?.textContent).toContain('−CNY\u00a088.00');
   expect(div.querySelector('.pulse-hero')).toBeNull();
   expect(div.querySelector('.home-quick')!.textContent).not.toContain('0.00 CAD');
@@ -167,9 +167,9 @@ it('folds a long list of payments without a rate into one line, so the chart sta
   const all=(url:URL)=>url.searchParams.get('from')===march.from?report({...march,coverage:'unavailable'},missing):previous;
   await render(all);
   const notice=()=>div.querySelector('.home-missing')!;
-  expect(find('Rate unavailable · 6').getAttribute('aria-expanded')).toBe('false');
+  expect(find('No exchange rate · 6').getAttribute('aria-expanded')).toBe('false');
   expect(notice().textContent).not.toContain('Shop');
-  await click('Rate unavailable · 6');
+  await click('No exchange rate · 6');
   expect([...notice().querySelectorAll('button')].filter(b=>b.textContent!.includes('Shop'))).toHaveLength(5);
   await act(async()=>[...notice().querySelectorAll('button')].find(b=>b.textContent==='See all')!.click());
   expect(openActivity).toHaveBeenLastCalledWith({selection:expect.objectContaining({from:march.from})});

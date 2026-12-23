@@ -122,6 +122,6 @@ export function DetailsScreen({dark,destination,recurringId,onCloseRecurring}: {
   const mutation=controller.mutation.current();
   return <View>
     <DetailsDestination dark={dark} destination={destination} controller={controller} selected={selected} draft={draft} setDraft={setDraft} setSelected={setSelected} finishReview={finishReview} recurringId={recurringId} onCloseRecurring={onCloseRecurring}/>
-    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label={translateUi("Refresh submitted operation status")} onPress={()=>{void controller.recover();}}/>:null}
+    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label={translateUi("Check if my last change was saved")} onPress={()=>{void controller.recover();}}/>:null}
   </View>;
 }

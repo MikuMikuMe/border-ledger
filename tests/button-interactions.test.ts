@@ -399,7 +399,7 @@ describe('button interactions', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => clickButton('Preview changes'));
-    expect(container!.textContent).toContain('3 transactions');
+    expect(container!.textContent).toContain('Transactions: 3');
     await act(async () => clickButton('Confirm changes'));
     expect(container!.textContent).toContain('Category updated.');
 

@@ -146,6 +146,6 @@ export function FinanceScreen({home,evidence,dark,destination,onOpenRecurring,on
   return <CategoryServicesContext.Provider value={NativeLedger}><View style={destination==='recurring'?undefined:{flex:1}}>
     {snapshot.message&&(locked||shown!==snapshot.message)?<View accessibilityLiveRegion="polite" style={{paddingHorizontal:destination==='recurring'?0:20}}><Copy dark={dark} error>{systemMessage(translateUi,snapshot.message)}</Copy></View>:null}
     {snapshot.phase==='locked'?<Action dark={dark} label={translateUi('Retry')} onPress={()=>{void controller.reload();}}/>:<FinanceDestination dateLocked={Boolean(analysisCategory)} home={home} evidence={evidence} dark={dark} destination={destination} controller={controller} currencies={currencies} selected={selected} stream={stream} draft={draft} setSelected={setSelected} setStream={setStream} setDraft={setDraft} onOpenRecurring={onOpenRecurring} onOpenReview={onOpenReview} onExplainPeriod={onExplainPeriod} addRequest={addRequest}/>}
-    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label={translateUi("Refresh submitted operation status")} onPress={()=>{void controller.recover();}}/>:null}
+    {mutation.blocked&&mutation.status!=='saving'?<Action dark={dark} label={translateUi("Check if my last change was saved")} onPress={()=>{void controller.recover();}}/>:null}
   </View></CategoryServicesContext.Provider>;
 }

@@ -530,7 +530,7 @@ it('folds a long list of payments without a rate, reaches all of them, and close
   const all=(label:string)=>tree.root.findAll((node:any)=>node.type==='Pressable'&&String(node.props.accessibilityLabel).startsWith(label));
   try{
     home.visible=false;await render();home.visible=true;await render();
-    const fold=()=>all('Rate unavailable · 6')[0];
+    const fold=()=>all('No exchange rate · 6')[0];
     const back=()=>act(()=>{backs[backs.length-1]?.();});
     // Latest payments below keep their own rows, so only count the rows the notice adds.
     const before=all('Shop').length;
@@ -649,7 +649,7 @@ it('keeps a weekly table selection and its payment scope on Android',async()=>{
     Object.assign(home,{openActivity,update:(change:object)=>Object.assign(home.state,change)});
     home.state.grouping='weekly';
     await render();
-    tap('View spending data table');
+    tap('See spending as a table');
     const weekly=tree.root.findAllByType('Pressable').find((node:any)=>node.props.accessibilityLabel?.includes('Mar 8 – Mar 9'));
     act(()=>weekly.props.onPress());
     await render();
@@ -659,6 +659,7 @@ it('keeps a weekly table selection and its payment scope on Android',async()=>{
       tap(label);
       expect(openActivity).toHaveBeenLastCalledWith({selection:march,day:'2026-03-08',throughDay:march.to});
     }
+    expect(tree.root.findAllByProps({accessibilityLabel:'All activity for these dates'}).length).toBeGreaterThan(0);
     tap('Latest payments');
     await render();
     tap('See all');

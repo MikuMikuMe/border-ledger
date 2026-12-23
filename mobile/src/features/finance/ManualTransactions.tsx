@@ -46,7 +46,7 @@ function MatchList({dark,accounts,matches,blocked,onDecide}:{dark:boolean;accoun
   </View>)}</>;
 }
 async function loadManualStatus(setMatches:(matches:Match[])=>void,setPending:(pending:string|null)=>void,setMessage:(message:string)=>void) {
-  try {setMatches(await readMatches());}catch{setMessage('Could not load possible duplicates.');}
+  try {setMatches(await readMatches());}catch{setMessage('Could not load possible duplicates. Refresh and try again.');}
   try {setPending(await pendingManualOperation());}catch{setMessage('Could not check submitted manual changes.');}
 }
 async function resumeManualOperation(pending:string|null,controller:FinanceController,load:()=>Promise<void>,setMessage:(message:string)=>void) {

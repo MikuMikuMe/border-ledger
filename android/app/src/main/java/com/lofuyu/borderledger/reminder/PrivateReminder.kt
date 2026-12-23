@@ -23,6 +23,14 @@ internal data class RemoteReminder(val allowed: Boolean, val serverDate: Long = 
 
 internal class ReminderNotice(language: String) {
     val destination = MainActivity::class.java
+    // The name Android Settings shows for this kind of notification.
+    val channel = when (language.substringBefore('-')) {
+        "zh" -> "提醒"
+        "ja" -> "リマインダー"
+        "fr" -> "Rappels"
+        "es" -> "Recordatorios"
+        else -> "Reminders"
+    }
     val title = when (language.substringBefore('-')) {
         "zh" -> if (language.contains("Hant")) "開啟 Border Ledger" else "打开 Border Ledger"
         "ja" -> "Border Ledger を開く"

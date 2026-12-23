@@ -345,15 +345,16 @@ describe('native financial view fixtures and accessibility',()=>{
     const account={id:'account',displayName:'Chequing',institution:'Bank',instrument:null,currencies:['CAD','USD'],lastSuccessfulSyncAt:null};
     const props=()=>({dark:false,accounts:[account],draft,onDraft:(value:typeof draft)=>{draft=value;},mutation:{blocked:false,status:'ready'},onSave:()=>{},onClose:()=>{}});
     const tree=render(ManualEntryForm,props());
-    expect(tree.root.findByProps({accessibilityLabel:'Description'})).toBeTruthy();
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'})).toBeTruthy();
     expect(tree.root.findByProps({accessibilityLabel:'Amount'}).props.keyboardType).toBe('decimal-pad');
     act(()=>tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='Type').props.onPress());
+    expect(tree.root.findByProps({accessibilityLabel:'Transfer'}).props.accessibilityState.selected).toBe(true);
     act(()=>tree.root.findByProps({accessibilityLabel:'Into account'}).props.onPress());
     expect(draft.direction).toBe('in');
     act(()=>tree.update(React.createElement(ManualEntryForm,props())));
     expect(tree.root.findByProps({accessibilityLabel:'Into account'}).props.accessibilityState.selected).toBe(true);
     act(()=>tree.update(React.createElement(ManualEntryForm,{...props(),mutation:{blocked:true,status:'reconciliation_required'}})));
-    expect(tree.root.findByProps({accessibilityLabel:'Description'}).props.editable).toBe(false);
+    expect(tree.root.findByProps({accessibilityLabel:'Merchant'}).props.editable).toBe(false);
     expect(tree.root.findByProps({accessibilityLabel:'Close'}).props.onPress).toBeTypeOf('function');
   });
   it('confirms before dismissing a changed manual transaction',()=>{
@@ -404,7 +405,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const account={id:'account',displayName:'Chequing',institution:'Bank',instrument:null,currencies:['CAD'],lastSuccessfulSyncAt:null};
     const tree=render(ManualEntryForm,{dark:false,accounts:[account],draft,onDraft:()=>{},mutation:{blocked:false,status:'ready'},onSave,onClose:()=>{}});
     act(()=>tree.root.findByProps({accessibilityLabel:'Save transaction'}).props.onPress());
-    expect(onSave).not.toHaveBeenCalled();expect(text(tree)).toContain('correct decimal places');
+    expect(onSave).not.toHaveBeenCalled();expect(text(tree)).toContain('Check the decimal places');
   });
   it('discards pending Activity dates on Back and applies only valid calendar bounds',()=>{
     const onFilter=vi.fn(),filters={query:'Cafe',currency:'CAD',accountId:'other'};

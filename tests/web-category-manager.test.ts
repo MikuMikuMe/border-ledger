@@ -159,7 +159,7 @@ describe('category management',()=>{
   const source=el.querySelector('select')!;act(()=>{source.value='Food';source.dispatchEvent(new Event('change',{bubbles:true}));});
   const input=el.querySelector('.category-merge-panel input')!;act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Dining');input.dispatchEvent(new Event('input',{bubbles:true}));});
   await act(async()=>{[...el.querySelectorAll('button')].find(x=>x.textContent==='Preview changes')!.click();});
-  expect(el.textContent).toContain('2 transactions');expect(el.textContent).toContain('1 budget');
+  expect(el.textContent).toContain('Transactions: 2');expect(el.textContent).toContain('Budget entries: 1');
   await act(async()=>{[...el.querySelectorAll('button')].find(x=>x.textContent==='Confirm changes')!.click();});
   expect(api).toHaveBeenCalledWith('/api/categories/cleanup',expect.objectContaining({method:'POST'}));expect(changed).toHaveBeenCalledWith('Food','Dining');act(()=>root.unmount());el.remove();
  });

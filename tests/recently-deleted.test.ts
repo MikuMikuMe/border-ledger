@@ -18,7 +18,7 @@ describe('recently deleted',()=>{
   await act(async()=>{tree=create(React.createElement(RecentlyDeleted,{dark:false,controller,operationId:()=> 'operation_12345678'}));});
   await openRecovery(tree);
   const text=JSON.stringify(tree.toJSON());expect(text).toContain('Oct 25, 2026');expect(text).toContain('Bank');expect(text).toContain('Oct 25, 2026');expect(text).toContain('Nov 1, 2026');
-  expect(text).not.toContain('Saved. Refresh to read the current server revision.');
+  expect(text).not.toContain('Saved. Refresh to see the latest data.');
   await act(async()=>{tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Restore Shop,'))[0].props.onPress();await Promise.resolve();});
   const [id,action,body]=api.write.mock.calls[0] as unknown as [string,string,string];
   expect(id).toBe('operation_12345678');expect(action).toBe('restore');expect(JSON.parse(body)).toMatchObject({transactionId:'tx',expectedRevision:2,requestId:id});
@@ -28,7 +28,7 @@ describe('recently deleted',()=>{
   const controller={mutation:{current:()=>({blocked:true,status:'reconciliation_required'})}};let tree:any;
   await act(async()=>{tree=create(React.createElement(RecentlyDeleted,{dark:false,controller,operationId:()=> 'operation_12345678'}));});
   await openRecovery(tree);
-  expect(JSON.stringify(tree.toJSON())).toContain('The submitted operation needs reconciliation.');
+  expect(JSON.stringify(tree.toJSON())).toContain('We can’t tell yet whether your last change was saved.');
   const restore=tree.root.find((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel?.startsWith('Restore Shop,'));
   expect(restore.props.disabled).toBe(true);
   act(()=>tree.unmount());

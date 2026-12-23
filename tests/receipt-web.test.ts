@@ -14,7 +14,7 @@ it('requires review and currency confirmation after a scan',async()=>{
     act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Add transaction')!.click());
     act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Test scan')!.click());
     const input=(name:string)=>[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith(name))!.querySelector('input')!;
-    expect(input('Date').value).toBe('');expect(input('Description').value).toBe('Shop');expect(input('Amount').value).toBe('12.50');
+    expect(input('Date').value).toBe('');expect(input('Merchant').value).toBe('Shop');expect(input('Amount').value).toBe('12.50');
     await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
     expect(writes).toHaveLength(0);expect(host.textContent).toContain('Confirm the receipt currency');
   }finally{act(()=>root.unmount());host.remove();}
@@ -28,9 +28,9 @@ it('preserves edits after local OCR while applying untouched AI suggestions',asy
   act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Add transaction')!.click());
   act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Test scan')!.click());
   const field=(name:string)=>[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith(name))!.querySelector('input')!;
-  act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field('Description'),'My edit');field('Description').dispatchEvent(new Event('input',{bubbles:true}));});
+  act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field('Merchant'),'My edit');field('Merchant').dispatchEvent(new Event('input',{bubbles:true}));});
   act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Test AI')!.click());
-  expect(field('Description').value).toBe('My edit');expect(field('Amount').value).toBe('13.50');
+  expect(field('Merchant').value).toBe('My edit');expect(field('Amount').value).toBe('13.50');
  }finally{act(()=>root.unmount());host.remove();}
 });
 
@@ -55,7 +55,7 @@ it('keeps deliberate draft edits across a successful rescan',async()=>{
   await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
   const click=(name:string)=>act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent===name)!.click());
   click('Add transaction');click('Test scan');
-  const description=[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith('Description'))!.querySelector('input')!;
+  const description=[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith('Merchant'))!.querySelector('input')!;
   act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(description,'My edit');description.dispatchEvent(new Event('input',{bubbles:true}));});
   click('Unreadable total');
   expect(description.value).toBe('My edit');

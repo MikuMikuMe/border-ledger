@@ -1,4 +1,5 @@
 export default {
+  "Transactions: {transactions} · Budget entries: {budget}. They will move from {from} to {to}.": ["Transactions: {transactions} · Budget entries: {budget}. They will move from {from} to {to}.", "交易 {transactions} 笔 · 预算记录 {budget} 条，将从“{from}”移到“{to}”。", "交易 {transactions} 筆 · 預算紀錄 {budget} 筆，會從「{from}」移到「{to}」。", "取引 {transactions} 件・予算記録 {budget} 件を「{from}」から「{to}」に移動します。", "Opérations : {transactions} · Lignes de budget : {budget}. Elles passeront de « {from} » à « {to} ».", "Transacciones: {transactions} · Entradas de presupuesto: {budget}. Pasarán de «{from}» a «{to}»."],
   "Add subcategory": ["Add subcategory","添加子类别","新增子類別","サブカテゴリーを追加","Ajouter une sous-catégorie","Añadir subcategoría"],
   "Move up": ["Move up","上移","上移","上に移動","Monter","Subir"],
   "Move down": ["Move down","下移","下移","下に移動","Descendre","Bajar"],
@@ -18,7 +19,7 @@ export default {
   "Keep related spending together. Hold a row to drag it; the row menu has every action.": ["Keep related spending together. Hold a row to drag it; the row menu has every action.","将相关支出归在一起。按住并拖动行，或从行菜单选择操作。","將相關支出歸在一起。按住並拖曳列，或從列選單選擇操作。","関連する支出をまとめます。行を長押しして移動できます。すべての操作は行メニューにもあります。","Regroupez les dépenses liées. Maintenez une ligne pour la déplacer. Son menu propose toutes les actions.","Agrupa los gastos relacionados. Mantén pulsada una fila para arrastrarla o usa su menú para acceder a todas las acciones."],
   "New category": ["New category","新类别","新類別","新規カテゴリー","Nouvelle catégorie","Nueva categoría"],
   "No categories yet.": ["No categories yet.","暂无类别。","尚無類別。","まだカテゴリーがありません。","Aucune catégorie pour le moment.","Aún no hay categorías."],
-  "Create a top-level category to start organizing your ledger.": ["Create a top-level category to start organizing your ledger.","先创建一个顶层类别来整理账本。","先建立一個最上層類別來整理帳本。","最上位のカテゴリーを作成して帳簿の整理を始めましょう。","Créez une catégorie de premier niveau pour organiser votre registre.","Crea una categoría de nivel superior para empezar a organizar tu registro."],
+  "Create a category to start organizing your ledger.": ["Create a category to start organizing your ledger.", "先创建一个类别来整理账本。", "先建立一個類別來整理帳本。", "カテゴリーを作成して帳簿の整理を始めましょう。", "Créez une catégorie pour organiser votre registre.", "Crea una categoría para empezar a organizar tu registro."],
   "Drop at top level": ["Drop at top level","拖放到顶层","拖放至最上層","最上位にドロップ","Déposer au premier niveau","Soltar en el nivel superior"],
   "Rename or merge": ["Rename or merge","重命名或合并","重新命名或合併","名前変更または統合","Renommer ou fusionner","Cambiar nombre o combinar"],
   "Preview before confirming": ["Preview before confirming","确认前预览","確認前預覽","確定前にプレビュー","Aperçu avant confirmation","Vista previa antes de confirmar"],

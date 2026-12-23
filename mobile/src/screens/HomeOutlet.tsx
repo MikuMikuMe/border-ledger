@@ -548,6 +548,7 @@ function FilterOptions(props:Context&{report:Report|null}){
   const {text}=copy,lens=controller.lens;
   return <>
       <Link dark={dark} label={text('provisional')} selected={lens.include} onPress={()=>changeLens(props,{...lens,include:!lens.include})}/>
+      <Text style={[pulseText.support,{color:palette(dark).muted}]}>{text('provisionalHelp')}</Text>
       <Text style={[pulseText.support,{color:palette(dark).muted}]}>{text('source')}</Text>
       <SourceFilter {...props}/>
       {report?.reportingCurrency&&<OriginalFilter dark={dark} copy={copy} home={home} currency={report.reportingCurrency}/>}

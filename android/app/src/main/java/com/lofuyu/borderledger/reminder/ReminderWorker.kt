@@ -59,7 +59,7 @@ internal class AndroidReminderDevice(private val context: Context, private val c
     }
 
     override fun post(notice: ReminderNotice) {
-        val channel = NotificationChannel(CHANNEL, notice.title, NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL, notice.channel, NotificationManager.IMPORTANCE_LOW)
         notifications.createNotificationChannel(channel)
         val intent = Intent(context, notice.destination).apply {
             action = Intent.ACTION_MAIN

@@ -17,7 +17,7 @@ import {preparePulseText,providerGuard,sendPulseAsk,sendPulseText} from './pulse
 
 type Fields = Record<string,unknown>;
 type Guard = ReturnType<typeof financialAuthorityPredicate>;
-const stale = (code='preview_changed') => json({code,message:'The server rejected this request. Refresh the data and review before trying again.'},409);
+const stale = (code='preview_changed') => json({code,message:'This change was not accepted. Refresh, check the details, then try again.'},409);
 const digest = (value:string) => hashBytes(new TextEncoder().encode(value));
 
 function parseText(value:unknown):PulseText {

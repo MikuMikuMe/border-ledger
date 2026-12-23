@@ -85,5 +85,5 @@ it('keeps operation recovery available on the budget screen after closing an unc
  act(()=>{stub.current={...stub.current,mutation:{blocked:true,status:'reconciliation_required'}};tree.update(React.createElement(BudgetScreen,{dark:false,showAnalysis:false}));});
  act(()=>{tree.root.findByProps({accessibilityLabel:'Close preview'}).props.onPress();tree.update(React.createElement(BudgetScreen,{dark:false,showAnalysis:false}));});
  expect(tree.root.findAllByProps({accessibilityLabel:'Confirm rollover policy'})).toHaveLength(0);
- expect(tree.root.findByProps({accessibilityLabel:'Refresh submitted operation status'})).toBeTruthy();
+ expect(tree.root.findByProps({accessibilityLabel:'Check if my last change was saved'})).toBeTruthy();
 });

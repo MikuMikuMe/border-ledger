@@ -32,7 +32,7 @@ function BudgetStatus({dark,state,editor=false}:{dark:boolean;state:State;editor
     {state.error&&<View accessibilityRole="alert"><Copy dark={dark} error>{state.error}</Copy></View>}
     {state.loading&&<Copy dark={dark}>{t("Loading budget…")}</Copy>}
     <BudgetNotice dark={dark} mutation={state.mutation} editor={editor}/>
-    {canRecover(state)&&<Action dark={dark} label={t("Refresh submitted operation status")} onPress={()=>void state.recover()}/>}
+    {canRecover(state)&&<Action dark={dark} label={t("Check if my last change was saved")} onPress={()=>void state.recover()}/>}
   </>;
 }
 function BudgetSetup({dark,state}:{dark:boolean;state:State}) {

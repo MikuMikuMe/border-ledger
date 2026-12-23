@@ -718,14 +718,14 @@ export function MutationStatus({dark,mutation}:Theme&{mutation:MutationState}) {
 }
 const mutationMessages:Record<string,string>={
   revision_conflict:'This record changed elsewhere. Your draft is preserved; close and refresh before saving again.',
-  rejected:'The server rejected this request. Refresh the data and review before trying again.',
+  rejected:'This change was not accepted. Refresh, check the details, then try again.',
   canceled:'The change was canceled.',
   failed_local:'The change could not be submitted. Check your connection and try again.',
-  completed:'Saved. Refresh to read the current server revision.',
+  completed:'Saved. Refresh to see the latest data.',
   ready:'',
-  checking:'Checking native operation receipts…',
+  checking:'Checking for unfinished changes…',
   saving:'Saving…',
-  reconciliation_required:'The submitted operation needs reconciliation. Refresh status; do not submit it again.',
+  reconciliation_required:'We can’t tell yet whether your last change was saved. Check before you save it again.',
 };
 function mutationMessage(status:string){return mutationMessages[status]??mutationMessages.reconciliation_required;}
 function mutationError(status:string){return status==='revision_conflict'||status==='rejected'||status==='reconciliation_required';}

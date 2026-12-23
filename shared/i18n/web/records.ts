@@ -27,7 +27,6 @@ export default {
   "Bank": ["Bank","银行","銀行","銀行","Banque","Banco"],
   "Confirm duplicate": ["Confirm duplicate","确认重复","確認重複","重複を確定","Confirmer le doublon","Confirmar duplicado"],
   "Transaction details": ["Transaction details","交易详情","交易詳情","取引の詳細","Détails de la transaction","Detalles de la transacción"],
-  "I confirm the selected currency for this receipt.": ["I confirm the selected currency for this receipt.","我确认此收据所选的币种。","我確認此收據所選的幣別。","このレシートに選択した通貨を確認しました。","Je confirme la devise choisie pour ce reçu.","Confirmo la divisa seleccionada para este recibo."],
   "Description": ["Description","描述","說明","摘要","Description","Descripción"],
   "Direction": ["Direction","资金流向","資金流向","入出金区分","Sens","Dirección"],
   "Out of account": ["Out of account","从账户支出","從帳戶支出","出金","Sortie du compte","Salida de la cuenta"],

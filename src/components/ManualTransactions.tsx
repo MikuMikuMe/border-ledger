@@ -5,7 +5,7 @@ import {createPortal} from 'react-dom';
 import {ArrowLeft,CalendarDays,ChevronDown,Plus} from 'lucide-react';
 import {draftCopy,draftToday,merchantMatches,merchantCategory,newManualDraft,noticeTime,typedAmount,type EntryHistory,type PostingChoice} from '../../shared/manual-draft';
 import './manual-entry.css';
-import { systemMessage, type MessageKey } from '../../shared/i18n';
+import { isMessageKey, systemMessage, type MessageKey } from '../../shared/i18n';
 import { transactionKinds } from './TransactionTable';
 import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
@@ -28,10 +28,12 @@ import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
-const accountUnavailable='Account unavailable' satisfies MessageKey;
+const accountUnavailable='This account is not available. Choose another account.' satisfies MessageKey;
 const unknownOutcome='Save status is unknown. Retry this same entry to check safely.' satisfies MessageKey;
-const matchesError='Could not load possible duplicates.';
-const amountErrorText='Enter a positive amount with the correct decimal places for the currency.';
+const matchesError='Could not load possible duplicates. Refresh and try again.';
+// Server text is not written for people or translated, so only our own sentences are shown.
+const plainRefusal=(message:string)=>isMessageKey(message)?message:'This entry was not accepted. Check the details and try again.';
+const amountErrorText='Enter an amount above zero. Check the decimal places.';
 const matchStatus={open:'Needs review',confirmed:'Duplicate confirmed',dismissed:'Not a duplicate',stale:'Bank entry changed; both records count'} as const;
 
 type Entry = {requestId:string;accountId:string;date:string;merchant:string;amount:string;currency:string;kind:string;direction:string;category:string;note:string};
@@ -96,7 +98,7 @@ function MerchantField({entry,update,history=[]}:FieldProps&{history?:EntryHisto
   const {t,language}=useWebLanguage();
   const names=merchantMatches(history,entry.merchant);
   return <div>
-    <label>{t("Description")}<input required maxLength={160} placeholder={draftCopy(language,'who')} value={entry.merchant} onChange={event=>update('merchant',event.target.value)}/></label>
+    <label>{t("Merchant")}<input required maxLength={160} placeholder={draftCopy(language,'who')} value={entry.merchant} onChange={event=>update('merchant',event.target.value)}/></label>
     {names.map(name=><button type="button" key={name} className="text-button" onClick={()=>update('merchant',name)}>{name}</button>)}
   </div>;
 }
@@ -247,7 +249,7 @@ export function EntryForm({api,accounts,history,timeZone,entry,setEntry,busy,sca
         disabled={locked} onCleanup={onCategoryCleanup}/>
       <AccountField accounts={accounts} selected={selected} setEntry={setEntry}/>
       <EntryDetails entry={entry} update={update} draft={!!history}/>
-      {needsCurrencyConfirmation?<label className="receipt-currency"><input type="checkbox" checked={false} onChange={onConfirmCurrency}/> {t("I confirm the selected currency for this receipt.")}</label>:null}
+      {needsCurrencyConfirmation?<label className="receipt-currency"><input type="checkbox" checked={false} onChange={onConfirmCurrency}/> {t('Yes, this receipt is in {currency}',{currency:entry.currency})}</label>:null}
     </fieldset>
     <DuplicateReview description={description} uncertain={uncertain}/>
     <EntryFooter draft={!!history} {...{description,message,locked}} buttons={<EntryButtons busy={busy} retry={uncertain} disabled={posting.disabled||blocked} draft={!!history} onCancel={onCancel}/>}>{children}</EntryFooter>
@@ -290,7 +292,7 @@ async function submitEntry({saved,entry,pendingKey,api,onChanged,loadMatches,set
       if(rejected)clearPendingEntry(pendingKey);
       // A refusal can be corrected, so its form is shown again.
       if(rejected)setOpen(true);
-      setUncertain(!rejected);setMessage(rejected ? error.message : unknownOutcome);
+      setUncertain(!rejected);setMessage(rejected ? plainRefusal(error.message) : unknownOutcome);
     } finally {setBusy(false);}
 }
 async function decideMatch(match:Match,decision:'confirmed'|'dismissed',{api,onChanged,loadMatches,setBusy,setMessage}:EntryActions) {
@@ -319,7 +321,7 @@ function restorePendingEntry(pendingKey:string|null,{setEntry,setUncertain,setMe
     if(!saved)return;
     setEntry(parsePendingEntry(saved));setUncertain(true);
     setMessage('A previous save is unresolved. Retry this same entry to check safely.');
-  }catch{setMessage('Could not restore the previous manual entry.');}
+  }catch{setMessage('Could not restore your unfinished entry. Check Activity to see if it was saved before you add it again.');}
 }
 
 function currencyNeedsConfirmation(confirmed:string|null|undefined,currency:string) {return confirmed!==undefined && confirmed!==currency;}

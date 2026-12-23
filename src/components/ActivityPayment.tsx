@@ -126,7 +126,7 @@ function EditPayment({transaction,accounts,api,onChanged,onClose,cancel,busy,set
     event.preventDefault();
     if(busy||disabled)return;
     if(!isPositiveAmount(entry.amount,entry.currency)){
-      setMessage(t('Enter a positive amount with the correct decimal places for the currency.'));return;
+      setMessage(t('Enter an amount above zero. Check the decimal places.'));return;
     }
     setBusy(true);setMessage('');
     let saved=false;

@@ -16,10 +16,10 @@ describe('manual transaction form',()=>{
     const container=document.createElement('div');document.body.append(container);const root=createRoot(container);
     try {
       await act(async()=>root.render(createElement(ManualTransactions,{accounts:[],api,onChanged:async()=>{}})));
-      expect(container.textContent).toContain('Could not load possible duplicates.');
+      expect(container.textContent).toContain('Could not load possible duplicates. Refresh and try again.');
       offline=false;
       await act(async()=>{window.dispatchEvent(new Event('online'));});
-      expect(container.textContent).not.toContain('Could not load possible duplicates.');
+      expect(container.textContent).not.toContain('Could not load possible duplicates. Refresh and try again.');
     } finally {act(()=>root.unmount());container.remove();}
   });
 
@@ -72,7 +72,7 @@ describe('manual transaction form',()=>{
       const button=(label:string)=>[...container.querySelectorAll('button')].find(node=>node.textContent===label)!;
       await act(async()=>button('Add transaction').click());
       const set=(label:string,value:string)=>{const input=[...container.querySelectorAll('label')].find(node=>node.textContent?.startsWith(label))!.querySelector('input')!;const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!;setter.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));};
-      act(()=>{set('Description','Coffee');set('Amount','12.34');chooseFood(container);});
+      act(()=>{set('Merchant','Coffee');set('Amount','12.34');chooseFood(container);});
       await act(async()=>container.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
       const dialog=container.querySelector('dialog')!;
       const escape=()=>act(()=>{expect(dialog.dispatchEvent(new Event('cancel',{cancelable:true}))).toBe(false);});
@@ -107,7 +107,7 @@ describe('manual transaction form',()=>{
       await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Chequing',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
       await act(async()=>button('Add transaction').click());
       const set=(label:string,value:string)=>{const input=[...container.querySelectorAll('label')].find(node=>node.textContent?.startsWith(label))!.querySelector('input')!;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));};
-      act(()=>{set('Description','Coffee');set('Amount','12.34');chooseFood(container);});
+      act(()=>{set('Merchant','Coffee');set('Amount','12.34');chooseFood(container);});
       act(()=>{container.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
       const dialog=container.querySelector('dialog')!,again=vi.fn();
       dialog.showModal=again;
@@ -152,7 +152,7 @@ describe('manual transaction form',()=>{
       const write=(input:HTMLInputElement,value:string)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));};
       const field=(label:string)=>[...container.querySelectorAll('label')].find(node=>node.textContent?.startsWith(label))!.querySelector('input')!;
       const category=container.querySelector<HTMLInputElement>('[role=combobox]')!,list=container.querySelector<HTMLElement>('.category-results')!;
-      act(()=>{write(field('Description'),'Coffee');write(field('Amount'),'12.34');category.focus();write(category,'food');});
+      act(()=>{write(field('Merchant'),'Coffee');write(field('Amount'),'12.34');category.focus();write(category,'food');});
       expect(list.hidden).toBe(false);
       act(()=>{window.dispatchEvent(new Event('pointerdown'));category.blur();});
       expect(list.hidden).toBe(false);
@@ -165,6 +165,25 @@ describe('manual transaction form',()=>{
       expect(JSON.parse(bodies[0]).category).toBe('Food');
     }finally{act(()=>root.unmount());container.remove();}
   });
+  it('shows its own sentence, not unknown server text, when a save is refused',async()=>{
+    const api:LedgerApi=async <T>(path:string)=>{
+      if(path==='/api/analysis/ocr/configuration')return null as T;
+      if(path.includes('/manual-matches'))return {matches:[]} as T;
+      if(path==='/api/categories')return {categories:[{name:'Food',archived:false}]} as T;
+      throw new LedgerApiError(400,'constraint_violation: merchant_id');
+    };
+    const container=document.createElement('div');document.body.append(container);const root=createRoot(container);
+    try {
+      await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Chequing',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
+      await act(async()=>[...container.querySelectorAll('button')].find(node=>node.textContent==='Add transaction')!.click());
+      const set=(label:string,value:string)=>{const input=[...container.querySelectorAll('label')].find(node=>node.textContent?.startsWith(label))!.querySelector('input')!;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));};
+      act(()=>{set('Merchant','Coffee');set('Amount','12.34');chooseFood(container);});
+      await act(async()=>container.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+      expect(container.textContent).toContain('This entry was not accepted. Check the details and try again.');
+      expect(container.textContent).not.toContain('constraint_violation');
+    } finally {act(()=>root.unmount());container.remove();}
+  });
+
   it('reports a successful save when the subsequent refresh fails',async()=>{
     let writes=0;
     const api:LedgerApi=async <T>(path:string)=>{
@@ -179,7 +198,7 @@ describe('manual transaction form',()=>{
       const button=[...container.querySelectorAll('button')].find(node=>node.textContent==='Add transaction')!;
       await act(async()=>button.click());
       const set=(label:string,value:string)=>{const input=[...container.querySelectorAll('label')].find(node=>node.textContent?.startsWith(label))!.querySelector('input')!;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));};
-      act(()=>{set('Description','Coffee');set('Amount','12.34');chooseFood(container);});
+      act(()=>{set('Merchant','Coffee');set('Amount','12.34');chooseFood(container);});
       await act(async()=>container.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
       expect(writes).toBe(1);
       expect(container.textContent).toContain('Transaction saved, but refresh failed');
@@ -311,7 +330,7 @@ describe('Pulse Add',()=>{
       act(()=>button('Describe purchase').click());
       change(field('Purchase description'),'Lunch at Metro yesterday CAD 23.50');
       act(()=>button('Use details').click());
-      expect([field('Amount').value,field('Description').value,host.querySelector<HTMLInputElement>('.draft-category input')?.value]).toEqual(['23.50','Metro','Food']);
+      expect([field('Amount').value,field('Merchant').value,host.querySelector<HTMLInputElement>('.draft-category input')?.value]).toEqual(['23.50','Metro','Food']);
       expect(writes).toEqual([]);
     }finally{dispose();}
   });
@@ -322,9 +341,9 @@ describe('Pulse Add',()=>{
       expect(host.querySelector('.draft-day')?.textContent).toMatch(/^Today, /);
       expect(field('Type').value).toBe('expense');
       expect(host.querySelector('form details.draft-details')).toBeNull();
-      change(field('Description'),'Seph');
+      change(field('Merchant'),'Seph');
       act(()=>button('Sephora').click());
-      expect(field('Description').value).toBe('Sephora');
+      expect(field('Merchant').value).toBe('Sephora');
       expect(button('Food')).toBeTruthy();
       expect(writes).toEqual([]);
     }finally{dispose();}
@@ -417,7 +436,7 @@ describe('Pulse Add',()=>{
   it('rereads competing quick creation and allows selection of only the active canonical name',async()=>{
     const {host,field,change,writes,dispose}=await draft();
     try{
-      change(field('Amount'),'30');change(field('Description'),'Sephora');
+      change(field('Amount'),'30');change(field('Merchant'),'Sephora');
       const search=host.querySelector<HTMLInputElement>('input[role="combobox"][aria-label="Category"]')!;
       change(search,'skin care');
       expect(host.querySelector('.category-results [data-icon="pump"]')).toBeTruthy();
@@ -432,14 +451,14 @@ describe('Pulse Add',()=>{
       expect(search.value).toBe('Skin Care');
       expect(host.querySelector('.category-picker [role="alert"]')).toBeNull();
       expect(host.querySelector('.category-picker select')).toBeNull();
-      expect([field('Description').value,field('Amount').value]).toEqual(['Sephora','30']);
+      expect([field('Merchant').value,field('Amount').value]).toEqual(['Sephora','30']);
       expect(writes.map(write=>write.path)).toEqual(['/api/categories']);
     }finally{dispose();}
   });
   it.each([new Error('offline'),new LedgerApiError(409,'changed','revision_conflict')])('keeps Undo only for uncertain removal after %s',async error=>{
     const {field,button,change,submit,writes,host,render,dispose}=await draft(error);
     try{
-      change(field('Amount'),'30');change(field('Description'),'Sephora');
+      change(field('Amount'),'30');change(field('Merchant'),'Sephora');
       act(()=>button('Food').click());
       await act(async()=>{submit();});
       await act(async()=>button('Undo').click());
@@ -455,7 +474,7 @@ describe('Pulse Add',()=>{
     const pending=new Promise<never>((_,fail)=>{reject=fail;});
     const {field,button,change,submit,host,render,dispose}=await draft(pending);
     try{
-      change(field('Amount'),'30');change(field('Description'),'Sephora');
+      change(field('Amount'),'30');change(field('Merchant'),'Sephora');
       act(()=>button('Food').click());
       await act(async()=>{submit();});
       act(()=>button('Undo').click());
@@ -482,7 +501,7 @@ describe('Pulse Add',()=>{
     try{
       const page=Array.from({length:500},(_,i)=>({...history[0],id:String(i)}));
       await render(undefined,page);
-      change(field('Amount'),'30');change(field('Description'),'Sephora');
+      change(field('Amount'),'30');change(field('Merchant'),'Sephora');
       act(()=>button('Food').click());
       await act(async()=>{submit();});
       expect(lookup).not.toHaveBeenCalled();
@@ -502,7 +521,7 @@ describe('Pulse Add',()=>{
   it.each(['edited','deleted'])('retires Undo once the saved payment is %s',async action=>{
     const {field,button,change,submit,render,writes,host,lookup,dispose}=await draft();
     try{
-      change(field('Amount'),'30');change(field('Description'),'Sephora');
+      change(field('Amount'),'30');change(field('Merchant'),'Sephora');
       act(()=>button('Food').click());
       await act(async()=>{submit();});
       const saved={...history[0],id:'new-payment',editRevision:0};
@@ -524,7 +543,7 @@ describe('Pulse Add',()=>{
   it('blocks a removed account, coalesces submissions and undoes only the returned payment at revision zero',async()=>{
     const {host,field,button,change,submit,render,writes,dispose}=await draft();
     try{
-      change(field('Amount'),'30');change(field('Description'),'Sephora');
+      change(field('Amount'),'30');change(field('Merchant'),'Sephora');
       act(()=>button('Food').click());
       await render([card]);await act(async()=>{submit();});
       expect(writes).toEqual([]);
@@ -582,7 +601,7 @@ it('keeps malformed and foreign pending data out of the form and never submits i
     expect(host.textContent).not.toContain('Could not restore');
     sessionStorage.setItem(key,JSON.stringify({kind:'expense',date:'2026-01-01',merchant:'Malformed'}));
     await act(async()=>root.render(createElement(ManualTransactions,{accounts:[],api,onChanged:async()=>{}})));
-    expect(host.textContent).toContain('Could not restore the previous manual entry.');
+    expect(host.textContent).toContain('Could not restore your unfinished entry. Check Activity to see if it was saved before you add it again.');
     expect(host.querySelector('form')).toBeNull();
     expect(writes).toEqual([]);
   }finally{

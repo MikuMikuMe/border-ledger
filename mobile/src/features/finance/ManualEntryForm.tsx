@@ -27,11 +27,11 @@ export type ManualDraft={accountId:string;date:string;merchant:string;amount:str
 type Account=Snapshot['accounts'][number];
 function validateDraft(draft:ManualDraft) {
   const date=new Date(`${draft.date}T00:00:00.000Z`);
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(draft.date))return 'Enter a valid date in YYYY-MM-DD format.';
-  if(!Number.isFinite(date.valueOf()))return 'Enter a valid date in YYYY-MM-DD format.';
-  if(date.toISOString().slice(0,10)!==draft.date)return 'Enter a valid date in YYYY-MM-DD format.';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(draft.date))return 'Enter the date as year-month-day, like 2026-12-23.';
+  if(!Number.isFinite(date.valueOf()))return 'Enter the date as year-month-day, like 2026-12-23.';
+  if(date.toISOString().slice(0,10)!==draft.date)return 'Enter the date as year-month-day, like 2026-12-23.';
   try {if(parseMoneyMinor(draft.amount.trim(),draft.currency)<=0)throw new Error('Invalid amount');}
-  catch {return 'Enter a positive amount with the correct decimal places for the currency.';}
+  catch {return 'Enter an amount above zero. Check the decimal places.';}
   return '';
 }
 function fieldError(error:string,prefix:string) { return error.startsWith(prefix)?error:undefined; }
@@ -57,9 +57,11 @@ function canSave(draft:ManualDraft,mutation:MutationState,scanBusy:boolean,curre
 function KindFields({dark,draft,disabled,update}:{dark:boolean;draft:ManualDraft;disabled:boolean;update(key:keyof ManualDraft,value:string):void}) {
   const {t:translateUi}=useMobileLanguage();
 
-  return <><Copy dark={dark}>{translateUi("Type")}</Copy><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{['expense','income','transfer','refund','fee'].map(kind=><Action key={kind} dark={dark} label={kind} disabled={disabled} radio selected={draft.kind===kind} onPress={()=>update('kind',kind)}/>)}</View>
+  return <><Copy dark={dark}>{translateUi("Type")}</Copy><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{(Object.keys(kindNames) as (keyof typeof kindNames)[]).map(kind=><Action key={kind} dark={dark} label={translateUi(kindNames[kind])} disabled={disabled} radio selected={draft.kind===kind} onPress={()=>update('kind',kind)}/>)}</View>
     {draft.kind==='transfer'?<><Copy dark={dark}>{translateUi("Direction")}</Copy><Action dark={dark} label={translateUi("Out of account")} disabled={disabled} radio selected={draft.direction==='out'} onPress={()=>update('direction','out')}/><Action dark={dark} label={translateUi("Into account")} disabled={disabled} radio selected={draft.direction==='in'} onPress={()=>update('direction','in')}/></>:null}</>;
 }
+const kindNames={expense:'Expense',income:'Income',transfer:'Transfer',refund:'Refund',fee:'Fee'} as const;
+const kindName=(t:ReturnType<typeof useMobileLanguage>['t'],kind:string)=>Object.hasOwn(kindNames,kind)?t(kindNames[kind as keyof typeof kindNames]):kind;
 function formTitle(mode:'add'|'edit') {return mode==='edit'?'Edit transaction':'Add transaction';}
 type ManualEntryFormProps={owner?:PurchaseOwner|null;timeZone?:string;amountRef?:React.RefObject<React.ComponentRef<typeof TextInput>|null>;dark:boolean;accounts:Account[];history?:Transaction[];draft:ManualDraft;onDraft(value:ManualDraft):void;mutation:MutationState;onSave():void;onClose():void;mode?:'add'|'edit';recovery?:{message:string;onRefresh():void};onScan?():void;receipt?:React.ReactNode;scanFeedback?:React.ReactNode;preparing?:boolean;currencyConfirmed?:boolean;scanBusy?:boolean;onConfirmCurrency?():void;onRetry?():void};
 type Step='description'|'draft'|'category'|'account'|'currency';
@@ -74,7 +76,7 @@ function AmountFields({timeZone,amountRef,onAmountLayout,dark,draft,mutation,upd
  const language=useMobileLanguage(),{t}=language,colors=palette(dark);
  const [choosing,setChoosing]=useState(false),[focused,setFocused]=useState(false);
  const trigger=useRef<React.ComponentRef<typeof View>>(null),{remember}=useAccessibilityReturnFocus(choosing);
- const issue=fieldError(error,'Enter a positive amount'),day=draftDay(language,draft.date,timeZone);
+ const issue=fieldError(error,'Enter an amount'),day=draftDay(language,draft.date,timeZone);
  return <View style={{gap:8,paddingBottom:12}}>
   <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={t('Choose date')} accessibilityValue={{text:draft.date}} accessibilityState={{disabled:mutation.blocked,expanded:choosing}} disabled={mutation.blocked}
    onPress={()=>{remember(trigger);setChoosing(true);}} android_ripple={{color:colors.ripple}} style={{alignSelf:'center',minHeight:48,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:12}}>
@@ -100,7 +102,7 @@ function LineInput({dark,label,value,placeholder,disabled,onChange}:{dark:boolea
 function MerchantLine({dark,draft,mutation,update,history}:FormFields){
  const {t}=useMobileLanguage();
  const matches=merchantMatches(history??[],draft.merchant);
- return <><EntryLine first dark={dark} label={t('Description')}><LineInput dark={dark} label={t('Description')} placeholder={t('Shop or person')} disabled={mutation.blocked} value={draft.merchant} onChange={value=>update('merchant',value)}/></EntryLine>
+ return <><EntryLine first dark={dark} label={t('Merchant')}><LineInput dark={dark} label={t('Merchant')} placeholder={t('Shop or person')} disabled={mutation.blocked} value={draft.merchant} onChange={value=>update('merchant',value)}/></EntryLine>
   {matches.length>0&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:8,paddingVertical:8}}>{matches.map(name=><Action key={name} dark={dark} label={name} disabled={mutation.blocked} onPress={()=>update('merchant',name)}/>)}</View>}</>;
 }
 function AccountLine({dark,selected,disabled,onStep}:{dark:boolean;selected?:Account;disabled:boolean;onStep(step:Step):void}){
@@ -111,9 +113,9 @@ function AccountLine({dark,selected,disabled,onStep}:{dark:boolean;selected?:Acc
 function DetailsFields({dark,draft,mutation,update,error,expanded,toggle}:FormFields&{expanded:boolean;toggle():void}){
  const {t}=useMobileLanguage();
  return <><EntryLine dark={dark} label={t('Note')}><LineInput dark={dark} label={t('Note (optional)')} placeholder={t('Optional')} disabled={mutation.blocked} value={draft.note} onChange={value=>update('note',value)}/></EntryLine>
-  <EntryLine dark={dark} label={t('Type')}><LineValue dark={dark} label={t('Type')} value={systemMessage(t,draft.kind)} text={systemMessage(t,draft.kind)} icon="down" expanded={expanded} onPress={toggle}/></EntryLine>
+  <EntryLine dark={dark} label={t('Type')}><LineValue dark={dark} label={t('Type')} value={kindName(t,draft.kind)} text={kindName(t,draft.kind)} icon="down" expanded={expanded} onPress={toggle}/></EntryLine>
   {expanded?<View style={{gap:8,paddingVertical:12}}><KindFields dark={dark} draft={draft} disabled={mutation.blocked} update={update}/>
-   <DateField dark={dark} disabled={mutation.blocked} label={t('Date (YYYY-MM-DD)')} title={t('Choose date')} error={fieldError(error,'Enter a valid date')} value={draft.date} onChange={value=>update('date',value)}/></View>:null}</>;
+   <DateField dark={dark} disabled={mutation.blocked} label={t('Date (YYYY-MM-DD)')} title={t('Choose date')} error={fieldError(error,'Enter the date')} value={draft.date} onChange={value=>update('date',value)}/></View>:null}</>;
 }
 function AccountChoices({dark,accounts,draft,mutation,onDraft,onDone}:Pick<ManualEntryFormProps,'dark'|'accounts'|'draft'|'mutation'|'onDraft'>&{onDone():void}){
  const choose=(account:Account)=>{
@@ -130,9 +132,9 @@ function standardTitle(step:Exclude<Step,'description'>,preparing:boolean,mode:'
  if(preparing)return 'Scan receipt';
  return ({draft:formTitle(mode),category:'Choose category',account:'Account',currency:'Currency'} as const)[step];
 }
-function ReceiptCurrency({dark,currencyConfirmed=true,onConfirmCurrency}:Pick<ManualEntryFormProps,'dark'|'currencyConfirmed'|'onConfirmCurrency'>){
+function ReceiptCurrency({dark,currency,currencyConfirmed=true,onConfirmCurrency}:Pick<ManualEntryFormProps,'dark'|'currencyConfirmed'|'onConfirmCurrency'>&{currency:string}){
  const {t}=useMobileLanguage();
- return currencyConfirmed?null:<Action dark={dark} label={t('Confirm receipt currency')} onPress={()=>onConfirmCurrency?.()}/>;
+ return currencyConfirmed?null:<Action dark={dark} label={t('Yes, this receipt is in {currency}',{currency})} onPress={()=>onConfirmCurrency?.()}/>;
 }
 function entryClose(step:Step,back:()=>void,discard:()=>void){return step==='draft'?discard:back;}
 function DraftStatus({dark,mutation,recovery,onRetry}:Pick<ManualEntryFormProps,'dark'|'mutation'|'recovery'|'onRetry'>){
@@ -172,7 +174,7 @@ function useEntryForm(props:ManualEntryFormProps){
  const apply=(purchase:Purchase)=>{
   setError('');setDescribed(true);acknowledge('');onDraft({...draft,...purchase});back();
  };
- const submit=()=>submitManualDraft(draft,issue=>{setError(issue);if(issue.startsWith('Enter a valid date'))setDetails(true);else if(issue)input.current?.focus();},onSave);
+ const submit=()=>submitManualDraft(draft,issue=>{setError(issue);if(issue.startsWith('Enter the date'))setDetails(true);else if(issue)input.current?.focus();},onSave);
  return {apply,pending,acknowledge,described,error,details:details||!draft.date,toggleDetails:()=>setDetails(!details),step,close,back,update,submit,next:setStep,input,onAmountLayout};
 }
 type ReviewProps={props:ManualEntryFormProps;form:ReturnType<typeof useEntryForm>;retired:boolean};
@@ -225,7 +227,7 @@ export function ManualEntryForm(props:ManualEntryFormProps) {
  const categoryStep=step==='category'?<CategoryPicker {...categoryProps} open/>:undefined;
  return <DetailModal inWindow={mode==='add'} dark={dark} title={title} fullScreen compactClose closeLabel={step==='draft'?t('Close'):t('Back')} onClose={close} footer={showDraft&&<SavePurchase {...{props,form,retired}}/>} childStep={categoryStep}>
   {showDraft?<><DuplicateReview {...{props,form,retired}}/><AmountFields {...fields} timeZone={props.timeZone} onStep={next}/>
-   <ReceiptCurrency dark={dark} currencyConfirmed={props.currencyConfirmed} onConfirmCurrency={props.onConfirmCurrency}/>
+   <ReceiptCurrency dark={dark} currency={draft.currency} currencyConfirmed={props.currencyConfirmed} onConfirmCurrency={props.onConfirmCurrency}/>
    <MerchantLine {...fields}/><CategoryPicker {...categoryProps} open={false}/><AccountLine dark={dark} selected={selected} disabled={mutation.blocked} onStep={next}/><DetailsFields {...fields} expanded={form.details} toggle={form.toggleDetails}/><EntryHelpers {...{dark,mutation}} scanBusy={props.scanBusy} onScan={props.onScan} onStep={next}/><DraftStatus {...{dark,mutation,recovery}} onRetry={props.onRetry}/></>:null}
   <DescriptionStep {...{props,form,selected}} categories={list.categories}/>
   <IdentityStep {...{props,form}}/>

@@ -197,6 +197,7 @@ function ReportOptions(props:Props&{hasChart:boolean;currencies:string[];busy:bo
       <div className="home-controls">
       <label><input type="checkbox" checked={includeProvisional}
         onChange={event=>home.update({includeProvisional:event.target.checked,day:undefined})}/>{text('provisional')}</label>
+      <small>{text('provisionalHelp')}</small>
       <SourceCurrencySelect value={home.state.currency} currencies={currencies} text={text} onChange={currency=>home.update({currency,day:undefined})}/>
       <OriginalToggle preferredCurrency={preferredCurrency} original={home.state.original} text={text} onToggle={()=>home.update({original:!home.state.original,day:undefined})}/>
       {props.hasChart&&<ChartRangePicker range={grouping} onChange={next=>home.update({grouping:next,day:undefined})}/>}
