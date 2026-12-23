@@ -22,7 +22,7 @@ describe('tracking budget controls',()=>{
   const view=await mount(api);
   try {
    expect(view.node.textContent).toContain('Planned savings');expect(view.node.textContent).toContain('2,000.00 CAD');expect(view.node.textContent).toContain('Unavailable');
-   expect(view.node.textContent).not.toContain('Available to assign');expect(view.node.textContent).toContain('2026-10-12');expect(view.node.textContent).toContain('Rate unavailable');
+   expect(view.node.textContent).not.toContain('Available to assign');expect(view.node.textContent).toContain('2026-10-12');expect(view.node.textContent).toContain('No exchange rate');
    expect(view.node.textContent).not.toContain('Approx. rate unavailable');
    await act(async()=>click(view.node,'Copy previous month'));
    expect(writes).toHaveLength(0);expect(view.node.textContent).toContain('2026-09');
