@@ -197,7 +197,8 @@ function CategoryLoadNotice({picker:{snapshot,loading,error},onRetry}:{picker:Pi
   const {t}=useWebLanguage();
   // A list from before stays usable, so only a person who asked for a new one needs to know that it loads.
   const [asked,setAsked]=useState(false);
-  if(loading&&(asked||!snapshot))return <p role="status">{t('Loading categories…')}</p>;
+  const waiting=asked||!snapshot;
+  if(loading&&waiting)return <p role="status">{t('Loading categories…')}</p>;
   if(!error)return null;
   return <div role="alert">{systemMessage(t,error)} <button type="button" className="quiet-button" onClick={()=>{setAsked(true);onRetry();}}>{t('Retry')}</button></div>;
 }
