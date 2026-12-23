@@ -108,7 +108,7 @@ async function knownRows(route:Route,{selection,transactionDetails}:PulseQuestio
   const start=[earlier[0]+'-01',from].sort()[0],end=[today,to].sort()[1];
   const report=await readLedgerReport(route.db,route.context,{from:start,to:end,timeZone,reportingCurrency,currency:filters.currency,category:filters.category,includeProvisional:selection.lens==='with_provisional'});
   const all=report.rows??[],rows=all.filter(row=>row.currency===currency||row.convertedMinorUnits!==null);
-  return {rows,today,singles:transactionDetails,missing:all.length-rows.length,months:earlier.filter(month=>rows.some(row=>row.date.startsWith(month)))};
+  return {rows,today,singles:transactionDetails,missing:all.length-rows.length||undefined,months:earlier.filter(month=>rows.some(row=>row.date.startsWith(month)))};
 }
 function monthTotals({rows,months,today}:Known){
   const now=today.slice(0,7);
@@ -131,18 +131,27 @@ function knownIncome(income:Awaited<ReturnType<typeof readIncome>>|undefined,exp
   return income||expected?{...income,expected}:undefined;
 }
 
+function groupFacts({paymentId,merchantSummary}:PulseQuestion,current:readonly ReportEvidenceRow[],known:Known){
+  if(paymentId)return;
+  return {categories:groups(current,known,row=>row.category),shops:merchantSummary?groups(current,known,row=>row.merchant):undefined};
+}
+
+async function wholeLedgerFacts(route:Route,today:string,currency:string,named:boolean){
+  const [bills,income]=await Promise.all([readBills(route,today,named),readIncome(route,today,currency)]);
+  return {bills,income};
+}
+
 export async function askContext(route:Route,ask:PulseQuestion,scope:Scope,profile:PulseSettings){
   const {currency}=scope,{category}=ask.selection.filters,{narrow,wide}=breadth(ask);
   const today=getReportWindows(new Date(),scope.timeZone as ReportingTimezone)[0].end;
   const known=await knownRows(route,ask,scope,today),current=askedRows(ask,known.rows,scope);
-  const [plan,bills,income]=await Promise.all([readPlan(route,today,category),wide?readBills(route,today,ask.merchantSummary):undefined,wide?readIncome(route,today,currency):undefined]);
-  const due=billFacts(bills);
+  const [plan,whole]=await Promise.all([readPlan(route,today,category),wide?wholeLedgerFacts(route,today,currency,ask.merchantSummary):undefined]);
+  const due=billFacts(whole?.bills);
   return filled({
-    today,currency,ratesMissing:known.missing||undefined,
+    today,currency,ratesMissing:known.missing,
     months:narrow?undefined:monthTotals(known),
-    categories:ask.paymentId?undefined:groups(current,known,row=>row.category),
-    shops:ask.merchantSummary&&!ask.paymentId?groups(current,known,row=>row.merchant):undefined,
-    plan:plan??(category||wide?'none set':undefined),canAlsoLookUp:ask.lookups&&wide?['cash balances','income','bills']:undefined,...due,income:knownIncome(income,due?.income),
+    ...groupFacts(ask,current,known),
+    plan:plan??(category||wide?'none set':undefined),canAlsoLookUp:ask.lookups&&wide?['cash balances','income','bills']:undefined,...due,income:knownIncome(whole?.income,due?.income),
     aboutThem:remembered(profile),
   }) as Record<string,unknown>;
 }

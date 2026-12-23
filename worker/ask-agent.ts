@@ -15,44 +15,66 @@ function step({what,category,shop,from,to,month}:Look):AskStep{
   return {what,...(about?{about}:{}),...(from?{from}:{}),...(to?{to}:{})};
 }
 
-// The AI reads, looks something up, reads again, and answers. Every step stays inside what this person approved.
-export async function converse(route:Route,text:Disclosure,credential:string,allowed:()=>Promise<boolean>):Promise<AskReply|null>{
-  const {provider,endpoint,model}=text,ask=text.ask!,fetcher=route.env.fetcher??fetch,end=Date.now()+longest;
+function begin(route:Route,text:Disclosure,credential:string){
+  const ask=text.ask!,fetcher=route.env.fetcher??fetch,end=Date.now()+longest;
   const {timeZone,reportingCurrency}=ask.selection;
   const today=getReportWindows(new Date(),timeZone as ReportingTimezone)[0].end;
-  const currency=reportingCurrency??JSON.parse(text.prompt.slice(text.prompt.lastIndexOf('\n{')+1)).currency;
-  const done:Pick<AskReply,'steps'|'sources'>={steps:[],sources:[]};
-  const seen:{looks:Look[];found:string}[]=[],scope={ask,today,timeZone,currency};
-  let prompt=text.prompt;
-  const add=(found:unknown,last:boolean)=>{prompt+='\n'+JSON.stringify(found)+(last?'\nThat was the last look-up. Answer now.':'');};
-  const searches=searchesWeb(provider,endpoint);
-  if(ask.web&&searches){
-    done.steps.push({what:'web',about:ask.web});
-    try{
-      const web=await searchWeb(ask.web,model,credential,fetcher);
-      done.sources=web.sources;
-      add({webResult:{query:ask.web,...web}},false);
-    }catch{add({webResult:{query:ask.web,unavailable:'The search gave no usable result.'}},false);}
+  const currency:string=reportingCurrency??JSON.parse(text.prompt.slice(text.prompt.lastIndexOf('\n{')+1)).currency;
+  const done:Pick<AskReply,'steps'|'sources'>={steps:[],sources:[]},seen:{looks:Look[];found:string}[]=[];
+  return {route,text,credential,fetcher,end,done,seen,scope:{ask,today,timeZone,currency},searches:searchesWeb(text.provider,text.endpoint),prompt:text.prompt};
+}
+type Talk=ReturnType<typeof begin>;
+
+function add(talk:Talk,found:unknown){talk.prompt+='\n'+JSON.stringify(found);}
+
+async function searchFirst(talk:Talk,query:string){
+  const {text,credential,fetcher,done}=talk;
+  done.steps.push({what:'web',about:query});
+  try{
+    const web=await searchWeb(query,text.model,credential,fetcher);
+    done.sources=web.sources;
+    add(talk,{webResult:{query,...web}});
+  }catch{add(talk,{webResult:{query,unavailable:'The search gave no usable result.'}});}
+}
+
+function request({route,text:{provider,endpoint,model},credential,fetcher,end,prompt}:Talk){
+  const left=end-Date.now();
+  return requestAiAnalysis({provider,endpoint,model,prompt,credential,json:true,timeoutMs:Math.max(5000,Math.min(30000,left)),appOrigin:route.env.origin},fetcher);
+}
+
+async function finish({route,prompt,done,seen,scope,searches}:Talk,raw:string){
+  const answer=askReply(raw,prompt,done),reply=searches?answer:{...answer,search:null};
+  // An answer about records that changed meanwhile would be wrong.
+  const now=await Promise.all(seen.map(item=>runLooks(route,item.looks,scope)));
+  return now.every((found,index)=>JSON.stringify(found)===seen[index].found)?reply:null;
+}
+
+async function lookUp(talk:Talk,looks:Look[],lastRound:boolean){
+  const {route,scope,seen,done,end}=talk;
+  const found=await runLooks(route,looks,scope);
+  seen.push({looks,found:JSON.stringify(found)});
+  done.steps.push(...found.filter(item=>!item.refused).map(item=>step(item.asked)));
+  add(talk,readableAmounts({lookedUp:found.map(({asked,found:value})=>({asked,found:value}))},scope.currency));
+  if(lastRound||end-Date.now()<15000)talk.prompt+='\nThat was the last look-up. Answer now.';
+}
+
+// The AI reads, looks something up, reads again, and answers. Every step stays inside what this person approved.
+export async function converse(route:Route,text:Disclosure,credential:string,allowed:()=>Promise<boolean>):Promise<AskReply|null>{
+  const talk=begin(route,text,credential),{ask}=talk.scope;
+  if(ask.web&&talk.searches){
+    await searchFirst(talk,ask.web);
     if(!await allowed())return null;
   }
-  for(let round=0;;round++){
-    // Permission can be withdrawn while a look-up runs. The next request would carry what it found.
-    if(round&&!await allowed())return null;
-    const left=end-Date.now();
-    const raw=await requestAiAnalysis({provider,endpoint,model,prompt,credential,json:true,timeoutMs:Math.max(5000,Math.min(30000,left)),appOrigin:route.env.origin},fetcher);
+  for(let round=0;round<=rounds;round++){
+    const raw=await request(talk);
     const looks=ask.lookups?wantedLooks(raw):[];
-    if(!looks.length){
-      const answer=askReply(raw,prompt,done),reply=searches?answer:{...answer,search:null};
-      // An answer about records that changed meanwhile would be wrong.
-      const now=await Promise.all(seen.map(item=>runLooks(route,item.looks,scope)));
-      return now.every((found,index)=>JSON.stringify(found)===seen[index].found)?reply:null;
-    }
-    // It asked for more than it may have. A question with no answer is better than an invented one.
-    if(round===rounds)throw Error('The AI did not reach an answer.');
+    if(!looks.length)return finish(talk,raw);
+    if(round===rounds)break;
     if(!await allowed())return null;
-    const found=await runLooks(route,looks,scope);
-    seen.push({looks,found:JSON.stringify(found)});
-    done.steps.push(...found.filter(item=>!item.refused).map(item=>step(item.asked)));
-    add(readableAmounts({lookedUp:found.map(({asked,found:value})=>({asked,found:value}))},currency),round===rounds-1||end-Date.now()<15000);
+    await lookUp(talk,looks,round===rounds-1);
+    // Permission can be withdrawn while a look-up runs. The next request would carry what it found.
+    if(!await allowed())return null;
   }
+  // It asked for more than it may have. A question with no answer is better than an invented one.
+  throw Error('The AI did not reach an answer.');
 }

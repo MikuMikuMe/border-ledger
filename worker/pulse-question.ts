@@ -6,7 +6,7 @@ import {chartSeries} from '../shared/spending-series';
 import type {Route} from './ai-http-common';
 import {readableAmounts} from './ai-amounts';
 import {askContext} from './ask-context';
-import {askRules,publicSearch} from './ask-reply';
+import {askRules,publicSearch} from './ask-rules';
 import {analysisInputError} from './ai-input-error';
 import {readAiSharing} from './ai-store';
 import {readLedgerReport} from './ledger-reports';
@@ -21,6 +21,10 @@ function requiredText(value:unknown,limit=2000):string{
   if(typeof value!=='string'||!value.trim())invalidPreference();
   if(value.length>limit)invalidPreference();
   return value;
+}
+
+function optionalText(value:unknown,limit?:number){
+  return value===undefined?undefined:requiredText(value,limit);
 }
 
 const validLenses=new Set<unknown>(['confirmed','with_provisional']);
@@ -54,7 +58,8 @@ function budgetScope({budgetMode,budgetRevision,budgetAmounts}:Record<string,unk
 
 function earlierTurns(input:unknown):Pick<PulseQuestion,'history'>{
   if(input===undefined)return {};
-  if(!Array.isArray(input)||!input.length||input.length>turnLimits.turns)invalidPreference();
+  if(!Array.isArray(input))invalidPreference();
+  if(!input.length||input.length>turnLimits.turns)invalidPreference();
   return {history:input.map(value=>{
     const turn=fields(value,['question','answer']);
     return {question:requiredText(turn.question,turnLimits.question),answer:requiredText(turn.answer,turnLimits.answer)};
@@ -71,9 +76,7 @@ export function parseQuestion(input:unknown,from:string,to:string):PulseQuestion
   const {merchantSummary,transactionDetails}=ask;
   const periodKey=(['today','week','month','custom'] as const).find(key=>key===ask.periodKey)??invalidPreference();
   if(typeof merchantSummary!=='boolean'||typeof transactionDetails!=='boolean')invalidPreference();
-  const day=ask.day===undefined?undefined:requiredText(ask.day,10);
-  const paymentId=ask.paymentId===undefined?undefined:requiredText(ask.paymentId);
-  const throughDay=ask.throughDay===undefined?undefined:requiredText(ask.throughDay,10);
+  const day=optionalText(ask.day,10),paymentId=optionalText(ask.paymentId),throughDay=optionalText(ask.throughDay,10);
   const extra=reach(ask);
   // The app compares this with what it asked for, field by field in the same order.
   return {selection:selection(ask.selection,{from,to}),periodKey,question:requiredText(ask.question),...extra,merchantSummary,transactionDetails,day,throughDay,paymentId,...budgetScope(ask),...earlierTurns(ask.history)};

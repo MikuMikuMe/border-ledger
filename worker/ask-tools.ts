@@ -10,10 +10,11 @@ import {readLunchFlowBalances} from './lunchflow-balance-store';
 import {validDate} from './recurring-plan-validation';
 
 // Read-only questions the AI may put to this ledger before it answers. Nothing here writes, and nothing leaves the ledger's own scope.
-export type Look={what:'spending'|'payments'|'income'|'bills'|'cash'|'plan';from?:string;to?:string;by?:string;category?:string;shop?:string;month?:string};
+export type Look={what:'spending'|'payments'|'income'|'bills'|'cash'|'plan';from?:string;to?:string;by?:Grouping;category?:string;shop?:string;month?:string};
 export type LookScope={ask:PulseQuestion;today:string;timeZone:string;currency:string};
 const kinds=['spending','payments','income','bills','cash','plan'] as const;
 const groupings=['month','week','day','weekday','category','shop'] as const;
+type Grouping=typeof groupings[number];
 const weekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 
 function name(value:unknown){return typeof value==='string'&&value.trim()&&value.length<=120?value.trim():undefined;}
@@ -34,14 +35,16 @@ function range({from,to}:Look,today:string){
   return {from:first<limit?limit:first,to:end};
 }
 const amountOf=(row:ReportEvidenceRow)=>row.convertedMinorUnits??row.spendingMinorUnits;
-function label(row:ReportEvidenceRow,by:string){
-  if(by==='month')return row.date.slice(0,7);
-  if(by==='day')return row.date;
-  if(by==='weekday')return weekdays[new Date(row.date+'T00:00:00Z').getUTCDay()];
-  if(by==='shop')return row.merchant;
-  if(by==='category')return row.category;
-  return 'week of '+addPlanDays(row.date,-((new Date(row.date+'T00:00:00Z').getUTCDay()+6)%7));
-}
+const weekday=(date:string)=>new Date(date+'T00:00:00Z').getUTCDay();
+const labels:Record<Grouping,(row:ReportEvidenceRow)=>string>={
+  month:row=>row.date.slice(0,7),
+  week:row=>'week of '+addPlanDays(row.date,-((weekday(row.date)+6)%7)),
+  day:row=>row.date,
+  weekday:row=>weekdays[weekday(row.date)],
+  category:row=>row.category,
+  shop:row=>row.merchant,
+};
+const sameName=(value:string,wanted?:string|null)=>!wanted||shopKey(value)===shopKey(wanted);
 
 async function matching(route:Route,look:Look,{ask,today,timeZone,currency}:LookScope){
   const period=range(look,today),{filters,reportingCurrency}=ask.selection;
@@ -49,7 +52,7 @@ async function matching(route:Route,look:Look,{ask,today,timeZone,currency}:Look
   const category=filters.category??look.category,includeProvisional=ask.selection.lens==='with_provisional';
   const report=await readLedgerReport(route.db,route.context,{...period,timeZone,reportingCurrency,currency:filters.currency,includeProvisional});
   const usable=(report.rows??[]).filter(row=>row.currency===currency||row.convertedMinorUnits!==null);
-  const rows=usable.filter(row=>(!category||shopKey(row.category)===shopKey(category))&&(!look.shop||shopKey(row.merchant)===shopKey(look.shop)));
+  const rows=usable.filter(row=>sameName(row.category,category)&&sameName(row.merchant,look.shop));
   return {period,rows,missing:(report.rows??[]).length-usable.length};
 }
 const noSingles={unavailable:'They have not allowed single payments, so ask for a week or longer and not by day. They can switch it on under Preview fields.'};
@@ -58,19 +61,21 @@ const noShops={unavailable:'They have not allowed shop names. They can switch it
 function showsSingles({from,to}:{from:string;to:string},by?:string){
   return by==='day'||addPlanDays(from,6)>to;
 }
-const largestFirst=new Set<string>(['shop','category','weekday']);
+const largestFirst=new Set<Grouping>(['shop','category','weekday']);
+function grouped(rows:readonly ReportEvidenceRow[],by:Grouping){
+  const groups=new Map<string,{label:string;totalMinor:number;payments:number}>();
+  for(const row of rows){
+    const label=labels[by](row),key=shopKey(label),group=groups.get(key)??{label,totalMinor:0,payments:0};
+    group.totalMinor+=amountOf(row);group.payments++;groups.set(key,group);
+  }
+  return [...groups.values()].sort((a,b)=>largestFirst.has(by)?b.totalMinor-a.totalMinor:a.label.localeCompare(b.label));
+}
 async function spending(route:Route,look:Look,scope:LookScope){
   const named=look.by==='shop'||look.shop;
   if(named&&!scope.ask.merchantSummary)return noShops;
   if(!scope.ask.transactionDetails&&showsSingles(range(look,scope.today),look.by))return noSingles;
-  const {period,rows,missing}=await matching(route,look,scope),by=look.by??'month';
-  const groups=new Map<string,{label:string;totalMinor:number;payments:number}>();
-  for(const row of rows){
-    const text=label(row,by),key=shopKey(text),group=groups.get(key)??{label:text,totalMinor:0,payments:0};
-    group.totalMinor+=amountOf(row);group.payments++;groups.set(key,group);
-  }
-  const listed=[...groups.values()].sort((a,b)=>largestFirst.has(by)?b.totalMinor-a.totalMinor:a.label.localeCompare(b.label));
-  return {...period,totalMinor:rows.reduce((sum,row)=>sum+amountOf(row),0),payments:rows.length,groups:listed.slice(0,40),...(missing?{paymentsWithoutRate:missing}:{})};
+  const {period,rows,missing}=await matching(route,look,scope);
+  return {...period,totalMinor:rows.reduce((sum,row)=>sum+amountOf(row),0),payments:rows.length,groups:grouped(rows,look.by??'month').slice(0,40),...(missing?{paymentsWithoutRate:missing}:{})};
 }
 async function payments(route:Route,look:Look,scope:LookScope){
   if(!scope.ask.transactionDetails)return noSingles;

@@ -13,7 +13,8 @@ const line=(value:unknown,limit:number)=>typeof value==='string'?value.replace(/
 function publicPage(value:unknown){
   try{
     const url=new URL(String(value));
-    if(url.protocol!=='https:'||url.username||url.password)return null;
+    if(url.protocol!=='https:')return null;
+    if(url.username||url.password)return null;
     validateHost(url.hostname);
     // A page can add anything to its own address, such as somebody else's tracker. The page itself is enough.
     url.search=url.hash='';
