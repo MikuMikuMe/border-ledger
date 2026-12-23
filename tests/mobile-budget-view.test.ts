@@ -38,7 +38,10 @@ describe('Android budget content',()=>{
  it('shows invalid move and custom balance amounts beside their fields',()=>{
   const write=vi.fn(),row=(category:string)=>({category,availableMinor:0,assignedMinor:0,activityMinor:0,openingMinor:0,targetMinor:null,suggestedMinor:null,suggestionBasis:null,missingTransactionIds:[]}),view={settings:{currency:'CAD'},summary:{month:'2026-10',cashMinor:0,unassignedMinor:0,categories:[row('Food'),row('Rent')]},balances:[],activity:[],currentMonth:'2026-10',asOf:'now',startMonth:'2026-10'};
   let tree:any;act(()=>{tree=create(React.createElement(BudgetContent,{dark:false,currency:'CAD',view,busy:false,onWrite:write}));});
-  act(()=>tree.root.findByProps({accessibilityLabel:'Move from Food'}).props.onPress());act(()=>tree.root.findByProps({accessibilityLabel:'Move to Rent'}).props.onPress());
+  const press=(label:string)=>act(()=>tree.root.findByProps({accessibilityLabel:label}).props.onPress());
+  const offered=()=>tree.root.findByType('Modal').findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityRole==='radio').map((node:any)=>node.props.accessibilityLabel);
+  press('From');expect(offered()).toEqual(['Food','Rent']);press('Food');expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+  press('To');expect(offered()).toEqual(['Rent']);press('Rent');
   act(()=>tree.root.findByProps({accessibilityLabel:'Amount to move'}).props.onChangeText('bad'));act(()=>tree.root.findByProps({accessibilityLabel:'Move money'}).props.onPress());
   expect(tree.root.findAllByProps({accessibilityLabel:'Balance amount'})).toHaveLength(0);
   act(()=>tree.root.findByProps({accessibilityLabel:'Add a custom balance'}).props.onPress());

@@ -11,6 +11,8 @@ import {Text,View} from 'react-native';
 import {palette} from '../../components/ui/palette';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
 import {amountWithCode} from '../finance/model';
+import {EntryLine,LineValue} from '../finance/EntryLine';
+import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import {getCurrencyMeta,parseMoneyMinor} from '../../../../src/domain/currencies';
 
 export type Category={category:string;openingMinor:number|null;assignedMinor:number;activityMinor:number|null;availableMinor:number|null;targetMinor:number|null;suggestedMinor:number|null;suggestionBasis:'target'|'history'|null;missingTransactionIds:string[]};
@@ -77,12 +79,21 @@ function AddCategory({dark,currency,month,busy,onWrite}:{dark:boolean;currency:s
   const save=()=>{let assignedMinor:number;try{assignedMinor=parseMoneyMinor(amount.trim(),currency);}catch{setInvalid(true);return;}setInvalid(false);onWrite('allocations',()=>({month,category:category.trim(),assignedMinor}));};
   return <View style={{gap:6,marginVertical:12}}><Copy dark={dark} heading>{translateUi("Add a category assignment")}</Copy><BudgetField dark={dark} label={translateUi("Category")} value={category} onChange={setCategory}/><BudgetField dark={dark} numeric label={translateUi("Amount to assign")} value={amount} onChange={value=>{setAmount(value);setInvalid(false);}}/><AmountError dark={dark} show={invalid} label={translateUi("amount")}/><Action dark={dark} label={translateUi("Assign money")} disabled={busy} onPress={save}/></View>;
 }
+// One end of a move: a line like the Add form's, opening the categories the other end has not taken.
+function MoveEnd({dark,label,first,value,taken,categories,onChoose}:{dark:boolean;label:string;first?:boolean;value:string;taken:string;categories:Category[];onChoose(category:string):void}) {
+  const {t:translateUi}=useMobileLanguage();
+  const [open,setOpen]=useState(false);
+  const {trigger,remember}=useAccessibilityReturnFocus(open);
+  const shown=value||translateUi("Choose category");
+  return <><EntryLine first={first} dark={dark} label={label}><LineValue dark={dark} label={label} value={shown} text={shown} icon="down" expanded={open} actionRef={trigger} onPress={()=>{remember(trigger);setOpen(true);}}/></EntryLine>
+    {open&&<DetailModal dark={dark} title={label} onClose={()=>setOpen(false)} dismissOutside compactClose closeLabel="Close">{categories.filter(row=>row.category!==taken).map(row=><Action key={row.category} dark={dark} radio selected={value===row.category} label={row.category} onPress={()=>{onChoose(row.category);setOpen(false);}}/>)}</DetailModal>}</>;
+}
 function MoveMoney({dark,currency,month,categories,busy,onWrite}:{dark:boolean;currency:string;month:string;categories:Category[];busy:boolean;onWrite:Write}) {
   const {t:translateUi}=useMobileLanguage();
 
   const [from,setFrom]=useState(''),[to,setTo]=useState(''),[amount,setAmount]=useState(''),[invalid,setInvalid]=useState(false);
   const save=()=>{let amountMinor:number;try{amountMinor=parseMoneyMinor(amount.trim(),currency);}catch{setInvalid(true);return;}setInvalid(false);onWrite('transfers',id=>({id,month,from,to,amountMinor}));};
-  return <View style={{gap:6,marginVertical:12}}><Copy dark={dark} heading>{translateUi("Move money")}</Copy><Copy dark={dark}>{translateUi("Choose the category to move from and the category to receive it.")}</Copy>{categories.map(row=><View key={row.category}><Action dark={dark} label={translateUi("Move from {value1}", {value1: String(row.category)})} selected={from===row.category} onPress={()=>setFrom(row.category)}/><Action dark={dark} label={translateUi("Move to {value1}", {value1: String(row.category)})} selected={to===row.category} onPress={()=>setTo(row.category)}/></View>)}<BudgetField dark={dark} numeric label={translateUi("Amount to move")} value={amount} onChange={value=>{setAmount(value);setInvalid(false);}}/><AmountError dark={dark} show={invalid} label={translateUi("amount")}/><Action dark={dark} label={translateUi("Move money")} disabled={busy||!from||!to||from===to} onPress={save}/></View>;
+  return <View style={{gap:6,marginVertical:12}}><Copy dark={dark} heading>{translateUi("Move money")}</Copy><Copy dark={dark}>{translateUi("Choose the category to move from and the category to receive it.")}</Copy><View><MoveEnd first dark={dark} label={translateUi("From")} value={from} taken={to} categories={categories} onChoose={setFrom}/><MoveEnd dark={dark} label={translateUi("To")} value={to} taken={from} categories={categories} onChoose={setTo}/></View><BudgetField dark={dark} numeric label={translateUi("Amount to move")} value={amount} onChange={value=>{setAmount(value);setInvalid(false);}}/><AmountError dark={dark} show={invalid} label={translateUi("amount")}/><Action dark={dark} label={translateUi("Move money")} disabled={busy||!from||!to} onPress={save}/></View>;
 }
 function BalancePanel({dark,view,busy,onWrite}:{dark:boolean;view:BudgetData;busy:boolean;onWrite:Write}) {
   const {t:translateUi,language:locale}=useMobileLanguage();
