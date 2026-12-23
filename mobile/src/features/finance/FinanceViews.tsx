@@ -514,7 +514,7 @@ function ActivityFilters({dark,dateLocked,accounts,facetRows,filters,onFilter,ac
       {actions??<RefreshMenu dark={dark} refresh={onRetry}/>}
     </View>
     <View style={styles.activityToolbar}>
-      <FilterDisclosure dark={dark} chips={chips} modal label={translateUi("Activity filters")} summary={translateUi("{value1} active", {value1: String(chips.length)})}>
+      <FilterDisclosure dark={dark} chips={chips} modal label={translateUi("Activity filters")} summary={translatePlural(language, {one:"{count} active filter", other:"{count} active filters"}, chips.length)}>
         {!dateLocked&&<ActivityDateRange period={period} dark={dark} filters={filters} onFilter={onFilter}/>}
         <ActivityAccounts dark={dark} options={options} value={filters.accountId} onChange={accountId=>onFilter({...filters,accountId})}/>
         {activityFacetNames.map(name=><ActivityFacet key={name} dark={dark} facetRows={facetRows} filters={filters} onFilter={onFilter} name={name}/>)}

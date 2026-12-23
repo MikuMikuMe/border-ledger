@@ -389,6 +389,8 @@ export default {
   "{count} transaction needs review": ["{count} transaction needs review", "{count} 笔交易待核对", "{count} 筆交易待核對", "要確認の取引は {count} 件", "{count} transaction à vérifier", "{count} transacción por revisar"],
   "{count} transactions need review": ["{count} transactions need review", "{count} 笔交易待核对", "{count} 筆交易待核對", "要確認の取引は {count} 件", "{count} transactions à vérifier", "{count} transacciones por revisar"],
   "{value1} (removed)": ["{value1} (removed)", "{value1}（已删除）", "{value1}（已刪除）", "{value1}（削除済み）", "{value1} (supprimé)", "{value1} (eliminada)"],
+  "{count} active filter": ["{count} active filter", "已启用 {count} 个筛选条件", "已啟用 {count} 個篩選條件", "{count}件の絞り込みが適用中", "{count} filtre actif", "{count} filtro activo"],
+  "{count} active filters": ["{count} active filters", "已启用 {count} 个筛选条件", "已啟用 {count} 個篩選條件", "{count}件の絞り込みが適用中", "{count} filtres actifs", "{count} filtros activos"],
   "{value1} active": ["{value1} active", "已启用 {value1} 个筛选条件", "已啟用 {value1} 個篩選條件", "{value1}件適用中", "{value1} actif", "{value1} activos"],
   "{value1} daily rates": ["{value1} daily rates", "{value1} 每日汇率", "{value1} 每日匯率", "{value1} の日次為替レート", "Taux de change quotidiens de {value1}", "Tipos de cambio diarios de {value1}"],
   "{value1} subcategories will also be removed. They can be recovered from Removed categories.": ["{value1} subcategories will also be removed. They can be recovered from Removed categories.", "{value1} 个子类别也将被删除。可以从已删除的类别中恢复。", "{value1} 個子類別也將被刪除。可以從已刪除的類別中恢復。", "{value1} 件のサブカテゴリーも削除されます。削除されたカテゴリーから復元できます。", "{value1} sous-catégories seront également supprimées. Elles peuvent être récupérées dans les catégories supprimées.", "También se eliminarán {value1} subcategorías. Se pueden recuperar desde las categorías eliminadas."],

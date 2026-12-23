@@ -65,7 +65,7 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(tree.root.findByType(renderNativeList).props.data).toEqual([]);
     expect(text(tree)).not.toContain('No activity matches this search.');
     expect(tree.root.findByProps({accessibilityLabel:'Load more Activity'})).toBeTruthy();
-    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active');
+    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active filters');
     press(tree,'Activity filters');
     expect(tree.root.findByProps({accessibilityLabel:'Account: 2 · Bank · Cash'}).props.accessibilityState.checked).toBe(true);
     press(tree,'Account: 1 · Bank · Cash');
@@ -87,7 +87,7 @@ describe('native financial view fixtures and accessibility',()=>{
     const button=(accessibilityLabel:string)=>tree.root.findByProps({accessibilityLabel});
     const radios=()=>tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityRole==='radio'&&n.props.accessibilityLabel?.startsWith('Account: '));
     const search=(term:string)=>act(()=>button('Search accounts').props.onChangeText(term));
-    expect(button('Activity filters').props.accessibilityValue.text).toBe('2 active');
+    expect(button('Activity filters').props.accessibilityValue.text).toBe('2 active filters');
     press(tree,'Activity filters');
     expect(button('Account').props.accessibilityValue.text).toBe('Bank · Cash 500');
     expect(radios()).toHaveLength(0);
@@ -428,7 +428,7 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(onFilter).toHaveBeenCalledExactlyOnceWith(applied);
     act(()=>tree.update(React.createElement(ActivityView,{...props,filters:applied})));
     press(tree,'Dismiss Activity filters');
-    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active');
+    expect(tree.root.findByProps({accessibilityLabel:'Activity filters'}).props.accessibilityValue.text).toBe('3 active filters');
     expect(text(tree)).toContain('Mar 8, 2026');
     act(()=>tree.root.findByProps({accessibilityLabel:'Search merchant, account, status'}).props.onChangeText('Tea'));
     expect(onFilter).toHaveBeenLastCalledWith({...applied,query:'Tea'});
