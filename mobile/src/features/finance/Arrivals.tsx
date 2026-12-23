@@ -6,7 +6,7 @@ import {motion} from '../../../../shared/ui/pulse';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {ReducedMotionContext} from '../auth/presentationPolicy';
 import {palette} from '../../components/ui/palette';
-import {arrivalMotionModule} from './ArrivalModule';
+import {arrivalMotionModule} from './arrivalModule';
 import type {Locale} from '../../../../shared/i18n/locales';
 
 export {arrivalMotionModule};

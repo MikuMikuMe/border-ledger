@@ -1,6 +1,6 @@
 import {createRequire} from 'node:module';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {installArrivalMotion} from '../mobile/src/features/finance/ArrivalModule';
+import {installArrivalMotion} from '../mobile/src/features/finance/arrivalModule';
 import {ReducedMotionContext} from '../mobile/src/features/auth/presentationPolicy';
 import {renderNativeList} from './helpers/render-native-list';
 
