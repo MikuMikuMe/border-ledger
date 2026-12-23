@@ -12,6 +12,11 @@ function glyph(filename,folder) {
   return readFileSync(file);
 }
 
+function isCategoryImage(folder,name) {
+  if(folder===prefix)return true;
+  return folder===root&&name.startsWith('pulse-');
+}
+
 export function categoryImages(bundle,read=glyph) {
   const images=new Map();
   if(!bundle.includes(prefix))return images;
@@ -22,7 +27,7 @@ export function categoryImages(bundle,read=glyph) {
     const asset=JSON.parse(record.replace(/([{,]\s*)(\w+):/g,'$1"$2":').replace('"__packager_asset":!0','"__packager_asset":true'));
     assert.equal(asset.__packager_asset,true);
     const folder=asset.httpServerLocation;
-    if(folder!==prefix&&!(folder===root&&asset.name.startsWith('pulse-')))continue;
+    if(!isCategoryImage(folder,asset.name))continue;
     assert(asset.type==='png'&&/^[a-z][a-z0-9-]{0,48}$/.test(asset.name));
     assert.deepEqual(asset.scales,[1]);
     const name=asset.name+'.png';

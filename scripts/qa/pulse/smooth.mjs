@@ -48,7 +48,7 @@ async function measure(serial){
     if(!node)throw Error('Not on screen: '+pattern);
     shell(tap(node));await sleep(wait);
   };
-  const swipe=(x1,y1,x2,y2,ms)=>`input swipe ${[x1*width,y1*height,x2*width,y2*height].map(Math.round).join(' ')} ${ms}`;
+  const swipe=([x1,y1],[x2,y2],ms)=>`input swipe ${[x1*width,y1*height,x2*width,y2*height].map(Math.round).join(' ')} ${ms}`;
   const repeat=(count,...lines)=>Array.from({length:count},()=>[guard,...lines]).flat();
   const rows=[];
   const record=async(action,work)=>{
@@ -69,12 +69,12 @@ async function measure(serial){
   shell(...visit);
   await record('switch tabs',()=>shell(...repeat(6,...visit)));
   shell(tap(tabs.Activity),'sleep 1.5');
-  await record('fling a list',()=>shell(...repeat(10,swipe(.5,.8,.5,.3,120),'sleep 0.7'),...repeat(10,swipe(.5,.35,.5,.8,120),'sleep 0.7')));
-  await record('drag a list',()=>shell(...repeat(6,swipe(.5,.75,.5,.35,900),swipe(.5,.35,.5,.75,900))));
+  await record('fling a list',()=>shell(...repeat(10,swipe([.5,.8],[.5,.3],120),'sleep 0.7'),...repeat(10,swipe([.5,.35],[.5,.8],120),'sleep 0.7')));
+  await record('drag a list',()=>shell(...repeat(6,swipe([.5,.75],[.5,.35],900),swipe([.5,.35],[.5,.75],900))));
   shell(tap(tabs.Pulse),'sleep 1.5');
   const chart=nodes().find(node=>/chart|swipe/i.test(node.label))?.y/height||.45;
-  await record('scrub the chart',()=>shell(...repeat(4,swipe(.12,chart,.92,chart,1200),'sleep 0.3',swipe(.92,chart,.12,chart,1200),'sleep 0.3')));
-  await record('pull to refresh',()=>shell(...repeat(4,swipe(.5,.35,.5,.75,350),'sleep 1.8')));
+  await record('scrub the chart',()=>shell(...repeat(4,swipe([.12,chart],[.92,chart],1200),'sleep 0.3',swipe([.92,chart],[.12,chart],1200),'sleep 0.3')));
+  await record('pull to refresh',()=>shell(...repeat(4,swipe([.5,.35],[.5,.75],350),'sleep 1.8')));
   await record('category picker',async()=>{
     for(let round=0;round<4;round++){
       await press(/^Add transaction/);
@@ -82,7 +82,7 @@ async function measure(serial){
       // A tall keyboard covers the field. The first Back only closes the keyboard.
       if(!find(category)){shell('input keyevent 4');await sleep(600);}
       await press(category);
-      shell('input text ren','sleep 0.8',...repeat(3,'input keyevent 67','sleep 0.15'),swipe(.5,.6,.5,.35,150),'sleep 0.6',...repeat(3,'input keyevent 4','sleep 0.7'));
+      shell('input text ren','sleep 0.8',...repeat(3,'input keyevent 67','sleep 0.15'),swipe([.5,.6],[.5,.35],150),'sleep 0.6',...repeat(3,'input keyevent 4','sleep 0.7'));
       const discard=find(/^discard$/i);
       if(discard)shell(tap(discard),'sleep 0.8');
       if(!find(/^Add transaction/))shell(tap(tabs.Pulse),'sleep 1');
