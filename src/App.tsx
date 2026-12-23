@@ -152,6 +152,27 @@ interface AppProps {
   authorizationState?: string | null;
 }
 
+type ImportResult = { accepted: number; duplicates: number; needsReview: number };
+
+function checkImportResult({accepted,duplicates,needsReview}: ImportResult, sent: number) {
+  if (![accepted,duplicates,needsReview].every(count=>Number.isSafeInteger(count)&&count>=0)) throw new Error();
+  if (accepted+duplicates!==sent) throw new Error();
+}
+
+function importedNotice(result: ImportResult): Notice {
+  return { render: (t, language) => [
+    translatePlural(language, {one: '{count} row saved', other: '{count} rows saved'}, result.accepted),
+    translatePlural(language, {one: '{count} replay skipped', other: '{count} replays skipped'}, result.duplicates),
+    result.needsReview > 0 ? t('{count} need review', {count: result.needsReview}) : null,
+  ].filter(Boolean).join('; ') + '.' };
+}
+
+// Only a lost or failed reply leaves the outcome unknown. A refusal says what to change.
+function importFailureNotice(error: unknown): Notice {
+  const refused = error instanceof LedgerApiError && error.status >= 400 && error.status < 500;
+  return refused ? connectionErrorMessage(error) : {render:(_,locale)=>fileCopy(locale,'unconfirmed')};
+}
+
 function App({ initialRoute = 'workspace', authorizationRequestId = null, authorizationState = null }: AppProps) {
   if (initialRoute === 'landing') return <LandingPage />;
   if (initialRoute === 'mobile-authorization') {
@@ -456,7 +477,7 @@ function WorkspaceApp() {
 
   const handleImport = async ({transactions:imported,destination,filename,fileSha256,operationId}:StatementPreview):Promise<boolean> => {
     try {
-      const result = await ledgerApi<{ accepted: number; duplicates: number; needsReview: number }>('/api/imports/commit', {
+      const result = await ledgerApi<ImportResult>('/api/imports/commit', {
         method: 'POST',
         body: JSON.stringify({
           accountId: destination.id,
@@ -466,20 +487,12 @@ function WorkspaceApp() {
           transactions: imported,
         }),
       });
-      const counts=[result.accepted,result.duplicates,result.needsReview];
-      if (!counts.every(count=>Number.isSafeInteger(count)&&count>=0)) throw new Error();
-      if (result.accepted+result.duplicates!==imported.length) throw new Error();
+      checkImportResult(result, imported.length);
       await refreshWorkspace();
-      setImportNotice({ render: (t, language) => [
-        translatePlural(language, {one: '{count} row saved', other: '{count} rows saved'}, result.accepted),
-        translatePlural(language, {one: '{count} replay skipped', other: '{count} replays skipped'}, result.duplicates),
-        result.needsReview > 0 ? t('{count} need review', {count: result.needsReview}) : null,
-      ].filter(Boolean).join('; ') + '.' });
+      setImportNotice(importedNotice(result));
       return true;
     } catch (error) {
-      // Only a lost or failed reply leaves the outcome unknown. A refusal says what to change.
-      const refused = error instanceof LedgerApiError && error.status >= 400 && error.status < 500;
-      setImportNotice(refused ? connectionErrorMessage(error) : {render:(_,locale)=>fileCopy(locale,'unconfirmed')});
+      setImportNotice(importFailureNotice(error));
       return false;
     }
   };

@@ -27,6 +27,8 @@ const categoryStatus = {
 
 function isConflict(error:unknown) { return error instanceof LedgerApiError&&error.status===409; }
 function errorCopy(error:unknown,fallback:string) { return isConflict(error)?categoryStatus.changed:error instanceof Error&&error.message?error.message:fallback; }
+function removedCategories(categories:Category[]=[]) { return categories.filter(category=>category.archived&&category.restorable!==false); }
+function budgetRecords(preview:Preview|null) { return preview?Object.values(preview.budget).reduce((sum,count)=>sum+count,0):0; }
 function pathLabel(row:CategoryRow) { return row.path.join(' / '); }
 
 function ActionMenu({row,onAction}:{row:CategoryRow;onAction:(kind:CategoryAction)=>void}) {
@@ -115,7 +117,7 @@ export function CategoryManager(props:CategoryManagerProps) {
  const byName=useMemo(()=>new Map(rows.map(row=>[row.category.name,row.category])),[rows]);
  const query=search.trim().toLocaleLowerCase();
  const visible=useMemo(()=>query?rows.filter(row=>pathLabel(row).toLocaleLowerCase().includes(query)):visibleCategoryRows(rows,expanded),[expanded,rows,query]);
- const archivedCategories=(snapshot?.categories??[]).filter(category=>category.archived&&category.restorable!==false);
+ const archivedCategories=removedCategories(snapshot?.categories);
  const reveal=useCallback((name:string|null)=>{
   const row=rows.find(item=>item.category.name===name);
   if(row)setExpanded(current=>new Set([...current,...row.path]));
@@ -233,7 +235,7 @@ export function CategoryManager(props:CategoryManagerProps) {
   }
  },[treeVersion]);
  const targetRow=rows.find(row=>row.category.name===drag?.target);
- const budget=preview?Object.values(preview.budget).reduce((sum,count)=>sum+count,0):0;
+ const budget=budgetRecords(preview);
 
  if(loading&&!snapshot)return <section className="category-manager" aria-label={t("Manage categories")}><p role="status">{t("Loading categories…")}</p></section>;
  if(error&&!snapshot)return <section className="category-manager" aria-label={t("Manage categories")}><div role="alert"><p>{systemMessage(t,error)}</p><button type="button" className="outline-button" onClick={()=>{void load();}}>{t("Retry")}</button></div></section>;
