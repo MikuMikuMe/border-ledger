@@ -2,6 +2,9 @@
   "android/app/src/main/AndroidManifest.xml": {
     "Border Ledger": 1
   },
+  "android/app/src/main/java/com/lofuyu/borderledger/api/ManualTransactionApi.kt": {
+    "The ledger database is busy right now. Your data is safe. Try again shortly.": 3
+  },
   "android/app/src/main/java/com/lofuyu/borderledger/react/AppUpdateModule.kt": {
     "Could not complete the update request.": 1
   },
@@ -494,7 +497,8 @@
     "The transaction id is not valid.": 1,
     "Your session changed. Sign in again.": 1,
     "itemId must be a string.": 1,
-    "scope must be transactions, recurring, or all.": 1
+    "scope must be transactions, recurring, or all.": 1,
+    "The ledger database is busy right now. Your data is safe. Try again shortly.": 2
   },
   "worker/ledger-reports.ts": {
     "The report category is not valid.": 1,

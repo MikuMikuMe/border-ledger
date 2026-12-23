@@ -65,6 +65,11 @@ export function PrivateSession({ children }: { children: ReactNode }) {
   </main>;
   return <>
     {session.checking && <p role="status">{t("Verifying your private session…")}</p>}
+    {!session.checking && session.notice && <div className="ledger-notice" role="status">
+      <p>{systemMessage(t, session.notice)}</p>
+      <button type="button" className="outline-button" disabled={session.checking}
+        onClick={() => { void ledgerSession.bootstrap(); }}>{t("Retry loading data")}</button>
+    </div>}
     <div ref={page} hidden={session.checking} inert={session.checking} aria-hidden={session.checking}>
       <ApiContext.Provider key={session.epoch} value={api}>{children}</ApiContext.Provider>
     </div>

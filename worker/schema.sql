@@ -1811,6 +1811,9 @@ CREATE TABLE manual_transaction_matches (
 CREATE UNIQUE INDEX manual_match_one_confirmed ON manual_transaction_matches(ledger_id,manual_id) WHERE decision='confirmed';
 CREATE UNIQUE INDEX manual_match_bank_confirmed ON manual_transaction_matches(ledger_id,bank_id) WHERE decision='confirmed';
 CREATE INDEX manual_match_candidates ON transactions(ledger_id,source,account_id,currency,kind,amount_minor,date,status);
+CREATE INDEX manual_matches_bank_candidates ON transactions(ledger_id,source,status,account_id,currency,kind,amount_minor,date,id);
+CREATE INDEX manual_matches_manual_order ON transactions(ledger_id,source,date DESC,id);
+CREATE INDEX annotation_latest_lookup ON annotation_revisions(ledger_id,transaction_id,revision DESC,id,category,note);
 CREATE TRIGGER budget_revision_manual_match_insert AFTER INSERT ON manual_transaction_matches BEGIN UPDATE budget_planning_state SET revision=revision+1 WHERE ledger_id=NEW.ledger_id; END;
 CREATE TRIGGER budget_revision_manual_match_update AFTER UPDATE ON manual_transaction_matches BEGIN UPDATE budget_planning_state SET revision=revision+1 WHERE ledger_id=NEW.ledger_id; END;
 CREATE TRIGGER budget_revision_manual_match_delete AFTER DELETE ON manual_transaction_matches BEGIN UPDATE budget_planning_state SET revision=revision+1 WHERE ledger_id=OLD.ledger_id; END;
@@ -2026,3 +2029,18 @@ CREATE TABLE pulse_review_operations (
   PRIMARY KEY(ledger_id,user_id,operation_id),
   FOREIGN KEY(ledger_id,user_id) REFERENCES ledgers(id,user_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS ledger_email_allowlist (
+  email TEXT PRIMARY KEY CHECK (
+    email = lower(trim(email))
+    AND length(trim(email)) >= 3
+    AND instr(email, '@') > 1
+    AND instr(substr(email, instr(email, '@') + 1), '.') > 0
+    AND instr(email, ' ') = 0
+  ),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_email_allowlist_user_ledger_idx ON ledger_email_allowlist(user_id, ledger_id);

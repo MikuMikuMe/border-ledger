@@ -1,5 +1,5 @@
 import { assertCaptureAuthority, assertCaptureScope, immutableCaptureContext } from './capture-authority';
-import { resolveActiveLedgerContext, resolveLedgerContext, type LedgerContext } from './tenant-context';
+import { LedgerAccessError, LedgerUnavailableError, isLedgerUnavailableError, resolveActiveLedgerContext, resolveLedgerContextWithEmail, type LedgerContext } from './tenant-context';
 import type { D1Database, LedgerId } from './db-types.ts';
 import { parseRfc3339Instant } from './mobile-auth-time';
 
@@ -587,13 +587,20 @@ export { constantTimeEqual };
 
 export async function activeMobileLedger(db: D1Database, ledgerId: string): Promise<LedgerContext> {
   try { return await resolveActiveLedgerContext(db, ledgerId); }
-  catch { throw new MobileAuthError('access_not_enabled', 'Access is not enabled', 403); }
+  catch (error) {
+    if (isLedgerUnavailableError(error)) throw new LedgerUnavailableError();
+    if (error instanceof LedgerAccessError) throw new MobileAuthError('access_not_enabled', 'Access is not enabled', 403);
+    throw new MobileAuthError('access_not_enabled', 'Access is not enabled', 403);
+  }
 }
 
 export async function resolveMobileIdentity(db: D1Database, identity: AccessIdentity, config: MobileAuthConfig) {
   assertAccessIdentity(identity, config);
-  try { return await resolveLedgerContext(db, identity); }
-  catch { throw new MobileAuthError('access_not_enabled', 'Access is not enabled', 403); }
+  try { return await resolveLedgerContextWithEmail(db, identity); }
+  catch (error) {
+    if (isLedgerUnavailableError(error)) throw new LedgerUnavailableError();
+    throw new MobileAuthError('access_not_enabled', 'Access is not enabled', 403);
+  }
 }
 
 export function accessSubjectHash(identity: AccessIdentity) {

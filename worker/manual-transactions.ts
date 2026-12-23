@@ -53,13 +53,33 @@ const matchCondition = manualMatchPredicate();
 
 export async function listManualMatches(db: D1Database, context: FinancialContext, offset=0) {
   await assertFinancialAuthority(db, context, 'ledger:read');
-  const rows = await db.prepare(`SELECT m.id AS manualId,b.id AS bankId,m.account_id AS accountId,m.date AS manualDate,b.date AS bankDate,
+  // A predicate match joins manual rows to bank rows on account/currency/kind/amount
+  // and a 3-day window. A recorded decision is also listed even when that predicate
+  // no longer holds (for example after an override or a cross-account pair).
+  // Materializing the two effective sides once, then UNIONing the predicate branch
+  // with the decision branch, returns the same pairs without re-evaluating the
+  // effective view (with its override/annotation joins) for every ledger row.
+  const matchedColumns = `m.id AS manualId,b.id AS bankId,m.account_id AS accountId,m.date AS manualDate,b.date AS bankDate,
     m.merchant AS manualMerchant,b.merchant AS bankMerchant,m.amount_minor AS amountMinor,m.currency,b.amount_minor AS bankAmountMinor,b.currency AS bankCurrency,m.category,m.note,
-    CASE WHEN d.decision='confirmed' AND NOT COALESCE((${matchCondition}),0) THEN 'stale' ELSE COALESCE(d.decision,'open') END AS decision,COALESCE(d.revision,0) AS revision
-    FROM effective_transactions m JOIN effective_transactions b ON b.ledger_id=m.ledger_id AND (b.account_id=m.account_id OR EXISTS(SELECT 1 FROM manual_transaction_matches prior WHERE prior.ledger_id=m.ledger_id AND prior.manual_id=m.id AND prior.bank_id=b.id))
-    LEFT JOIN manual_transaction_matches d ON d.ledger_id=m.ledger_id AND d.manual_id=m.id AND d.bank_id=b.id
-    WHERE m.ledger_id=? AND m.source='manual' AND ((${matchCondition}) OR d.decision IS NOT NULL)
-    ORDER BY m.date DESC,m.id,b.id LIMIT 200 OFFSET ?`).bind(context.ledgerId,offset).all();
+    CASE WHEN d.decision='confirmed' AND NOT COALESCE((${matchCondition}),0) THEN 'stale' ELSE COALESCE(d.decision,'open') END AS decision,COALESCE(d.revision,0) AS revision`;
+  const rows = await db.prepare(`WITH manual_rows AS MATERIALIZED (
+      SELECT * FROM effective_transactions WHERE ledger_id=? AND source='manual'
+    ), bank_rows AS MATERIALIZED (
+      SELECT * FROM effective_transactions WHERE ledger_id=? AND source IN ('statement','plaid','lunchflow') AND status='confirmed'
+    )
+    SELECT * FROM (
+      SELECT ${matchedColumns}
+      FROM manual_rows m JOIN bank_rows b ON b.ledger_id=m.ledger_id AND b.account_id=m.account_id
+      LEFT JOIN manual_transaction_matches d ON d.ledger_id=m.ledger_id AND d.manual_id=m.id AND d.bank_id=b.id
+      WHERE (${matchCondition})
+      UNION
+      SELECT ${matchedColumns}
+      FROM manual_transaction_matches d
+      JOIN manual_rows m ON m.ledger_id=d.ledger_id AND m.id=d.manual_id
+      JOIN bank_rows b ON b.ledger_id=d.ledger_id AND b.id=d.bank_id
+      WHERE d.ledger_id=?
+    )
+    ORDER BY manualDate DESC,manualId,bankId LIMIT 200 OFFSET ?`).bind(context.ledgerId,context.ledgerId,context.ledgerId,offset).all();
   return rows.results;
 }
 

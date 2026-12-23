@@ -20,11 +20,26 @@ type Account=Snapshot['accounts'][number];
 export type AddRequest={mode:'manual'|'scan';onClose():void;onAccounts():void};
 type Match={manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
 const matchStatus={open:'Needs review',confirmed:'Duplicate confirmed',dismissed:'Not a duplicate',stale:'Bank entry changed; both records count'};
-async function readMatches() {
-  const all:Match[]=[];let page:Match[];
-  do {const data=JSON.parse(await NativeLedger.readManualMatches(all.length)) as {matches:Match[]};if(!Array.isArray(data.matches))throw new Error('Invalid match response');page=data.matches;all.push(...page);}while(page.length===200);
-  return all;
+const LEDGER_BUSY_MESSAGE='The ledger database is busy right now. Your data is safe. Try again shortly.';
+/** The expensive matches join must never be re-issued while an identical load is in flight. */
+let sharedMatchesLoad:Promise<Match[]>|null=null;
+function matchesFailureMessage(error:unknown):string {
+  const code=(error as {code?:unknown})?.code;
+  const message=error instanceof Error?error.message:'';
+  return code==='ledger_unavailable'||code==='native_unavailable'||message.includes(LEDGER_BUSY_MESSAGE)
+    ? LEDGER_BUSY_MESSAGE : 'Could not load possible duplicates. Refresh and try again.';
 }
+function readMatchesShared() {
+  if (!sharedMatchesLoad) {
+    sharedMatchesLoad=(async()=>{
+      const all:Match[]=[];let page:Match[];
+      do {const data=JSON.parse(await NativeLedger.readManualMatches(all.length)) as {matches:Match[]};if(!Array.isArray(data.matches))throw new Error('Invalid match response');page=data.matches;all.push(...page);}while(page.length===200);
+      return all;
+    })().finally(()=>{sharedMatchesLoad=null;});
+  }
+  return sharedMatchesLoad;
+}
+async function readMatches() { return readMatchesShared(); }
 async function pendingManualOperation() {
   let offset=0,found:string|null=null,page:Awaited<ReturnType<typeof NativeSession.readOperations>>;
   do {page=await NativeSession.readOperations({offset,limit:100});found??=page.find(item=>item.kind.startsWith('manual_')&&!['completed','rejected','revision_conflict','failed_local','canceled'].includes(item.status))?.operationId??null;offset+=page.length;} while(page.length===100);
@@ -46,7 +61,7 @@ function MatchList({dark,accounts,matches,blocked,onDecide}:{dark:boolean;accoun
   </View>)}</>;
 }
 async function loadManualStatus(setMatches:(matches:Match[])=>void,setPending:(pending:string|null)=>void,setMessage:(message:string)=>void) {
-  try {setMatches(await readMatches());}catch{setMessage('Could not load possible duplicates. Refresh and try again.');}
+  try {setMatches(await readMatches());}catch(error){setMessage(matchesFailureMessage(error));}
   try {setPending(await pendingManualOperation());}catch{setMessage('Could not check submitted manual changes.');}
 }
 async function resumeManualOperation(pending:string|null,controller:FinanceController,load:()=>Promise<void>,setMessage:(message:string)=>void) {
@@ -249,8 +264,13 @@ export function ManualTransactions(props:ManualProps){
   const accounts=controller.snapshot.current().data?.accounts??[];
   const [matches,setMatches]=useState<Match[]>([]),[message,setMessage]=useState(''),[pending,setPending]=useState<string|null>(null);
   const load=()=>overview?pendingManualOperation().then(setPending,()=>{}):loadManualStatus(setMatches,setPending,setMessage);
+  // Background ledger changes must not poll the expensive matches join. Only the
+  // pending-operation check (cheap journal read) refreshes; matches reload on
+  // mount or after a mutation through `load`.
   useEffect(()=>{
-    void load();const subscription=NativeLedger.onChanged(()=>{void load();});return()=>subscription.remove();
+    void load();const subscription=NativeLedger.onChanged(()=>{
+      void pendingManualOperation().then(setPending,()=>{});
+    });return()=>subscription.remove();
   },[overview]);
   const save=useManualSave(props,load,setMessage);
   const blocked=controller.mutation.current().blocked;

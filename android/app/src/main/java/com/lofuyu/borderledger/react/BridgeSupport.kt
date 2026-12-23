@@ -49,7 +49,8 @@ internal class BridgeSupport(private val runtime: NativeServiceRuntime) {
     }
 
     private fun rejectFailure(promise: Promise, error: Exception) {
-        val failure = when (error) {
+        val busy = com.lofuyu.borderledger.api.bridgeFailureMessageFor(error)
+        val failure = busy ?: when (error) {
             is com.lofuyu.borderledger.accounts.LunchFlowRequestFailure -> "${error.code}|Lunch Flow changed or is unavailable. Check connection status before choosing the action again."
             is com.lofuyu.borderledger.analysis.AnalysisFailure -> analysisFailureMessage(error)
             is BridgeFailure -> "${error.code}|Refresh native service state before continuing."

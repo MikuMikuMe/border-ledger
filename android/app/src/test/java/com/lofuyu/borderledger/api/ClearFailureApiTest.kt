@@ -1,0 +1,63 @@
+package com.lofuyu.borderledger.api
+
+import com.lofuyu.borderledger.auth.MobileRequest
+import com.lofuyu.borderledger.budget.BudgetRequestRejected
+import com.lofuyu.borderledger.ownerCredentials
+import com.lofuyu.borderledger.recurring.RecurringHttpResponse
+import com.lofuyu.borderledger.recurring.RecurringHttpTransport
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ClearFailureApiTest {
+    private fun apiReturning(status: Int, body: String) =
+        ManualTransactionApi("https://pf.example", "sandbox", ownerCredentials("owner-token"), RecurringHttpTransport {
+            RecurringHttpResponse(status, body.encodeToByteArray())
+        })
+
+    @Test fun unavailable503IsNotSignOutAndYieldsClearMessage() = runTest {
+        val api = apiReturning(503, """{"error":"The ledger database is busy right now. Your data is safe. Try again shortly.","code":"ledger_unavailable","retryable":true}""")
+        val failure = runCatching { api.matches(0) }.exceptionOrNull()
+        assertTrue(failure is LedgerUnavailable)
+        assertEquals(
+            "ledger_unavailable|The ledger database is busy right now. Your data is safe. Try again shortly.",
+            bridgeFailureMessageFor(failure as Exception),
+        )
+    }
+
+    @Test fun accessNotEnabled403StillRequiresSignIn() = runTest {
+        val coded = apiReturning(403, """{"error":"Access is not enabled","code":"access_not_enabled"}""")
+        assertSame(TransportFailure.Unauthorized, runCatching { coded.matches(0) }.exceptionOrNull())
+        val legacy = apiReturning(403, """{"error":"Access is not enabled"}""")
+        assertSame(TransportFailure.Unauthorized, runCatching { legacy.matches(0) }.exceptionOrNull())
+        val unauthorized = apiReturning(401, """{"error":"Ledger API access is not configured."}""")
+        assertSame(TransportFailure.Unauthorized, runCatching { unauthorized.matches(0) }.exceptionOrNull())
+    }
+
+    @Test fun other403KeepsSessionAsRequestRejected() = runTest {
+        val api = apiReturning(403, """{"error":"A same-origin request is required.","code":"forbidden"}""")
+        assertTrue(runCatching { api.matches(0) }.exceptionOrNull() is BudgetRequestRejected)
+    }
+
+    @Test fun concurrentIdenticalMatchesShareOneRequestAndSequentialCallsRefetch() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val api = ManualTransactionApi("https://pf.example", "sandbox", ownerCredentials("owner-token"), RecurringHttpTransport { _: MobileRequest ->
+            calls++
+            gate.await()
+            RecurringHttpResponse(200, """{"matches":[]}""".encodeToByteArray())
+        })
+        val first = async { api.matches(0) }
+        val second = async { api.matches(0) }
+        gate.complete(Unit)
+        assertEquals("""{"matches":[]}""", first.await())
+        assertEquals("""{"matches":[]}""", second.await())
+        assertEquals(1, calls)
+        assertEquals("""{"matches":[]}""", api.matches(0))
+        assertEquals(2, calls)
+    }
+}

@@ -10,13 +10,140 @@ export interface VerifiedIdentityBinding {
   subject: string;
 }
 
+export type VerifiedEmailIdentityBinding = VerifiedIdentityBinding & { email?: string | null };
+
+export function normalizeAllowlistEmail(email: string | null | undefined): string | null {
+  if (typeof email !== 'string') return null;
+  const normalized = email.trim().toLowerCase();
+  if (!isPlausibleEmail(normalized)) return null;
+  return normalized;
+}
+
+function isPlausibleEmail(email: string) {
+  if (email.length < 3 || email.length > 320) return false;
+  const at = email.indexOf('@');
+  if (at <= 0) return false;
+  if (at !== email.lastIndexOf('@')) return false;
+  return email.slice(at + 1).includes('.') && !/\s/.test(email);
+}
+
+interface ExactIdentityRow extends LedgerContext {
+  status: string;
+}
+
+interface AllowlistRow {
+  userId: string;
+  ledgerId: string;
+  status: string;
+}
+
+async function readExactIdentityRow(db: D1Database, identity: VerifiedIdentityBinding): Promise<ExactIdentityRow | null> {
+  try {
+    return await db.prepare(`SELECT u.id AS userId, l.id AS ledgerId, u.status AS status
+      FROM user_identities i JOIN users u ON u.id = i.user_id JOIN ledgers l ON l.user_id = u.id
+      WHERE i.issuer = ? AND i.subject = ?`)
+      .bind(identity.issuer, identity.subject).first<ExactIdentityRow>();
+  } catch (error) {
+    throw ledgerUnavailableOrAccess(error);
+  }
+}
+
+async function readAllowlistRow(db: D1Database, email: string): Promise<AllowlistRow | null> {
+  try {
+    return await db.prepare(`SELECT a.user_id AS userId, a.ledger_id AS ledgerId, u.status AS status
+      FROM ledger_email_allowlist a JOIN users u ON u.id = a.user_id JOIN ledgers l ON l.id = a.ledger_id AND l.user_id = a.user_id
+      WHERE a.email = ?`).bind(email).first<AllowlistRow>();
+  } catch (error) {
+    throw ledgerUnavailableOrAccess(error);
+  }
+}
+
+function activeExactContext(row: ExactIdentityRow | null): LedgerContext | null {
+  return row && row.status === 'active' ? { userId: row.userId, ledgerId: row.ledgerId } : null;
+}
+
+async function readLedgerContext<T>(read: () => Promise<T | null>): Promise<T> {
+  let context: T | null;
+  try {
+    context = await read();
+  } catch (error) {
+    throw ledgerUnavailableOrAccess(error);
+  }
+  if (!context) throw new LedgerAccessError();
+  return context;
+}
+
 /** Resolve a verified issuer/subject only; this read path never enrolls users. */
 export async function resolveLedgerContext(db: D1Database, identity: VerifiedIdentityBinding): Promise<LedgerContext> {
-  const context = await db.prepare(`SELECT u.id AS userId, l.id AS ledgerId
+  return readLedgerContext(() => db.prepare(`SELECT u.id AS userId, l.id AS ledgerId
     FROM user_identities i JOIN users u ON u.id = i.user_id JOIN ledgers l ON l.user_id = u.id
     WHERE i.issuer = ? AND i.subject = ? AND u.status = 'active'`)
-    .bind(identity.issuer, identity.subject).first<LedgerContext>();
-  if (!context) throw new Error('Access is not enabled');
+    .bind(identity.issuer, identity.subject).first<LedgerContext>());
+}
+
+/**
+ * Resolve a verified Access identity (issuer/subject plus the verified JWT
+ * email claim) to a ledger, enrolling the subject only for an operator-created
+ * email allowlist row.
+ *
+ * Precedence:
+ * 1. An existing exact (issuer, subject) binding wins when it is active and
+ *    either no email is present, the email is not allowlisted, or the exact
+ *    binding points at the same user as the allowlist row. If the exact
+ *    binding points at a different user than the allowlist row, fail closed
+ *    with LedgerAccessError; a subject never moves ledgers.
+ * 2. With no exact binding, a non-empty normalized email matching an active
+ *    allowlist row enrolls (issuer, subject) -> allowlist user once
+ *    (ON CONFLICT DO NOTHING, guarded by the user_identities takeover trigger)
+ *    and resolves that user's ledger. A different IdP subject for the same
+ *    email therefore reaches the same pre-created ledger.
+ * 3. Otherwise fail closed with LedgerAccessError ("Access is not enabled")
+ *    and create nothing. Disabled allowlist users are fail-closed.
+ *
+ * Only callers that verified the JWT (see worker/index.ts accessIdentity and
+ * the native approval path) may supply email; never use request headers.
+ */
+export async function resolveLedgerContextWithEmail(
+  db: D1Database,
+  identity: VerifiedEmailIdentityBinding,
+): Promise<LedgerContext> {
+  const email = normalizeAllowlistEmail(identity.email);
+  const exact = await readExactIdentityRow(db, identity);
+  if (!email) return requireExactContext(exact);
+  const allowlist = await readAllowlistRow(db, email);
+  if (!allowlist) return requireExactContext(exact);
+  if (exact) return exactMatchesAllowlist(exact, allowlist);
+  return enrollAllowlistIdentity(db, identity, allowlist);
+}
+
+function requireExactContext(exact: ExactIdentityRow | null): LedgerContext {
+  const context = activeExactContext(exact);
+  if (!context) throw new LedgerAccessError();
+  return context;
+}
+
+function exactMatchesAllowlist(exact: ExactIdentityRow, allowlist: AllowlistRow): LedgerContext {
+  const context = requireExactContext(exact);
+  if (context.userId !== allowlist.userId) throw new LedgerAccessError();
+  return context;
+}
+
+async function enrollAllowlistIdentity(
+  db: D1Database,
+  identity: VerifiedEmailIdentityBinding,
+  allowlist: AllowlistRow,
+): Promise<LedgerContext> {
+  if (allowlist.status !== 'active') throw new LedgerAccessError();
+  try {
+    await db.prepare(`INSERT INTO user_identities (issuer, subject, user_id) VALUES (?, ?, ?)
+      ON CONFLICT(issuer, subject) DO NOTHING`)
+      .bind(identity.issuer, identity.subject, allowlist.userId).run();
+  } catch (error) {
+    throw ledgerUnavailableOrAccess(error);
+  }
+  const enrolled = await readExactIdentityRow(db, identity);
+  const context = activeExactContext(enrolled);
+  if (!context || context.userId !== allowlist.userId) throw new LedgerAccessError();
   return context;
 }
 
@@ -39,11 +166,9 @@ export async function provisionOwnerIdentityBindings(db: D1Database, bindings: r
 
 /** Resolve ownership from an already-authenticated server-side credential or job binding. */
 export async function resolveActiveLedgerContext(db: D1Database, ledgerId: string): Promise<LedgerContext> {
-  const context = await db.prepare(`SELECT u.id AS userId, l.id AS ledgerId
+  return readLedgerContext(() => db.prepare(`SELECT u.id AS userId, l.id AS ledgerId
     FROM ledgers l JOIN users u ON u.id = l.user_id
-    WHERE l.id = ? AND u.status = 'active'`).bind(ledgerId).first<LedgerContext>();
-  if (!context) throw new Error('Access is not enabled');
-  return context;
+    WHERE l.id = ? AND u.status = 'active'`).bind(ledgerId).first<LedgerContext>());
 }
 
 export class LedgerAccessError extends Error {
@@ -53,9 +178,50 @@ export class LedgerAccessError extends Error {
   constructor() { super('Access is not enabled'); this.name = 'LedgerAccessError'; }
 }
 
+export class LedgerUnavailableError extends Error {
+  readonly code = 'ledger_unavailable';
+  readonly retryable = true;
+  readonly status = 503;
+  constructor() {
+    super('The ledger database is busy right now. Your data is safe. Try again shortly.');
+    this.name = 'LedgerUnavailableError';
+  }
+}
+
+// Genuine D1 quota/availability signals only. A generic "...database
+// unavailable/busy..." message is deliberately NOT matched here: unrelated
+// route SQL failures must stay 500 temporarily_unavailable, not be
+// reclassified as a busy ledger (see tests/tenant-devices.test.ts).
+const LEDGER_UNAVAILABLE_PATTERNS = [
+  /exceeded D1'?s (?:free tier )?daily (?:row (?:read|write)|reads?|writes?) limit/i,
+  /exceeded D1 (?:free tier )?daily (?:row (?:read|write)|reads?|writes?) limit/i,
+  /\bD1\b[^\n]{0,120}\b(?:quota|limit exceeded|overload|timed out|timeout|temporarily unavailable)\b/i,
+  /\bD1_(?:ERROR|QUOTA)[^\n]{0,120}\b(?:quota|limit exceeded|overload|timed out|timeout|temporarily unavailable|daily (?:row )?(?:read|write) limit)\b/i,
+  /SQLITE_(?:BUSY|FULL|IOERR|NOMEM|READONLY|CANTOPEN)\b/,
+] as const;
+
+export function isLedgerUnavailableError(error: unknown): boolean {
+  if (error instanceof LedgerUnavailableError) return true;
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? '');
+  return LEDGER_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(message));
+}
+
+export function toLedgerUnavailableError(error: unknown): LedgerUnavailableError | null {
+  return isLedgerUnavailableError(error) ? new LedgerUnavailableError() : null;
+}
+
+export function ledgerUnavailableOrAccess(error: unknown): Error {
+  return toLedgerUnavailableError(error) ?? new LedgerAccessError();
+}
+
 /** Revalidate a previously trusted context before long-running financial work. */
 export async function assertActiveLedgerContext(db: D1Database, context: LedgerContext) {
-  const active = await db.prepare(`SELECT 1 AS active FROM ledgers l JOIN users u ON u.id = l.user_id
-    WHERE l.id = ? AND u.id = ? AND u.status = 'active'`).bind(context.ledgerId, context.userId).first();
+  let active: unknown;
+  try {
+    active = await db.prepare(`SELECT 1 AS active FROM ledgers l JOIN users u ON u.id = l.user_id
+      WHERE l.id = ? AND u.id = ? AND u.status = 'active'`).bind(context.ledgerId, context.userId).first();
+  } catch (error) {
+    throw ledgerUnavailableOrAccess(error);
+  }
   if (!active) throw new LedgerAccessError();
 }

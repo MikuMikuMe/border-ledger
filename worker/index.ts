@@ -26,7 +26,7 @@ import { connectionPublicationStatements, readStoredPlaidItem, beginPlaidDisconn
 import { requestPlaidSync, verifiedPlaidJob, pendingPlaidRecurringFollowup, markPlaidRecurringEnqueued, plaidJobGuard, resolvePlaidWebhookBinding, type PlaidJobBinding } from './plaid-jobs';
 import { plaidTransactionStatements, removePlaidTransactionStatement } from './plaid-transactions';
 import { readRecurringJobBinding, verifiedRecurringJob, type RecurringJobBinding } from './recurring-jobs';
-import { resolveLedgerContext, LedgerAccessError, type LedgerContext } from './tenant-context';
+import { resolveLedgerContextWithEmail, LedgerAccessError, LedgerUnavailableError, isLedgerUnavailableError, type LedgerContext } from './tenant-context';
 import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
 import {
   buildPlaidRequest,
@@ -307,9 +307,13 @@ async function authorizeWebLedger(request: Request, env: Env) {
   const identity = await accessIdentity(request, env);
   if (!identity) return json({ error: 'Ledger API access is not configured.' }, { status: 401 });
   try {
-    const context = await resolveLedgerContext(env.DB, identity);
+    const context = await resolveLedgerContextWithEmail(env.DB, identity);
     return { context, identity };
-  } catch {
+  } catch (error) {
+    if (isLedgerUnavailableError(error)) {
+      console.error('ledger_unavailable', error instanceof Error ? error.name : 'unknown');
+      return json({ error: 'The ledger database is busy right now. Your data is safe. Try again shortly.', code: 'ledger_unavailable', retryable: true }, { status: 503 });
+    }
     return json({ error: 'Access is not enabled' }, { status: 403 });
   }
 }
@@ -938,6 +942,10 @@ function knownErrorResponse(error: unknown) {
 }
 
 function errorResponse(error: unknown) {
+  if (error instanceof LedgerUnavailableError || isLedgerUnavailableError(error)) {
+    console.error('ledger_unavailable', error instanceof Error ? error.name : 'unknown');
+    return json({ error: 'The ledger database is busy right now. Your data is safe. Try again shortly.', code: 'ledger_unavailable', retryable: true }, { status: 503 });
+  }
   if (error instanceof LedgerAccessError) return json({ code: error.code, error: error.message }, { status: error.status });
   const response = knownErrorResponse(error);
   if (response) return response;

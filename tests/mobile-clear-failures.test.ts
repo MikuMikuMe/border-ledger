@@ -1,0 +1,90 @@
+import {createRequire} from 'node:module';
+import {beforeEach,describe,expect,it,vi} from 'vitest';
+const require=createRequire(new URL('../mobile/package.json',import.meta.url));
+const React=require('react');
+const {create,act}=require('react-test-renderer');
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({
+  useWindowDimensions:()=>({width:360,fontScale:1}),Keyboard:{isVisible:()=>false,dismiss:()=>{}},Alert:{alert:()=>{}},
+  BackHandler:{addEventListener:()=>({remove(){}})},
+  StatusBar:{currentHeight:0},Image:'Image',FlatList:({data,renderItem,initialNumToRender,...props}:any)=>React.createElement('FlatList',{...props,data,initialNumToRender},data.slice(0,initialNumToRender).map((item:any)=>renderItem({item}))),
+  NativeModules:{NativeReceiptScanner:{scan:async()=>null}},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
+const native=vi.hoisted(()=>({
+  matchesCalls:0,
+  matchesImpl:vi.fn(async(_offset?:number)=>{native.matchesCalls++;void _offset;return JSON.stringify({matches:[]});}),
+  changedListeners:new Set<(value:unknown)=>void>(),
+  operations:[] as unknown[],
+}));
+vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:{
+  readCategories:async()=>JSON.stringify({categories:[{name:'Food',archived:false}]}),
+  readManualMatches:async(_offset:number)=>native.matchesImpl(_offset),
+  startManualWrite:vi.fn(async()=>({status:'completed',operationId:'op'})),
+  onChanged:(listener:(value:unknown)=>void)=>{native.changedListeners.add(listener);return {remove:()=>native.changedListeners.delete(listener)};},
+}}));
+vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:{
+  readOperations:async()=>native.operations,
+  queryOperation:async()=>null,
+}}));
+vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:{execute:vi.fn(async()=>{throw new Error('unavailable');})}}));
+const {CategoryServicesContext}=await import('../mobile/src/features/finance/categoryServices');
+const categoryServices={readCategories:async()=>JSON.stringify({categories:[{name:'Food',archived:false}]}),categoryAction:async()=>JSON.stringify({ok:true})};
+const {EntryLayer}=await import('../mobile/src/components/ui/DetailModal');
+vi.mock('../mobile/node_modules/@shopify/react-native-skia/lib/module/index.js',()=>({Canvas:'Canvas',Path:'Path'}));
+const {ManualTransactions}=await import('../mobile/src/features/finance/ManualTransactions');
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+const account={id:'boc',displayName:'Bank',institution:null,instrument:null,currencies:['CNY'],lastSuccessfulSyncAt:null};
+const controller:any={snapshot:{current:()=>({phase:'ready',data:{accounts:[account],transactions:[]},message:null})},mutation:{current:()=>({blocked:false,status:'completed'}),submit:vi.fn()},reload:vi.fn(),recover:vi.fn(async()=>{})};
+const element=(overview?:boolean)=>React.createElement(EntryLayer,null,React.createElement(CategoryServicesContext.Provider,{value:categoryServices},
+  React.createElement(ManualTransactions,{dark:false,controller,operationId:()=>'op',addRequest:null,overview})));
+const settle=()=>act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+beforeEach(()=>{native.matchesCalls=0;native.matchesImpl.mockReset().mockImplementation(async()=>{native.matchesCalls++;return JSON.stringify({matches:[]});});native.changedListeners.clear();native.operations=[];});
+
+describe('mobile manual matches clear failures',()=>{
+  it('does not reload matches on a background ledger change (Activity surface)',async()=>{
+    let tree:any;
+    await act(async()=>{tree=create(element(false));});
+    await settle();
+    expect(native.matchesCalls).toBe(1);
+    await act(async()=>{for(const listener of native.changedListeners)listener({sequence:2});});
+    await settle();
+    expect(native.matchesCalls).toBe(1);
+    act(()=>tree.unmount());
+  });
+
+  it('never loads matches on the Overview surface, even on background changes',async()=>{
+    let tree:any;
+    await act(async()=>{tree=create(element(true));});
+    await settle();
+    expect(native.matchesCalls).toBe(0);
+    await act(async()=>{for(const listener of native.changedListeners)listener({sequence:2});});
+    await settle();
+    expect(native.matchesCalls).toBe(0);
+    act(()=>tree.unmount());
+  });
+
+  it('shares one in-flight matches load across concurrent triggers',async()=>{
+    let release!:()=>void;
+    native.matchesImpl.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(JSON.stringify({matches:[]}));native.matchesCalls++;}));
+    let tree:any;
+    await act(async()=>{tree=create(element(false));});
+    // A second mount trigger while the first load is still in flight must not
+    // issue a second native read.
+    await act(async()=>{for(const listener of native.changedListeners)listener({sequence:2});release();});
+    await settle();
+    expect(native.matchesCalls).toBe(1);
+    act(()=>tree.unmount());
+  });
+
+  it('shows the busy message for a ledger_unavailable failure without sign-out copy',async()=>{
+    const busyError=Object.assign(new Error('ledger_unavailable'),{code:'ledger_unavailable'});
+    native.matchesImpl.mockRejectedValue(busyError);
+    let tree:any;
+    await act(async()=>{tree=create(element(false));});
+    await settle();
+    const content=JSON.stringify(tree.toJSON());
+    expect(content).toContain('The ledger database is busy right now. Your data is safe. Try again shortly.');
+    expect(content).not.toContain('Access is not enabled');
+    expect(content).not.toContain('Renew your owner session');
+    act(()=>tree.unmount());
+  });
+});

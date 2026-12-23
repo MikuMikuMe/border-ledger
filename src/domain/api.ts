@@ -13,7 +13,22 @@ export class LedgerApiError extends Error {
 }
 export type LedgerIdentity = Readonly<{ userId: string; ledgerId: string; session: string }>;
 export type LedgerApi = <T>(path: string, init?: RequestInit) => Promise<T>;
-export type SessionView = Readonly<{ epoch: number; identity: LedgerIdentity | null; error: string | null; checking: boolean }>;
+export type SessionView = Readonly<{ epoch: number; identity: LedgerIdentity | null; error: string | null; checking: boolean; notice?: string | null }>;
+
+/** The database is briefly unavailable; the signed-in ledger and its data stay on screen. */
+export const LEDGER_UNAVAILABLE_MESSAGE = 'The ledger database is busy right now. Your data is safe. Try again shortly.';
+
+function isRetryableFailure(error: LedgerApiError): boolean {
+  return error.retryable || error.code === 'ledger_unavailable' || error.status >= 500;
+}
+function isAccessDenied(error: LedgerApiError): boolean {
+  if (error.status === 401) return true;
+  if (error.status !== 403) return false;
+  return error.code === 'access_not_enabled' || error.message === 'Access is not enabled';
+}
+function failureNotice(error: LedgerApiError): string {
+  return isRetryableFailure(error) ? LEDGER_UNAVAILABLE_MESSAGE : error.message;
+}
 
 function responseIdentity(response: Response): LedgerIdentity | null {
   const userId = response.headers.get('X-Ledger-User');
@@ -49,21 +64,32 @@ function setBodyContentType(headers: Headers, init: RequestInit): void {
 
 /** An API closure belongs to one mounted session, including work resumed after file IO. */
 export class LedgerSession {
-  private view: SessionView = { epoch: 0, identity: null, error: null, checking: false };
+  private view: SessionView = { epoch: 0, identity: null, error: null, checking: false, notice: null };
   private verification: Promise<void> | null = null;
   private listeners = new Set<() => void>();
   snapshot = (): SessionView => this.view;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   invalidate(message: string | null = null): void {
     this.verification = null;
-    this.view = { epoch: this.view.epoch + 1, identity: null, error: message, checking: false };
+    this.view = { epoch: this.view.epoch + 1, identity: null, error: message, checking: false, notice: null };
+    this.publish();
+  }
+  /** Keep the signed-in page and its data; only another owner or session clears it. */
+  showNotice(message: string): void {
+    if (!this.view.identity) return;
+    this.view = { ...this.view, notice: message };
+    this.publish();
+  }
+  clearNotice(): void {
+    if (this.view.notice === null) return;
+    this.view = { ...this.view, notice: null };
     this.publish();
   }
   private publish(): void { this.listeners.forEach(listener => listener()); }
   bootstrap(): Promise<void> {
     if (this.verification) return this.verification;
     const captured = this.view;
-    this.view = { ...captured, checking: true, error: null };
+    this.view = { ...captured, checking: true, error: captured.identity ? captured.error : null };
     this.publish();
     const verification = this.revalidate(captured).finally(() => {
       if (this.verification === verification) this.verification = null;
@@ -79,11 +105,25 @@ export class LedgerSession {
       if (!response.ok) throw apiFailure(response, value);
       const identity = requiredIdentity(response);
       const epoch = sameIdentity(captured.identity, identity) ? captured.epoch : captured.epoch + 1;
-      this.view = { epoch, identity, error: null, checking: false };
+      this.view = { epoch, identity, error: null, checking: false, notice: epoch === captured.epoch ? this.view.notice : null };
       this.publish();
     } catch (error) {
-      if (captured.epoch === this.view.epoch) this.invalidate(errorMessage(error));
+      if (captured.epoch !== this.view.epoch) return;
+      if (this.keepSessionOnFailure(error)) return;
+      this.invalidate(errorMessage(error));
     }
+  }
+  private keepSessionOnFailure(error: unknown): boolean {
+    const failure = error instanceof LedgerApiError ? error : null;
+    if (!failure || isAccessDenied(failure)) return false;
+    if (!isRetryableFailure(failure) && this.view.identity) return false;
+    // A busy database can still be checked during a later bootstrap. With a
+    // session the page stays put; without one the entry screen shows the reason.
+    this.view = this.view.identity
+      ? { ...this.view, checking: false, notice: failureNotice(failure) }
+      : { ...this.view, checking: false, error: failureNotice(failure), notice: null };
+    this.publish();
+    return true;
   }
   bind(): LedgerApi {
     const captured = this.view;
@@ -102,13 +142,16 @@ export class LedgerSession {
         throw new LedgerApiError(409, 'Your session changed. Sign in again.', 'session_changed');
       }
       this.assertSuccessful(response, value);
+      if (this.view.notice !== null) this.clearNotice();
       return value as T;
     };
   }
   private assertSuccessful(response: Response, value: unknown): void {
     if (response.ok) return;
-    if (response.status === 401 || response.status === 403) this.invalidate('Access is not enabled. Sign in again.');
-    throw apiFailure(response, value);
+    const failure = apiFailure(response, value);
+    if (isAccessDenied(failure)) this.invalidate('Access is not enabled. Sign in again.');
+    else this.showNotice(failureNotice(failure));
+    throw failure;
   }
   private assertCurrent(captured: SessionView): void {
     if (captured.epoch !== this.view.epoch || !sameIdentity(captured.identity, this.view.identity)) throw new LedgerApiError(409, 'Your session changed. Sign in again.', 'session_changed');
