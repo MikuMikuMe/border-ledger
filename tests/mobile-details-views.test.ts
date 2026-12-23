@@ -80,7 +80,7 @@ describe('detail view fixtures and accessibility',()=>{
     expect(expanded).toContain('r7');
   });
   it.each([
-    [['POSSIBLE_DUPLICATE','UNRESOLVED_INSTRUMENT','possible_duplicate'],'needs_review','可能的重复采购 · 无法识别账户'],
+    [['POSSIBLE_DUPLICATE','UNRESOLVED_INSTRUMENT','possible_duplicate'],'needs_review','可能重复的消费 · 无法识别账户'],
     [[],'provisional','有待确认'],
     [['UNKNOWN_REASON'],'needs_review','检查警报细节'],
     [[],'future_state','检查警报细节'],
@@ -182,7 +182,7 @@ describe('detail view fixtures and accessibility',()=>{
     act(()=>button(tree,'Disconnect Fixture Bank').props.onPress());expect(disconnected).toBe('');expect(json(tree)).toContain('Confirm disconnect');
     act(()=>button(tree,'Confirm disconnect').props.onPress());expect(disconnected).toBe('connection_1');
   });
-  it.each([['canceled','Connection canceled'],['failed','Bank authorization failed'],['unsupported','Bank authorization is unavailable']])('explains native %s outcomes without exposing provider secrets', (state,message)=>{
+  it.each([['canceled','Connection canceled'],['failed','Bank sign-in did not finish.'],['unsupported','Bank authorization is unavailable']])('explains native %s outcomes without exposing provider secrets', (state,message)=>{
     const tree=render(AccountsView,{...actions,dark:false,state:ready({page:{accounts:[],nextCursor:null,limit:50},connections:[],link:{...link,state,outcomeCode:state}}),mutation});expect(json(tree)).toContain(message);expect(button(tree,'Start bank connection').props.disabled).toBe(false);
   });
   it('explains an unresolved bank exchange and blocks another connection attempt',()=>{
