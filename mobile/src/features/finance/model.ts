@@ -80,8 +80,9 @@ function groupInteger({value,separator,primary,secondary}:{value:string;separato
   while(whole.length>size){chunks.unshift(whole.slice(-size));whole=whole.slice(0,-size);size=secondary;}
   chunks.unshift(whole);return chunks.join(separator);
 }
+type MoneyStyle={locale?:string;currency:string;currencyDisplay:'symbol'|'code';digits:number};
 // Only reusable locale rules live here, never account values or rendered balances.
-function moneyPattern(locale:string|undefined,currency:string,currencyDisplay:'symbol'|'code',digits:number) {
+function moneyPattern({locale,currency,currencyDisplay,digits}:MoneyStyle) {
   const formatter=new Intl.NumberFormat(locale,{style:'currency',currency,currencyDisplay,minimumFractionDigits:digits,maximumFractionDigits:digits});
   const numbers=localDigits(formatter);
   return {
@@ -94,19 +95,20 @@ function moneyPattern(locale:string|undefined,currency:string,currencyDisplay:'s
 const moneyPatterns=new Map<string,ReturnType<typeof moneyPattern>>();
 const currencyByCode=new Map(currencies.map(meta=>[meta.code,meta] as const));
 
-function cachedMoneyPattern(locale:string|undefined,currency:string,currencyDisplay:'symbol'|'code',digits:number) {
-  if (!locale) return moneyPattern(locale,currency,currencyDisplay,digits);
+function cachedMoneyPattern(style:MoneyStyle) {
+  const {locale,currency,currencyDisplay}=style;
+  if (!locale) return moneyPattern(style);
   const key=locale+':'+currency+':'+currencyDisplay;
   const cached=moneyPatterns.get(key);
   if (cached) return cached;
-  const pattern=moneyPattern(locale,currency,currencyDisplay,digits);
+  const pattern=moneyPattern(style);
   if (moneyPatterns.size>=64) moneyPatterns.clear();
   moneyPatterns.set(key,pattern);
   return pattern;
 }
 
-function formatExactMoney({value,currency,digits,currencyDisplay,locale}:{value:string;currency:string;digits:number;locale?:string;currencyDisplay:'symbol'|'code'}){
-  const pattern=cachedMoneyPattern(locale,currency,currencyDisplay,digits);
+function formatExactMoney(money:MoneyStyle&{value:string}){
+  const {value,digits}=money,pattern=cachedMoneyPattern(money);
   const amount=exactAmount({value,digits});
   const grouped=groupInteger({value:amount.integer,...pattern.shape});
   const whole=pattern.digits?localizeDigits({value:grouped,digits:pattern.digits}):grouped;

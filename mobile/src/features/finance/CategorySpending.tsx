@@ -17,17 +17,25 @@ import {categoryRows} from '../../../../src/domain/category-tree';
 import {useAccessibilityReturnFocus,type FocusTarget} from './accessibilityFocus';
 type Props={onRemember?(ref:FocusTarget):void;onLocked?():void;dark:boolean;from:string;to:string;timeZone:string;includeProvisional:boolean;currency:string|null;reportingCurrency:string|null;onOpen?(item:Transaction):void;refreshVersion?:number};
 function sum(confirmed:string,provisional:string,include:boolean){return (BigInt(confirmed)+(include?BigInt(provisional):0n)).toString();}
-function CategoryTotals({dark,report,includeProvisional}:{dark:boolean;report:Report;includeProvisional:boolean}) {
+type TotalsProps={dark:boolean;report:Report;includeProvisional:boolean};
+function ConvertedTotal({dark,report,includeProvisional}:TotalsProps) {
+ const {t,language}=useMobileLanguage();
+ const {convertedTotals:converted,reportingCurrency,currencyTotals}=report;
+ const state=reportConversionState(report,includeProvisional);
+ if(state==='unavailable')return <Copy dark={dark}>{t("Converted total unavailable.")}</Copy>;
+ const sameCurrency=currencyTotals.length===1&&currencyTotals[0].currency===reportingCurrency;
+ if(!converted||!reportingCurrency)return null;
+ if(sameCurrency)return null;
+ const label=state==='partial'?t('Partial conversion'):t('Converted');
+ return <Copy dark={dark}>{label}: {formatMoney(sum(converted.confirmedMinorUnits,converted.provisionalMinorUnits,includeProvisional),reportingCurrency,'code',language)}</Copy>;
+}
+function CategoryTotals({dark,report,includeProvisional}:TotalsProps) {
   const {t:translateUi,language:locale}=useMobileLanguage();
 
- const {convertedTotals:converted,reportingCurrency,fx}=report;
- const state=reportConversionState(report,includeProvisional);
- const sameCurrency=report.currencyTotals.length===1&&report.currencyTotals[0].currency===reportingCurrency;
- const missing=fx.unavailableSourceCurrencies;
- const label=state==='partial'?translateUi('Partial conversion'):translateUi('Converted');
+ const missing=report.fx.unavailableSourceCurrencies;
  return <View accessibilityLiveRegion="polite">
   {report.currencyTotals.length?report.currencyTotals.map(total=><Text key={total.currency} style={{...pulseText.section,textAlign:'right',color:palette(dark).ink}}>{formatMoney(sum(total.confirmedMinorUnits,total.provisionalMinorUnits,includeProvisional),total.currency,'code',locale)}</Text>):<Copy dark={dark}>{translateUi("No spending in this period.")}</Copy>}
-  {state==='unavailable'?<Copy dark={dark}>{translateUi("Converted total unavailable.")}</Copy>:converted&&reportingCurrency&&!sameCurrency?<Copy dark={dark}>{label}: {formatMoney(sum(converted.confirmedMinorUnits,converted.provisionalMinorUnits,includeProvisional),reportingCurrency,'code', locale)}</Copy>:null}
+  <ConvertedTotal dark={dark} report={report} includeProvisional={includeProvisional}/>
   {missing?.length?<Copy dark={dark}>{translateUi("Excluded entries without rates in")} {missing.join(', ')}.</Copy>:null}
 
  </View>;

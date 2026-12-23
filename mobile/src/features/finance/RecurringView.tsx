@@ -53,26 +53,32 @@ function RecurringMoneySummary({dark,summary}:Theme&{summary:Summary}) {
   </View>)}</View>;
 }
 
+type Language=ReturnType<typeof useMobileLanguage>;
+function nextDate({predictedNextDate}:Stream,{t,language}:Language){
+  return predictedNextDate?dayLabel(predictedNextDate,language):t('Date unavailable');
+}
+function expectedAmount(minor:string|null,{currency}:Stream,{t,language}:Language){
+  return minor===null?t('Expected amount unavailable'):formatMoney(minor,currency,'code',language);
+}
+
 function RecurringRow({dark,stream,support,onOpen,onActivate}:RecurringRowProps&{stream:Stream;support?:string}) {
-  const {t,language}=useMobileLanguage();
+  const language=useMobileLanguage(),{t}=language;
   const merchant=stream.merchantName??t('Merchant unavailable');
-  const value=stream.lastAmountMinor??stream.predictedAmountMinor??stream.averageAmountMinor;
-  const amount=value==null?t('Expected amount unavailable'):formatMoney(value,stream.currency,'code',language);
+  const amount=expectedAmount(stream.lastAmountMinor??stream.predictedAmountMinor??stream.averageAmountMinor??null,stream,language);
   const details=[
-    [stream.predictedNextDate?dayLabel(stream.predictedNextDate,language):t('Date unavailable'),frequencyLabel(stream.frequency,t),frequencyLabel(stream.classification,t)].join(' · '),
+    [nextDate(stream,language),frequencyLabel(stream.frequency,t),frequencyLabel(stream.classification,t)].join(' · '),
     support??frequencyLabel(stream.sourceStatus,t),
   ];
   return <LedgerRow dark={dark} label={t('Open recurring: {value1}',{value1:merchant})} title={merchant} amount={amount} details={details} onActivate={onActivate} onPress={()=>onOpen(stream.id)}/>;
 }
 
 function NextPayment({dark,item,onOpen,onActivate}:RecurringRowProps&{item:Summary['upcoming'][number]}) {
-  const {t,language}=useMobileLanguage();
+  const language=useMobileLanguage(),{t}=language;
   const p=palette(dark);
   const trigger=React.useRef<React.ComponentRef<typeof View>>(null);
   const {stream,nextExpectedAmountMinor}=item;
   const name=stream.merchantName??t('Merchant unavailable');
-  const date=stream.predictedNextDate?dayLabel(stream.predictedNextDate,language):t('Date unavailable');
-  const amount=nextExpectedAmountMinor===null?t('Expected amount unavailable'):formatMoney(nextExpectedAmountMinor,stream.currency,'code',language);
+  const date=nextDate(stream,language),amount=expectedAmount(nextExpectedAmountMinor,stream,language);
   return <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={[t('Open recurring: {value1}',{value1:name}),amount,date].join(' · ')}
     android_ripple={{color:p.ripple}} onPress={()=>{onActivate(trigger);onOpen(stream.id);}} style={{gap:8,paddingVertical:12}}>
     <Text style={[pulseText.body,{color:p.muted}]}>{t('Next expected')} · {date}</Text>
