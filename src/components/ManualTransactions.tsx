@@ -1,5 +1,5 @@
 import {PurchaseDescription} from './PurchaseDescription';
-import {lazyView} from '../lazy-view';
+import {lazyPanel} from './lazy-panel';
 import {duplicateReview,type Purchase} from '../../shared/purchase-description';
 import {purchaseCopy} from '../../shared/i18n/purchase';
 import {createPortal} from 'react-dom';
@@ -15,7 +15,6 @@ import {useCategoryPicker} from './useCategoryPicker';
 import {DraftCategory} from './DraftCategory';
 import {CategoryPicker} from './CategoryPicker';
 import { DateField } from './DateField';
-import {ReceiptScan} from './ReceiptScan';
 import {markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSuggestion} from '../domain/receipt';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode, type RefObject } from 'react';
 // Reuse the established pulse-sheet dialog styles; the sheet container itself
@@ -35,7 +34,11 @@ import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
 import {focusElement} from '../workspace-navigation';
 
 // Dialog-only panels: load on demand so they stay out of first paint.
-const ReceiptScanLazy=lazyView(async()=>(await import('./ReceiptScan')).ReceiptScan);
+function ReceiptScanPlaceholder(){
+  const {t}=useWebLanguage();
+  return <p className="receipt-picker">{t('Scan receipt image')}</p>;
+}
+const ReceiptScanLazy=lazyPanel(async()=>(await import('./ReceiptScan')).ReceiptScan,ReceiptScanPlaceholder);
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
@@ -566,6 +569,8 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
   const identity=ledgerSession.snapshot().identity;
   const pendingKey=identity?'manual-pending:'+JSON.stringify([identity.userId,identity.ledgerId]):null;
   const {matches,loadMatches}=useManualMatches(api,activity,message,setMessage);
+  // Start fetching the dialog-only receipt panel as soon as the entry sheet opens.
+  useEffect(()=>{if(open)void ReceiptScanLazy.preload().catch(()=>{});},[open]);
   useEffect(()=>{restorePendingEntry(pendingKey,{setEntry,setUncertain,setMessage});},[pendingKey]);
   const savedAgainst=useUndoRetirement({undo,history,api,setUndo,setMessage});
   const start=()=>{
