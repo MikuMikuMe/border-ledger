@@ -41,6 +41,43 @@ it('android: long press selects, Select button and exact Review count are shown,
   act(()=>tree.unmount());
 });
 
+it('android: Decision history Select toggles and undoes the batch in one step',async()=>{
+  const seed={};
+  const refresh=vi.fn(async()=>{});
+  const bodies:unknown[]=[];
+  const send=async(body:string)=>{bodies.push(JSON.parse(body));return housekeepingProbe(JSON.parse(body),seed);};
+  let tree:any;
+  await act(async()=>{tree=create(React.createElement(Housekeeping,{dark:false,send,refresh}));});
+  const button=(label:string)=>tree.root.findAllByType('Pressable').find((item:any)=>item.props.accessibilityLabel?.includes(label));
+  const text=()=>tree.root.findAllByType('Text').map((n:any)=>n.children.join('')).join('\n');
+  const press=async(label:string)=>act(async()=>{button(label).props.onPress();});
+  await press('Find suggestions');
+  await press('Select');
+  await press('Group names');
+  await press('Correct category');
+  await press('Review 2 changes');
+  await press('Review 2 changes');
+  await press('Apply 2 changes');
+  expect(text()).toContain('2 changes saved.');
+  await press('Decision history');
+  expect(button('Select')).toBeDefined();
+  await press('Select');
+  await act(async()=>{button('Group names').props.onPress();});
+  await act(async()=>{button('Correct category').props.onPress();});
+  expect(text()).toContain('2 selected');
+  await press('Review 2 changes');
+  await press('Review 2 changes');
+  expect(button('Apply 2 changes')).toBeDefined();
+  const appliesBefore=bodies.filter((b:any)=>b.action==='apply').length;
+  await press('Apply 2 changes');
+  expect(bodies.filter((b:any)=>b.action==='apply').length).toBe(appliesBefore+1);
+  const undoApply=bodies.filter((b:any)=>b.action==='apply').at(-1) as any;
+  expect(undoApply.choice.decision).toBe('undo_many');
+  expect(undoApply.choice.operationIds).toHaveLength(2);
+  expect(text()).toContain('Changes undone.');
+  act(()=>tree.unmount());
+});
+
 it('android: Select button, review page removes a line, apply once with saved notice and Undo, undo of all works',async()=>{
   const seed={};
   const refresh=vi.fn(async()=>{});

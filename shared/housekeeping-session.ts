@@ -266,10 +266,12 @@ export class HousekeepingSession {
       this.undoChosen.delete(entry.operationId);
       this.preview=undefined;
       this.previewChoice=undefined;
-    }else{
-      if(this.undoChosen.size>=MANY_LIMIT)return false;
-      this.undoChosen.add(entry.operationId);
+      this.render();
+      return true;
     }
+    if(this.isHistoryBlocked(entry))return false;
+    if(this.undoChosen.size>=MANY_LIMIT)return false;
+    this.undoChosen.add(entry.operationId);
     this.render();
     return true;
   }

@@ -7,7 +7,10 @@ import {categoryRows,type CategoryRow} from '../../../../src/domain/category-tre
 import {categorySearchKey,useCategoryList,useCreateCategory,type CategoryList} from './useCategoryChoices';
 export {useCategoryList} from './useCategoryChoices';
 import {Action,Copy} from './FinanceViews';
-import {EntryLine,LineValue} from './EntryLine';
+import {EntryLine} from './EntryLine';
+import {PulseIcon} from '../../components/ui/PulseIcon';
+import {pulseText} from '../../components/ui/typography';
+import {Text} from 'react-native';
 import type {Transaction} from './contracts';
 import {useAccessibilityReturnFocus,type FocusTarget} from './accessibilityFocus';
 import type {CategoryCleanup} from './CategoryTreeManager';
@@ -56,8 +59,11 @@ type SelectedProps={icon:React.ReactNode;dark:boolean;value:string;label:string;
 function SelectedCategory({icon,dark,value,label,archived,disabled,history,merchant,rows,pick,open,triggerRef}:SelectedProps){
  const suggestions=useMemo(()=>value?[]:suggestedCategories(history??[],merchant,new Set(rows.map(row=>row.category.name))),[history,merchant,rows,value]);
  const {t}=useMobileLanguage();
- return <><EntryLine dark={dark} label={t('Category')}>{icon}
-   <LineValue fullRow dark={dark} label={t('Choose category')} value={label||t('No category selected')} text={label||t('Uncategorized')} icon="next" expanded={false} disabled={disabled} actionRef={triggerRef} onPress={open}/></EntryLine>
+ const colors=palette(dark);
+ const valueText=label||t('Uncategorized');
+ return <><EntryLine dark={dark} label={t('Category')} onPress={open} actionLabel={t('Choose category')} actionValue={label||t('No category selected')} disabled={disabled} actionRef={triggerRef}>{icon}
+   <Text importantForAccessibility="no" accessible={false} style={[pulseText.amount,{color:colors.text,flexShrink:1,textAlign:'right'}]}>{valueText}</Text>
+   <PulseIcon name="next" size={18} color={colors.muted}/></EntryLine>
   {archived?<Copy dark={dark}>{t('This removed category is retained on the transaction. Choose an active category to change it.')}</Copy>:null}
   {!value&&suggestions.length>0?<View style={{flexDirection:'row',flexWrap:'wrap',gap:8,paddingVertical:12}}>{suggestions.map(category=><Action key={category} dark={dark} disabled={disabled} label={rows.find(row=>row.category.name===category)!.path.join(' / ')} onPress={()=>pick(category)}/>)}</View>:null}
  </>;

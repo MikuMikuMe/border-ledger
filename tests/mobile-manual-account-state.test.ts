@@ -170,8 +170,11 @@ describe('manual transaction account states',()=>{
       expect(field('Amount').props.value).toBe('1234.56');
       const category=tree.root.findAllByType('Pressable').find((node:any)=>node.props.accessibilityLabel==='Choose category');
       expect(category.props.accessibilityRole).toBe('button');
-      expect(category.props.style.minHeight).toBeGreaterThanOrEqual(48);
-      expect(category.props.style.flexGrow).toBe(1);
+      expect(category.props.style.minHeight).toBeGreaterThanOrEqual(64);
+      expect(category.props.accessibilityValue.text).toBe('No category selected');
+      const labelText=category.findAllByType('Text').map((node:any)=>node.children.join('')).join(' ');
+      expect(labelText).toContain('Category');
+      expect(labelText).toContain('Uncategorized');
       act(()=>category.props.onPress());
       expect(field('Search or add a category')).toBeTruthy();
       expect(tree.root.findAllByProps({accessibilityLabel:'Amount'})).toHaveLength(0);
