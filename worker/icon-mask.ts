@@ -2,7 +2,7 @@ import {ToolFailure} from './pulse-tool-error';
 
 const size=48;
 // Work on 4-pixel cells. The preset icons use a 1.85 line on a 24 grid, which is 3.7 of these 48.
-const cells=256,live=42,line=3.7,margin=32,clip=12;
+const cells=256,live=42,line=3.7,margin=32,clip=12,subjectAlpha=128;
 function invalid():never{throw new ToolFailure('invalid_result');}
 
 type Neighbors={left:number;up:number;corner:number};
@@ -37,15 +37,16 @@ function scanRow(bytes:Uint8Array,{y,previous,sums}:ScanState){
     const up=previous[x];
     left=(bytes[offset+x*4+4]+predictor({filter:bytes[offset],left,up,corner}))&255;
     // The model draws close to the canvas edge sometimes (a bulb's glow, a long
-    // receipt). Opaque strokes near the frame are part of the measured drawing
-    // (so a subject sitting 13-31 px in keeps its shape and centre), while a
-    // soft glow in the outer band stays out of the fit so it cannot pull or
-    // shrink the subject. Only ink actually cut off by the frame (within `clip`
-    // px) rejects the result; a full-bleed drawing is refused by design.
+    // receipt). Subject ink near the frame (alpha at least the `inked` threshold
+    // of 128) is part of the measured drawing, so a stroke sitting 13-31 px in
+    // keeps its shape and centre; a soft glow below that stays out of the fit so
+    // it cannot pull or shrink the subject. Only ink actually cut off by the
+    // frame (within `clip` px) rejects the result; a full-bleed drawing is
+    // refused by design.
     const edge=Math.min(x,y,1023-x,1023-y);
     if(left>64&&edge<clip)invalid();
     previous[x]=left;corner=up;
-    if(edge>=margin||left===255)sums[row+(x>>>2)]+=left;
+    if(edge>=margin||left>=subjectAlpha)sums[row+(x>>>2)]+=left;
   }
 }
 

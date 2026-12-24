@@ -22,9 +22,10 @@ const solid=filled({x:100,y:100,w:824,h:824});
 const checked=(x:number,y:number)=>(x>>5)%2===0&&(y>>5)%2===0;
 
 const box:Shape={paint:frame({x:200,y:200,w:424,h:524,line:40})};
-const band=(x:number,y:number)=>{const d=Math.min(x,y,1023-x,1023-y);return d>=29&&d<32?200:0;};
+const band=(x:number,y:number)=>{const d=Math.min(x,y,1023-x,1023-y);return d>=29&&d<32?120:0;};
 const softHalo:Shape={paint:(x,y)=>box.paint(x,y)||(y>512&&band(x,y))};
 const faint:Shape={paint:(x,y)=>box.paint(x,y)||(Math.min(x,y,1023-x,1023-y)===29&&within(x,500,17)&&y<512?86:0)};
+const stroke:Shape={paint:(x,y)=>box.paint(x,y)||(y>=300&&y<700&&x>=20&&x<30?200:0)};
 const edgeInk:Shape={paint:(x,y)=>box.paint(x,y)||(x===8&&y>=300&&y<700?200:0)};
 const bar=(from:number):Shape=>({paint:(x,y)=>box.paint(x,y)||(y>=300&&y<700&&x>=from&&x<from+40?255:0)});
 const keys:Shape={paint:(x,y)=>{
@@ -98,4 +99,13 @@ it.each([
   const {left,right,bottom}=mask(shape);
   expect(bottom).toBeGreaterThanOrEqual(40);
   expect(Math.abs(left+right-47)).toBeLessThanOrEqual(2);
+});
+
+it('counts a semi-opaque subject stroke in the band (alpha 200 is not glow)',()=>{
+  // A light grey or anti-aliased subject stroke at alpha 200 must widen the fit
+  // like an opaque bar; only glow below the inked threshold (128) is ignored.
+  const {ink,left,right}=mask(stroke);
+  expect(ink).toBeGreaterThan(boxInk.ink+50);
+  expect(left).toBeLessThan(boxInk.left);
+  expect(right).toBeGreaterThan(boxInk.right-2);
 });
