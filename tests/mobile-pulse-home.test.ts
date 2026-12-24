@@ -722,6 +722,122 @@ describe('fresh Overview load that re-renders mid-read',()=>{
   // painted over an otherwise ready chart forever. The phone shows the saved
   // mode only after this gate settles; a cold preference read that finishes
   // while the tab is being covered (deferred visibility) must still settle.
+  // PR #157 review: a superseded read must never overwrite a newer settled
+  // chart. If rev 2 settles first and rev 1 resolves afterwards, the old
+  // closure still thinks nothing is shown and writes stale rev-1 data at
+  // revision 1, leaving useChartRefresh pending forever (spinner, no read).
+  it('keeps the newer chart when an older read resolves after it',async()=>{
+    // Rev 1's whole readHome is held on its first bridge call; rev 2 settles
+    // first with changed data (bar dropped: 190.00). When rev 1 then resolves
+    // with the old 195.00 it must not overwrite rev 2 (stale write at
+    // revision 1 would also strand the refresh spinner pending forever).
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      services.readReportEvidence.mockClear();
+      let releaseOld!:()=>void;
+      const heldOld=new Promise<void>(resolve=>{releaseOld=resolve;});
+      let calls=0;
+      services.readReportEvidence.mockImplementation(async query=>{
+        calls++;
+        if(calls===1){await heldOld;return JSON.stringify({report:report(march,today)});}
+        if(query.startDate===march.from)return JSON.stringify({report:report(march,today.filter(row=>row.id!=='bar'))});
+        return JSON.stringify({report:report(february,prior)});
+      });
+      controller.report.revision++;
+      await render();
+      controller.report.revision++;
+      await render();
+      await act(async()=>{await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      releaseOld();
+      await act(async()=>{await heldOld;});
+      await act(async()=>{await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+      const pull=tree.root.findByType('ScrollView').props.refreshControl.props;
+      expect(pull.refreshing).toBe(false);
+    }finally{act(()=>tree.unmount());}
+  });
+  it('keeps the newer chart when an older read rejects after it',async()=>{
+    // Same order, but rev 1's held read rejects after rev 2 succeeded: the
+    // stale failure must not blank the good chart or add an error link.
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      services.readReportEvidence.mockClear();
+      let dropOld!:()=>void;
+      const heldOld=new Promise<void>(resolve=>{dropOld=resolve;});
+      let calls=0;
+      services.readReportEvidence.mockImplementation(async query=>{
+        calls++;
+        if(calls===1){await heldOld;throw Error('offline');}
+        if(query.startDate===march.from)return JSON.stringify({report:report(march,today.filter(row=>row.id!=='bar'))});
+        return JSON.stringify({report:report(february,prior)});
+      });
+      controller.report.revision++;
+      await render();
+      controller.report.revision++;
+      await render();
+      await act(async()=>{await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));});
+      await render();
+      // The newer chart is on screen before the older read rejects.
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      dropOld();
+      await act(async()=>{await heldOld;});
+      await act(async()=>{await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      // No error/retry link over the good chart from the stale failure.
+      const texts=tree.root.findAllByType('Text').map((n:any)=>[n.props.children].flat().join(''));
+      expect(texts.some((t:string)=>t.includes('Could not load spending'))).toBe(false);
+    }finally{act(()=>tree.unmount());}
+  });
+  // PR #157 review: a preference read that finishes while Home is hidden
+  // never applies (readDefault's own active flag is false after the hide
+  // cleanup closed the session). Recording it as settled must not suppress
+  // a fresh read on show: the saved Quick look default must still land.
+  it('applies a saved Quick look default that finished while Home was hidden',async()=>{
+    let release!: (value:string)=>void;
+    const pending=new Promise<string>(resolve=>{release=resolve;});
+    const read={version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'quick_look',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}};
+    let calls=0;
+    const {tree,home,render}=await mountRefresh({executePulse:async()=>{calls++;return calls===1?pending:JSON.stringify(read);},applyUpdates:true});
+    try{
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+      home.visible=false;
+      await render();
+      await act(async()=>{release(JSON.stringify(read));});
+      await act(async()=>{await new Promise(r=>setImmediate(r));});
+      home.visible=true;
+      await render();
+      await act(async()=>{await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(home.state.mode).toBe('quick_look');
+      expect(home.state.defaultApplied).toBe(true);
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+  // PR #157 review: a preference read that never settles after a hide must
+  // not hang the gate forever when Home shows again: showing starts a fresh
+  // read that settles on its result (or failure).
+  it('restarts the default read on show when the hidden read never settles',async()=>{
+    const read={version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}};
+    let calls=0;
+    const {tree,home,render}=await mountRefresh({executePulse:async()=>{calls++;return calls===1?new Promise<string>(()=>{}):JSON.stringify(read);},applyUpdates:true});
+    try{
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+      home.visible=false;
+      await render();
+      home.visible=true;
+      await render();
+      await act(async()=>{await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(calls).toBeGreaterThanOrEqual(2);
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
+      expect(home.state.defaultApplied).toBe(true);
+    }finally{act(()=>tree.unmount());}
+  });
   it('settles the default gate when Home hides and returns during the preference read',async()=>{
     let release!: (value:string)=>void;
     const pending=new Promise<string>(resolve=>{release=resolve;});

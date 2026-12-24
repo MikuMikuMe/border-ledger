@@ -97,9 +97,14 @@ function useAwaitingDefault(home:HomeNavigation){
   const [settledFor,setSettledFor]=useState<string|null>(null);
   const identityKey=homeIdentityKey(home);
   const fresh=home.visible&&!home.state.defaultApplied;
-  // Hiding Home mid-read (deferred visibility lags a tab switch) must not
-  // cancel the only settle: the read is allowed to finish and settle the
-  // gate, and showing Home again must not be stuck on "Loading spending…".
+  // A read that finishes while Home is hidden never applies: the hide
+  // cleanup closes the preference session, so readDefault's own active
+  // flag is false and home.update({mode,defaultApplied}) never happens.
+  // Recording that as settled would suppress the fresh read on show and
+  // strand a saved Quick look default on Chart (PR #157 review). So only
+  // an active (visible) completion settles the gate, and showing Home
+  // again restarts the read while defaultApplied is still false: either
+  // it applies, or it settles on failure — never a forever hang.
   const settled=useRef<string|null>(null);
   useEffect(()=>{
     if(!defaultPending(fresh,identityKey,settled.current))return;
@@ -107,13 +112,13 @@ function useAwaitingDefault(home:HomeNavigation){
     const session=mobilePulsePreferences(NativeAnalysis);
     const read=session.read.bind(session);
     // readDefault swallows failures without setting defaultApplied, so settle
-    // here on any outcome (success, owner mismatch, or offline failure).
-    // Settle even if this effect was cleaned up by a hide: the value is for
-    // this identity and a later show must not wait forever.
-    session.read=async()=>{try{return await read();}finally{settled.current=identityKey;if(active)setSettledFor(identityKey);}};
+    // here on any outcome (success, owner mismatch, or offline failure) —
+    // but only while this effect is still active (Home visible). A hidden
+    // completion is left unsettled so the next show retries/applies.
+    session.read=async()=>{try{return await read();}finally{if(active){settled.current=identityKey;setSettledFor(identityKey);}}};
     const cleanup=readDefault(home,session);
     return ()=>{active=false;cleanup();};
-  },[fresh,identityKey]);
+  },[fresh,identityKey,home.visible]);
   return fresh&&!defaultSettled(settled.current,settledFor,identityKey);
 }
 
@@ -190,13 +195,20 @@ function shouldRead(inputs:ReportInputs,inFlight:InFlight){
 // What a settled read becomes on screen. A read superseded by a same-selection
 // revision bump still applies when nothing newer has settled: dropping it is
 // what strands a fresh Overview on "Loading spending…" forever (the
-// superseding read may hang on a cold native bridge). A failure always
-// settles the screen (kept chart or retry) instead of vanishing.
+// superseding read may hang on a cold native bridge). But a superseded read
+// must never overwrite a newer settled chart (PR #157 review): the caller
+// passes the latest settled revision for this key, and anything older than
+// that is ignored — success or failure alike. A failure with nothing newer
+// settled always settles the screen (kept chart or retry).
 function failedChart(inputs:ReportInputs,error:unknown,current?:ChartRead){
   return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,...failedRead(error,current)};
 }
 function cachedChart(inputs:ReportInputs,current:ChartRead|undefined,cached:HomeData|null){
   return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,data:cached,totals:current?.totals};
+}
+function isStale(inputs:ReportInputs,settledKey:string|null,settledRevision:number){
+  if(settledKey!==inputs.key)return false;
+  return settledRevision>inputs.revision;
 }
 function supersededChart(inputs:ReportInputs,current:ChartRead|undefined,read:HomeRead){
   const shown=current?.data;
@@ -205,8 +217,9 @@ function supersededChart(inputs:ReportInputs,current:ChartRead|undefined,read:Ho
   const revision=current?.revision??inputs.revision;
   return {controller:inputs.controller,key,revision,...read};
 }
-function settledChart(args:{inputs:ReportInputs;read?:HomeRead;error?:unknown;cancelled:boolean;current?:ChartRead;cached:HomeData|null}){
-  const {inputs,read,error,cancelled,current,cached}=args;
+function settledChart(args:{inputs:ReportInputs;read?:HomeRead;error?:unknown;cancelled:boolean;current?:ChartRead;cached:HomeData|null;settledKey:string|null;settledRevision:number}){
+  const {inputs,read,error,cancelled,current,cached,settledKey,settledRevision}=args;
+  if(isStale(inputs,settledKey,settledRevision))return null;
   if(error)return failedChart(inputs,error,current);
   if(!read)return null;
   if(sameRead(read,cached,current?.totals))return cachedChart(inputs,current,cached);
@@ -232,16 +245,28 @@ function useReport({home,controller}:Props){
   // still applies when nothing newer has settled, and every failure settles
   // the screen (kept chart or retry) instead of vanishing.
   const inFlight=useRef<{key:string;revision:number}|null>(null);
+  // Latest revision actually applied for the current key. A superseded read
+  // settling after a newer one is ignored (see settledChart/isStale), so an
+  // old success or failure can never clobber the newer chart or strand the
+  // refresh spinner (PR #157 review).
+  const settledLatest=useRef<{key:string|null;revision:number}>({key:null,revision:-Infinity});
   useEffect(()=>{
     const inputs:ReportInputs={controller,key,revision,ready,visible:home.visible,hasSelection:!!selection};
     if(!shouldRead(inputs,inFlight.current))return;
     let cancelled=false;
     inFlight.current={key,revision};
     const pending=takeEarly()??readHome(controller,selection!,preset,cached);
-    const settle=(value:ChartRead|null)=>{if(inFlight.current?.key===key&&inFlight.current.revision===revision)inFlight.current=null;if(value)set(value);};
+    const settle=(value:ChartRead|null)=>{
+      if(value){
+        if(settledLatest.current.key!==value.key||value.revision>settledLatest.current.revision)
+          settledLatest.current={key:value.key,revision:value.revision};
+        set(value);
+      }
+      if(inFlight.current?.key===key&&inFlight.current.revision===revision)inFlight.current=null;
+    };
     void pending.then(
-      read=>settle(settledChart({inputs,read,cancelled,current,cached})),
-      error=>settle(settledChart({inputs,error,cancelled,current,cached})),
+      read=>settle(settledChart({inputs,read,cancelled,current,cached,settledKey:settledLatest.current.key,settledRevision:settledLatest.current.revision})),
+      error=>settle(settledChart({inputs,error,cancelled,current,cached,settledKey:settledLatest.current.key,settledRevision:settledLatest.current.revision})),
     );
     return ()=>{cancelled=true;};
   },[home.visible,key,controller,revision,ready]);
