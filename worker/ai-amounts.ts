@@ -34,10 +34,20 @@ function plainNumber(value:Written){
 }
 const year=/^(?:19|20)\d\d$/;
 // Words that say a number counts things, not money.
-const countable=/^(?:days?|weeks?|months?|years?|times?|hours?|minutes?|seconds?|items?|things?|purchases?|payments?|transactions?|bills?|coffees?|cups?|people|persons?|children|kids?|adults?|jours?|semaines?|mois|ans|ann[ée]es?|heures?|minutes?|secondes?|articles?|achats?|paiements?|transactions?|ca[ff]és?|tasses?|personnes?|enfants?|adultes?|d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?|veces|horas?|minutos?|segundos?|art[íi]culos?|compras?|pagos?|transaccion(?:e?s)?|transacci[oó]n(?:es)?|facturas?|caf[eé]s?|tazas?|personas?|ni[ñn]os?|adultos?|回|件|人|日|週間|週|ヶ月|カ月|時間|分|秒|個|杯|本|枚)/i;
+const countable=/^(?:days?|weeks?|months?|years?|times?|hours?|minutes?|seconds?|items?|things?|purchases?|payments?|transactions?|bills?|coffees?|cups?|people|persons?|children|kids?|adults?|jours?|semaines?|mois|ans|ann[ée]es?|heures?|minutes?|secondes?|articles?|achats?|paiements?|transactions?|ca[ff]és?|tasses?|personnes?|enfants?|adultes?|d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?|veces|horas?|minutos?|segundos?|art[íi]culos?|compras?|pagos?|transaccion(?:e?s)?|transacci[oó]n(?:es)?|facturas?|caf[eé]s?|tazas?|personas?|ni[ñn]os?|adultos?|小時|小时|分鐘|分钟|星期|個月|个月|週間|ヶ月|ヵ月|ケ月|カ月|か月|個|次|天|年|月|張|张|份|台|件|人|日|週|周|杯|本|回|時間|分|秒|枚|个)(?=$|[^\p{L}])/iu;
+function countLabel(word:string){
+  // A count word may be written with the thing it counts attached, as in English "coffees" or Chinese "个面包".
+  const scripts=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  if(scripts.test(word)){
+    const first=[...word][0]??'';
+    return countable.test(first)||countable.test(word);
+  }
+  return countable.test(word);
+}
+const followingText=/^[ \u00a0\u202f]*([\p{L}\p{M}]+)/u;
 function followingWord(text:string,match:RegExpMatchArray){
   const at=match.index??0;
-  return text.slice(at+match[0].length).match(/^[ \u00a0\u202f]*([\p{L}\p{M}]+)/u)?.[1]??'';
+  return text.slice(at+match[0].length).match(followingText)?.[1]??'';
 }
 type Found={value:Written;small:Written;money:boolean;labelled:boolean};
 type WrittenNumber={before:string|undefined;number:Written;after:string|undefined};
@@ -47,7 +57,7 @@ function readsMoney({before,number,after}:WrittenNumber,value:Written){
 function numberLabel(text:string,match:RegExpMatchArray,value:Written){
   const at=match.index??0,tagged=text.slice(Math.max(0,at-2),at).includes('#');
   const following=followingWord(text,match);
-  return {tagged,labelled:tagged||year.test(value)||countable.test(following)};
+  return {tagged,labelled:tagged||year.test(value)||countLabel(following)};
 }
 function oneNumber(text:string,match:RegExpMatchArray):Found{
   const [,before,number,after]=match;

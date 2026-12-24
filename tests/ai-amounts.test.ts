@@ -37,6 +37,26 @@ it('does not let a typed year, shop number or count license an invented amount',
   expect(unknownAmounts('You spent 4.00 CAD on coffee.',prompt,'I buy 4 coffees a week')).toEqual(['4']);
   expect(unknownAmounts('Food was 45.00 CAD.',prompt,'How much did I spend in 2026?')).toEqual([]);
 });
+it('does not let a typed Chinese or Japanese count license an invented amount',()=>{
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('You spent 4.00 CAD.',prompt,'I buy 4 个面包 a week')).toEqual(['4']);
+  expect(unknownAmounts('You spent 4.00 CAD.',prompt,'I buy 4 個麪包 a week')).toEqual(['4']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 天')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 个月')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 個月')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 か月')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 ヵ月')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 ヶ月')).toEqual(['3']);
+  expect(unknownAmounts('Food was 45.00 CAD.',prompt,'I buy 4 个面包 a week')).toEqual([]);
+});
+it('does not treat monthly or yearly as a count of months or years',()=>{
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('You have 300.00 CAD left.',prompt,'Can I save 300 monthly?')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'I pay 45 yearly')).toEqual([]);
+  expect(unknownAmounts('You spent 4.00 CAD on coffee.',prompt,'I buy 4 coffees a week')).toEqual(['4']);
+  expect(unknownAmounts('You spent 4.00 CAD.',prompt,'I buy 4 个')).toEqual(['4']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 か月')).toEqual(['3']);
+});
 it('still recognizes a typed amount written without decimals or currency',()=>{
   const prompt='{"total":"45.00"}';
   expect(unknownAmounts('You spent $45.00.',prompt,'Is $45 too much?')).toEqual([]);
