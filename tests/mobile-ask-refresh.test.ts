@@ -11,6 +11,7 @@ const {create,act}=require('react-test-renderer');
 const dismiss=vi.hoisted(()=>vi.fn());
 const ports=vi.hoisted(()=>({execute:vi.fn(),executePulse:vi.fn(),readReportEvidence:vi.fn(),readModeView:vi.fn(),readReporting:async()=>({reportingTimezone:'America/Toronto'})}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
+  Alert:{alert:(_t:string,_m:string,buttons:{text?:string;onPress?:()=>void}[])=>{buttons?.find(b=>b.text==='Allow')?.onPress?.();}},
   TurboModuleRegistry:{getEnforcing:()=>ports},findNodeHandle:()=>null,AppState:{currentState:'active',addEventListener:()=>({remove(){}})},
   Keyboard:{addListener:()=>({remove(){}}),metrics:()=>null,dismiss},Dimensions:{get:()=>({height:768})},
   NativeModules:{},Platform:{OS:'android'},Image:'Image',Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',
@@ -28,6 +29,14 @@ const question='Ask about your spending';
 const person={userId:'ux-user',ledgerId:'ux-ledger'};
 const shop='Public shop name';
 const settings=(revision:string)=>JSON.stringify({configurations:[{provider:'openai',revision,model:'fixture',sharingConfirmed:true}],detailedTransactions:false});
+const pulseSettings=(revision:string,sharing:{provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean}[],profileRevision=1)=>({version:1,operation:'read',settings:{userId:'ux-user',ledgerId:'ux-ledger',revision:profileRevision,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:sharing.map(row=>({...row,configurationRevision:revision})),memory:[]}});
+const savedSharing=(revision:string)=>[{provider:'openai',configurationRevision:revision,merchantSummary:true,transactionDetails:true}];
+function pulseReplyLocal(body:string,revision:string){
+  const sent=JSON.parse(body) as {operation:string;change?:{sharing:unknown}};
+  if(sent.operation==='read')return JSON.stringify(pulseSettings(revision,savedSharing(revision)));
+  if(sent.operation==='edit')return JSON.stringify({version:1,operation:'edit',settings:{...pulseSettings(revision,savedSharing(revision),2).settings,sharing:[sent.change?.sharing]}});
+  return body;
+}
 
 function route(userId='ux-user',budget=false){
   const identity={userId,ledgerId:'ux-ledger'};
@@ -40,10 +49,13 @@ function route(userId='ux-user',budget=false){
 // With a server, questions for the AI go to it. The key is the one that its consent is for.
 async function mount({budget=false,server}:{budget?:boolean;server?:ReturnType<typeof askServer>}={}){
   const send=createPublicProbe({id:'comparison-ask-refresh'});
-  ports.execute.mockReset().mockResolvedValue(settings(server?'c1':'r1'));
+  const revision=server?'c1':'r1';
+  ports.execute.mockReset().mockResolvedValue(settings(revision));
   ports.executePulse.mockReset().mockImplementation(async(body:string)=>{
     if(server)return JSON.stringify(await server.send(JSON.parse(body)));
-    return JSON.parse(body).operation==='read'?'{}':send(body);
+    const operation=JSON.parse(body).operation;
+    if(operation==='read'||operation==='edit')return pulseReplyLocal(body,revision);
+    return send(body);
   });
   let tree:ReturnType<typeof create>;
   await act(async()=>{tree=create(route(undefined,budget));});
@@ -119,7 +131,7 @@ it('keeps only authorized draft fields through a held, changed or failed setting
     expect(control(question).value).toBe('Edited during refresh');
     expect(control(shop).value).toBe('Page One');
     expect(fields('Search once')).toHaveLength(0);
-    expect(ports.execute).toHaveBeenCalledTimes(2);
+    expect(ports.execute).toHaveBeenCalledTimes(3);
     await press('Review search');
     expect(fields('Search once')).toHaveLength(1);
     ports.execute.mockRejectedValueOnce(Error('offline'));
@@ -156,8 +168,8 @@ it('retires a late shop answer on provider change and avoids another preference 
     ports.execute.mockResolvedValueOnce(settings('r2'));
     await act(async()=>refresh());
     await act(async()=>release());
-    // The consent read during the held search is coalesced with the refresh read.
-    expect(reads()).toBe(3);
+    // The before-preview consent read plus the refresh read (the held search's post-preview check is coalesced with the refresh read).
+    expect(reads()).toBe(4);
     expect(control(shop).value).toBe('Page One');
     expect(fields('pageone.example.org')).toHaveLength(0);
     expect(fields('Search once')).toHaveLength(0);
