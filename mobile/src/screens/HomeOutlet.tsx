@@ -6,6 +6,7 @@ import type {Lens,Report} from '../features/finance/contracts';
 import {focusAccessibility,useAccessibilityReturnFocus,type FocusTarget} from '../features/finance/accessibilityFocus';
 import {Action,OverviewView,ReportPeriodPicker,Status,type AnalysisPeriod} from '../features/finance/FinanceViews';
 import {CategorySpending} from '../features/finance/CategorySpending';
+import {PulseHomeSkeleton} from '../features/pulse/PulseHomeSkeleton';
 import {ReportDetails} from '../features/finance/ReportDetails';
 import {errorState,reportView} from '../features/finance/model';
 import {isEvidenceUnsupported,readMobileChart} from '../features/finance/spendingGroups';
@@ -39,12 +40,21 @@ async function readOriginalLane(current:Awaited<ReturnType<typeof readMobileChar
   if(!current)throw Error();
   const currency=originalLane(current);
   if(!currency||current.lanes.length<=1)return current;
-  const next=await read({...selection,filters:{...selection.filters,currency}});
-  if(!next)throw Error();
-  return next;
+  // The original lane is a refinement of an already usable chart: if that
+  // trip fails, keep the first chart instead of blanking Home.
+  try{
+    const next=await read({...selection,filters:{...selection.filters,currency}});
+    return next??current;
+  }catch{return current;}
 }
 
 type HomeRead={data:HomeData;totals:LaneTotals|null};
+// Totals and the previous-period comparison refine the chart; neither may
+// hold it hostage. A failed (or hung) optional branch falls back to what is
+// already known: the first chart, with no comparison.
+async function optional<T>(read:Promise<T>,fallback:T):Promise<T>{
+  try{return await read;}catch{return fallback;}
+}
 async function readHome(controller:FinanceController,selection:ChartSelection,preset:HomeNavigation['state']['preset'],cached?:HomeData|null):Promise<HomeRead>{
   const read=(scope:ChartSelection)=>readMobileChart(NativeLedger,scope).catch(error=>{
     if(errorState(error).phase==='locked')controller.lock();
@@ -52,9 +62,17 @@ async function readHome(controller:FinanceController,selection:ChartSelection,pr
   });
   const first=read(selection);
   const next=readAhead(selection,preset,read);
-  const totals=laneTotals(selection,first,read);
-  const current=await readOriginalLane(await first,selection,next);
-  return {data:await comparisonFor(current,preset,next,cached),totals:await totals};
+  const totals=optional(laneTotals(selection,first,read),null);
+  // The current chart is the read that must settle: if even it fails (or
+  // returns nothing usable), let the failure reach the caller, which keeps
+  // the shown chart or offers retry. The original-lane refinement is
+  // optional: readOriginalLane already falls back to the first chart, and
+  // readHome never waits on totals or the comparison to show it.
+  const firstChart=await first;
+  if(!firstChart)throw Error();
+  const current=await readOriginalLane(firstChart,selection,next);
+  const data=await optional(comparisonFor(current,preset,next,cached),{current,previous:null,comparison:null,missed:true} as HomeData);
+  return {data,totals:await totals};
 }
 
 function currentSelection(home:HomeNavigation,controller:FinanceController){
@@ -64,22 +82,44 @@ function currentSelection(home:HomeNavigation,controller:FinanceController){
   return homeSelection(home,snapshot.accounts,report.from,report.to,report.timeZone,report.reportingCurrency);
 }
 
+function defaultSettled(settledKey:string|null,stateKey:string|null,identityKey:string|null){
+  if(!identityKey)return false;
+  const byRef=settledKey===identityKey;
+  const byState=stateKey===identityKey;
+  return byRef||byState;
+}
+function defaultPending(fresh:boolean,identityKey:string|null,settledKey:string|null){
+  if(!fresh)return false;
+  if(!identityKey)return false;
+  return settledKey!==identityKey;
+}
 function useAwaitingDefault(home:HomeNavigation){
   const [settledFor,setSettledFor]=useState<string|null>(null);
   const identityKey=homeIdentityKey(home);
   const fresh=home.visible&&!home.state.defaultApplied;
+  // A read that finishes while Home is hidden never applies: the hide
+  // cleanup closes the preference session, so readDefault's own active
+  // flag is false and home.update({mode,defaultApplied}) never happens.
+  // Recording that as settled would suppress the fresh read on show and
+  // strand a saved Quick look default on Chart (PR #157 review). So only
+  // an active (visible) completion settles the gate, and showing Home
+  // again restarts the read while defaultApplied is still false: either
+  // it applies, or it settles on failure — never a forever hang.
+  const settled=useRef<string|null>(null);
   useEffect(()=>{
-    if(!fresh||!identityKey)return;
+    if(!defaultPending(fresh,identityKey,settled.current))return;
     let active=true;
     const session=mobilePulsePreferences(NativeAnalysis);
     const read=session.read.bind(session);
     // readDefault swallows failures without setting defaultApplied, so settle
-    // here on any outcome (success, owner mismatch, or offline failure).
-    session.read=async()=>{try{return await read();}finally{if(active)setSettledFor(identityKey);}};
+    // here on any outcome (success, owner mismatch, or offline failure) —
+    // but only while this effect is still active (Home visible). A hidden
+    // completion is left unsettled so the next show retries/applies.
+    session.read=async()=>{try{return await read();}finally{if(active){settled.current=identityKey;setSettledFor(identityKey);}}};
     const cleanup=readDefault(home,session);
     return ()=>{active=false;cleanup();};
-  },[fresh,identityKey]);
-  return fresh&&settledFor!==identityKey;
+  },[fresh,identityKey,home.visible]);
+  return fresh&&!defaultSettled(settled.current,settledFor,identityKey);
 }
 
 type ChartRead={controller:FinanceController;key:string;revision:number;data:HomeData|null;totals?:LaneTotals|null;failed?:boolean;summaryOnly?:boolean};
@@ -132,6 +172,96 @@ function failedRead(error:unknown,current?:ChartRead){
   return {data:summaryOnly?null:current?.data??null,totals:current?.totals,failed:!summaryOnly,summaryOnly};
 }
 
+type ReportInputs={controller:FinanceController;key:string;revision:number;ready:boolean;visible:boolean;hasSelection:boolean};
+type InFlight={key:string;revision:number}|null;
+// Whether a chart read should start for these inputs now. Extracted so the
+// effect below stays a thin start/apply/cancel shell.
+function sameFlight(flight:InFlight,inputs:ReportInputs){
+  if(!flight)return false;
+  const sameKey=flight.key===inputs.key;
+  const sameRevision=flight.revision===inputs.revision;
+  return sameKey&&sameRevision;
+}
+function inputsBlocked(inputs:ReportInputs){
+  const hidden=!inputs.visible;
+  const missing=!inputs.hasSelection;
+  const waiting=!inputs.ready;
+  return hidden||missing||waiting;
+}
+function shouldRead(inputs:ReportInputs,inFlight:InFlight){
+  if(inputsBlocked(inputs))return false;
+  return !sameFlight(inFlight,inputs);
+}
+// What a settled read becomes on screen. A read superseded by a same-selection
+// revision bump still applies when nothing newer has settled: dropping it is
+// what strands a fresh Overview on "Loading spending…" forever (the
+// superseding read may hang on a cold native bridge). But a superseded read
+// must never overwrite a newer settled chart (PR #157 review): the caller
+// passes the latest settled revision for this key, and anything older than
+// that is ignored — success or failure alike. A failure with nothing newer
+// settled always settles the screen (kept chart or retry).
+function failedChart(inputs:ReportInputs,error:unknown,current?:ChartRead){
+  return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,...failedRead(error,current)};
+}
+function cachedChart(inputs:ReportInputs,current:ChartRead|undefined,cached:HomeData|null){
+  return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,data:cached,totals:current?.totals};
+}
+type ChartRefs={
+  inFlight:React.RefObject<InFlight>;
+  settledByKey:React.RefObject<Map<string,number>>;
+  written:React.RefObject<{key:string|null;revision:number}>;
+};
+function isNewerSettled(inputs:ReportInputs,settledByKey:Map<string,number>){
+  const settled=settledByKey.get(inputs.key);
+  return settled!==undefined&&settled>inputs.revision;
+}
+function mayWrite(value:ChartRead,inputs:ReportInputs,inFlightNow:InFlight,last:{key:string|null;revision:number}){
+  if(last.key===null)return true;
+  const sameWrittenKey=value.key===last.key;
+  const newerForWritten=sameWrittenKey&&value.revision>=last.revision;
+  if(newerForWritten)return true;
+  const ownKey=value.key===inputs.key&&value.revision===inputs.revision;
+  const startedLast=inFlightNow?.key===inputs.key;
+  return ownKey&&startedLast;
+}
+function recordWritten(value:ChartRead,written:{key:string|null;revision:number}){
+  const revision=Math.max(value.revision,written.key===value.key?written.revision:-Infinity);
+  written.key=value.key;
+  written.revision=revision;
+}
+// Settles one finished read: drops it when a newer revision for the same key
+// already settled, records the per-key revision, and writes to the screen only
+// when this result may replace the shown one. See useReport.
+function settleChart(value:ChartRead|null,inputs:ReportInputs,refs:ChartRefs,set:(next:ChartRead)=>void){
+  const clearSelf=()=>{
+    const flight=refs.inFlight.current;
+    if(flight?.key===inputs.key&&flight.revision===inputs.revision)refs.inFlight.current=null;
+  };
+  if(!value||isNewerSettled(inputs,refs.settledByKey.current)){clearSelf();return;}
+  const settled=refs.settledByKey.current.get(value.key);
+  if(settled===undefined||value.revision>settled)refs.settledByKey.current.set(value.key,value.revision);
+  if(mayWrite(value,inputs,refs.inFlight.current,refs.written.current)){recordWritten(value,refs.written.current);set(value);}
+  clearSelf();
+}
+function isStale(inputs:ReportInputs,settledRevisionForKey:number|undefined){
+  if(settledRevisionForKey===undefined)return false;
+  return settledRevisionForKey>inputs.revision;
+}
+function supersededChart(inputs:ReportInputs,current:ChartRead|undefined,read:HomeRead){
+  const already=current?.data;
+  if(already)return null;
+  return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,...read};
+}
+function settledChart(args:{inputs:ReportInputs;read?:HomeRead;error?:unknown;cancelled:boolean;current?:ChartRead;cached:HomeData|null;settledRevisionForKey:number|undefined}){
+  const {inputs,read,error,cancelled,current,cached,settledRevisionForKey}=args;
+  if(isStale(inputs,settledRevisionForKey))return null;
+  if(error)return failedChart(inputs,error,current);
+  if(!read)return null;
+  if(sameRead(read,cached,current?.totals))return cachedChart(inputs,current,cached);
+  if(cancelled)return supersededChart(inputs,current,read);
+  return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,...read};
+}
+
 function useReport({home,controller}:Props){
   const state=controller.report.current();
   const selection=currentSelection(home,controller);
@@ -143,15 +273,37 @@ function useReport({home,controller}:Props){
   const ready=state.phase==='ready'&&!!selection;
   const awaitingDefault=useAwaitingDefault(home);
   const takeEarly=useEarlyRead({home,controller},current,selection,preset);
+  // The read this effect last started. A same-selection revision bump must
+  // not abandon it: the bump's own read may hang on a cold native bridge,
+  // and dropping the settled first result leaves ready=true with
+  // current=undefined ("Loading spending…" forever). So a superseded read
+  // still applies when nothing newer has settled, and every failure settles
+  // the screen (kept chart or retry) instead of vanishing.
+  const inFlight=useRef<{key:string;revision:number}|null>(null);
+  // Latest revision actually applied per key. Key-aware (PR #157 review 2):
+  // a single {key,revision} slot lets a late settle for an older key reset
+  // the newer key's guard, after which that key's superseded read writes
+  // stale data over its settled chart. Recording per value.key (max wins)
+  // leaves other keys untouched; a late older-revision settle for a key
+  // with a newer settled revision is dropped completely below.
+  const settledByKey=useRef(new Map<string,number>());
+  // Latest result actually written, and the key it belongs to. A late settle
+  // for a key the user left must not replace result state (that hides the
+  // shown chart until the current key's read lands): settle compares
+  // value.key against this written key at settle time.
+  const written=useRef<{key:string|null;revision:number}>({key:null,revision:-Infinity});
+  const refs:ChartRefs={inFlight,settledByKey,written};
   useEffect(()=>{
-    if(!home.visible||!selection)return;
-    if(!ready)return;
+    const inputs:ReportInputs={controller,key,revision,ready,visible:home.visible,hasSelection:!!selection};
+    if(!shouldRead(inputs,inFlight.current))return;
     let cancelled=false;
-    void (takeEarly()??readHome(controller,selection,preset,cached)).then(read=>{
-      if(!cancelled&&!sameRead(read,cached,current?.totals))set({controller,key,revision,...read});
-    },error=>{
-      if(!cancelled)set({controller,key,revision,...failedRead(error,current)});
-    });
+    inFlight.current={key,revision};
+    const pending=takeEarly()??readHome(controller,selection!,preset,cached);
+    const settle=(value:ChartRead|null)=>settleChart(value,inputs,{inFlight,settledByKey,written},set);
+    void pending.then(
+      read=>settle(settledChart({inputs,read,cancelled,current,cached,settledRevisionForKey:settledByKey.current.get(inputs.key)})),
+      error=>settle(settledChart({inputs,error,cancelled,current,cached,settledRevisionForKey:settledByKey.current.get(inputs.key)})),
+    );
     return ()=>{cancelled=true;};
   },[home.visible,key,controller,revision,ready]);
   return {...useChartRefresh(controller,ready,current),awaitingDefault};
@@ -246,6 +398,14 @@ function HomeCategories({dark,controller,home,scope,data}:Context&{scope:ChartSe
     onOpen={item=>home.openActivity({selection:counted(item.id)?scope:undefined,paymentId:item.id})}/>;
 }
 
+// While the skeleton shows (no chart read yet, or the saved default settling),
+// it is the one loading signal. Status would add a second spinner and a second
+// polite announcement ("Loading report") for the same wait, so it stays out of
+// that branch; a reload with data on screen keeps the quiet Status path.
+function skeletonWaits(phase:string,current?:ChartRead,awaitingDefault?:boolean){
+  return phase==='ready'&&(!current||awaitingDefault);
+}
+
 function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{report:Report|null;scope?:ChartSelection;current?:ChartRead;awaitingDefault:boolean}){
   const {dark,controller,home,reload}=context;
   const {t}=useMobileLanguage();
@@ -254,15 +414,15 @@ function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{re
   const data=current?.data,quick=quickLook(home,data);
   return <>
     <Controls {...context} report={report} scope={scope}/>
-    {state.phase!=='ready'&&<Status showReadyRefresh={false} dark={dark} state={state} label={t('report')} onRetry={reload}/>}
+    {state.phase!=='ready'&&!skeletonWaits(state.phase,current,awaitingDefault)&&<Status showReadyRefresh={false} dark={dark} state={state} label={t('report')} onRetry={reload}/>}
     <ReportContent {...context} current={current} ready={state.phase==='ready'} awaitingDefault={awaitingDefault}/>
     {showsFilters(quick,controller.lens)&&<Filters {...context} report={report}/>}
     {!quick&&scope&&<HomeCategories {...context} scope={scope} data={data}/>}
   </>;
 }
 
-function LoadingText({dark,copy}:{dark:boolean;copy:HomeCopy}){
-  return <Text style={[pulseText.body,{color:palette(dark).muted}]}>{copy.text('loading')}</Text>;
+function LoadingSkeleton({dark,copy}:{dark:boolean;copy:HomeCopy}){
+  return <PulseHomeSkeleton dark={dark} copy={copy}/>;
 }
 
 function ReportContent(props:Context&{current?:ChartRead;ready:boolean;awaitingDefault:boolean}){
@@ -273,9 +433,9 @@ function ReportContent(props:Context&{current?:ChartRead;ready:boolean;awaitingD
     [data,current?.totals,dark,copy,controller,home,home.state.day,home.state.dayOnly,home.state.mode,home.state.grouping,currencies.join(),awaitingDefault]);
   if(current)return <>
     {current.failed&&<Link dark={dark} label={copy.text('error')+' · '+copy.text('retry')} onPress={reload}/>}
-    {awaitingDefault?<LoadingText dark={dark} copy={copy}/>:overview}
+    {awaitingDefault?<LoadingSkeleton dark={dark} copy={copy}/>:overview}
   </>;
-  return ready?<LoadingText dark={dark} copy={copy}/>:null;
+  return ready?<LoadingSkeleton dark={dark} copy={copy}/>:null;
 }
 
 function changeLens({controller,home,copy}:Context,lens:Lens){

@@ -10,6 +10,12 @@ import {pulseText} from '../../components/ui/typography';
 type Series=ReturnType<typeof chartPresentation>;
 type Props={dark:boolean;series:Series;copy:HomeCopy;select(day:string):void};
 
+// One chart height for the chart and its loading skeleton, so the placeholder
+// the skeleton reserves cannot drift from the chart that replaces it.
+export function chartBlockHeight(height:number){
+  return height<700?96:150;
+}
+
 export function HomeChart(props:Props){
   const {series:{lane,points,index},copy,dark,select}=props;
   return <ChartSelection inset={chartInset} allowReselect dark={dark} label={copy.text('spending')} index={index}
@@ -22,7 +28,7 @@ export function HomeChart(props:Props){
 function Trace({dark,series,active,copy}:Props&{active:number}){
   const [width,setWidth]=useState(0);
   const {fontScale,height}=useWindowDimensions();
-  const fullHeight=height<700?96:150;
+  const fullHeight=chartBlockHeight(height);
   const {points,prior}=series;
   const graph=useMemo(()=>plot(points,prior,width,fullHeight),[points,prior,width,fullHeight]);
 

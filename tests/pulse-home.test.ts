@@ -60,7 +60,13 @@ it('does not paint the chart before a fresh quick_look default settles',async()=
   const pending=new Promise<unknown>(resolve=>{release=resolve;});
   await render(answer,'quick_look',{pulse:()=>pending});
   expect(div.querySelector('[role=slider]')).toBeNull();
-  expect(div.querySelector('.home-wait')).toBeTruthy();
+  const wait=div.querySelector('.home-wait')!;
+  expect(wait).toBeTruthy();
+  expect(wait.getAttribute('role')).toBe('status');
+  expect(wait.getAttribute('aria-busy')).toBe('true');
+  expect(wait.hasAttribute('aria-label')).toBe(false); // the sr-only span is the one announcement; an aria-label would speak it twice
+  expect(wait.querySelector('.shell-sr')?.textContent).toBe('Loading spending…');
+  expect(wait.querySelector('.home-skeleton')).toBeTruthy();
   await act(async()=>{release({version:1,operation:'read',settings:{
     userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'quick_look',
     learningPaused:false,remindersDisabled:false,sharing:[],memory:[],
