@@ -180,10 +180,20 @@ describe('image generation reply parsing',()=>{
   it('accepts a dated snapshot of the plan model and rejects a different model',async()=>{
     const dated=Response.json({object:'response',model:'gpt-6-luna-2026-01-01',status:'completed',output:[call(drawing())]});
     await expect(readToolResult(dated,imagePlan,credential)).resolves.toMatchObject({tool:'image_generation',model:'gpt-6-luna'});
-    const other=Response.json({object:'response',model:'gpt-6-luna-extra-model',status:'completed',output:[call(drawing())]});
-    await expect(readToolResult(other,imagePlan,credential)).resolves.toMatchObject({tool:'image_generation'});
-    const wrong=Response.json({object:'response',model:'gpt-6',status:'completed',output:[call(drawing())]});
-    await expect(readToolResult(wrong,imagePlan,credential)).rejects.toMatchObject({code:'invalid_result'});
+    for(const variant of ['gpt-6-luna-mini','gpt-6-luna-extra-model','gpt-6-luna-2026','gpt-6']){
+      const other=Response.json({object:'response',model:variant,status:'completed',output:[call(drawing())]});
+      await expect(readToolResult(other,imagePlan,credential)).rejects.toMatchObject({code:'invalid_result',stage:'envelope_model'});
+    }
+  });
+  it('logs envelope and parse stages before rethrowing',async()=>{
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      const bad=Response.json({object:'response',model:'gpt-6-luna-mini',status:'completed',output:[call(drawing())]});
+      await expect(readToolResult(bad,imagePlan,credential)).rejects.toMatchObject({stage:'envelope_model'});
+      expect(warn).toHaveBeenCalledWith('pulse_tool_result_invalid','envelope_model','image_generation','targeted=true');
+      const broken=new Response('not json',{status:200,headers:{'content-type':'application/json'}});
+      await expect(readToolResult(broken,imagePlan,credential)).rejects.toMatchObject({stage:'envelope_json'});
+    } finally {warn.mockRestore();}
   });
   it('accepts whitespace-wrapped base64 for the image',async()=>{
     const wrapped=drawing().replace(/.{76}/g,'$&\n');

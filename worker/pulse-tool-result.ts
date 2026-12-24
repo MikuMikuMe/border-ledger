@@ -225,13 +225,16 @@ function parseOutput(value:unknown,ctx:ReadContext) {
 async function envelope(response:Response,{limit,credential}:EnvelopeSpec) {
   let data:Fields;
   try {data=record(JSON.parse(await boundedText(response,limit)));}
-  catch {if(!response.ok) throw providerFailure(response,null,credential);invalid();}
+  catch {if(!response.ok) throw providerFailure(response,null,credential);invalid('envelope_json');}
   if(!response.ok || data.error) throw providerFailure(response,data.error,credential);
   return data;
 }
 
+// A dated snapshot echo (`gpt-6-luna-2026-01-01` / `-20260101`) names the same model.
 function echoedModel(value:unknown,plan:string) {
-  return value===plan || (typeof value==='string' && value.startsWith(plan+'-'));
+  if(value===plan) return true;
+  if(typeof value!=='string' || !value.startsWith(plan+'-')) return false;
+  return /^\d{4}-?\d{2}-?\d{2}$/.test(value.slice(plan.length+1));
 }
 function completedOutput(data:Fields,plan:PulseToolDisclosure) {
   if(data.object!=='response' || !echoedModel(data.model,plan.model)) invalid('envelope_model');
@@ -245,12 +248,15 @@ function logInvalidResult(error:ToolFailure,plan:PulseToolDisclosure) {
   console.warn('pulse_tool_result_invalid',error.stage ?? error.code,plan.tool,'targeted='+targeted);
 }
 
-export async function readToolResult(response:Response,plan:PulseToolDisclosure,credential:string):Promise<PulseToolResult> {
+async function readData(response:Response,plan:PulseToolDisclosure,credential:string) {
   const limit=plan.tool==='image_generation' && response.ok?8*1024*1024:262144;
   const data=await envelope(response,{limit,credential});
-  const output=completedOutput(data,plan);
+  return completedOutput(data,plan);
+}
+
+export async function readToolResult(response:Response,plan:PulseToolDisclosure,credential:string):Promise<PulseToolResult> {
   try {
-    const result=await parseOutput(output,{plan,credential});
+    const result=await parseOutput(await readData(response,plan,credential),{plan,credential});
     return {...result,model:plan.model,configurationRevision:plan.configurationRevision,accountAccess:'verified'};
   } catch(error) {
     if(error instanceof ToolFailure){logInvalidResult(error,plan);throw error;}
