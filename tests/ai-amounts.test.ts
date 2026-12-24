@@ -137,3 +137,35 @@ it('still recognizes a typed amount written without decimals or currency',()=>{
   expect(unknownAmounts('You paid 2026.00 CAD.',prompt,'Can I spend 2026 CAD?')).toEqual([]);
   expect(unknownAmounts('Metro was 12.00 CAD.',prompt,'What cost 12 CAD at Metro?')).toEqual([]);
 });
+it('does not label 分/秒 words as counts',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['3 分析','3 分數','3 分数','3 秒殺','3 秒杀'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual([]);
+});
+it('labels 星期 with a weekday, including 星期三',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['3 星期','3 週','3 星期三','3 週三'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual(['3']);
+});
+it('excludes 日币/日幣/人币/人幣 currency names and keeps 人民币 guards',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['45 日币','45 日幣','45 人幣','45 人币','45 人民币','45 人民幣','45 人民元'])expect(unknownAmounts('You spent 45.00 CAD.',prompt,typed),typed).toEqual([]);
+});
+it('keeps 分/秒/日 duration compounds as counts',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['3 分前','3 秒前','3 秒間','3 分間','3 秒钟前','3 秒鐘前','3 分鐘前','3 秒後','3 日前','3 日間','3 日间','3 日目','3 日ぶり','3 日おき','3 日以内','3 分おき','3 分以内','3 分ぶり'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual(['3']);
+});
+it('keeps currency and noun exclusions and attached counters',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['45 台币','45 台幣','45 日元','45 日圆','45 円'])expect(unknownAmounts('You spent 45.00 CAD.',prompt,typed),typed).toEqual([]);
+  for(const typed of ['3 日本','3 月薪','3 年底','3 台北','3 名古屋'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual([]);
+  for(const typed of ['4 个面包','4 個麪包','3 张票','3 台电脑','3 个人','3 天','3 瓶','3 歲'])expect(unknownAmounts(`You spent ${typed.slice(0,1)}.00 CAD.`,prompt,typed),typed).toEqual([typed.slice(0,1)]);
+  expect(unknownAmounts('You spent 2.00 CAD.',prompt,'2 页'),'2 页').toEqual(['2']);
+});
+it('keeps Japanese time counts and PR152 core cases',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['3 時間前にコーヒーを買った','3 週間前に買った','3 ヶ月前に買った','3 か月前に買った'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual(['3']);
+  expect(unknownAmounts('You paid 2026.00 CAD in rent.',prompt,'How much did I spend in 2026?')).toEqual(['2026']);
+  expect(unknownAmounts('Metro was 12.00 CAD.',prompt,'How much at Metro #12?')).toEqual(['12']);
+  expect(unknownAmounts('You spent 4.00 CAD on coffee.',prompt,'I buy 4 coffees a week')).toEqual(['4']);
+  expect(unknownAmounts('You have 300.00 CAD left.',prompt,'Can I save 300 monthly?')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'Can I spend 45 CAD?')).toEqual([]);
+});

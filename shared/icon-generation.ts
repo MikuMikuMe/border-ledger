@@ -61,8 +61,11 @@ function checkedResult(value:PulseToolResult,{change,disclosure,proof}:Review){
 
 function failure(error:unknown,charged:boolean):PulseToolError{
   const body=(error as {details?:PulseToolError})?.details;
-  if(body?.code)return {...body,mayHaveBeenCharged:body.mayHaveBeenCharged??charged};
+  if(body?.code)return {...body,mayHaveBeenCharged:charged?(body.mayHaveBeenCharged??charged):false};
   return {code:charged?'unknown_completion':'unavailable',source:'local',mayHaveBeenCharged:charged};
+}
+function unavailable():PulseToolError{
+  return {code:'unavailable',mayHaveBeenCharged:false,source:'local'};
 }
 
 export class IconGeneration {
@@ -145,8 +148,10 @@ export class IconGeneration {
     try{
       return await mayUseAiForProviderGate(consent.store,consent,'openai');
     }catch{
-      this.error={code:'unavailable',mayHaveBeenCharged:false,source:'local'};
-      this.services.notify();
+      if(this.stage==='concept'){
+        this.error=unavailable();
+        this.show('error');
+      }
       return false;
     }
   }
@@ -185,8 +190,8 @@ export class IconGeneration {
       return this.stillReviewing(review);
     }catch{
       if(this.stillReviewing(review)){
-        this.error={code:'unavailable',mayHaveBeenCharged:false,source:'local'};
-        this.services.notify();
+        this.error=unavailable();
+        this.show('error');
       }
       return false;
     }

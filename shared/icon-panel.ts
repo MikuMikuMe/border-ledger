@@ -20,6 +20,16 @@ function failureLines({error}:IconGeneration,text:Copy){
   return lines;
 }
 
+const presetPrimaryCodes=new Set(['invalid_result','incomplete','refused','unsupported_tool']);
+
+function errorActions(editor:IconGeneration,text:Copy){
+  const preset={label:text('Suggest a preset'),run:()=>editor.start('icon_suggestion')};
+  const retry={label:text('Try again'),run:()=>editor.retry(),primary:!presetPrimaryCodes.has(editor.error?.code??'')};
+  const keep={label:text('Keep current'),run:()=>editor.keep()};
+  if(presetPrimaryCodes.has(editor.error?.code??''))return [{...preset,primary:true},retry,keep];
+  return [retry,preset,keep];
+}
+
 function reviewLines(editor:IconGeneration,text:Copy){
   const {model,prompt,options,endpoint}=editor.review!.disclosure;
   const models=options.type==='image_generation'?[model,options.model]:[model];
@@ -70,7 +80,7 @@ export function panelActions(editor:IconGeneration,text:Copy,custom:boolean):Pan
     delete:[{label:text('Delete custom icon'),run:()=>void editor.use()},keep],
     concept:[{label:text('Send to OpenAI'),run:()=>void editor.preview(),primary:true,disabled:!editor.concept.trim()},keep],
     review:[{label:text('Send to OpenAI'),run:()=>void editor.confirm(),primary:true},keep],
-    previewing:[stop],waiting:[stop],result:[use,retry,keep],error:[retry,keep],saving:[],
+    previewing:[stop],waiting:[stop],result:[use,retry,keep],error:errorActions(editor,text),saving:[],
   };
   return actions[editor.stage];
 }

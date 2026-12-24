@@ -109,10 +109,17 @@ private fun JSONObject.copyProviderDetails(input: JSONObject) {
     (input.opt("retryAfterSeconds") as? Int)?.takeIf { it in 0..999999 }?.let { put("retryAfterSeconds", it) }
 }
 
+private fun providerErrorFailure(status: Int, code: String, pulse: JSONObject): JSONObject? =
+    if (status == 422 && code == "provider_error") {
+        JSONObject().put("code", "credentials").put("source", "provider")
+            .put("mayHaveBeenCharged", pulse.opt("operation") == "confirm")
+    } else null
+
 private fun safeFailure(response: RecurringHttpResponse, pulse: JSONObject): JSONObject? {
     val status = response.status
     val body = parseJsonObject(response.body)
     val code = body.opt("code") as? String ?: return null
+    providerErrorFailure(status, code, pulse)?.let { return it }
     if (code !in toolCodes[status].orEmpty()) return null
     val error = JSONObject().put("code", code)
     if (status in setOf(400, 409)) {
