@@ -107,6 +107,12 @@ it('labels a counter attached to its counted noun in Chinese and Japanese',()=>{
   }
   expect(unknownAmounts('You spent 5.00 CAD.',prompt,'5 枚硬币')).toEqual(['5']);
 });
+it('labels short Japanese time counters attached to a following kanji and keeps currency and noun exclusions',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['3 分前','3 秒前','3 秒間','3 分間','3 秒钟前','3 秒鐘前'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual(['3']);
+  for(const typed of ['45 人民币','45 人民幣','45 人民元','45 日圆','45 日圓'])expect(unknownAmounts('You spent 45.00 CAD.',prompt,typed),typed).toEqual([]);
+  for(const typed of ['3 月薪','3 年底','3 月内','3 月底','3 名古屋','3 台北'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual([]);
+});
 it('does not label a currency name as a count',()=>{
   const prompt='{"total":"999.00"}';
   expect(unknownAmounts('You spent 45.00 CAD.',prompt,'45 台币')).toEqual([]);
