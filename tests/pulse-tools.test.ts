@@ -94,6 +94,20 @@ function draft() {
 }
 
 describe('Pulse tools happy',()=>{
+  it('gives image generation a reasoning token budget while other tools stay at 1024',async()=>{
+    const {disclosure}=await approve(icon);
+    expect(disclosure.maxOutputTokens).toBeGreaterThanOrEqual(4096);
+    const {disclosure:searchDisclosure}=await approve(search);
+    expect(searchDisclosure.maxOutputTokens).toBe(1024);
+  });
+  it('sends the image budget as max_output_tokens',async()=>{
+    const {approval}=await approve(icon);
+    const image=draft();
+    outgoing.mockResolvedValueOnce(Response.json(reply({type:'image_generation_call',status:'completed',result:image})));
+    expect((await call(approval)).status).toBe(200);
+    const body=JSON.parse(String(outgoing.mock.calls[0][1]?.body));
+    expect(body.max_output_tokens).toBeGreaterThanOrEqual(4096);
+  });
   it('charges one bounded image operation and isolates receipt consent',async()=>{
     const {approval,disclosure}=await approve(icon);
     expect(disclosure).toMatchObject({tool:'image_generation',maxToolCalls:1,mayCharge:true,
@@ -214,6 +228,16 @@ describe('Pulse tools failure',()=>{
       reason:'Web search is disabled for this organization.',retryAfterSeconds:15});
     expect((await call(approval)).status).toBe(409);
     expect(outgoing).toHaveBeenCalledOnce();
+  });
+  it('maps image moderation to refused with 422 and logs a sanitized failure line',async()=>{
+    const {approval}=await approve(icon);
+    outgoing.mockResolvedValueOnce(Response.json({error:{code:'moderation_blocked',message:'Your request was rejected by our safety system. synthetic-key private prompt'}},{status:400}));
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    const response=await call(approval);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({code:'refused',source:'provider',providerCode:'moderation_blocked',reason:null});
+    expect(warn).toHaveBeenCalledWith('pulse_tool_failure','refused','moderation_blocked','-','no_reason');
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/synthetic-key|private prompt/);
   });
   it('removes unsafe provider details and echoed secrets',async()=>{
     const {approval}=await approve(search);

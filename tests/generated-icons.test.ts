@@ -152,7 +152,7 @@ describe('Generated icons failure',()=>{
     const bad:Record<string,()=>unknown>={
       'wrong key':()=>message('{"key":"__proto__","reason":"wrong"}'),
       'text only':()=>message('a house'),refused:()=>message('no','refusal'),
-      active:()=>image(btoa('<svg onload="bad()"/>')),oversized:()=>image('A'.repeat(4*1024*1024+4)),
+      active:()=>image(btoa('<svg onload="bad()"/>')),oversized:()=>image('A'.repeat(6*1024*1024+4)),
     };
     outgoing.mockResolvedValueOnce(reply(bad[kind]?.()??image(drawing(kind))));
     expect(await (await pulse(request)).json()).toMatchObject({code:kind==='refused'?'refused':'invalid_result'});

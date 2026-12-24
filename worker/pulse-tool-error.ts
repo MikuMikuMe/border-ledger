@@ -4,6 +4,8 @@ import {redactCredential} from './ai-secret-scrub';
 type Code=keyof typeof messages;
 type Details={reason:string|null;providerCode?:string;requestId?:string;retryAfterSeconds?:number};
 export class ToolFailure extends Error {
+  // A short local label for logs only; never serialized into the response body.
+  declare readonly stage?:string;
   constructor(readonly code:Code,readonly details?:Details) {super(messages[code]);}
   get status() {
     if(this.code==='quota' || this.code==='rate_limit') return 429;
@@ -15,12 +17,17 @@ export class ToolFailure extends Error {
       mayHaveBeenCharged:!['unapproved_endpoint','unverified_model','unsupported_model','not_configured'].includes(this.code)};
   }
 }
+// Marks a local validation stage without changing the wire body or enumerable keys.
+export function withStage<T extends ToolFailure>(error:T,stage:string):T {
+  Object.defineProperty(error,'stage',{value:stage,enumerable:false,configurable:true,writable:true});
+  return error;
+}
 
 const codes=new Map<string,Code>([
   ['invalid_api_key','credentials'],['insufficient_quota','quota'],['billing_hard_limit_reached','quota'],
   ['rate_limit_exceeded','rate_limit'],['permission_denied','access_denied'],['unsupported_tool','unsupported_tool'],
   ['unsupported_model','unsupported_model'],['model_not_found','access_denied'],['server_error','unavailable'],
-  ['content_policy_violation','refused'],
+  ['content_policy_violation','refused'],['moderation_blocked','refused'],
 ]);
 function classify(status:number):Code {
   switch(status){

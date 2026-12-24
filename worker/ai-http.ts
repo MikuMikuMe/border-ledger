@@ -41,8 +41,13 @@ const knownErrors=[ToolFailure,ManualTransactionConflict,AiProviderError,RangeEr
 function isKnownError(error:unknown):boolean {
   return knownErrors.some(kind=>error instanceof kind);
 }
+function logToolFailure(error:ToolFailure) {
+  // Already-sanitized fields only: never the raw message, credential, prompt or body.
+  console.warn('pulse_tool_failure',error.code,error.details?.providerCode ?? '-',error.details?.requestId ?? '-',
+    error.details?.reason?'with_reason':'no_reason');
+}
 function errorReply(error:unknown):Response {
-  if(error instanceof ToolFailure) return json(error.body,error.status);
+  if(error instanceof ToolFailure){logToolFailure(error);return json(error.body,error.status);}
   if(error instanceof ManualTransactionConflict) return json({code:'revision_conflict',error:error.message},409);
   if(error instanceof AiProviderError) return json({code:'provider_error',message:error.message,error:error.message},error.status);
   return json({code:'invalid_request',message:(error as Error).message,error:(error as Error).message},400);

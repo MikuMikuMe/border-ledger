@@ -19,6 +19,8 @@ const invalid=()=>analysisInputError('Review the public fields for this tool.');
 type ToolPlan=Pick<PulseToolDisclosure,'prompt'|'deadlineMs'|'options'>;
 type ValidatedToolConfiguration=Awaited<ReturnType<typeof toolConfiguration>>;
 type ToolPlanSource=PulseTool;
+// Image generation spends reasoning tokens from the same budget before it draws.
+const outputBudgets:Record<PulseTool['tool'],number>={image_generation:4096,icon_suggestion:1024,web_search:1024};
 const labelPattern=/^[\p{L}][\p{L}\p{M} &'’-]*$/u;
 const categoryIdPattern=/^.{1,64}$/u;
 function isValidLabel(value:unknown):value is string{
@@ -122,7 +124,7 @@ export async function preparePulseTool(route:Route,change:PulseTool,current:Puls
   const {model,configurationRevision,ciphertext,iv,configured,endpoint}=await toolConfiguration(route,change);
   if(!aiAllowed(current,{provider:change.provider,revision:configurationRevision}))throw analysisInputError('Confirm sharing with this provider before sending');
   const disclosure:PulseToolDisclosure={...change,...toolPlan(change),endpoint,model,configurationRevision,
-    capabilities,maxToolCalls:1,maxOutputTokens:1024,mayCharge:true,accountAccess:'unverified'};
+    capabilities,maxToolCalls:1,maxOutputTokens:outputBudgets[change.tool],mayCharge:true,accountAccess:'unverified'};
   const target=await iconSnapshot(route,change);
   if(target===null)return null;
   const offer=await offerScope(route,change,current);

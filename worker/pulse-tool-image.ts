@@ -1,13 +1,16 @@
 import {iconMask} from './icon-mask';
-import {ToolFailure} from './pulse-tool-error';
+import {ToolFailure,withStage} from './pulse-tool-error';
 
-function invalid():never {throw new ToolFailure('invalid_result');}
+function fail(stage:string):never{throw withStage(new ToolFailure('invalid_result'),stage);}
 
 // The requested draft is a non-interlaced, 8-bit RGBA PNG, 1024 pixels square.
 const header='\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x04\0\0\0\x04\0\x08\x06\0\0\0';
 const end='\0\0\0\0IEND\xaeB\x60\x82';
 const rowBytes=4097;
 const expectedBytes=rowBytes*1024;
+// 6 MiB of base64 characters (~4.5 MiB binary) fits the 8 MiB response envelope.
+const maxBase64=6*1024*1024;
+const whitespace=/[ \t\n\r\f\v]+/g;
 
 function checksum(bytes:string,start:number,end:number) {
   let crc=-1;
@@ -19,10 +22,11 @@ function checksum(bytes:string,start:number,end:number) {
 }
 
 function chunkAt(bytes:string,view:DataView,offset:number) {
+  if(offset+8>bytes.length) fail('png_chunk');
   const length=view.getUint32(offset);
   const limit=offset+8+length;
-  if(limit+4>bytes.length) invalid();
-  if(view.getUint32(limit)!==checksum(bytes,offset+4,limit)) invalid();
+  if(limit+4>bytes.length) fail('png_chunk');
+  if(view.getUint32(limit)!==checksum(bytes,offset+4,limit)) fail('png_crc');
   return {type:bytes.slice(offset+4,offset+8),next:limit+4};
 }
 
@@ -32,18 +36,28 @@ async function checkPixels(data:Uint8Array<ArrayBuffer>[],targeted:boolean) {
   let count=0;
   try {
     while(true) {
-      const {done,value}=await reader.read();
-      if(done) break;
-      if(count+value.length>expectedBytes) invalid();
+      let chunk:{done:boolean;value?:Uint8Array};
+      try {chunk=await reader.read();} catch {fail('png_pixels');}
+      if(chunk.done) break;
+      const value=chunk.value ?? new Uint8Array();
+      if(count+value.length>expectedBytes) fail('png_pixels');
       for(let i=(rowBytes-count%rowBytes)%rowBytes;i<value.length;i+=rowBytes) {
-        if(value[i]>4) invalid();
+        if(value[i]>4) fail('png_pixels');
       }
       pixels?.set(value,count);
       count+=value.length;
     }
-    if(count!==expectedBytes) invalid();
+    if(count!==expectedBytes) fail('png_pixels');
     return pixels;
   } finally {await reader.cancel().catch(()=>{});}
+}
+
+function masked(pixels:Uint8Array){
+  try {return iconMask(pixels);}
+  catch(error){
+    if(error instanceof ToolFailure && !error.stage) withStage(error,'png_mask');
+    throw error;
+  }
 }
 
 async function cleanDraft(bytes:string,targeted:boolean) {
@@ -55,24 +69,37 @@ async function cleanDraft(bytes:string,targeted:boolean) {
   let offset=chunkAt(bytes,view,8).next;
   let chunks=0;
   while(offset<bytes.length-end.length){
-    if(++chunks>1024) invalid();
+    if(++chunks>1024) fail('png_chunk');
     const {type,next}=chunkAt(bytes,view,offset);
     if(type==='IDAT'){
       data.push(binary.subarray(offset+8,next-4));
       blocks.push(bytes.slice(offset,next));
-    } else if(!/^[a-z][a-zA-Z]{3}$/.test(type)) invalid();
+    } else if(!/^[a-z][a-zA-Z]{3}$/.test(type)) fail('png_chunk');
     offset=next;
   }
-  if(offset!==bytes.length-end.length) invalid();
+  if(offset!==bytes.length-end.length) fail('png_iend');
   const pixels=await checkPixels(data,targeted);
-  if(pixels)return {format:'alpha48',draft:iconMask(pixels)} as const;
+  if(pixels)return {format:'alpha48',draft:masked(pixels)} as const;
   return {format:'png',draft:btoa(bytes.slice(0,33)+blocks.join('')+end)} as const;
 }
 
+function decodeBase64(value:unknown) {
+  if(typeof value!=='string') fail('png_base64');
+  const packed=value.replace(whitespace,'');
+  if(!packed.length || packed.length>maxBase64) fail('png_base64');
+  let raw:string;
+  try {raw=atob(packed);} catch {return fail('png_base64');}
+  if(btoa(raw)!==packed) fail('png_base64');
+  return raw;
+}
+function checkHeader(raw:string) {
+  if(!raw.startsWith(header.slice(0,8))) fail('png_header');
+  if(!raw.startsWith(header)) fail('png_size');
+  if(!raw.endsWith(end)) fail('png_iend');
+}
+
 export async function imageResult(value:unknown,targeted=false) {
-  if(typeof value!=='string' || value.length>4*1024*1024) invalid();
-  const bytes=atob(value);
-  if(btoa(bytes)!==value || !bytes.startsWith(header)) invalid();
-  if(!bytes.endsWith(end)) invalid();
+  const bytes=decodeBase64(value);
+  checkHeader(bytes);
   return {tool:'image_generation',...await cleanDraft(bytes,targeted)} as const;
 }
