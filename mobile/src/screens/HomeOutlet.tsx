@@ -176,10 +176,14 @@ function useChartRefresh(controller:FinanceController,ready:boolean,current?:Cha
   const reload=React.useCallback(()=>{
     // Pull is the escape hatch when nothing is shown yet (no chart data):
     // a hung read must not strand the skeleton. While a shown chart is
-    // merely refreshing (data present), one pull stays gated.
+    // merely refreshing (data present), one pull stays gated. No chart
+    // shown goes to reloadNow even when no chart read is pending: a hung
+    // snapshot flight leaves the report loading/selectionless
+    // (ready=false, pending=false) and plain reload() would dedupe into
+    // that flight forever. reloadNow falls back to reload(true) when idle.
     const shown=!!current?.data;
-    if(!reading.current)void controller.reload();
-    else if(!shown)void controller.reloadNow();
+    if(!shown)void controller.reloadNow();
+    else if(!reading.current)void controller.reload();
   },[controller,current]);
   return {current,reload,refreshing:pending||controller.refreshing};
 }

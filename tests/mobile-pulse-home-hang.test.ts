@@ -38,10 +38,15 @@ async function mountRefresh(options:{state?:object;executePulse?:()=>Promise<str
   services.executePulse.mockReset().mockImplementation(options.executePulse??(async()=>JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}})));
   const home:any={identity:{userId:march.ownerId,ledgerId:march.ledgerId},visible:true,state:{...freshHome(),...options.state},update:vi.fn()};
   if(options.applyUpdates)home.update.mockImplementation((change:any)=>Object.assign(home.state,change));
+  // The fake controller's reload/reloadNow are causal (#161 T8 caveat): each
+  // bumps the report revision itself, as the real controller does on a fresh
+  // flight, so a pull/retry press re-reads through its own dispatch alone.
   const scrollTo=vi.fn();
   const controller={snapshot:{current:()=>({data:{accounts:[{id:march.accountIds[0]}]}})},
     report:{current:()=>({phase:'ready',data:{...nativeReport,...march}}),revision:1},
     refreshing:false,reload:vi.fn(),reloadNow:vi.fn(),lock:vi.fn(),lens:{window:'Month',include:false,source:null}};
+  controller.reload.mockImplementation(()=>{controller.report.revision++;return Promise.resolve();});
+  controller.reloadNow.mockImplementation(()=>{controller.report.revision++;return Promise.resolve();});
   let tree:any;
   const render=(reduced=false)=>act(async()=>{
     const element=React.createElement(ReducedMotionContext.Provider,{value:reduced},
@@ -164,6 +169,7 @@ describe('Overview hang deadlines',()=>{
     const {tree,controller,render}=await mountRefresh();
     try{
       expect(controller.reload).not.toHaveBeenCalled();
+      expect(controller.reloadNow).not.toHaveBeenCalled();
       const settled=controller.report.current();
       controller.report.current=()=>({...settled,data:null} as never);
       await render();
@@ -172,8 +178,12 @@ describe('Overview hang deadlines',()=>{
       expect(spinner).toHaveLength(1);
       expect(spinner[0].props.accessibilityLabel).toBe('Loading report');
       const pull=()=>tree.root.findByType('ScrollView').props.refreshControl.props;
+      // No chart shown (selectionless ready): the pull must go to reloadNow,
+      // the only call that can escape a hung snapshot flight. Plain
+      // reload() would dedupe into it forever.
       act(()=>pull().onRefresh());
-      expect(controller.reload).toHaveBeenCalledTimes(1);
+      expect(controller.reloadNow).toHaveBeenCalledTimes(1);
+      expect(controller.reload).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
 
@@ -228,11 +238,11 @@ describe('Overview hang deadlines',()=>{
       const link=retryLink(tree)[0];
       expect(link).toBeDefined();
       expect(link.props.accessibilityLabel).toBe('Could not load spending · Retry');
-      // Pressing retry re-reads (a fresh revision via the controller);
-      // the native promise resolves now and the chart appears.
+      // The retry press itself re-reads: the fake controller's reloadNow
+      // bumps the revision (as the real controller does), so no manual
+      // revision++ is needed — the chart appears from the press alone.
       services.readReportEvidence.mockImplementation(marchEvidence);
       act(()=>link.props.onPress());
-      controller.report.revision++;
       await render();
       expect(totalOf(tree)).toHaveLength(1);
       expect(retryLink(tree)).toHaveLength(0);
@@ -266,5 +276,43 @@ describe('Overview hang deadlines',()=>{
       expect(link).toBeDefined();
       expect(link.props.accessibilityLabel).toBe('Could not load spending · Retry');
     }finally{act(()=>tree.unmount());vi.useRealTimers();}
+  });
+
+  it('T10 routes a no-chart pull to reloadNow even when no chart read is pending (hung snapshot flight)',async()=>{
+    // A hung snapshot flight shows no chart and no pending chart read:
+    // report still loading (or ready but selectionless), so ready=false and
+    // pending=false. The old routing called plain reload(), which dedupes
+    // into that hung flight forever; the pull must reach reloadNow even
+    // though reading.current is false (idle-looking).
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      expect(totalOf(tree)).toHaveLength(1);
+      services.readReportEvidence.mockClear();
+      expect(controller.reloadNow).not.toHaveBeenCalled();
+      expect(controller.reload).not.toHaveBeenCalled();
+      // Simulate the hung snapshot flight: report loading, no current chart.
+      const settled=controller.report.current();
+      controller.report.current=()=>({phase:'loading',data:null} as never);
+      controller.lens={...controller.lens,window:'Week'};
+      await render();
+      expect(totalOf(tree)).toHaveLength(0);
+      const pull=()=>tree.root.findByType('ScrollView').props.refreshControl.props;
+      // The second flight's snapshot+report resolve: the fake reloadNow
+      // bumps the revision and (with the report ready again) a fresh chart
+      // read lands. Keep the evidence resolving from the press onward.
+      services.readReportEvidence.mockImplementation(marchEvidence);
+      controller.report.current=()=>{
+        const revision=controller.report.revision;
+        return revision>1?settled:{phase:'loading',data:null} as never;
+      };
+      act(()=>pull().onRefresh());
+      expect(controller.reloadNow).toHaveBeenCalledTimes(1);
+      expect(controller.reload).not.toHaveBeenCalled();
+      await render();
+      await act(async()=>{await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(totalOf(tree)).toHaveLength(1);
+      expect(skeletonOf(tree)).toHaveLength(0);
+    }finally{act(()=>tree.unmount());}
   });
 });
