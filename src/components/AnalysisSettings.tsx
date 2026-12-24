@@ -22,7 +22,7 @@ export function AnalysisSettings({provider,setProvider,configurations,busy,onSav
   const [model,setModel]=useState(''),[credential,setCredential]=useState('');
   const save=()=>onSave({provider,endpoint,model,credential},()=>setCredential(current=>current===credential?'':current));
   return <>
-    <button type="button" className="analysis-settings-trigger" aria-haspopup="dialog" aria-label={t("Show provider and privacy settings")} onClick={()=>setOpen(true)}>
+    <button type="button" className="analysis-settings-trigger" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
       {t("Provider setup and privacy")}<ChevronRight size={20} aria-hidden="true"/>
     </button>
     {open&&<PulseSheet label={t("Provider and privacy settings")} onClose={()=>setOpen(false)}>

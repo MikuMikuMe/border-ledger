@@ -138,7 +138,7 @@ export function PulsePreferences({api,identity,onAnalysis}:Props){
       </div>}
     </div>
     <PreferenceStatus editor={editor} phase={phase}/>
-    {profile&&<button type="button" className="privacy-trigger" aria-haspopup="dialog" aria-label={t('Show provider and privacy settings')} onClick={()=>setExpanded(true)}>
+    {profile&&<button type="button" className="privacy-trigger" aria-haspopup="dialog" onClick={()=>setExpanded(true)}>
       <ShieldCheck size={22} aria-hidden/>{text('privacy')}<ChevronRight size={20} aria-hidden/>
     </button>}
     {profile&&expanded&&<PulseSheet label={text('privacy')} onClose={()=>setExpanded(false)}>

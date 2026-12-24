@@ -33,7 +33,7 @@ async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unkno
   let tree:ReturnType<typeof create>;
   const element=(active:boolean)=>React.createElement(AnalysisContent,{dark:true,month:'2026-10',through:preview.to,execute,...props,active});
   await act(async()=>{tree=create(element(true),{
-    createNodeMock:(element:{props:{accessibilityLabel?:string}})=>({tag:['Set up an AI provider','Show provider and privacy settings'].includes(element.props.accessibilityLabel??'')?111:17}),
+    createNodeMock:(element:{props:{accessibilityLabel?:string}})=>({tag:['Set up an AI provider','Provider and privacy settings','Monthly analysis with AI'].includes(element.props.accessibilityLabel??'')?(element.props.accessibilityLabel==='Monthly analysis with AI'?112:111):17}),
   });});
   const control=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
   const enter=(label:string,value:string)=>act(()=>control(label).props.onChangeText(value));
@@ -231,7 +231,7 @@ it.each([
     expect(labels.indexOf('Run analysis')).toBeLessThan(labels.indexOf('Share merchant summaries with AI'));
     // Provider settings opens a screen, so its row navigates (forward chevron,
     // no disclosure/expanded state) instead of implying an inline expansion.
-    const providerRow=screen.control('Show provider and privacy settings');
+    const providerRow=screen.control('Provider and privacy settings');
     expect(providerRow.accessibilityState?.expanded).toBeUndefined();
     expect(screen.control('Run analysis').props.accessibilityState.disabled).toBe(false);
     await act(async()=>{screen.control('Run analysis').props.onPress();});
@@ -272,7 +272,7 @@ it('keeps provider errors and the draft visible in the settings panel',async()=>
   });
   const screen=await renderAnalysis(execute);
   try {
-    screen.press('Show provider and privacy settings');
+    screen.press('Provider and privacy settings');
     screen.enter('Model','draft-model');
     screen.enter('API key','draft-key');
     await act(async()=>{screen.control('Save or replace key').props.onPress();});
@@ -280,7 +280,7 @@ it('keeps provider errors and the draft visible in the settings panel',async()=>
     expect(screen.control('Model').props.value).toBe('draft-model');
     expect(screen.control('API key').props.value).toBe('draft-key');
     screen.press('Dismiss Provider and privacy settings');
-    screen.press('Show provider and privacy settings');
+    screen.press('Provider and privacy settings');
     expect(screen.control('API key').props.value).toBe('draft-key');
   } finally {screen.unmount();}
 });
@@ -295,6 +295,27 @@ it('returns focus to provider settings after closing',async()=>{
     act(()=>vi.runAllTimers());
     expect(nativeFocus).toHaveBeenCalledWith(111);
   } finally {screen.unmount();vi.useRealTimers();}
+});
+
+it('returns focus to monthly analysis after closing its sheet',async()=>{
+  vi.useFakeTimers();
+  nativeFocus.mockClear();
+  const screen=await renderAnalysis(undefined,{},false);
+  try {
+    await screen.monthly();
+    screen.press('Dismiss Monthly analysis with AI');
+    act(()=>vi.runAllTimers());
+    expect(nativeFocus).toHaveBeenCalledWith(112);
+  } finally {screen.unmount();vi.useRealTimers();}
+});
+
+it('names the provider settings action with its visible text',async()=>{
+  const screen=await renderAnalysis(async()=>JSON.stringify(initialSettings));
+  try {
+    const action=screen.control('Provider and privacy settings');
+    expect(action.props.accessibilityLabel).toContain('Provider and privacy settings');
+    expect(action.findByType('Text').children.join('')).toBe('Provider and privacy settings');
+  } finally {screen.unmount();}
 });
 
 it('keeps payments opt-in for each Android analysis, and asks once when AI was not allowed to receive them',async()=>{

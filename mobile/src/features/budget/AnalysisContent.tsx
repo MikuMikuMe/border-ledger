@@ -209,7 +209,7 @@ function AnalysisControls({dark,configuration,call,mode,setMode,from,setFrom,to,
 function ProviderSettingsAction({dark,needsProvider,busy,rememberSettings,onOpen}:{dark:boolean;needsProvider:boolean;busy:boolean;rememberSettings:ReturnType<typeof useAccessibilityReturnFocus>['remember'];onOpen:()=>void}){
   const {t:translateUi}=useMobileLanguage();
   return <Action dark={dark}
-    label={needsProvider?translateUi("Set up an AI provider"):translateUi("Show provider and privacy settings")}
+    label={needsProvider?translateUi("Set up an AI provider"):translateUi("Provider and privacy settings")}
     text={needsProvider?translateUi("Set up an AI provider"):translateUi("Provider and privacy settings")}
     variant="navigate" onActivate={rememberSettings} disabled={busy} onPress={onOpen}/>;
 }
@@ -248,10 +248,9 @@ function RunAnalysisAction({dark,show,busy,valid,onPress}:{dark:boolean;show:boo
   return <Action dark={dark} label={translateUi("Run analysis")} variant="primary" disabled={busy||!valid} onPress={()=>valid&&onPress()}/>;
 }
 
-function MonthlyAnalysis({dark,remember,children}:{dark:boolean;remember:ReturnType<typeof useAccessibilityReturnFocus>['remember'];children:React.ReactNode}){
+function MonthlyAnalysis({dark,remember,open,setOpen,children}:{dark:boolean;remember:ReturnType<typeof useAccessibilityReturnFocus>['remember'];open:boolean;setOpen:(open:boolean)=>void;children:React.ReactNode}){
   const {language}=useMobileLanguage();
   const label=askCopy(language).t('monthly');
-  const [open,setOpen]=useState(false);
   return <>
     <Action dark={dark} variant="navigate" label={label} onActivate={remember} onPress={()=>setOpen(true)}/>
     {open&&<DetailModal dark={dark} sheet dismissOutside compactClose title={label} onClose={()=>setOpen(false)}>
@@ -267,7 +266,7 @@ function AnalysisSetupBody({dark,resolved,ask,scoped,scope,valid,selection,confi
   return <View style={{gap:8}}>
     <AnalysisSetupHeader dark={dark} resolved={resolved} ask={ask} configuration={configuration}/>
     <AnalysisError dark={dark} message={error}/>
-    {!scoped&&<MonthlyAnalysis dark={dark} remember={rememberMonthly}>
+    {!scoped&&<MonthlyAnalysis dark={dark} remember={rememberMonthly} open={monthlyOpen} setOpen={setMonthlyOpen}>
     <AnalysisSummary dark={dark} scope={scope} valid={valid} selection={selection} configuration={configuration} call={call} categoryLink={categoryLink}/>
     <RunAnalysisAction dark={dark} show={showOptions} busy={busy} valid={valid} onPress={()=>configuration&&onRun(configuration)}/>
     {showOptions&&configuration&&<AnalysisControls dark={dark} configuration={configuration} call={call} mode={mode} setMode={setMode}
