@@ -9,9 +9,6 @@
 .receipt-scan label.receipt-picker,
 .receipt-scan button,
 .receipt-scan summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-related);
   position: relative;
   min-height: var(--shape-target);
   min-width: 0;
@@ -24,7 +21,11 @@
   cursor: pointer;
   transition: background-color var(--motion-select);
 }
-.receipt-scan label.receipt-picker {
+.receipt-scan label.receipt-picker,
+.receipt-scan button.receipt-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-related);
   background: var(--selection);
 }
 .receipt-picker svg { flex: none; }
