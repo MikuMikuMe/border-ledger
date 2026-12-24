@@ -1,6 +1,7 @@
 import {analysisInputError} from './ai-input-error';
 import {containsCredential} from './ai-secret-scrub';
 import type {D1Database} from './db-types';
+import type {PulseSharing} from '../shared/pulse-preferences';
 import {financialAuthorityPredicate,type FinancialContext} from './financial-authority';
 import {sealAiCredential,type AiProvider} from './ai-crypto';
 import {validateAiEndpoint} from './ai-provider';
@@ -8,13 +9,15 @@ import {validateProviderEndpoint} from './ai-endpoint';
 export interface AiConfiguration {provider:AiProvider;endpoint:string;model:string;credential:string;sharingConfirmed?:boolean}
 export interface AiAnalysisPreferences {merchantSummary:boolean;transactionDetails:boolean;revision:number}
 export interface AiAnalysisPreferenceUpdate {merchantSummary:boolean;transactionDetails:boolean;expectedRevision?:number}
+const consented=`EXISTS (SELECT 1 FROM pulse_sharing s WHERE s.ledger_id=c.ledger_id AND s.user_id=c.user_id AND s.provider=c.provider
+  AND s.configuration_revision=c.revision AND s.merchant_summary=1 AND s.transaction_details=1)`;
 function validateProvider(provider:unknown):asserts provider is AiProvider {
   if(!['openai','anthropic','deepseek'].includes(provider as string)) throw new RangeError('Invalid provider');
 }
 export async function listAiConfigurations(db:D1Database,context:FinancialContext) {
   const authority=financialAuthorityPredicate(context,'ledger:read');
-  const rows=await db.prepare(`SELECT provider,endpoint,model,revision,sharing_confirmed AS sharingConfirmed FROM ai_credentials WHERE ledger_id=? AND user_id=? AND ${authority.sql} ORDER BY provider`).bind(context.ledgerId,context.userId,...authority.bindings).all<{provider:AiProvider;endpoint:string;model:string;revision:string;sharingConfirmed:number}>();
-  return rows.results.map(row=>({...row,sharingConfirmed:row.sharingConfirmed===1}));
+  const rows=await db.prepare(`SELECT provider,endpoint,model,revision,sharing_confirmed AS sharingConfirmed,${consented} AS detailsAllowed FROM ai_credentials c WHERE ledger_id=? AND user_id=? AND ${authority.sql} ORDER BY provider`).bind(context.ledgerId,context.userId,...authority.bindings).all<{provider:AiProvider;endpoint:string;model:string;revision:string;sharingConfirmed:number;detailsAllowed:number}>();
+  return rows.results.map(row=>({...row,sharingConfirmed:row.sharingConfirmed===1,detailsAllowed:row.detailsAllowed===1}));
 }
 interface ConfigurationOptions {secret:string;appOrigin:string;allowedHosts?:string}
 function validateModel(model:unknown):void {
@@ -32,16 +35,38 @@ function validateConfiguration(input:AiConfiguration,options:ConfigurationOption
   if(containsCredential(endpoint,input.credential) || containsCredential(input.model,input.credential)) throw new RangeError('Keep the provider key out of the endpoint');
   return endpoint;
 }
+type Owner=Pick<FinancialContext,'ledgerId'|'userId'>;
+const owned='ledger_id=? AND user_id=? AND provider=?';
+/** The other AI functions check their own marks. The one consent sets them, and withdrawing it clears them. */
+export function mirrorAiConsent(db:D1Database,{ledgerId,userId}:Owner,{provider,merchantSummary,transactionDetails}:PulseSharing) {
+  if(merchantSummary&&transactionDetails) return [db.prepare(`UPDATE ai_credentials AS c SET sharing_confirmed=1 WHERE ${owned} AND ${consented}`).bind(ledgerId,userId,provider)];
+  if(merchantSummary||transactionDetails) return [];
+  return [db.prepare(`UPDATE ai_credentials SET sharing_confirmed=0 WHERE ${owned}`).bind(ledgerId,userId,provider),
+    db.prepare('UPDATE ai_sharing_settings SET detailed_transactions=0,revision=revision+1 WHERE ledger_id=? AND user_id=? AND detailed_transactions=1').bind(ledgerId,userId)];
+}
+// A new key or model at the same company keeps the consent. The database drops it with the old key, so it is saved again in the same step,
+// unless the person changed their settings in between.
+async function consentRenewal(db:D1Database,context:Owner,provider:AiProvider,revision:string) {
+  const {ledgerId,userId}=context;
+  const before=await db.prepare(`SELECT p.revision FROM pulse_settings p JOIN ai_credentials c ON c.ledger_id=p.ledger_id AND c.user_id=p.user_id
+    WHERE c.ledger_id=? AND c.user_id=? AND c.provider=? AND ${consented}`).bind(ledgerId,userId,provider).first<number>('revision');
+  if(before===null) return [];
+  return [db.prepare(`INSERT INTO pulse_sharing(ledger_id,user_id,provider,configuration_revision,merchant_summary,transaction_details)
+    SELECT ledger_id,user_id,?,?,1,1 FROM pulse_settings WHERE ledger_id=? AND user_id=? AND revision=?`).bind(provider,revision,ledgerId,userId,before+1),
+    ...mirrorAiConsent(db,context,{provider,configurationRevision:revision,merchantSummary:true,transactionDetails:true})];
+}
 export async function saveAiConfiguration(db:D1Database,context:FinancialContext,input:AiConfiguration,options:ConfigurationOptions) {
   const endpoint=validateConfiguration(input,options);
   const sealed=await sealAiCredential(input.credential,options.secret,{userId:context.userId,ledgerId:context.ledgerId,provider:input.provider});
   const authority=financialAuthorityPredicate(context,'preferences:write');
   const revision=crypto.randomUUID();
+  const renewal=await consentRenewal(db,context,input.provider,revision);
   // D1 counts the reset triggers' writes in meta.changes. Check the credential row itself.
-  const saved=await db.prepare(`INSERT INTO ai_credentials(ledger_id,user_id,provider,endpoint,model,ciphertext,iv,revision,sharing_confirmed) SELECT ?,?,?,?,?,?,?,?,? WHERE ${authority.sql}
-    ON CONFLICT(ledger_id,user_id,provider) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,ciphertext=excluded.ciphertext,iv=excluded.iv,revision=excluded.revision,sharing_confirmed=excluded.sharing_confirmed WHERE ${authority.sql}
-    RETURNING revision`)
-    .bind(context.ledgerId,context.userId,input.provider,endpoint,input.model,sealed.ciphertext,sealed.iv,revision,Number(input.sharingConfirmed===true),...authority.bindings,...authority.bindings).first<string>('revision');
+  const saving=db.prepare(`INSERT INTO ai_credentials(ledger_id,user_id,provider,endpoint,model,ciphertext,iv,revision,sharing_confirmed) SELECT ?,?,?,?,?,?,?,?,? WHERE ${authority.sql}
+    ON CONFLICT(ledger_id,user_id,provider) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,ciphertext=excluded.ciphertext,iv=excluded.iv,revision=excluded.revision,sharing_confirmed=excluded.sharing_confirmed WHERE ${authority.sql}`)
+    .bind(context.ledgerId,context.userId,input.provider,endpoint,input.model,sealed.ciphertext,sealed.iv,revision,Number(input.sharingConfirmed===true),...authority.bindings,...authority.bindings);
+  await db.batch([saving,...renewal]);
+  const saved=await db.prepare(`SELECT revision FROM ai_credentials WHERE ${owned}`).bind(context.ledgerId,context.userId,input.provider).first<string>('revision');
   if(saved!==revision) throw new Error('AI settings authority invalid');
 }
 export async function confirmAiSharing(db:D1Database,context:FinancialContext,provider:unknown,revision:unknown) {
@@ -61,6 +86,20 @@ export async function readAiSharing(db:D1Database,context:FinancialContext):Prom
   const authority=financialAuthorityPredicate(context,'ledger:read');
   const row=await db.prepare(`SELECT detailed_transactions FROM ai_sharing_settings WHERE ledger_id=? AND user_id=? AND ${authority.sql}`).bind(context.ledgerId,context.userId,...authority.bindings).first<{detailed_transactions:number}>();
   return row?.detailed_transactions===1;
+}
+/** The one consent: both kinds of facts, for the company and the key or model that are in use now. */
+export async function readAiConsent(db:D1Database,{ledgerId,userId}:Owner,provider:AiProvider):Promise<boolean> {
+  return Boolean(await db.prepare(`SELECT 1 FROM ai_credentials c WHERE c.ledger_id=? AND c.user_id=? AND c.provider=? AND ${consented}`).bind(ledgerId,userId,provider).first());
+}
+
+/**
+ * Saved yes for one company and current revision, for senders whose
+ * configuration is not an ai_credentials row (Microsoft OCR: 'azure').
+ */
+export async function readSavedAiConsent(db:D1Database,{ledgerId,userId}:Owner,provider:string,revision:string):Promise<boolean> {
+  if(!revision.trim()) return false;
+  return Boolean(await db.prepare(`SELECT 1 FROM pulse_sharing WHERE ledger_id=? AND user_id=? AND provider=? AND configuration_revision=? AND merchant_summary=1 AND transaction_details=1`)
+    .bind(ledgerId,userId,provider,revision).first());
 }
 export async function setAiSharing(db:D1Database,context:FinancialContext,enabled:boolean) {
   if(typeof enabled!=='boolean') throw new RangeError('Invalid sharing setting');

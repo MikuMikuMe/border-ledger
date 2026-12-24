@@ -1,9 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {View} from 'react-native';
+import {Alert,View} from 'react-native';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import {AnalysisInput,type AnalysisConfiguration} from './AnalysisSettingsView';
+import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
+import {ensureAiConsent} from '../../../../shared/ai-consent-ui';
+import {mobilePulsePreferences} from '../pulse/preferences';
+import NativeAnalysis from '../../native/specs/NativeAnalysis';
 
 type Pair={alias:string;canonical:string};
 type Change=(Pair & {source:'ai'|'user'}) | (Pair & {remove:true});
@@ -26,7 +30,7 @@ export function MerchantAlignment(props:Props){
 }
 
 function useGroupings({call,configuration,onChanged}:Props){
-  const {t}=useMobileLanguage();
+  const localeState=useMobileLanguage(),{t,language}=localeState;
   const [aliases,setAliases]=useState<Pair[]|null>(null);
   const [suggestions,setSuggestions]=useState<Pair[]|null>(null);
   const [error,setError]=useState('');
@@ -52,9 +56,13 @@ function useGroupings({call,configuration,onChanged}:Props){
     void load();
     return ()=>{current.current++;pending.current=false;};
   },[call]);
-  const suggest=()=>request<{suggestions:Pair[]}>('merchant_suggest',{
-    provider:configuration.provider,configurationRevision:configuration.revision,confirmed:true,consentMode:'provider',
-  },data=>setSuggestions(data.suggestions));
+  const suggest=async()=>{
+    const allowed=await ensureAiConsent(createAiConsentStore(mobilePulsePreferences(NativeAnalysis)),{provider:configuration.provider,revision:configuration.revision},question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),{title:t('Allow AI?'),message:aiConsentMessage(configuration.provider,language),allow:t('Allow'),cancel:t('Cancel')}).catch(()=>false);
+    if(!allowed)return;
+    await request<{suggestions:Pair[]}>('merchant_suggest',{
+      provider:configuration.provider,configurationRevision:configuration.revision,confirmed:true,consentMode:'provider',
+    },data=>setSuggestions(data.suggestions));
+  };
   const change=(update:Change)=>request<{aliases:Pair[]}>('merchant_update',update,data=>{
     setAliases(data.aliases);
     setSuggestions(rows=>rows?.filter(item=>item.alias!==update.alias)??null);
@@ -103,10 +111,8 @@ function GroupingSheet(props:Props&{close():void}){
     {error?<View accessibilityRole="alert"><Copy dark={dark} error>{error}</Copy></View>:null}
     {busy?<View accessibilityLiveRegion="polite"><Copy dark={dark} muted>{t('Loading')}</Copy></View>:null}
     {aliases?<>
-      {configuration.sharingConfirmed?<>
-        <Copy dark={dark} muted>{t('Send merchant names from this ledger to {provider} to find matches. You choose which to group.',{provider:configuration.provider})}</Copy>
-        <Action dark={dark} label={t('Find matches with AI')} variant="primary" disabled={busy} onPress={()=>void suggest()}/>
-      </>:<Copy dark={dark} muted>{t('Review provider sharing before finding matches.')}</Copy>}
+      <Copy dark={dark} muted>{t('Send merchant names from this ledger to {provider} to find matches. You choose which to group.',{provider:configuration.provider})}</Copy>
+      <Action dark={dark} label={t('Find matches with AI')} variant="primary" disabled={busy} onPress={()=>void suggest()}/>
       {suggestions?<GroupRows {...actions} rows={suggestions} approved={false}/>:null}
       <GroupRows {...actions} rows={aliases} approved/>
       <ManualGroup {...actions} key={JSON.stringify(aliases)}/>

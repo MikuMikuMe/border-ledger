@@ -75,18 +75,6 @@ export function receiptScanMessage(suggestion:ReceiptSuggestion, locale:Locale='
     ? translate(locale, "Review the suggested details before saving.")
     : translate(locale, "Some details could not be identified. Review them or try another photo with the receipt flat, in focus, and evenly lit.");
 }
-const imageProviderNames={azure:'Microsoft Document Intelligence',openai:'OpenAI',anthropic:'Anthropic'};
-export function receiptImageConsentMessage({provider,endpoint}:{provider:keyof typeof imageProviderNames;endpoint:string}, locale:Locale='en') {
-  const azure=provider==='azure';
-  return [
-    translate(locale, "To {provider} at {endpoint}", {provider:imageProviderNames[provider],endpoint}),
-    azure?translate(locale, "Shares the receipt image."):translate(locale, "Shares the receipt image and active category names."),
-    azure
-      ?translate(locale, "Microsoft may store the image and result for up to 24 hours. The app requests earlier deletion when possible.")
-      :translate(locale, "The provider may retain the image and categories under its policy."),
-    translate(locale, "Provider charges may apply."),
-  ].join('\n');
-}
 export function receiptProviderMessage(result:{amountConflict:boolean;deletionRequested:boolean|null}, locale:Locale='en') {
   const review=result.amountConflict?translate(locale, "The totals disagree. Verify and enter the amount before saving."):translate(locale, "Review the suggested details before saving.");
   return result.deletionRequested===false?translate(locale, "{review} Microsoft deletion could not be requested; its retention policy applies.", {review}):review;

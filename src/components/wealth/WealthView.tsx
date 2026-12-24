@@ -549,6 +549,6 @@ function WealthAccounts({ api, snapshot, onSaved, onNotice, onAddAccount, onEdit
       <summary>{wealthLabel(language,'quotes')}</summary>
       <WealthQuoteSettings api={api} instruments={uniqueInstruments(t, snapshot)} onNotice={onNotice} onRefresh={onSaved} />
     </details>
-    <p className="wealth-boundary-note"><ShieldCheck size={14} /> {t("Wealth values never fund Budget automatically and investment data is never sent to AI requests.")}</p></>; }
+    </>; }
 
 function downloadText(filename: string, content: string) { if (typeof URL.createObjectURL !== 'function') return; const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url); }

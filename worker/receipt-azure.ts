@@ -1,10 +1,12 @@
 import type {ReceiptSuggestion} from '../src/domain/receipt';
 import {azureReceiptFields,record} from './receipt-azure-fields';
+import {azureReading} from './receipt-items-read';
+import type {ReceiptReading} from '../shared/receipt-items';
 import {azureOperationUrl,azureReceiptEndpoint,azureReceiptModel,azureVersion} from './receipt-azure-url';
 export {azureReceiptEndpoint} from './receipt-azure-url';
 
-type AzureInput={endpoint:string;credential:string;image:Uint8Array;contentType:'image/jpeg'|'image/png'};
-type AzureResult={suggestion:ReceiptSuggestion;deletionRequested:boolean};
+type AzureInput={endpoint:string;credential:string;image:Uint8Array;contentType:'image/jpeg'|'image/png';items?:boolean};
+type AzureResult={suggestion:ReceiptSuggestion;receipt?:ReceiptReading;deletionRequested:boolean};
 async function boundedJson(response:Response) {
   if(!response.body)throw new Error('Microsoft returned an empty response');
   const reader=response.body.getReader(),decoder=new TextDecoder();let text='',size=0;
@@ -27,7 +29,7 @@ export async function analyzeAzureReceipt(input:AzureInput,fetcher:typeof fetch=
   if(response.status!==202)throw new Error('Microsoft receipt analysis is unavailable');
   const operation=azureOperationUrl(response.headers.get('operation-location'),origin);
   const deadline=Date.now()+18000;
-  let deletionRequested=false,suggestion:ReceiptSuggestion|undefined;
+  let deletionRequested=false,found:Pick<AzureResult,'suggestion'|'receipt'>|undefined;
   try {
     let delay=retryDelay(response);
     for(let attempt=0;attempt<9;attempt++) {
@@ -37,13 +39,13 @@ export async function analyzeAzureReceipt(input:AzureInput,fetcher:typeof fetch=
       if(status.status===429){delay=retryDelay(status);continue;}
       if(!status.ok)throw new Error('Microsoft receipt analysis is unavailable');
       const data=await boundedJson(status),state=record(data).status;
-      if(state==='succeeded'){suggestion=azureReceiptFields(data);break;}
+      if(state==='succeeded'){found={suggestion:azureReceiptFields(data),...input.items?{receipt:azureReading(data)}:{}};break;}
       if(state!=='running' && state!=='notStarted')throw new Error('Microsoft receipt analysis failed');
       delay=retryDelay(status);
     }
-    if(!suggestion)throw new Error('Microsoft receipt analysis timed out');
+    if(!found)throw new Error('Microsoft receipt analysis timed out');
   } finally {
     try {deletionRequested=(await fetchMicrosoft(fetcher,operation,'DELETE',input.credential)).status===204;} catch {/* Microsoft retains data according to its documented policy. */}
   }
-  return {suggestion,deletionRequested};
+  return {...found,deletionRequested};
 }

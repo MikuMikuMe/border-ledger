@@ -6,7 +6,7 @@ import {useMobileLanguage} from '../../i18n/mobile-language';
 import {Action,Copy,DetailModal,MutationStatus,Status} from '../finance/FinanceViews';
 import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
-import {dayLabel,frequencyLabel,signedAmount,type LoadState} from '../finance/model';
+import {dayLabel,frequencyLabel,signedAmount,usable,type LoadState} from '../finance/model';
 import type {MutationState} from '../finance/contracts';
 import type {Detail} from './contracts';
 import type {Classification} from './DetailsController';
@@ -64,10 +64,10 @@ function PaymentHistory({dark,detail,loading,onLoadMore}:{dark:boolean;detail:De
 export function RecurringDetailView({dark,state,mutation,onRetry,onLoadMore,onClose,onClassify}:Base&{state:LoadState<Detail>;onClose():void;onClassify(value:Classification):void}) {
   const {t:translateUi}=useMobileLanguage();
 
-  const detail=state.data,disabled=state.phase!=='ready'||mutation.blocked||mutation.status==='revision_conflict';
+  const detail=state.data,disabled=!usable(state)||mutation.blocked||mutation.status==='revision_conflict';
   return <DetailModal dark={dark} title={translateUi("Recurring detail")} onClose={()=>{if(mutation.status!=='saving')onClose();}} dismissOutside compactClose closeLabel={translateUi("Close recurring detail")}>
     <Status dark={dark} state={state} label={translateUi("recurring detail")} onRetry={onRetry}/>
-    {detail?.stream?<><RecurringSummary dark={dark} detail={detail}/><PaymentHistory dark={dark} detail={detail} loading={state.phase==='loading'} onLoadMore={onLoadMore}/><ClassificationActions dark={dark} stream={detail.stream} disabled={disabled} onClassify={onClassify}/></>:null}
+    {detail?.stream?<><RecurringSummary dark={dark} detail={detail}/><PaymentHistory dark={dark} detail={detail} loading={!usable(state)} onLoadMore={onLoadMore}/><ClassificationActions dark={dark} stream={detail.stream} disabled={disabled} onClassify={onClassify}/></>:null}
     <MutationStatus dark={dark} mutation={mutation}/>
   </DetailModal>;
 }

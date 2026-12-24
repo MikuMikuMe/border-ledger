@@ -1,6 +1,6 @@
 import type {ReceiptSuggestion} from '../src/domain/receipt';
 export function record(value:unknown):Record<string,unknown> {return value && typeof value==='object' && !Array.isArray(value)?value as Record<string,unknown>:{};}
-function validDate(value:unknown) {
+export function validDate(value:unknown) {
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
   const date=new Date(`${value}T00:00:00Z`);
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0,10)===value?value:null;

@@ -6,6 +6,7 @@ import {json,type Route} from './ai-http-common';
 import {runReceiptAnalysis} from './receipt-ai';
 import {readOcrConfiguration,removeOcrConfiguration,saveOcrConfiguration} from './receipt-ocr-settings';
 import {runReceiptOcr} from './receipt-ocr-run';
+import {postReceiptRoute,readReceiptRoute} from './receipt-items-http';
 type Selection=Parameters<typeof previewAiAnalysis>[2];
 type Confirmation=Parameters<typeof runAiAnalysis>[2];
 type ChatRequest=Parameters<typeof runAiAnalysisChat>[2];
@@ -25,7 +26,7 @@ async function readGetRoute(path:string,route:Route):Promise<Response|null> {
 }
 export async function readRoute(request:Request,path:string,route:Route):Promise<Response|null> {
   const {db,context}=route;
-  const ocr=await readOcrRoute(request,path,route);if(ocr)return ocr;
+  const receipt=await readOcrRoute(request,path,route)??await readReceiptRoute(request,path,route);if(receipt)return receipt;
   if(request.method==='GET') return readGetRoute(path,route);
   if(request.method==='DELETE' && path.startsWith('/configuration/')) {await removeAiConfiguration(db,context,path.slice('/configuration/'.length) as AiProvider);return json({ok:true});}
   return null;
@@ -52,5 +53,5 @@ export async function postRoute(path:string,body:Record<string,unknown>,route:Ro
   if(path==='/run') return json(await runAiAnalysis(db,context,body as unknown as Confirmation,env));
   if(path==='/chat') return json(await runAiAnalysisChat(db,context,body as unknown as ChatRequest,env));
   if(path==='/merchants/suggest') return json(await runAiMerchantAliasSuggestions(db,context,body as unknown as MerchantSuggestionRequest,env));
-  return null;
+  return postReceiptRoute(path,body,route);
 }

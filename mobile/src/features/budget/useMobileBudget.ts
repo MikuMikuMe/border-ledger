@@ -36,7 +36,7 @@ export function useMobileBudget(service:BudgetService=nativeBudgetService,initia
  const load=useCallback(async()=>{
   const id=++request.current;previewRequest.current++;setLoading(true);setCopyPreview(null);setRolloverPreview(null);setPreviewLoading(false);
   try {const settings=decodeSettings(await service.readSettings());const next=settings?decodeBudgetView(await service.readModeView(month,settings.preferredMode)):null;if(id!==request.current)return;setConfigured(Boolean(settings));setView(next);if(settings){setCurrency(settings.currency);setMode(settings.preferredMode);}setError(null);}
-  catch{if(id===request.current){setView(null);setError(translateUi("Could not load your budget. Refresh and try again."));}}
+  catch{if(id===request.current)setError(translateUi("Could not load your budget. Refresh and try again."));}
   finally{if(id===request.current)setLoading(false);}
  },[month,service]);
  useEffect(()=>{void NativePreferences.readReporting().then(p=>{if(!monthTouched.current){const value=monthIn(p.reportingTimezone);setMonth(value);setDraftMonth(value);}}).catch(()=>undefined);},[]);

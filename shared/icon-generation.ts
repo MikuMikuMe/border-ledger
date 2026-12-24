@@ -3,6 +3,8 @@ import {isPreview,matches,parseProof,type PulseRequest,type PulseBridgeResponse,
 import type {CustomIcon,PulseToolDisclosure,PulseToolResult} from './pulse-tools';
 import type {IconEditorProps} from './icon-chooser';
 import {validAlpha} from './icon-png';
+import type {AiConsentStore} from './ai-consent';
+import {mayUseAi,mayUseAiForProviderGate,type AiProviderGate} from './ai-consent-ui';
 
 type Tool='image_generation'|'icon_suggestion';
 type Change={kind:'tool';provider:'openai';tool:Tool;concept:string;target:{categoryId:string;revision:number}};
@@ -10,6 +12,7 @@ type Review={change:Change;proof:PulseProof;disclosure:PulseToolDisclosure};
 type Services=Pick<IconEditorProps,'category'|'parent'|'save'>&{
   send(body:PulseRequest,signal:AbortSignal):Promise<PulseBridgeResponse>;
   close():void;setChoice(key:string|null):void;notify():void;
+  consent?:AiProviderGate&{store:AiConsentStore};
 };
 type Stage='idle'|'concept'|'previewing'|'review'|'waiting'|'result'|'saving'|'error'|'delete';
 
@@ -128,20 +131,65 @@ export class IconGeneration {
   }
   async preview(){
     if(this.stage!=='concept'||!this.concept.trim())return;
+    if(this.services.consent&&!await this.askBeforePreview())return;
+    if(this.stage!=='concept')return;
     const change:Change={kind:'tool',provider:'openai',tool:this.tool,concept:this.concept.trim(),target:this.target};
     await this.request({version:1,operation:'preview',change},reply=>{
       this.review=checkedReview(reply,change);this.show('review');
     });
   }
-  async confirm(){
+  // The server refuses the preview until the yes is saved, so ask first.
+  // Declining stays on the concept screen with nothing sent.
+  private async askBeforePreview(){
+    const consent=this.services.consent!;
+    try{
+      return await mayUseAiForProviderGate(consent.store,consent,'openai');
+    }catch{
+      this.error={code:'unavailable',mayHaveBeenCharged:false,source:'local'};
+      this.services.notify();
+      return false;
+    }
+  }
+  private confirming=false;
+  private confirmable(){
     const review=this.review;
-    if(this.stage!=='review'||!review)return;
+    if(this.stage!=='review')return undefined;
+    if(!review)return undefined;
+    if(this.confirming)return undefined;
+    return review;
+  }
+  async confirm(){
+    const review=this.confirmable();
+    if(!review)return;
     if(review.proof.expiresAt*1000<=Date.now())return this.retry();
-    await this.request({version:1,operation:'confirm',change:review.change,proof:review.proof,consent:true},reply=>{
-      if(reply.operation!=='confirm'||!('result' in reply))throw Error();
-      Object.assign(this,checkedResult(reply.result,review));
-      this.show('result');
-    });
+    this.confirming=true;
+    try{
+      if(this.services.consent&&!await this.allowed(review))return;
+      await this.request({version:1,operation:'confirm',change:review.change,proof:review.proof,consent:true},reply=>{
+        if(reply.operation!=='confirm'||!('result' in reply))throw Error();
+        Object.assign(this,checkedResult(reply.result,review));
+        this.show('result');
+      });
+    }finally{this.confirming=false;}
+  }
+  private stillReviewing(review:Review){
+    if(this.stage!=='review')return false;
+    return this.review===review;
+  }
+  private async allowed(review:Review){
+    const consent=this.services.consent;
+    if(!consent)return true;
+    try{
+      const ok=await mayUseAi(consent.store,{provider:review.disclosure.provider,revision:review.disclosure.configurationRevision,prompt:consent.prompt,labels:consent.labels});
+      if(!ok)return false;
+      return this.stillReviewing(review);
+    }catch{
+      if(this.stillReviewing(review)){
+        this.error={code:'unavailable',mayHaveBeenCharged:false,source:'local'};
+        this.services.notify();
+      }
+      return false;
+    }
   }
   async use(){
     if(this.stage==='delete'){this.services.setChoice(null);return this.keep();}

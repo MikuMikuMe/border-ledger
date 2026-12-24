@@ -23,10 +23,15 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, typ
 import './pulse-controls.css';
 import type { LedgerApi } from '../domain/api';
 import { LedgerApiError, ledgerSession } from '../domain/api';
-
-import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
+import {ReceiptItemsSession,type ReceiptSend} from '../../shared/receipt-items-session';
+import {receiptItemsLabel} from '../../shared/i18n/receipt-items';
+import {failureText} from '../../shared/receipt-items-view';
+import type {ReceiptReading} from '../../shared/receipt-items';
 import {focusPage} from '../workspace-refresh';
 import {accountOptions} from '../../shared/activity-accounts';
+
+import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
+import {focusElement} from '../workspace-navigation';
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
@@ -40,10 +45,17 @@ const matchStatus={open:'Needs review',confirmed:'Duplicate confirmed',dismissed
 
 type Entry = {requestId:string;accountId:string;date:string;merchant:string;amount:string;currency:string;kind:string;direction:string;category:string;note:string};
 
+function usableCurrency(value: unknown): value is string {
+  return typeof value === 'string' && !!getCurrencyMeta(value);
+}
 export function parseAccountCurrencies(value: unknown, fallback: string): string[] {
   try {
     const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(parsed) && parsed.length ? parsed.filter((code): code is string => typeof code === 'string' && !!getCurrencyMeta(code)) : [fallback];
+    if(Array.isArray(parsed) && parsed.length){
+      const codes=parsed.filter(usableCurrency);
+      return codes.length?codes:[fallback];
+    }
+    return [fallback];
   } catch { return [fallback]; }
 }
 
@@ -182,7 +194,7 @@ function useDescription(entry:Entry,history:EntryHistory[],setEntry:Dispatch<Set
   const trigger=useRef<HTMLButtonElement>(null);
   const match=applied?duplicateReview(history,entry,500):undefined;
   const pending=match&&match.key!==acknowledged?match:undefined;
-  const close=()=>{start(undefined);trigger.current?.focus();};
+  const close=()=>{start(undefined);if(trigger.current)focusElement(trigger.current);};
   const use=(purchase:Purchase)=>{
     setEntry(current=>current===entry?{...current,...purchase}:current);
     mark(true);acknowledge('');close();
@@ -211,11 +223,20 @@ function entryPosting(accounts:Account[],entry:Entry,scanBusy:boolean,uncertain:
   return {selected,account:accountName(accounts,entry.accountId)??'',available:!!selected&&!scanBusy,disabled:scanBusy||!(selected||uncertain)};
 }
 
+function SaveBlockReason({draft,reviewing,needsCurrency,hasCategory}:{draft:boolean;reviewing:boolean;needsCurrency?:boolean;hasCategory?:boolean}){
+  const {t}=useWebLanguage();
+  if(!draft||reviewing)return null;
+  if(needsCurrency)return <p role="alert" className="manual-field-error">{t('Confirm the receipt currency before saving.')}</p>;
+  if(hasCategory===false)return <p role="alert" className="manual-field-error">{t('Select a category')}. {t('Choose a category')}</p>;
+  return null;
+}
+
 // Below the fields. Only a new entry shows its message and the describe button here.
-function EntryFooter({draft,description,message,locked,buttons,children}:{draft:boolean;description:Description;message:string;locked:boolean;buttons:ReactNode;children:ReactNode}){
+function EntryFooter({draft,description,message,locked,buttons,children,needsCurrency,hasCategory}:{draft:boolean;description:Description;message:string;locked:boolean;buttons:ReactNode;children:ReactNode;needsCurrency?:boolean;hasCategory?:boolean}){
   const reviewing=description.open;
   return <>
     {draft&&<ManualMessage message={message}/>}
+    <SaveBlockReason draft={draft} reviewing={reviewing} needsCurrency={needsCurrency} hasCategory={hasCategory}/>
     {!reviewing&&buttons}
     {draft&&<div className="draft-helper"><DescribeButton description={description} locked={locked}/></div>}
     {children&&<div hidden={reviewing} className="manual-receipt-action">{children}</div>}
@@ -252,10 +273,13 @@ export function EntryForm({api,accounts,history,timeZone,entry,setEntry,busy,sca
         disabled={locked} onCleanup={onCategoryCleanup}/>
       <AccountField accounts={accounts} selected={selected} setEntry={setEntry}/>
       <EntryDetails entry={entry} update={update} draft={!!history}/>
-      {needsCurrencyConfirmation?<label className="receipt-currency"><input type="checkbox" checked={false} onChange={onConfirmCurrency}/> {t('Yes, this receipt is in {currency}',{currency:entry.currency})}</label>:null}
+      {needsCurrencyConfirmation?<>
+        <label className="receipt-currency"><input type="checkbox" checked={false} onChange={onConfirmCurrency}/> {t('Yes, this receipt is in {currency}',{currency:entry.currency})}</label>
+        <p role="alert" className="manual-field-error">{t('Confirm the receipt currency before saving.')}</p>
+      </>:null}
     </fieldset>
     <DuplicateReview description={description} uncertain={uncertain}/>
-    <EntryFooter draft={!!history} {...{description,message,locked}} buttons={<EntryButtons busy={busy} retry={uncertain} disabled={posting.disabled||blocked} draft={!!history} onCancel={onCancel}/>}>{children}</EntryFooter>
+    <EntryFooter draft={!!history} needsCurrency={needsCurrencyConfirmation} hasCategory={Boolean(entry.category.trim())} {...{description,message,locked}} buttons={<EntryButtons busy={busy} retry={uncertain} disabled={posting.disabled||blocked} draft={!!history} onCancel={onCancel}/>}>{children}</EntryFooter>
   </form>;
 }
 
@@ -281,12 +305,29 @@ async function saveEntry(api:LedgerApi,entry:Entry){
   if(typeof result?.id!=='string'||!result.id.trim())throw Error();
   return result.id;
 }
-async function submitEntry({saved,entry,pendingKey,api,onChanged,loadMatches,setBusy,setMessage,setOpen,setUncertain}:EntryActions) {
+function receiptSend(api:LedgerApi):ReceiptSend {
+  return async (path,init)=>api('/api/analysis'+path,{method:init.method,...init.body?{body:init.body}:{}});
+}
+async function saveWithItems(api:LedgerApi,entry:Entry,reading:ReceiptReading,session?:ReceiptItemsSession):Promise<string> {
+  const itemsSession=session??new ReceiptItemsSession(receiptSend(api));
+  await itemsSession.save({
+    accountId:entry.accountId,date:entry.date,merchant:entry.merchant,category:entry.category,
+    currency:entry.currency,kind:entry.kind,amount:entry.amount,
+    note:entry.note.trim()||null,
+  },reading);
+  const id=itemsSession.state.transactionId??'';
+  if(!id)throw Object.assign(new Error(itemsSession.state.reason??'save failed'),{status:itemsSession.state.reason==='already_has_receipt'?409:400});
+  return id;
+}
+async function submitEntry(actions:EntryActions,options:{reading:ReceiptReading|null;session?:ReceiptItemsSession}) {
+    const {saved,entry,pendingKey,api,onChanged,loadMatches,setBusy,setMessage,setOpen,setUncertain}=actions;
     if(!validEntryAmount(entry)){setMessage(amountErrorText);return;}
     setBusy(true);setMessage('');
     try {
       storePendingEntry(pendingKey,entry);
-      const id=await saveEntry(api,entry);
+      const id=options.reading&&options.reading.items.length
+        ?await saveWithItems(api,entry,options.reading,options.session)
+        :await saveEntry(api,entry);
       clearPendingEntry(pendingKey);saved(id);
       setOpen(false);setUncertain(false);setMessage('Transaction saved.');
       await Promise.all([onChanged(),loadMatches()]).catch(()=>setMessage('Transaction saved, but refresh failed. Refresh to see the latest activity.'));
@@ -328,10 +369,11 @@ function restorePendingEntry(pendingKey:string|null,{setEntry,setUncertain,setMe
 }
 
 function currencyNeedsConfirmation(confirmed:string|null|undefined,currency:string) {return confirmed!==undefined && confirmed!==currency;}
-function submitReceiptEntry(actions:EntryActions,scanBusy:boolean,confirmedCurrency:string|null|undefined) {
-  if(scanBusy)return Promise.resolve();
-  if(confirmedCurrency!==undefined && confirmedCurrency!==actions.entry.currency){actions.setMessage('Confirm the receipt currency before saving.');return Promise.resolve();}
-  return submitEntry(actions);
+type SubmitOptions={scanBusy:boolean;confirmedCurrency:string|null|undefined;reading:ReceiptReading|null;session?:ReceiptItemsSession};
+function submitReceiptEntry(actions:EntryActions,options:SubmitOptions) {
+  if(options.scanBusy)return Promise.resolve();
+  if(options.confirmedCurrency!==undefined && options.confirmedCurrency!==actions.entry.currency){actions.setMessage('Confirm the receipt currency before saving.');return Promise.resolve();}
+  return submitEntry(actions,{reading:options.reading,session:options.session});
 }
 
 function trackEntryEdit(current:Entry,update:SetStateAction<Entry>,edits:Set<ReceiptEditField>) {
@@ -354,7 +396,7 @@ function openSheet(node:HTMLDialogElement|null,closing:{current:boolean}){
   node.querySelector<HTMLInputElement>('.draft-amount input')?.focus();
   return ()=>{
     node.close?.();
-    if(!closing.current&&opener instanceof HTMLElement)opener.focus();
+    if(!closing.current&&opener instanceof HTMLElement)focusElement(opener);
   };
 }
 function EntrySheet({onClose,children}:{/** Returns false when the sheet must stay. */onClose():boolean;children:ReactNode}) {
@@ -392,7 +434,13 @@ function Unresolved({entry,message,busy,onRetry}:{entry:Entry;message:string;bus
 }
 function useEntryTrigger(open:boolean,disabled:boolean) {
   const addButton=useRef<HTMLButtonElement>(null),wasOpen=useRef(false);
-  useEffect(()=>{if(disabled)return;if(!open && wasOpen.current)addButton.current?.focus();wasOpen.current=open;},[open,disabled]);
+  useEffect(()=>{
+    if(disabled)return;
+    const closing=wasOpen.current&&!open;
+    wasOpen.current=open;
+    if(!closing)return;
+    if(addButton.current)focusElement(addButton.current);
+  },[open,disabled]);
   return addButton;
 }
 
@@ -427,6 +475,8 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
   const [scanBusy,setScanBusy]=useState(false);
   const [confirmedCurrency,setConfirmedCurrency]=useState<string|null|undefined>(undefined);
   const scanEdits=useRef(new Set<ReceiptEditField>());
+  const [scanReading,setScanReading]=useState<ReceiptReading|null>(null);
+  const itemsSessionRef=useRef<ReceiptItemsSession|null>(null);
   const [matches,setMatches]=useState<Match[]>([]);
   const identity=ledgerSession.snapshot().identity;
   const pendingKey=identity?'manual-pending:'+JSON.stringify([identity.userId,identity.ledgerId]):null;
@@ -464,7 +514,7 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     // The unresolved entry comes first. A new one would replace it.
     if(uncertain){setOpen(true);return;}
     blank.current=newEntry(accounts,last,timeZone);
-    setUndo(undefined);scanEdits.current.clear();setEntry(blank.current);setMessage('');setUncertain(false);setConfirmedCurrency(undefined);setOpen(true);
+    setUndo(undefined);scanEdits.current.clear();setScanReading(null);setEntry(blank.current);setMessage('');setUncertain(false);setConfirmedCurrency(undefined);setOpen(true);
   };
   const saved=(transactionId:string)=>{
     setLast({accountId:entry.accountId,currency:entry.currency});
@@ -478,7 +528,7 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     const available=accounts.some(account=>account.id===entry.accountId);
     if(!uncertain&&!available){setMessage(accountUnavailable);return;}
     writing.current=true;
-    try{await submitReceiptEntry(actions,scanBusy,confirmedCurrency);}finally{writing.current=false;}
+    try{await submitReceiptEntry(actions,{scanBusy,confirmedCurrency,reading:scanReading,session:itemsSessionRef.current??undefined});}finally{writing.current=false;}
   };
   const submit=(event:FormEvent)=>{event.preventDefault();return send();};
   const remove=async()=>{
@@ -494,8 +544,12 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     finally{writing.current=false;setBusy(false);}
   };
   const editEntry:Dispatch<SetStateAction<Entry>>=update=>setEntry(current=>trackEntryEdit(current,update,scanEdits.current));
-  const receipt=(suggestion:ReceiptSuggestion,clearMissingDate=true,clearMissingAmount=true)=>{
+  const receipt=(suggestion:ReceiptSuggestion,clearMissingDate=true,clearMissingAmount=true,reading?:ReceiptReading)=>{
     setEntry(current=>mergeEntryScan(current,suggestion,scanEdits.current,{accounts,clearMissingDate,clearMissingAmount}));setConfirmedCurrency(null);
+    if(reading){
+      setScanReading(reading);
+      if(!itemsSessionRef.current)itemsSessionRef.current=new ReceiptItemsSession(receiptSend(api));
+    }
   };
   const decide=(match:Match,decision:'confirmed'|'dismissed')=>decideMatch(match,decision,actions);
   const dismiss=()=>{
@@ -525,7 +579,7 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     </div>}
     {open&&<EntrySheet onClose={dismiss}>
       <EntryForm key={entry.requestId} timeZone={timeZone} history={history} api={api} accounts={accounts} entry={entry} setEntry={editEntry} busy={busy} scanBusy={scanBusy} uncertain={uncertain} message={message} onSubmit={submit} onCancel={dismiss} onCategoryCleanup={cleanup} needsCurrencyConfirmation={currencyNeedsConfirmation(confirmedCurrency,entry.currency)} onConfirmCurrency={()=>setConfirmedCurrency(entry.currency)}>
-        <ReceiptScan api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>setMessage('')} onResult={receipt}/>
+        <ReceiptScan api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>setMessage('')} onResult={receipt} onItems={reading=>setScanReading(reading)}/>
       </EntryForm>
     </EntrySheet>}
     {activity!==false && <MatchList accounts={accounts} matches={matches} busy={busy} onDecide={(match,decision)=>{void decide(match,decision);}}/>}

@@ -36,7 +36,6 @@ export default {
   "Add transaction": ["Add transaction","添加交易","新增交易","取引を追加","Ajouter une opération","Añadir transacción"],
   "Add an account before recording a transaction.": ["Add an account before recording a transaction.","请先添加账户，再记录交易。","請先新增帳戶，再記錄交易。","取引を記録する前に口座を追加してください。","Ajoutez un compte avant d’enregistrer une opération.","Añade una cuenta antes de registrar una transacción."],
   "Receipt OCR provider settings": ["Receipt OCR provider settings","收据 OCR 服务商设置","收據 OCR 服務商設定","レシート OCR 提供元の設定","Paramètres du fournisseur OCR des reçus","Ajustes del proveedor de OCR de recibos"],
-  "These settings are separate from spending analysis. Your provider may charge for use.": ["These settings are separate from spending analysis. Your provider may charge for use.","此设置与支出分析相互独立。服务商可能收取使用费。","此設定與支出分析各自獨立。服務商可能收取使用費。","これらの設定は支出分析とは別です。提供元が利用料を請求する場合があります。","Ces paramètres sont indépendants de l’analyse des dépenses. Le fournisseur peut facturer l’utilisation.","Estos ajustes son independientes del análisis de gastos. El proveedor puede cobrar por el uso."],
   "OCR provider": ["OCR provider","OCR 服务商","OCR 服務商","OCR 提供元","Fournisseur OCR","Proveedor de OCR"],
   "Vision model": ["Vision model","视觉模型","視覺模型","画像認識モデル","Modèle de vision","Modelo de visión"],
   "OCR provider key": ["OCR provider key","OCR 服务商密钥","OCR 服務商金鑰","OCR 提供元のキー","Clé du fournisseur OCR","Clave del proveedor de OCR"],

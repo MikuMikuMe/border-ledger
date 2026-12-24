@@ -340,6 +340,10 @@ export function recurringMessage(state:string):string {
   return ({waiting:'Recurring history is still being prepared.',incomplete:'Recurring history is incomplete; estimates are limited to observed coverage.',stale:'Showing the last good recurring result; the source is stale.',unavailable:'The recurring product is unavailable for this connection.',error:'The recurring source reported an error.'} as Record<string,string>)[state]??'No recurring streams match these filters.';
 }
 export type LoadState<T>={phase:'loading'|'ready'|'offline'|'error'|'locked';data:T|null;message:string|null};
+/** New data is on its way and the old data is still on screen. */
+export const reloading=(state:{phase:string;data:unknown})=>state.phase==='loading'&&state.data!==null;
+/** The screen has data to work with: a ready page or a reload of one. Controls look and work the same in both. */
+export const usable=(state:{phase:string;data:unknown})=>state.phase==='ready'||reloading(state);
 const OWNER_SESSION_CODES = new Set(['unauthorized', 'not_signed_in', 'wealth_scope_required']);
 export function errorState(error:unknown):{phase:'offline'|'error'|'locked';message:string} {
   const code=(error as {code?:string})?.code;
@@ -350,18 +354,24 @@ export function errorState(error:unknown):{phase:'offline'|'error'|'locked';mess
 export class Resource<T> {
   revision=0;
   private state:LoadState<T>={phase:'loading',data:null,message:null};private sequence=0;private disposed=false;
+  private pending:Promise<void>=Promise.resolve();
   constructor(private changed:()=>void=()=>{}){}
   current=()=>this.state;
+  /** Waits for the read running now, so an action pressed during a reload starts on the data that arrived. */
+  whenSettled(){return this.pending;}
   seed(data:T,replace=false){if(this.disposed)return;if(!replace&&this.state.data!==null)return;this.state={...this.state,data};this.changed();}
-  reset(){if(!this.disposed){this.sequence++;this.state={phase:'loading',data:null,message:null};this.changed();}}
-  lock(){if(!this.disposed){this.sequence++;this.state={phase:'locked',data:null,message:'Renew your owner session to continue.'};this.changed();}}
+  reset(){if(!this.disposed){this.sequence++;this.pending=Promise.resolve();this.state={phase:'loading',data:null,message:null};this.changed();}}
+  lock(){if(!this.disposed){this.sequence++;this.pending=Promise.resolve();this.state={phase:'locked',data:null,message:'Renew your owner session to continue.'};this.changed();}}
   async load(read:()=>Promise<T>,retain=true) {
     if(this.disposed)return;const request=++this.sequence;
     this.state={phase:'loading',data:retain?this.state.data:null,message:null};this.changed();
+    const run=this.readInto(request,read);this.pending=run;await run;
+  }
+  private async readInto(request:number,read:()=>Promise<T>){
     try {const data=await read();if(request===this.sequence&&!this.disposed){this.revision++;this.state={phase:'ready',data,message:null};this.changed();}}
     catch(error){if(request===this.sequence&&!this.disposed){const failure=errorState(error);this.state={...failure,data:failure.phase==='locked'?null:this.state.data};this.changed();}}
   }
-  dispose(){this.disposed=true;this.sequence++;}
+  dispose(){this.disposed=true;this.sequence++;this.pending=Promise.resolve();}
 }
 export class MutationGate {
   private state={blocked:true,status:'checking'};

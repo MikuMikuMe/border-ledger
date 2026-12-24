@@ -1,4 +1,5 @@
 import {pointIndex} from '../../shared/pulse-home';
+import {focusElement} from '../workspace-navigation';
 import {useId,useLayoutEffect,useRef,useState,type PointerEvent,type ReactNode} from 'react';
 import './pulse-controls.css';
 
@@ -29,11 +30,12 @@ export function PulseSheet({label,onClose,children,customHeader}:{customHeader?:
     node.showModal();
     return ()=>{
       node.close();
-      if(opener instanceof HTMLElement)opener.focus();
+      if(opener instanceof HTMLElement)focusElement(opener);
     };
   },[]);
   return <dialog ref={sheet} className="pulse-sheet" aria-labelledby={customHeader?undefined:title} aria-label={customHeader?label:undefined}
-    onCancel={event=>{event.preventDefault();onClose();}}>
+    onCancel={event=>{event.preventDefault();onClose();}}
+    onClick={event=>{if(event.target===event.currentTarget)onClose();}}>
     {!customHeader&&<h2 id={title} className="pulse-section">{label}</h2>}
     {children}
   </dialog>;

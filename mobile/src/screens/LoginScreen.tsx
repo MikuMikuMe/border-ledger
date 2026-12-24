@@ -90,8 +90,6 @@ function AuthCard({ colors, presentation, status, staySignedIn, onToggle, onSign
       {status ? <View style={[styles.status,{backgroundColor:colors.secondary}]} accessibilityLiveRegion="polite" accessibilityRole="alert"><Text style={[styles.statusText,{color:colors.text}]}>{status}</Text></View> : null}
       <StaySignedIn colors={colors} checked={staySignedIn} onToggle={onToggle} />
     </View>
-    <View style={[styles.separator,{backgroundColor:colors.border}]} />
-    <View style={styles.boundary}><LoginIcon name="shield" size={16} color={colors.accent} /><Text style={[styles.boundaryText,{color:colors.muted}]}>{t('Bank passwords never enter Border Ledger.')}</Text></View>
   </View>;
 }
 
@@ -177,9 +175,6 @@ const styles=StyleSheet.create({
   checkCopy:{flex:1,flexDirection:'row',flexWrap:'wrap',alignItems:'baseline',gap:5},
   checkTitle:{...pulseText.amount},
   checkBody:{...pulseText.support},
-  separator:{height:StyleSheet.hairlineWidth},
-  boundary:{minHeight:42,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:space.inset,paddingBottom:12},
-  boundaryText:{flex:1,...pulseText.support},
   status:{marginTop:10,borderRadius:8,padding:10},
   statusText:{...pulseText.support},
   pressed:{opacity:.7},

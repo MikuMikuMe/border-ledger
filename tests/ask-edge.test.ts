@@ -10,6 +10,7 @@ import type {ReportEvidenceRow} from '../shared/report-evidence';
 import {chartSeries} from '../shared/spending-series';
 import {localeTags} from '../shared/i18n/locales';
 import {askCopy,understands} from '../shared/i18n/ask';
+import {askConfig,askServer} from './helpers/ask-server';
 import {AskThread,type AskServices} from '../shared/ask-thread';
 
 const identity={userId:march.ownerId,ledgerId:march.ledgerId};
@@ -20,11 +21,11 @@ function ledger(current:ReportEvidenceRow[],previous:ReportEvidenceRow[]=[]){
   return vi.fn(async(scope:ChartSelection)=>{
     const full={...march,...scope,revision:scope.revision??'r-'+scope.from,coverage:scope.coverage??(scope.reportingCurrency?'complete':'original')};
     const {currency}=scope.filters;
-    return chartSeries(report(full,(scope.from<'2026-03'?previous:current).filter(row=>!currency||row.currency===currency)),scope);
+    return chartSeries(report(full,(scope.from<'2026-03'?previous:current).filter(row=>row.date>=scope.from&&row.date<=scope.to&&(!currency||row.currency===currency))),scope);
   });
 }
 function open(rows:ReportEvidenceRow[],evidence:EvidenceScope=month,extra:Partial<AskServices>={},previous=prior){
-  return new AskThread({identity,evidence,detailsAllowed:false},{read:ledger(rows,previous),send:vi.fn(),...extra},()=>{});
+  return new AskThread({identity,evidence},{read:ledger(rows,previous),send:vi.fn(),...extra},()=>{});
 }
 async function answer(rows:ReportEvidenceRow[],question:string,evidence:EvidenceScope=month){
   const thread=open(rows,evidence);
@@ -93,24 +94,20 @@ describe('Ask answers about one part of the page',()=>{
       expect((await answer(rows.map(row=>({...row,date:'2026-03-05'})),question,evidence)).status,question).toBe('done');
     }
   });
-  it('sends what it cannot answer to a review, never straight to a provider',async()=>{
-    const send=vi.fn(async()=>{throw Error('failed');});
-    const thread=new AskThread({identity,evidence:month,detailsAllowed:false,config:{provider:'openai',revision:'r',model:'m'}},{read:ledger(rows,[]),send},()=>{});
-    thread.edit('Is that a lot?');
-    await thread.send();
-    expect(send.mock.calls.map(call=>(call as unknown[])[0])).toMatchObject([{operation:'preview'}]);
-    send.mockClear();
-    thread.edit('How much at Metro?');
-    await thread.send();
-    expect(send).not.toHaveBeenCalled();
-    expect(thread.turns.at(-1)?.answer.total).toBe(8000);
+  it('sends only what it cannot answer to the AI',async()=>{
+    const server=askServer(identity);
+    const thread=new AskThread({identity,evidence:month,config:askConfig},{read:ledger(rows,[]),send:server.send},()=>{});
+    await thread.send('How much at Metro?');
+    expect([server.send.mock.calls.length,thread.turns.at(-1)?.answer.total]).toEqual([0,8000]);
+    await thread.send('Is that a lot?');
+    expect(server.asked.map(change=>change.ask!.question)).toEqual(['Is that a lot?']);
   });
 });
 
 describe('Ask never guesses',()=>{
-  const refused=['How much did I not spend?','Don’t exclude rail','What changed last year?','How much did I spend yesterday?',
-    'How much did I spend in USD?','Total and what changed?','Can I afford a trip?','本月花了多少？','上个月我花了多少？','我没花多少？','railを除外して','先月いくら使った？',
-    'Combien ai-je dépensé hier ?','Combien n’ai-je pas dépensé ?','¿Cuánto gasté ayer?','¿Cuánto no gasté?','我花了多少美元？','上個月我花了多少？'];
+  const refused=['How much did I not spend?','Don’t exclude rail','What changed last year?','What changed yesterday?',
+    'How much did I spend in USD?','Total and what changed?','Can I afford a trip?','去年花了多少？','我没花多少？','railを除外して','去年いくら使った？',
+    'Combien ai-je dépensé l’an dernier ?','Combien n’ai-je pas dépensé ?','¿Cuánto gasté el año pasado?','¿Cuánto no gasté?','我花了多少美元？','去年我花了多少？'];
   it.each(refused)('gives no amount for "%s"',async question=>{
     expect(await answer(today,question)).toMatchObject({status:'unanswered',total:undefined});
   });

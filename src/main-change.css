@@ -38,3 +38,9 @@ details[open]>summary.change-sum svg { transform:rotate(90deg); }
 .change-sum.is-total { font:var(--type-amount); }
 @media(prefers-reduced-motion:reduce) { .home-pulse .change-card { animation:none; } summary.change-sum svg { transition:none; } }
 @media(forced-colors:active) { .change-track { border:1px solid CanvasText; } .change-track span { background:Highlight; forced-color-adjust:none; } }
+.one-category { display:grid; gap:var(--space-related); margin-top:var(--space-inset); padding:var(--space-inset); border-radius:var(--shape-sheet); background:var(--selection); }
+.one-category strong { font:var(--type-amount); }
+.one-category p { margin:0; overflow-wrap:anywhere; }
+.one-category-saved,.one-category-choices { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-related) 12px; }
+.one-category-saved { justify-content:space-between; }
+.home-pulse .one-category-choices button { padding-inline:20px; border-radius:24px; background:var(--surface); }

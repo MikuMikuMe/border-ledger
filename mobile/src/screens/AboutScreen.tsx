@@ -23,9 +23,7 @@ export function AboutScreen({ dark = false }: { dark?: boolean }) {
         <Text style={[styles.title, { color: theme.text }]}>{translateUi("Version {value1} (build {value2})", {value1: String(versionName), value2: String(versionCode)})}</Text>
         </View>
         <AboutUpdates dark={dark} />
-        <Text style={[styles.lead, { color: theme.muted }]}>{translateUi("A private workspace for understanding cross-border spending without turning every decision into a dashboard.")}</Text>
         <View style={[styles.rule, { backgroundColor: theme.border }]} />
-        <Text accessibilityRole="header" style={[styles.heading, { color: theme.text }]}>{translateUi("Designed around consent")}</Text>
         <Text style={[styles.body, { color: theme.muted }]}>{translateUi("Browser sign-in, notification capture, bank connections, imports, and exports remain explicit actions. Financial data stays locked whenever the owner session is unavailable.")}</Text>
       </ScrollView>
     </SafeAreaView>
@@ -37,8 +35,6 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 34, paddingBottom: 48 },
   title: pulseText.page,
   brand: { ...pulseText.body, marginTop: 6 },
-  lead: { ...pulseText.body, marginTop: 20 },
   rule: { height: 1, marginVertical: 30 },
-  heading: { ...pulseText.section, marginTop: 18 },
   body: { ...pulseText.body, marginTop: 9 },
 });

@@ -13,7 +13,7 @@ it('keeps the login concept, browser guidance and session choice without repeate
   expect(host.textContent).toContain('See the flow.');expect(host.textContent).toContain('Keep the perspective.');
   expect(host.textContent).toContain('Continue in your verified browser.');expect(host.textContent).not.toContain('Passkey ready');
   expect(host.textContent).not.toContain('Welcome back');
-  expect(host.textContent).toContain('Bank passwords never enter Border Ledger.');
+  expect(host.textContent).not.toContain('Bank passwords never enter Border Ledger.');
   expect(host.querySelector('header')?.textContent).toBe('Border Ledger');
   expect(host.querySelector('header svg')).toBeNull();expect(host.textContent).not.toContain('Private');
   expect(host.textContent).not.toContain('Appearance:');expect(host.textContent).not.toContain('About');

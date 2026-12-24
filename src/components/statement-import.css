@@ -23,7 +23,8 @@
   color: var(--accent);
   background: var(--selection);
 }
-.statement-desk .dropzone:is(:hover,.is-dragging) {outline: 2px solid var(--accent);}
+.statement-desk .dropzone.is-dragging {outline: 2px solid var(--accent);}
+@media (hover: hover) { .statement-desk .dropzone:hover {outline: 2px solid var(--accent);} }
 .statement-desk .dropzone strong {font: var(--type-amount); color: var(--accent);}
 .statement-desk .dropzone span:last-child,.statement-desk .import-format,.statement-preview p {
   color: var(--muted);

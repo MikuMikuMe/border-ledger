@@ -52,6 +52,45 @@ it('reads whole months and weeks while single payments are off, never after toda
   expect(await spending({from:'2026-12-15',to:'2026-12-20',by:'month'},false)).toMatchObject({from:'2026-12-01',to:today});
   expect(await spending({from:'2026-12-15',by:'week'},false)).toMatchObject({from:'2026-12-14',to:today});
   expect(await spending({from:'2026-12-02',to:'2026-12-06',by:'month'},true)).toMatchObject({from:'2026-12-02',to:'2026-12-06'});
+  expect((await spending({from:day(-1),to:day(-1),by:'day'},false)).unavailable).toContain('single payments');
+});
+
+it('still allows any period by day when both switches are on (current one-consent)',async()=>{
+  await pay({date:day(-1),amount:-12345},{date:day(-1),amount:-500});
+  expect(await spending({from:day(-1),to:day(-1),by:'day'},true)).toMatchObject({from:day(-1),to:day(-1),totalMinor:12845,payments:2});
+});
+
+type Allowed={merchantSummary:boolean;transactionDetails:boolean};
+const all={merchantSummary:true,transactionDetails:true};
+async function onFoodPage(item:object,allowed:Allowed=all){
+  const food={...selection,filters:{category:'Food',currency:null}};
+  const scope={ask:{selection:food,...allowed},today,timeZone:'America/Toronto',currency:'CAD'} as never;
+  return (await runLooks(route(),parseLooks([item]),scope))[0].found as Awaited<ReturnType<typeof spending>>&{category?:string};
+}
+it('keeps the category of the page until the AI names another one or asks for all of them',async()=>{
+  await pay({date:day(-1),amount:-11111,category:'Food'},{date:day(-1),amount:-22222,category:'Travel'});
+  const when={what:'spending',from:day(-7),to:today};
+  expect(await onFoodPage(when)).toMatchObject({category:'Food',totalMinor:11111});
+  expect(await onFoodPage({...when,category:'Travel'})).toMatchObject({category:'Travel',totalMinor:22222});
+  const every=await onFoodPage({...when,by:'category'});
+  expect([every.category,every.groups.map(row=>row.label)]).toEqual([undefined,['Travel','Food']]);
+  expect((await onFoodPage({what:'cash'})).unavailable).not.toContain('only about');
+});
+it('keeps the page’s limits for an older app that sends its switches',async()=>{
+  await pay({date:day(-1),amount:-11111,category:'Food'},{date:day(-1),amount:-22222,category:'Travel'});
+  for(const allowed of [{merchantSummary:false,transactionDetails:false},{merchantSummary:true,transactionDetails:false}]){
+    expect(await onFoodPage({what:'spending',category:'Travel'},allowed)).toEqual({unavailable:'This question is only about Food.'});
+    expect(await onFoodPage({what:'cash'},allowed)).toEqual({unavailable:'This question is only about Food.'});
+    expect(await onFoodPage({what:'spending',by:'category'},allowed)).toMatchObject({totalMinor:11111});
+    expect((await onFoodPage({what:'payments'},allowed)).unavailable).toContain('single payments');
+  }
+});
+
+it('tells the AI today and its weekday in the person’s time zone',async()=>{
+  vi.useFakeTimers({toFake:['Date'],now:new Date('2027-01-01T04:30:00Z')});
+  const facts=async(timeZone:string)=>askContext(route(),{selection:{...selection,timeZone},periodKey:'month',question:'q',...all} as never,{from:'2026-12-01',to:'2026-12-31',timeZone,currency:'CAD'},{memory:[]} as never);
+  expect(await facts('America/Toronto')).toMatchObject({today:'2026-12-31',weekday:'Thursday'});
+  expect(await facts('Asia/Shanghai')).toMatchObject({today:'2027-01-01',weekday:'Friday'});
 });
 
 it('keeps the newest days of a long list and says how many older ones are missing',async()=>{

@@ -1,12 +1,13 @@
 import {amountRule} from './ai-amounts';
 
-const looking=`Before you answer, ask yourself what evidence this question needs. If you do not have it yet, look it up. Look again if something is still missing or surprising. Never ask the person for something you can look up, and never answer from one number when a look-up would show whether it is normal.
+const looking=`"today" and "weekday" in the data are now, in their time zone. Work out words such as yesterday, last Friday, this weekend or two weeks ago from them, and look up exactly those days. Any period is fine, also a single day. The dates in the data are only the page they came from, so never answer for another period from them.
+Before you answer, ask yourself what evidence this question needs. If you do not have it yet, look it up. Look again if something is still missing or surprising. Never ask the person for something you can look up, and never answer from one number when a look-up would show whether it is normal.
 To look something up, return only {"look":[...]} with one to four of these. You get the results and can look again, up to three times.
 - {"what":"spending","from":"YYYY-MM-DD","to":"YYYY-MM-DD","by":"month|week|day|weekday|category|shop","category":optional,"shop":optional}
 - {"what":"payments","from":...,"to":...,"category":optional,"shop":optional} for the largest single payments
 - {"what":"income"}, {"what":"bills"}, {"what":"cash"}, {"what":"plan","month":"YYYY-MM"}
 `;
-const searching=`If the answer also needs something public that no ledger has, such as opening hours, a usual price or a news fact, add "search": a short web query. Put nothing about this person or their money in it. They approve the exact words first. Still answer what you can now.
+const searching=`If the answer also needs something public that no ledger has, such as opening hours, a usual price or a news fact, add "search": a short web query. A place, a postal code or a price is fine. Leave out names of people and numbers of cards or accounts. They tap to start it. Still answer what you can now.
 `;
 export const askRules=(lookups:boolean,web:boolean)=>`You are Pulse, the person inside this money app who knows this ledger. Someone just asked you something. Work out what they really want to know, then answer that.
 ${lookups?looking:''}How to answer:

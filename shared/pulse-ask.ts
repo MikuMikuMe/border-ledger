@@ -11,7 +11,7 @@ import type {ChartSeries} from './spending-series';
 
 export type AskIdentity=NonNullable<HomeNavigation['identity']>;
 export type AskReader=(selection:ChartSelection,signal?:AbortSignal)=>Promise<ChartSeries|null>;
-type AskFacts=Awaited<ReturnType<typeof askFacts>>;
+export type AskFacts=Awaited<ReturnType<typeof askFacts>>;
 export type AskAnswer=ReturnType<typeof askAnswer>;
 
 export type AskDefaults={accountIds:string[];currency:string|null;timeZone:string};
@@ -63,12 +63,15 @@ async function requiredChart(selection:ChartSelection,read:AskReader,signal?:Abo
   return chart;
 }
 
-async function currentChart(selection:ChartSelection,read:AskReader,signal?:AbortSignal){
+async function currentChart(selection:ChartSelection,evidence:EvidenceScope,read:AskReader,signal?:AbortSignal){
   const all=await requiredChart(selection,read,signal);
-  // Without a currency for totals, answer in the one that Overview shows first.
-  const only=all.lanes.length>1?originalLane(all):undefined;
-  if(!only)return all;
-  return requiredChart({...selection,revision:undefined,coverage:undefined,filters:{...selection.filters,currency:only}},read,signal);
+  const others=all.lanes.map(({currency,totalMinor})=>({currency,total:totalMinor}));
+  if(all.lanes.length===1)return {current:all,others:[]};
+  // Without a currency for totals, answer in the one that Overview shows first. A period with no payments takes it from the period before.
+  const known=all.lanes.length?all:await previousChart(selection,evidence,read,signal);
+  const only=(known&&originalLane(known))??'CAD';
+  const current=await requiredChart({...selection,revision:undefined,coverage:undefined,filters:{...selection.filters,currency:only}},read,signal);
+  return {current,others:others.filter(lane=>lane.currency!==only)};
 }
 
 async function previousChart(selection:ChartSelection,evidence:EvidenceScope,read:AskReader,signal?:AbortSignal){
@@ -106,12 +109,14 @@ async function readPlan(evidence:EvidenceScope,selection:ChartSelection,rows:rea
 export async function askFacts(identity:AskIdentity,evidence:EvidenceScope,read:AskReader,options:ReadOptions={}){
   const {signal}=options;
   const selection=askSelection(identity,evidence);
-  const current=await currentChart(selection,read,signal);
+  const {current,others}=await currentChart(selection,evidence,read,signal);
   const {rows,currency}=selectedRows(current,evidence);
   const budget=await readPlan(evidence,selection,rows,options);
   const previous=await previousChart(current.scope,evidence,read,signal);
   const comparison=compareCharts(current,previous,evidence.periodKey??'custom');
-  return {current,comparison,rows,previousRows:comparison?previous!.lanes[0].rows:[],currency,budget};
+  return {current,comparison,rows,previousRows:comparison?previous!.lanes[0].rows:[],currency,budget,
+    // Only a whole period has these totals. One day or payment of it does not.
+    others:evidence.day||evidence.paymentId?[]:others};
 }
 
 // The whole question must be the exclusion. Anything else in it, such as a category or a year, would be ignored.
@@ -205,13 +210,15 @@ export function puzzleAnswer(facts:AskFacts,puzzle:{kind:'sum'|'busiest';rows:re
   if(rows.some(row=>!row))throw Error('scope');
   const checked=rows as ReportEvidenceRow[],focus:AskFocus={kind:puzzle.kind,name:checked[0].date};
   const total=puzzle.kind==='sum'?evidenceAmount(checked[2])!:sum(checked);
-  return {currency:facts.currency,total,delta:null,scenario:null,focus,rows:checked,previousRows:[],scope:facts.current.scope,comparison:null,budget:null};
+  return {currency:facts.currency,others:[],total,delta:null,scenario:null,focus,rows:checked,previousRows:[],scope:facts.current.scope,comparison:null,budget:null};
 }
 // "And without that dinner?" can name no single shop. A provider still gets the totals and the conversation.
 function knownScenario(facts:AskFacts,question:string){
   try{return scenarioRows(facts,question);}
   catch{return {scenario:null,rows:facts.rows,previousRows:facts.previousRows};}
 }
+// A plan and the other currencies belong to the whole total, not to a part of it.
+const wholeFacts=({others,budget}:AskFacts,part:boolean)=>part?{others:[],budget:null}:{others,budget};
 // The server sends whole totals to a provider. Only an answer on this device narrows them to one shop or category.
 export function askAnswer(facts:AskFacts,question:string,omit?:string,onDevice=true){
   const {comparison,currency}=facts;
@@ -220,5 +227,5 @@ export function askAnswer(facts:AskFacts,question:string,omit?:string,onDevice=t
   const rows=focused(focus,chosen.rows),previousRows=focused(focus,chosen.previousRows);
   const total=sum(rows);
   const delta=comparison?safeAmount(total-sum(previousRows)):null;
-  return {currency,total,delta,scenario,focus,rows,previousRows,scope:facts.current.scope,comparison,budget:scenario||focus?null:facts.budget};
+  return {currency,...wholeFacts(facts,Boolean(scenario??focus)),total,delta,scenario,focus,rows,previousRows,scope:facts.current.scope,comparison};
 }

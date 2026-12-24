@@ -1,7 +1,7 @@
 .review-optional .review-alert { justify-content: space-between; color: var(--accent); }
 .review-optional .review-alert + .review-alert { border-block-start: 1px solid var(--rule); }
 .housekeeping { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
-.housekeeping:focus { outline: none; }
+.housekeeping:focus-visible { outline: none; }
 .housekeeping p, .housekeeping .pulse-row {
   color: var(--ink);
   text-align: start;
@@ -21,3 +21,14 @@
 .housekeeping .review-payment:not(:has(input)) { cursor: auto; }
 .housekeeping .review-impact { display: grid; gap: .5rem; }
 .housekeeping button, .review-optional .review-alert { white-space: normal; overflow-wrap: anywhere; }
+.housekeeping .review-browse { display: grid; }
+.housekeeping .review-suggestion { display: flex; align-items: center; gap: .75rem; min-height: var(--shape-target); padding-block: .5rem; text-align: start; }
+.housekeeping .review-suggestion-main { display: grid; gap: .15rem; flex: 1; min-width: 0; }
+.housekeeping .review-suggestion-main small { color: var(--muted); }
+.housekeeping .review-note { color: var(--accent); }
+.housekeeping .review-selection-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.housekeeping .review-many { display: grid; gap: .5rem; }
+.housekeeping .review-many-line { display: flex; align-items: center; gap: .75rem; min-height: var(--shape-target); border-block-end: 1px solid var(--rule); padding-block: .5rem; }
+.housekeeping .review-many-main { display: grid; gap: .15rem; flex: 1; min-width: 0; }
+.housekeeping .review-many-main small { color: var(--muted); }
+.housekeeping .review-saved { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }

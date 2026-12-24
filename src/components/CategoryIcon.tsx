@@ -10,6 +10,9 @@ import {ledgerSession} from '../domain/api';
 import {getSymbol} from '../../shared/category-symbols';
 import {dark,light,icon} from '../../shared/ui/pulse';
 import {Search} from 'lucide-react';
+import {webPulsePreferences} from '../pulse-preferences';
+import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
+import {openAiConfigurationRevision} from './PurchaseDescription';
 import {PulseSheet} from './PulseControls';
 import './category-icon.css';
 
@@ -59,23 +62,32 @@ function preventDraftSubmit(event:KeyboardEvent){
   if(event.key==='Enter'&&event.target instanceof HTMLInputElement)event.preventDefault();
 }
 
-function ChooserActions({editor,busy,changed,error,back,confirm}:{
-  editor:IconGeneration;busy:boolean;changed:boolean;error:boolean;back():void;confirm():void;
-}){
+function ChooserActions({editor,busy,back}:{editor:IconGeneration;busy:boolean;back():void}){
   const text=iconCopy(useWebLanguage().language);
   return <div className="category-icon-header">
     <button type="button" className="category-icon-back" aria-label={text('Back')} disabled={busy||editor.saving} onClick={back}>
       <span aria-hidden="true">{'←'}</span><span className="category-icon-back-label">{text('Back')}</span>
     </button>
     <h2 className="pulse-section">{text('Category icon')}</h2>
-    {!editor.active&&<button type="button" className="category-icon-done" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>}
   </div>;
 }
 
-function createIconEditor(props:IconEditorProps&{close():void},setChoice:(key:string|null)=>void,notify:()=>void){
-  const api=ledgerSession.bind();
+function ChooserConfirm({editor,busy,changed,error,confirm}:{editor:IconGeneration;busy:boolean;changed:boolean;error:boolean;confirm():void}){
+  const text=iconCopy(useWebLanguage().language);
+  if(editor.active)return null;
+  return <div className="category-icon-footer">
+    <button type="button" className="category-icon-done primary-button" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>
+  </div>;
+}
+
+function createIconEditor(props:IconEditorProps&{close():void},setChoice:(key:string|null)=>void,notify:()=>void,labels:{title:string;message:string;allow:string;cancel:string}){
+  const api=ledgerSession.bind(),preferences=webPulsePreferences(api);
   return new IconGeneration({...props,setChoice,notify,
-    send:(body,signal)=>api('/api/analysis/pulse',{method:'POST',body:JSON.stringify(body),signal})});
+    send:(body,signal)=>api('/api/analysis/pulse',{method:'POST',body:JSON.stringify(body),signal}),
+    consent:{store:createAiConsentStore(preferences),
+      read:()=>preferences.read(),
+      revision:()=>openAiConfigurationRevision(api),
+      prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),labels}});
 }
 
 function ChooserBody({props,editor,busy,error,selection,setChoice,query,setQuery}:{
@@ -90,12 +102,14 @@ function ChooserBody({props,editor,busy,error,selection,setChoice,query,setQuery
 }
 
 function Chooser(props:IconEditorProps&{close():void}){
-  const text=iconCopy(useWebLanguage().language);
+  const {t,language}=useWebLanguage();
+  const text=iconCopy(language);
   const {category,parent,close}=props;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(false),pending=useRef(false);
   const [,notify]=useReducer(n=>n+1,0);
-  const [editor]=useState(()=>createIconEditor(props,setChoice,notify));
+  const labels={title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')};
+  const [editor]=useState(()=>createIconEditor(props,setChoice,notify,labels));
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
   async function confirm(){
@@ -108,8 +122,9 @@ function Chooser(props:IconEditorProps&{close():void}){
   const back=()=>{if(!busy&&!editor.saving)editor.active?editor.keep():close();};
   return <PulseSheet customHeader label={text('Category icon')} onClose={back}>
     <div className="category-chooser" onKeyDown={preventDraftSubmit}>
-      <ChooserActions editor={editor} busy={busy} changed={selection.changed} error={error} back={back} confirm={confirm}/>
+      <ChooserActions editor={editor} busy={busy} back={back}/>
       <ChooserBody props={props} editor={editor} busy={busy} error={error} selection={selection} setChoice={setChoice} query={query} setQuery={setQuery}/>
+      <ChooserConfirm editor={editor} busy={busy} changed={selection.changed} error={error} confirm={confirm}/>
     </div>
   </PulseSheet>;
 }

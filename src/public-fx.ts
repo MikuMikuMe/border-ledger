@@ -160,6 +160,60 @@ export async function fetchPublicRates(
   }
 }
 
+// Per-mount landing warm start. LandingPage owns one handle per mount
+// (React state), starts it in its mount effect so the single rates request
+// runs in parallel with the lazy explorer chunk, and disposes it on unmount.
+// The explorer takes the promise (or a settled value via peek) from that
+// same handle instead of fetching again; start() is idempotent until
+// dispose, so whichever effect runs first still issues exactly one request.
+// A retry always fetches directly, so a failed warm attempt never replays.
+// Nothing is kept at module scope, so a remount always starts fresh. The
+// settled outcome is retained until dispose so an explorer that mounts
+// after the response landed (or after it failed) still observes it once,
+// without refetching. Unhandled rejections from a warm no one awaited are
+// kept quiet by the internal handler below.
+export interface LandingRatesWarm {
+  start(): Promise<PublicRates>;
+  take(): Promise<PublicRates> | undefined;
+  peek(): PublicRates | undefined;
+  dispose(): void;
+}
+
+export function createLandingRatesWarm(): LandingRatesWarm {
+  let controller: AbortController | undefined;
+  let promise: Promise<PublicRates> | undefined;
+  let value: PublicRates | undefined;
+  return {
+    start() {
+      if (promise) return promise;
+      controller = new AbortController();
+      value = undefined;
+      const request = fetchPublicRates(fetch, controller.signal);
+      promise = request;
+      // The warm handlers are attached first, so a settled success is in
+      // peek() before any later-attached observer runs; an explorer that
+      // mounts after the response landed can read it in its first commit.
+      void request.then(
+        (rates) => { if (promise === request) value = rates; },
+        () => undefined,
+      );
+      return request;
+    },
+    take() {
+      return promise;
+    },
+    peek() {
+      return value;
+    },
+    dispose() {
+      controller?.abort();
+      controller = undefined;
+      promise = undefined;
+      value = undefined;
+    },
+  };
+}
+
 function minorDigits(code: CurrencyCode) {
   return getCurrencyMeta(code)?.minorUnitDigits ?? null;
 }

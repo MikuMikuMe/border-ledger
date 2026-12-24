@@ -1,5 +1,4 @@
 export default {
-  "Dates, merchants, categories, amounts and currencies, transaction types, accounts, notes and sources.": ["Dates, merchants, categories, amounts and currencies, transaction types, accounts, notes and sources.", "日期、商户、类别、金额和币种、交易类型、账户、备注和来源。", "日期、商戶、類別、金額和幣別、交易類型、帳戶、備註和來源。", "日付、加盟店、カテゴリー、金額と通貨、取引の種類、口座、メモ、情報源。", "Dates, commerçants, catégories, montants et devises, types de transaction, comptes, notes et sources.", "Fechas, comercios, categorías, importes y monedas, tipos de transacción, cuentas, notas y fuentes."],
   "Provider settings changed. Refresh and try again.": ["Provider settings changed. Refresh and try again.", "服务商设置已更改。请刷新后重试。", "服務商設定已變更。請重新整理後再試。", "プロバイダーの設定が変わりました。更新してやり直してください。", "Les paramètres du fournisseur ont changé. Actualisez et réessayez.", "La configuración del proveedor cambió. Actualiza la página y vuelve a intentarlo."],
   "Up {amount}": ["Up {amount}", "增加 {amount}", "增加 {amount}", "{amount} 増加", "Hausse de {amount}", "Aumento de {amount}"],
   "Down {amount}": ["Down {amount}", "减少 {amount}", "減少 {amount}", "{amount} 減少", "Baisse de {amount}", "Disminución de {amount}"],

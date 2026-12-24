@@ -18,7 +18,8 @@
   border-radius: var(--shape-control);
   transition: background-color var(--motion-select);
 }
-.pulse-row:is(:hover, [aria-pressed=true]) { background: var(--selection); }
+.pulse-row[aria-pressed=true] { background: var(--selection); }
+@media (hover: hover) { .pulse-row:hover { background: var(--selection); } }
 .pulse-row:active { background: var(--selection); transition: none; }
 .pulse-selector { touch-action: pan-y pinch-zoom; user-select: none; cursor: crosshair; }
 .pulse-sheet {

@@ -9,11 +9,21 @@ import {type PulseRequest} from '../../../../shared/pulse-operations';
 import React,{useRef,useState,useLayoutEffect,useReducer} from 'react';
 import {pulseText} from '../../components/ui/typography';
 import {DetailModal} from '../../components/ui/DetailModal';
-import {Image,Keyboard,Pressable,Text,TextInput,View,useWindowDimensions} from 'react-native';
+import {Alert,Image,Keyboard,Pressable,Text,TextInput,View,useWindowDimensions} from 'react-native';
 import {categoryIconAssets} from './categoryIconAssets';
 import {resolveIcon,type IconCategory} from '../../../../shared/category-symbols';
 import {iconSections,iconSelection,saveChoice,type IconEditorProps} from '../../../../shared/icon-chooser';
 import {dark as night,light,icon,shape,space,focus} from '../../../../shared/ui/pulse';
+import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
+import {mobilePulsePreferences} from '../pulse/preferences';
+import {openAiRevision} from '../../../../shared/ai-consent-ui';
+
+/** The current OpenAI configuration revision for the one-time consent. */
+async function openAiConfigurationRevision(){
+  const {default:analysis}=await import('../../native/specs/NativeAnalysis');
+  const settings=JSON.parse(await analysis.execute('settings','{}')) as {configurations:{provider:string;revision:string}[]};
+  return openAiRevision(settings.configurations);
+}
 
 type Theme={dark:boolean};
 const heading={...pulseText.section,lineHeight:undefined};
@@ -105,17 +115,24 @@ function useChooserSave({props,choice,close}:{props:Props;choice:string|null|und
 }
 
 function Chooser(props:Props&{close():void}){
-  const text=iconCopy(useMobileLanguage().language);
+  const {t,language}=useMobileLanguage();
+  const text=iconCopy(language);
   const {dark,parent,close,category}=props;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
   const [,notify]=useReducer(n=>n+1,0);
-  const [editor]=useState(()=>new IconGeneration({...props,notify,setChoice,send:nativeTool}));
+  const [editor]=useState(()=>{const preferences=mobilePulsePreferences({executePulse:async(body:string)=>{const sent=JSON.parse(body);return JSON.stringify(await nativeTool(sent,new AbortController().signal));}});return new IconGeneration({...props,notify,setChoice,send:nativeTool,consent:{
+    store:createAiConsentStore(preferences),
+    read:()=>preferences.read(),
+    revision:openAiConfigurationRevision,
+    prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),
+    labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')},
+  }});});
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
   const {busy,error,confirm}=useChooserSave({props,choice,close});
   const back=()=>editor.active?editor.keep():backFromChooser(busy||editor.saving,close);
   const title=text('Category icon');
-  const footer=!editor.active&&<IconAction label={text(busy?'Saving…':'Done')} onPress={confirm} dark={dark} disabled={!selection.changed||error||busy}/>;
+  const footer=!editor.active&&<DoneAction label={text(busy?'Saving…':'Done')} onPress={confirm} dark={dark} disabled={!selection.changed||error||busy}/>;
   return <DetailModal dark={dark} title={title} compactClose closeLabel={text('Back')} onClose={back} fullScreen contentPadding={space.gutter} footer={footer}>
     <ChooserBody props={props} editor={editor} selection={selection} busy={busy} error={error} setChoice={setChoice} query={query} setQuery={setQuery}/>
   </DetailModal>;
@@ -303,5 +320,18 @@ function IconAction({label,onPress,dark,disabled,primary,subtitle}:Theme&{label:
       ...(primary?{backgroundColor:colors.selection,padding:space.inset,borderRadius:shape.tile,...(showSubtitle?{flexDirection:'row' as const,alignItems:'center' as const,gap:space.related}:{})}:{})}}>
     {showSubtitle?<GenerateLabel {...{label,subtitle,dark,disabled}}/>:
       <Text style={{...pulseText.amount,color:disabled?colors.muted:colors.accent}}>{label}</Text>}
+  </Pressable>;
+}
+
+// The chooser footer carries the one confirmation; make it impossible to miss or to
+// reach past: a full-width primary button instead of a corner text link.
+function DoneAction({label,onPress,dark,disabled}:Theme&{label:string;onPress():void;disabled:boolean}){
+  const colors=dark?night:light;
+  const ring=useRing(dark);
+  return <Pressable {...ring} accessibilityRole="button" accessibilityLabel={label}
+    disabled={disabled} accessibilityState={{disabled}} onPress={onPress}
+    style={{...ring.style,minHeight:56,width:'100%',alignItems:'center',justifyContent:'center',
+      backgroundColor:disabled?colors.selection:colors.accent,borderRadius:shape.tile}}>
+    <Text style={{...pulseText.amount,color:disabled?colors.muted:colors.onAccent}}>{label}</Text>
   </Pressable>;
 }

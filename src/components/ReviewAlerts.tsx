@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Check,ChevronRight} from 'lucide-react';
 import {alertImpact,linkImpact,reviewCopy} from '../../shared/i18n/pulse-review';
 import type {readWebReview} from '../../worker/web-review';
@@ -11,39 +11,59 @@ import {CategoryTile} from './CategoryIcon';
 import {PulseSheet} from './PulseControls';
 import './review-alerts.css';
 import {useRouteRevision} from '../workspace-refresh';
+import {ArrivalAnnouncement,useRowArrivals} from './RowArrivals';
 
 type Page=Awaited<ReturnType<typeof readWebReview>>;
 type Alert=Page['items'][number];
 type Choice='link'|'ignore'|'keep_separate';
 const path='/api/review/alerts';
 
-function validMoney(money:Alert['affectedMoney']){
+function moneyIsValid(money:Alert['affectedMoney']){
   if(money===null)return true;
-  return Number.isSafeInteger(money?.amountMinor)&&getCurrencyMeta(money.currency)!==null;
+  if(!Number.isSafeInteger(money?.amountMinor))return false;
+  return getCurrencyMeta(money.currency)!==null;
 }
-
-function validCandidate(candidate:Alert['candidates'][number]){
+function validMoney(money:Alert['affectedMoney']){ return moneyIsValid(money); }
+function targetIsValid(candidate:Alert['candidates'][number]){
   const target=candidate?.targetTransaction;
-  return !!target&&typeof target.merchant==='string'&&typeof target.date==='string'
-    &&Array.isArray(candidate.reasonCodes)&&validMoney(target);
+  if(!target)return false;
+  if(typeof target.merchant!=='string')return false;
+  return typeof target.date==='string';
 }
-
+function validCandidate(candidate:Alert['candidates'][number]){
+  if(!targetIsValid(candidate))return false;
+  if(!Array.isArray(candidate.reasonCodes))return false;
+  return validMoney(candidate.targetTransaction);
+}
+function alertArraysValid(item:Alert){
+  return [item.candidates,item.reasonCodes,item.links,item.provenance].every(Array.isArray);
+}
+function alertMoneyValid(item:Alert){
+  const monies=[item.affectedMoney,item.countedMoney,item.sourceEvidence.eventMoney];
+  return monies.every(validMoney);
+}
+function alertLinksValid(item:Alert){
+  return item.links.every(link=>validMoney(link?.allocatedMoney));
+}
+function alertCandidatesValid(item:Alert){
+  return item.candidates.every(validCandidate);
+}
 function validAlert(item:Alert) {
   if(!item?.eventId||!item.sourceEvidence)return false;
   if(!Number.isSafeInteger(item.revision))return false;
-  if(![item.candidates,item.reasonCodes,item.links,item.provenance].every(Array.isArray))return false;
-  if(![item.affectedMoney,item.countedMoney,item.sourceEvidence.eventMoney].every(validMoney))return false;
-  return item.candidates.every(validCandidate)&&item.links.every(link=>validMoney(link?.allocatedMoney));
+  if(!alertArraysValid(item))return false;
+  if(!alertMoneyValid(item))return false;
+  if(!alertCandidatesValid(item))return false;
+  return alertLinksValid(item);
 }
-
 function validPagination(page:Page['page']){
   if(!page||!Number.isSafeInteger(page.limit)||page.limit<1)return false;
   return page.nextCursor===null||typeof page.nextCursor==='string';
 }
-
 function validPage(page:Page) {
   if(!Array.isArray(page?.items)||!validPagination(page.page))return false;
-  return Number.isSafeInteger(page.reviewCount)&&page.reviewCount>=0&&page.items.every(validAlert);
+  if(!Number.isSafeInteger(page.reviewCount)||page.reviewCount<0)return false;
+  return page.items.every(validAlert);
 }
 
 function mergeAlertPages(previous:Page|undefined,page:Page,cursor?:string|null){
@@ -56,26 +76,30 @@ function alertsUrl(cursor?:string|null){
   return cursor?path+'?cursor='+encodeURIComponent(cursor):path;
 }
 
+function alertRevisionKey(transactions:Transaction[]){ return JSON.stringify(transactions.map(row=>[row.id,row.annotationRevision])); }
 export function useReviewAlerts(api:LedgerApi,transactions:Transaction[]) {
   const [data,setData]=useState<Page>();
   const [phase,setPhase]=useState<'loading'|'ready'|'unavailable'>('loading');
   const sequence=useRef(0);
-  const revision=JSON.stringify(transactions.map(row=>[row.id,row.annotationRevision]));
+  const revision=alertRevisionKey(transactions);
   const refresh=useRouteRevision(phase==='loading');
+  const loadOne=useCallback(async(cursor:string|null|undefined,current:number)=>{
+    const page=await api<Page>(alertsUrl(cursor));
+    if(current!==sequence.current)return undefined;
+    if(!validPage(page))throw Error('Invalid review page');
+    setData(previous=>mergeAlertPages(previous,page,cursor));
+    setPhase('ready');
+    return page;
+  },[api]);
   const load=useCallback(async(cursor?:string|null)=>{
     const current=++sequence.current;
     setPhase('loading');
     try{
-      const page=await api<Page>(alertsUrl(cursor));
-      if(current!==sequence.current)return;
-      if(!validPage(page))throw Error('Invalid review page');
-      setData(previous=>mergeAlertPages(previous,page,cursor));
-      setPhase('ready');
-      return page;
+      return await loadOne(cursor,current);
     }catch{
       if(current===sequence.current)setPhase('unavailable');
     }
-  },[api]);
+  },[loadOne]);
   useEffect(()=>{void load();return ()=>{sequence.current++;};},[load,revision,refresh]);
   return {data,phase,load};
 }
@@ -101,7 +125,7 @@ function usePayment(item:Alert) {
 function AlertRow({item,open}:{item:Alert;open():void}){
   const payment=usePayment(item);
   const {language}=useWebLanguage();
-  return <li><button type="button" className="review-alert" onClick={open}>
+  return <li data-row-id={item.eventId}><button type="button" className="review-alert" onClick={open}>
     <CategoryTile category={{name:item.annotation?.category??reviewCopy(language,'alert')}}/>
     <span className="review-payment"><strong><bdi>{payment.merchant}</bdi></strong>
       <span className="review-number"><bdi>{payment.amount}</bdi></span>
@@ -292,14 +316,26 @@ function EvidenceSheet(props:SheetProps) {
 function FeedStatus({feed}:{feed:Feed}){
   const {language}=useWebLanguage();
   const {data,phase,load}=feed;
-  if(phase==='loading')return <p role="status">{reviewCopy(language,'waiting')}</p>;
+  // A reload with alerts already on screen adds no line above them.
+  if(phase==='loading'&&!data)return <p role="status">{reviewCopy(language,'waiting')}</p>;
+  if(phase==='loading')return null;
   if(phase==='unavailable')return <div role="alert">{reviewCopy(language,'unavailable')}
     <button type="button" className="text-button" onClick={()=>void load()}>{reviewCopy(language,'reload')}</button></div>;
   return data?.page.nextCursor?<button type="button" className="text-button" onClick={()=>void load(data.page.nextCursor)}>{reviewCopy(language,'more')}</button>:null;
 }
 
-function AlertList({items,onSelect}:{items:Alert[];onSelect(item:Alert):void}){
-  return <ul className="ledger-review-list">{items.map(item=><AlertRow key={item.eventId} item={item} open={()=>onSelect(item)}/>)}</ul>;
+function AlertList({items,onSelect,kinds}:{items:Alert[];onSelect(item:Alert):void;kinds?:'live'|'history'}){
+  const {language}=useWebLanguage();
+  const rows=useMemo(()=>items.map(item=>({id:item.eventId,item})),[items]);
+  // Alerts open rows on a refresh, like payments. History and the first load never animate.
+  const arrivals=useRowArrivals({rows:kinds==='live'?rows:[],viewKey:kinds??'plain',reason:kinds==='live'?'refresh':'initial',locale:language,
+    same:(a,b)=>a.item.revision===b.item.revision&&a.item.state===b.item.state});
+  if(!kinds)return <ul className="ledger-review-list">{items.map(item=><AlertRow key={item.eventId} item={item} open={()=>onSelect(item)}/>)}</ul>;
+  const shown=kinds==='live'?arrivals.rows:rows;
+  return <>
+    {kinds==='live'&&<ArrivalAnnouncement announcement={arrivals.announcement}/>}
+    <ul ref={kinds==='live'?arrivals.hostRef as React.RefObject<HTMLUListElement>:undefined} className="ledger-review-list">{shown.map(({item})=><AlertRow key={item.eventId} item={item} open={()=>onSelect(item)}/>)}</ul>
+  </>;
 }
 
 function openRecordHandler(record:Transaction|undefined,close:()=>void,onOpen:(row:Transaction)=>void){
@@ -315,10 +351,11 @@ export function ReviewAlerts({api,feed,onChanged,transactions,onOpen}:Actions&{t
   const record=transactions.find(row=>row.id===selected?.transactionId);
   const close=()=>setSelected(undefined);
   return <>
-    <AlertList items={items.filter(item=>item.state==='needs_review')} onSelect={setSelected}/>
-    {history.length>0&&<><h3>{reviewCopy(language,'history')}</h3><AlertList items={history} onSelect={setSelected}/></>}
+    <AlertList items={items.filter(item=>item.state==='needs_review')} onSelect={setSelected} kinds="live"/>
+    {history.length>0&&<><h3>{reviewCopy(language,'history')}</h3><AlertList items={history} onSelect={setSelected} kinds="history"/></>}
     <FeedStatus feed={feed}/>
     {selected&&<EvidenceSheet selected={selected} api={api} feed={feed} onChanged={onChanged} close={close}
       openRecord={openRecordHandler(record,close,onOpen)}/>}
   </>;
 }
+

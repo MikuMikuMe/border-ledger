@@ -6,10 +6,11 @@ import {readCalendarValue} from '../src/components/calendar';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react'),{act,create}=require('react-test-renderer');
 const keyboard=vi.hoisted(()=>({isVisible:vi.fn(()=>false),dismiss:vi.fn()}));
+const nativeFocus=vi.hoisted(()=>vi.fn());
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   PixelRatio:{getFontScale:()=>2},Keyboard:keyboard,Text:'Text', View:'View', Pressable:'Pressable', TextInput:'TextInput', Modal:'Modal',
   ScrollView:'ScrollView', KeyboardAvoidingView:'KeyboardAvoidingView', StyleSheet:{create:(v:unknown)=>v},
-  findNodeHandle:()=>null,Platform:{OS:'android'},NativeModules:{},
+  findNodeHandle:(node:any)=>node?.tag??null,Platform:{OS:'android'},NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},
 }));
 const {focusAccessibility}=await import('../mobile/src/features/finance/accessibilityFocus');
 const {DetailModal}=await import('../mobile/src/components/ui/DetailModal');
@@ -26,11 +27,19 @@ describe('Pulse calendar',()=>{
     expect(readCalendarValue('date','2024-02-29')).toBe('2024-02-29');
     expect(readCalendarValue('month','2024-13')).toBeUndefined();
   });
-  it('restores Android keyboard focus in touch mode without focusing on mount',()=>{
+  it('returns focus via the native module, which decides by input mode',()=>{
+    // Touch-mode return focuses via the native module (refused for touch,
+    // accepted for keyboard). It must never use hasTVPreferredFocus:
+    // ReactViewManager sets isFocusableInTouchMode=true + requestFocus(),
+    // which leaves the ripple's focused rectangle stuck after a touch return
+    // (see accessibilityFocus.ts). The native call also requests accessibility
+    // focus, so TalkBack keeps its reading place.
     const setNativeProps=vi.fn();
-    const ref={current:{setNativeProps}} as unknown as Parameters<typeof focusAccessibility>[0];
+    nativeFocus.mockClear();
+    const ref={current:{tag:42,setNativeProps}} as unknown as Parameters<typeof focusAccessibility>[0];
     focusAccessibility(ref);
-    expect(setNativeProps).toHaveBeenCalledWith({hasTVPreferredFocus:true});
+    expect(nativeFocus).toHaveBeenCalledWith(42);
+    expect(setNativeProps).not.toHaveBeenCalled();
   });
   it('restores the year input after rotation without reopening on a height-only keyboard resize',()=>{
     const focus=vi.fn();

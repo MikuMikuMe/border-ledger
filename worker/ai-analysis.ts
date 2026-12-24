@@ -6,7 +6,7 @@ import type {D1Database} from './db-types';
 import {assertFinancialAuthority,type FinancialContext} from './financial-authority';
 import {openAiCredential,type AiProvider} from './ai-crypto';
 import {requestAiAnalysis} from './ai-provider';
-import {readAiSharing} from './ai-store';
+import {readAiConsent,readAiSharing} from './ai-store';
 import {readAiLedgerSummary} from './ai-summary';
 import {compareSpending} from './ai-spending-comparison';
 import {readPreferences} from './preferences-store';
@@ -30,8 +30,11 @@ async function configuration(db:D1Database,context:FinancialContext,provider:AiP
   if(!row) throw new RangeError('Configure this provider first');
   return row;
 }
-async function assertSharing(db:D1Database,context:FinancialContext,detail:boolean) {
-  if(detail && !await readAiSharing(db,context)) throw new RangeError('Detailed transaction sharing is disabled');
+async function assertSharing(db:D1Database,context:FinancialContext,{detail,provider}:Pick<AnalysisSelection,'detail'|'provider'>) {
+  if(!detail) return;
+  if(await readAiConsent(db,context,provider)) return;
+  // The Android version released before the one consent still has its own switch for this.
+  if(!await readAiSharing(db,context)) throw new RangeError('Detailed transaction sharing is disabled');
 }
 function assertMode(mode:AnalysisSelection['mode']) {
   if(mode!=='ledger' && mode!=='budget') throw new RangeError('Invalid analysis mode');
@@ -59,7 +62,7 @@ async function analysisCurrency(db:D1Database,context:FinancialContext,selection
 }
 async function checkedSummary(db:D1Database,context:FinancialContext,selection:AnalysisSelection) {
   assertMode(selection.mode);
-  await assertSharing(db,context,selection.detail);
+  await assertSharing(db,context,selection);
   const includeMerchants=selection.merchantPatterns==='local' || selection.merchantPatterns==='share';
   const reportingCurrency=await analysisCurrency(db,context,selection);
   const {merchants,...ledger}=await readAiLedgerSummary(db,context,{...selection,includeTransfers:selection.mode==='ledger',includeMerchants,reportingCurrency});
@@ -124,7 +127,7 @@ async function runProviderPrompt(db:D1Database,context:FinancialContext,{selecti
   assertProviderConsent(selection.consentMode,stored.sharing_confirmed);
   const credential=await openAiCredential(stored,env.secret,{userId:context.userId,ledgerId:context.ledgerId,provider:selection.provider});
   await assertFinancialAuthority(db,context,'ledger:read');
-  await assertSharing(db,context,selection.detail);
+  await assertSharing(db,context,selection);
   await checkBudgetPreview(db,context,selection,preview);
   const analysis=await requestAiAnalysis({provider:selection.provider,endpoint:stored.endpoint,model:stored.model,credential,prompt,appOrigin:env.origin,allowedHosts:env.allowedHosts},env.fetcher ?? fetch);
   await checkBudgetPreview(db,context,selection,preview);

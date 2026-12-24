@@ -6,7 +6,7 @@ import NativeLedger from '../../native/specs/NativeLedger';
 import NativeSession from '../../native/specs/NativeSession';
 import {Action,Copy,DetailModal,MutationStatus} from './FinanceViews';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
-import {dayLabel,Resource,signedAmount} from './model';
+import {dayLabel,Resource,reloading,signedAmount,usable} from './model';
 import type {FinanceController} from './FinanceController';
 import {useRetireSavedPayment} from './ManualConfirmation';
 
@@ -84,7 +84,8 @@ function DeletedTransactionList({dark,controller,operationId,onRestored}:Props) 
   void list.load(readDeletedTransactions,false);
   return ()=>list.dispose();
  },[list]);
- const load=()=>list.load(readDeletedTransactions,false);
+ // A reload keeps the rows already on screen; only a first load has nothing to show.
+ const load=()=>list.load(readDeletedTransactions);
  const restore=async(item:Deleted)=>{
   const id=operationId(),body={transactionId:item.id,requestId:id,expectedRevision:item.revision};
   const result=await controller.mutation.submit(id,()=>NativeLedger.startManualWrite(id,'restore',JSON.stringify(body)),key=>NativeSession.queryOperation({operationId:key}));
@@ -93,10 +94,11 @@ function DeletedTransactionList({dark,controller,operationId,onRestored}:Props) 
   await Promise.all([controller.reload(),load()]);
   onRestored?.();
  };
- const {phase,data:items,message}=list.current();
+ const state=list.current(),{phase,data:items,message}=state;
  const mutation=controller.mutation.current();
+ // A failed reload keeps the rows; its message shows above them without moving them.
  const error=phase==='error'?'Could not load deleted transactions.':message;
- const loading=phase==='loading';
+ const loading=phase==='loading'&&!reloading(state);
  return <View style={styles.list}>
   <Copy dark={dark}>{translateUi("Transactions can be restored for 365 days.")}</Copy>
   <RecoveryFeedback dark={dark} error={error} loading={loading} empty={items?.length===0}/>
@@ -104,7 +106,7 @@ function DeletedTransactionList({dark,controller,operationId,onRestored}:Props) 
 
 
   {mutation.status!=='completed'&&<MutationStatus dark={dark} mutation={mutation}/>}
-  <Action dark={dark} label={translateUi("Refresh deleted transactions")} disabled={loading||mutation.status==='saving'} onPress={()=>{void load();}}/>
+  <Action dark={dark} label={translateUi("Refresh deleted transactions")} disabled={!usable(state)||mutation.status==='saving'} onPress={()=>{void load();}}/>
  </View>;
 }
 

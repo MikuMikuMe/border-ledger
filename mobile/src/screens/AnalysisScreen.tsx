@@ -92,8 +92,8 @@ export function AnalysisScreen(props:Props) {
   const active=isFocused&&visible;
   const shownFor=(period?:Period)=>keep(period?selectedScope({...props,scope:period},defaults,today.end):withPeriod(selectedScope(props,defaults,today.end),chosen));
   return <AnalysisContent active={active} scoped={!wholePeriod(evidence)} key={JSON.stringify([identity,scope,evidence])}
-    ask={(config,detailsAllowed,period)=>{
-      const context=askContext(identity,shownFor(period),config,detailsAllowed);
+    ask={(config,period)=>{
+      const context=askContext(identity,shownFor(period),config);
       if(!active||!context)return null;
       const periods=period?undefined:askPeriods(context.evidence,setChosen);
       return <AskLedger dark={dark} context={context} key={JSON.stringify([context.identity,context.evidence])} onEvidence={onEvidence} periods={periods}/>;

@@ -13,6 +13,7 @@ import type {IconCategory} from '../../../../shared/category-symbols';
 import type {HomeCopy} from '../../../../shared/i18n/pulse-home';
 import type {HomeNavigation} from '../../../../shared/pulse-navigation';
 import {focusAccessibility,type FocusTarget} from '../finance/accessibilityFocus';
+import {OneCategory} from './OneCategory';
 import {Link,PaymentRows} from './PaymentEvidence';
 
 type Theme={dark:boolean;copy:HomeCopy};
@@ -131,8 +132,8 @@ function Evidence(props:Props&Pick<React.ComponentProps<typeof PaymentRows>,'sco
 }
 
 /** One change explained by its own payments, then the sum that leads from the earlier total to this one. */
-export function WhatChanged(props:Props&{onClose():void}){
-  const {dark,copy,data,change,home,onClose}=props;
+export function WhatChanged(props:Props&{onClose():void;reload():void}){
+  const {dark,copy,data,change,home,onClose,reload}=props;
   const p=palette(dark),{text,compactPeriod,signed}=copy;
   const {currency,currentMinor,previousMinor,deltaMinor,currentScope,previousScope}=data.comparison!;
   const now=compactPeriod(currentScope.from,currentScope.to),before=compactPeriod(previousScope.from,previousScope.to);
@@ -153,6 +154,7 @@ export function WhatChanged(props:Props&{onClose():void}){
       {change?.rest.map(group=><OtherChange key={group.name} {...props} group={group}/>)}
       <SumRow dark={dark} strong label={now} amount={amount(currentMinor)}/>
     </View>
+    <OneCategory dark={dark} moved={data.comparison!.moved} reload={reload}/>
     <View style={{alignItems:'flex-start'}}>
       <Link dark={dark} label={text('followUp')} onPress={()=>home.ask(currentScope,{periodKey:home.state.preset})}>
         <Text style={[pulseText.amount,{color:p.accent,flexShrink:1}]}>{text('followUp')}</Text>

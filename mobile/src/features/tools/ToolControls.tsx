@@ -3,13 +3,15 @@ import {Pressable,Text,View} from 'react-native';
 import {useRouteRefresh} from '../../components/ui/RouteRefresh';
 import {palette} from '../../components/ui/palette';
 import {Copy} from '../finance/FinanceViews';
+import {reloading} from '../finance/model';
 import type {ToolsController} from './ToolsController';
 
 export type Props={dark:boolean;controller:ToolsController;operationId():string;onCapture?():void};
 export const stack={gap:12,marginTop:18};
 export const choices={flexDirection:'row' as const,flexWrap:'wrap' as const,gap:8};
 export const blocked=(controller:ToolsController)=>controller.mutation.current().blocked||controller.mutation.current().status==='revision_conflict';
-export const ready=(phase:string)=>phase==='ready';
+// A page with data on screen keeps its controls usable while the same data reloads.
+export const ready=(state:{phase:string;data:unknown})=>state.phase==='ready'||reloading(state);
 
 export function useToolsRefresh(controller:ToolsController,editing:boolean,read:()=>Promise<unknown>) {
  return useRouteRefresh(editing||blocked(controller)?undefined:read);

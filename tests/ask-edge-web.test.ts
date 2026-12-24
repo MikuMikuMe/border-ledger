@@ -17,7 +17,7 @@ async function screen(rows:typeof today,evidence:EvidenceScope,question:string){
   }) as unknown as LedgerApi;
   const host=document.createElement('div'),root=createRoot(host);
   document.body.append(host); // A detached form cannot be submitted.
-  await act(async()=>root.render(createElement(AskLedger,{api,context:{identity:{userId:march.ownerId,ledgerId:march.ledgerId},evidence,detailsAllowed:false}})));
+  await act(async()=>root.render(createElement(AskLedger,{api,context:{identity:{userId:march.ownerId,ledgerId:march.ledgerId},evidence}})));
   const input=host.querySelector('textarea')!;
   act(()=>{
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,question);

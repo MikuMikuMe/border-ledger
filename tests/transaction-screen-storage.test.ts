@@ -10,7 +10,7 @@ import {report} from './fixtures/mobile-finance';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react'),{create,act}=require('react-test-renderer');
 const mock=vi.hoisted(()=>({ledger:{} as any,session:{} as any,alert:vi.fn()}));
-vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({FlatList:renderNativeList,Image:'Image',NativeModules:{},Alert:{alert:mock.alert},AppState:{addEventListener:()=>({remove(){}})},Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:mock.ledger}));
 vi.mock('../mobile/src/native/specs/NativeSession',()=>({default:mock.session}));

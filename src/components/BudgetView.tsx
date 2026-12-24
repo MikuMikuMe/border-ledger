@@ -96,9 +96,11 @@ function BudgetToolbar({state}:{state:ReturnType<typeof useBudget>}) {
 
 function BudgetStatus({state}:{state:ReturnType<typeof useBudget>}) {
   const { t } = useWebLanguage();
+  // A reload with data already on screen shows no loading line; a failed reload reports in place above it.
+  const reloading=state.loading&&state.data!==null;
   return <>
     {state.error?<p role="alert" className="budget-error">{state.error}</p>:null}
-    {state.busy?<p role="status">{t("Saving budget…")}</p>:state.loading?<p role="status">{t("Loading budget…")}</p>:null}
+    {state.busy?<p role="status">{t("Saving budget…")}</p>:state.loading&&!reloading?<p role="status">{t("Loading budget…")}</p>:null}
   </>;
 }
 

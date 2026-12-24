@@ -54,6 +54,34 @@ function capture(entry: Entry) {
   if (entry.view === 'overview') entry.home = {...entry.home, scroll: entry.scroll, focus: entry.focus};
 }
 
+// Programmatic focus must carry the user's input modality, or the browser
+// shows a keyboard ring after a tap. A keyboard press is still visible because
+// :focus-visible matches natively when the last modality was the keyboard.
+let lastModality: 'keyboard' | 'pointer' = 'pointer';
+let modalityInstalled = false;
+export function installFocusModality() {
+  if (modalityInstalled || typeof window === 'undefined') return;
+  modalityInstalled = true;
+  const set = (event: KeyboardEvent | PointerEvent) => {
+    lastModality = event.type === 'keydown' ? 'keyboard' : 'pointer';
+  };
+  window.addEventListener('keydown', set, true);
+  window.addEventListener('pointerdown', set, true);
+}
+export function focusElement(target: HTMLElement) {
+  if (lastModality === 'keyboard') {
+    target.focus();
+    return;
+  }
+  const root = document.documentElement;
+  root.dataset.touchFocus = 'hidden';
+  try {
+    target.focus({preventScroll: true});
+  } finally {
+    delete root.dataset.touchFocus;
+  }
+}
+
 function focusTarget(focus?: string) {
   if (!focus) return;
   const controls = [...document.querySelectorAll<HTMLElement>('button[data-focus], input[data-focus]')];
@@ -65,7 +93,8 @@ function focusTarget(focus?: string) {
 export function restoreWorkspace(entry: Pick<Entry,'focus'|'scroll'>) {
   const main = document.getElementById('workspace');
   const target = focusTarget(entry.focus);
-  (target || main)?.focus({preventScroll:true});
+  const node = target || main;
+  if (node) focusElement(node);
   if (entry.scroll !== window.scrollY) window.scrollTo(0, entry.scroll);
 }
 

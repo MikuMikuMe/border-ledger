@@ -1,5 +1,6 @@
 import {memoryRecord,pulseSettings,type PulseEdit,type PulseForget,type PulseMemoryInput,type PulseSettings} from '../shared/pulse-preferences';
 import type {Route} from './ai-http-common';
+import {mirrorAiConsent} from './ai-store';
 import {analysisInputError} from './ai-input-error';
 import {isReviewStateConflict,reviewStateGuard} from './review-publication';
 import {LedgerAccessError} from './tenant-context';
@@ -55,12 +56,31 @@ function activeItem(current:PulseSettings,change:PulseEdit){
   validExpiry(expiresAt);
   return !itemId || current.memory.some(item=>item.itemId===itemId);
 }
+async function ocrRevision(route:Route,provider:string){
+  return route.db.prepare('SELECT revision FROM receipt_ocr_settings WHERE ledger_id=? AND user_id=? AND provider=?')
+    .bind(route.context.ledgerId,route.context.userId,provider).first<{revision:string}>();
+}
+async function revisionMatches(route:Route,provider:string,expectedRevision:string){
+  const ocr=await ocrRevision(route,provider);
+  return ocr?.revision===expectedRevision;
+}
+async function configurationDecision(route:Route,provider:string,expectedRevision:string,decision:PreferenceDecision):Promise<PreferenceDecision|null>{
+  const configuration=await pulseConfiguration(route,provider as never);
+  return configuration?.revision===expectedRevision?{...decision,configuration}:null;
+}
+async function prepareSharing(route:Route,change:PulseEdit,decision:PreferenceDecision):Promise<PreferenceDecision|null>{
+  const sharing=(change as Extract<PulseEdit,{sharing:unknown}>).sharing as {provider:string;configurationRevision:string};
+  if(sharing.provider==='azure')return await revisionMatches(route,'azure',sharing.configurationRevision)?decision:null;
+  // Receipt OCR for openai/anthropic has its own revision when there is no chat row.
+  if(await revisionMatches(route,sharing.provider,sharing.configurationRevision))
+    return await configurationDecision(route,sharing.provider,sharing.configurationRevision,decision)??decision;
+  return configurationDecision(route,sharing.provider,sharing.configurationRevision,decision);
+}
 async function prepareEdit(route:Route,change:PulseEdit,current:PulseSettings):Promise<PreferenceDecision|null>{
   if(!activeItem(current,change)) return null;
   const decision={kind:'local',disclosure:change} as const;
   if(!('sharing' in change)) return decision;
-  const configuration=await pulseConfiguration(route,change.sharing.provider);
-  return configuration?.revision===change.sharing.configurationRevision?{...decision,configuration}:null;
+  return prepareSharing(route,change,decision);
 }
 async function prepareForget({db,context}:Route,change:PulseForget):Promise<PreferenceDecision|null>{
   const decision={kind:'local',disclosure:change} as const;
@@ -82,13 +102,23 @@ function memoryGuard({itemId,expiresAt}:PulseMemoryInput):Guard{
   return {sql:`SELECT count(*) FROM pulse_memory WHERE ${scope} AND expires_at>unixepoch()
     HAVING count(*)<64 AND ?>unixepoch()`,bindings:[expiresAt]};
 }
+function ocrSharingGuard(provider:string,revision:string):Guard{
+  return {sql:`SELECT 1 FROM receipt_ocr_settings WHERE ${scope} AND provider=? AND revision=?`,bindings:[provider,revision]};
+}
 function sharingGuard(provider:string,{endpoint,model,ciphertext,iv,revision}:NonNullable<PreferenceDecision['configuration']>):Guard{
   return {sql:`SELECT 1 FROM ai_credentials WHERE ${scope} AND provider=? AND revision=?
     AND endpoint=? AND model=? AND ciphertext=? AND iv=?`,bindings:[provider,revision,endpoint,model,ciphertext,iv]};
 }
-function unchangedItem(decision:PreferenceDecision):Guard|null{
+function sharingItem(decision:PreferenceDecision):Guard|null{
+  const {disclosure:change}=decision;
+  if(!('sharing' in change))return null;
+  if(!decision.configuration)return ocrSharingGuard(change.sharing.provider,change.sharing.configurationRevision);
+  return sharingGuard(change.sharing.provider,decision.configuration);
+}
+function unchangedItem(route:Route,decision:PreferenceDecision):Guard|null{
+  const sharing=sharingItem(decision);
+  if(sharing)return sharing;
   const {disclosure:change,fingerprint}=decision;
-  if('sharing' in change && decision.configuration) return sharingGuard(change.sharing.provider,decision.configuration);
   if('itemId' in change && fingerprint){
     return {sql:`SELECT 1 FROM pulse_memory WHERE ${scope} AND item_id=? AND revision=? AND created_at=? AND value_json=?`,
       bindings:[change.itemId,fingerprint.revision,fingerprint.created_at,fingerprint.value_json]};
@@ -97,8 +127,9 @@ function unchangedItem(decision:PreferenceDecision):Guard|null{
   if('useItem' in change) return {sql:`SELECT 1 FROM pulse_memory WHERE ${scope} AND item_id=? AND expires_at>unixepoch()`,bindings:[change.useItem]};
   return null;
 }
-export function preferenceGuard({context}:Route,decision:PreferenceDecision,guard:Guard):Guard{
-  const item=unchangedItem(decision);
+export function preferenceGuard(route:Route,decision:PreferenceDecision,guard:Guard):Guard{
+  const {context}=route;
+  const item=unchangedItem(route,decision);
   if(!item) return guard;
   return {sql:guard.sql+' AND EXISTS ('+item.sql+')',
     bindings:[...guard.bindings,context.ledgerId,context.userId,...item.bindings]};
@@ -128,7 +159,7 @@ function editStatements(route:Route,change:PulseEdit){
     return [profile,db.prepare(`INSERT INTO pulse_sharing(ledger_id,user_id,provider,configuration_revision,merchant_summary,transaction_details)
       VALUES(?,?,?,?,?,?) ON CONFLICT(ledger_id,user_id,provider) DO UPDATE SET configuration_revision=excluded.configuration_revision,
       merchant_summary=excluded.merchant_summary,transaction_details=excluded.transaction_details`)
-      .bind(...ids,provider,configurationRevision,Number(merchantSummary),Number(transactionDetails))];
+      .bind(...ids,provider,configurationRevision,Number(merchantSummary),Number(transactionDetails)),...mirrorAiConsent(db,route.context,change.sharing)];
   }
   if('useItem' in change) return [profile,db.prepare(`UPDATE pulse_memory SET last_used_at=unixepoch() WHERE ${scope} AND item_id=?`).bind(...ids,change.useItem)];
   if('remember' in change) return [profile,db.prepare(`DELETE FROM pulse_memory WHERE ${scope} AND expires_at<=unixepoch()`).bind(...ids),

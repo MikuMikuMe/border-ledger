@@ -68,6 +68,8 @@ beforeEach(async()=>{
   outgoing.mockClear();
   vi.stubGlobal('fetch',outgoing);
   expect((await request('web',provider,'/analysis/configuration','PUT')).status).toBe(200);
+  // The saved one-time consent for this provider (the preview also confirms it).
+  await db.prepare("INSERT OR REPLACE INTO pulse_sharing SELECT ledger_id,user_id,provider,revision,1,1 FROM ai_credentials").run();
 });
 afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks();});
 
@@ -187,7 +189,8 @@ describe('Pulse authority failure',()=>{
     expect((await request('web',approval)).status).toBe(409);
     const next=await reviewed('owner',text);
     await fixture.db.prepare("UPDATE ai_credentials SET endpoint='https://invalid.example/'").run();
-    expect((await request('owner',next)).status).toBe(409);
+    // The key replacement also deleted the saved consent, so the confirm refuses the send.
+    expect((await request('owner',next)).status).toBe(400);
     await unchanged(3); // Both the key replacement and endpoint edit invalidate approvals.
   });
 });

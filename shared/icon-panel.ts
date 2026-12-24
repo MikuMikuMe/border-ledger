@@ -68,8 +68,8 @@ export function panelActions(editor:IconGeneration,text:Copy,custom:boolean):Pan
       ...custom?[{label:text('Delete custom icon'),run:()=>editor.remove()}]:[],
     ],
     delete:[{label:text('Delete custom icon'),run:()=>void editor.use()},keep],
-    concept:[{label:text('Review request'),run:()=>void editor.preview(),primary:true,disabled:!editor.concept.trim()},keep],
-    review:[{label:text('Approve once'),run:()=>void editor.confirm(),primary:true},keep],
+    concept:[{label:text('Send to OpenAI'),run:()=>void editor.preview(),primary:true,disabled:!editor.concept.trim()},keep],
+    review:[{label:text('Send to OpenAI'),run:()=>void editor.confirm(),primary:true},keep],
     previewing:[stop],waiting:[stop],result:[use,retry,keep],error:[retry,keep],saving:[],
   };
   return actions[editor.stage];

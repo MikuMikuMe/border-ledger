@@ -5,3 +5,8 @@ export function requireBudgetPreview(mode: string, {budgetRevision = -1}: {budge
     throw new Error('Budget analysis needs an updated server. Your plan is still available in Budget.');
   }
 }
+
+/** Whether an analysis may be sent without asking. Payments need the whole consent, totals only the older yes to this company. */
+export function mayAnalyze({sharingConfirmed,detailsAllowed}:{sharingConfirmed:boolean;detailsAllowed?:boolean},detail:boolean){
+  return sharingConfirmed&&(!detail||Boolean(detailsAllowed));
+}

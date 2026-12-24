@@ -218,9 +218,150 @@ function showMutationStatus(action: string, status: string) {
   return action !== 'csv-preview' || !['saving', 'completed'].includes(status);
 }
 
-export function WealthScreen({ dark, service, isFocused = true }: Props) {
+type WealthSupportState={
+  quoteSettings:WealthWireSnapshot['quote']|null;
+  bankTransactions:WealthBankTransaction[];
+  bankAccounts:WealthBankAccount[];
+  investmentEvents:WealthEventRow[]|null;
+  investmentEventsError:string;
+};
+function useWealthSupport(service:WealthService){
+  const detailService=service;
+  const [quoteSettings,setQuoteSettings]=useState<WealthWireSnapshot['quote']|null>(null);
+  const [bankTransactions,setBankTransactions]=useState<WealthBankTransaction[]>([]);
+  const [bankAccounts,setBankAccounts]=useState<WealthBankAccount[]>([]);
+  const [investmentEvents,setInvestmentEvents]=useState<WealthEventRow[]|null>(null);
+  const [investmentEventsError,setInvestmentEventsError]=useState('');
+  const quoteRequest=useRef(0),quoteReceiptError=useRef<string|null>(null);
+  const bankTransactionsRequest=useRef(0),bankAccountsRequest=useRef(0),investmentEventsRequest=useRef(0);
+  const refreshQuoteSettings=()=>{
+    const readQuoteSettings=detailService.readQuoteSettings;if(!readQuoteSettings)return;
+    const request=quoteRequest.current+1;quoteRequest.current=request;
+    void readQuoteSettings().then(raw=>{
+      if(quoteRequest.current===request)setQuoteSettings({...decodeWealthQuoteSettings(raw),error:quoteReceiptError.current});
+    }).catch(()=>{});
+  };
+  const refreshBankTransactions=()=>{
+    const readBankTransactions=detailService.readBankTransactions;if(!readBankTransactions)return;
+    const request=bankTransactionsRequest.current+1;bankTransactionsRequest.current=request;
+    void readBankTransactions().then(rows=>{if(bankTransactionsRequest.current===request)setBankTransactions(rows);})
+      .catch(()=>{if(bankTransactionsRequest.current===request)setBankTransactions([]);});
+  };
+  const applyQuoteReceipt=(operation:Operation|null)=>{
+    quoteReceiptError.current=decodeQuoteReceiptError(operation?.resultId??null);
+    setQuoteSettings(previous=>previous?{...previous,error:quoteReceiptError.current}:previous);
+  };
+  const refreshBankAccounts=()=>{
+    const readBankAccounts=detailService.readBankAccounts;if(!readBankAccounts)return;
+    const request=bankAccountsRequest.current+1;bankAccountsRequest.current=request;
+    void readBankAccounts().then(rows=>{if(bankAccountsRequest.current===request)setBankAccounts(rows);})
+      .catch(()=>{if(bankAccountsRequest.current===request)setBankAccounts([]);});
+  };
+  const refreshInvestmentEvents=()=>{
+    const readEvents=detailService.readEvents;if(!readEvents)return;
+    const request=investmentEventsRequest.current+1;investmentEventsRequest.current=request;
+    void readEvents(null).then(raw=>{
+      if(investmentEventsRequest.current===request){setInvestmentEvents(decodeWealthEvents(raw)??[]);setInvestmentEventsError('');}
+    }).catch(()=>{if(investmentEventsRequest.current===request)setInvestmentEventsError('Event history is unavailable.');});
+  };
+  return {quoteSettings,bankTransactions,bankAccounts,investmentEvents,investmentEventsError,refreshQuoteSettings,refreshBankTransactions,refreshBankAccounts,refreshInvestmentEvents,applyQuoteReceipt};
+}
+type WealthDetailState={
+  detailBody:string|null;investmentDetail:WealthInvestmentDetail|null;detailLoading:boolean;detailError:string;
+  detailOpen:boolean;loadInvestmentDetail(input:{body:string}):void;closeInvestmentDetail():void;clearInvestmentDetail():void;
+};
+function useInvestmentDetail(service:WealthService):WealthDetailState{
+  const [investmentDetail,setInvestmentDetail]=useState<WealthInvestmentDetail|null>(null);
+  const [detailLoading,setDetailLoading]=useState(false);
+  const [detailError,setDetailError]=useState('');
+  const [detailBody,setDetailBody]=useState<string|null>(null);
+  const detailRequest=useRef(0);
+  const detailOpen=Boolean(detailBody||investmentDetail||detailLoading||detailError);
+  const closeInvestmentDetail=()=>{
+    detailRequest.current+=1;setDetailBody(null);setInvestmentDetail(null);setDetailError('');setDetailLoading(false);
+  };
+  const clearInvestmentDetail=()=>{setInvestmentDetail(null);};
+  const loadInvestmentDetail=({body}:{body:string})=>{
+    const target=detailTarget({body});if(!target)return;
+    const readEvents=service.readEvents;
+    if(!readEvents){setDetailError('Event history is unavailable. Retry after refreshing the Wealth report.');return;}
+    const readValuations=service.readValuations;
+    if(!readValuations){setDetailError('Dated value history is unavailable. Retry after refreshing the Wealth report.');return;}
+    const request=detailRequest.current+1;detailRequest.current=request;
+    setDetailBody(body);setDetailError('');setDetailLoading(true);
+    void Promise.all([readEvents(target.accountId),readValuations(target.accountId)])
+      .then(([events,valuations])=>{
+        if(detailRequest.current!==request)return;
+        setInvestmentDetail({accountId:target.accountId,instrumentKey:target.instrumentKey,events:decodeWealthEvents(events)??[],valuations:decodeWealthValuations(valuations)});
+      })
+      .catch(()=>{if(detailRequest.current===request)setDetailError('History could not be loaded. Retry to fetch server events and dated values.');})
+      .finally(()=>{if(detailRequest.current===request)setDetailLoading(false);});
+  };
+  return {detailBody,investmentDetail,detailLoading,detailError,detailOpen,loadInvestmentDetail,closeInvestmentDetail,clearInvestmentDetail};
+}
+type WealthCsvStateHook={
+  csvPreview:WealthCsvState|null;csvSourceOperationId:string|null;pendingCsvImport:{current:string|null};
+  startCsvImport():void;remapCsv(mapping:WealthCsvMapping):void;saveCsvTemplate():void;clearCsvPreview():void;applyPreview(raw:string):void;
+};
+function useWealthCsv(controller:WealthController,setMutationAction:(value:string)=>void):WealthCsvStateHook{
+  const [csvPreview,setCsvPreview]=useState<WealthCsvState|null>(null);
+  const [csvSourceOperationId,setCsvSourceOperationId]=useState<string|null>(null);
+  const pendingCsvImport=useRef<string|null>(null);
+  const startCsvImport=()=>{
+    const id=operationId();setMutationAction('csv-preview');pendingCsvImport.current=id;
+    void controller.importCsv({operationId:id}).then(raw=>{
+      if(pendingCsvImport.current!==id)return;
+      if(raw){pendingCsvImport.current=null;setCsvSourceOperationId(id);setCsvPreview(decodeWealthCsvPreview(raw));}
+      else if(controller.mutation.current().status!=='reconciliation_required'){pendingCsvImport.current=null;}
+    });
+  };
+  const remapCsv=(mapping:WealthCsvMapping)=>{
+    const source=csvSourceOperationId,operation=operationId();if(!source)return;
+    setMutationAction('csv-preview');pendingCsvImport.current=operation;
+    void controller.remapCsv({sourceOperationId:source,operationId:operation,mapping}).then(raw=>{
+      if(pendingCsvImport.current!==operation)return;
+      pendingCsvImport.current=null;
+      if(raw)setCsvPreview(decodeWealthCsvPreview(raw));
+    });
+  };
+  const saveCsvTemplate=()=>{setMutationAction('csv-template');void controller.saveCsvTemplate({operationId:operationId()});};
+  const clearCsvPreview=()=>setCsvPreview(null);
+  const applyPreview=(raw:string)=>{pendingCsvImport.current=null;setCsvPreview(decodeWealthCsvPreview(raw));};
+  return {csvPreview,csvSourceOperationId,pendingCsvImport,startCsvImport,remapCsv,saveCsvTemplate,clearCsvPreview,applyPreview};
+}
+function WealthMutationStatus({dark,action,status,writeError}:{dark:boolean;action:string;status:string;writeError:string|null}){
   const {t:translateUi}=useMobileLanguage();
-
+  const colors=palette(dark);
+  return <>
+    {writeError?<Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.mutation,{color:colors.error}]}>{translateUi("Wealth save could not be applied:")} {writeError}</Text>:null}
+    {showMutationStatus(action,status)?<Text accessibilityLiveRegion="polite" style={[styles.mutation,{color:status==='completed'?colors.accent:colors.error}]}>{mutationStatusText(translateUi,status)}</Text>:null}
+  </>;
+}
+function mutationStatusText(t:ReturnType<typeof useMobileLanguage>['t'],status:string){
+  if(status==='saving')return t("Saving Wealth change…");
+  if(status==='completed')return t("Saved. Refreshing server-calculated Wealth…");
+  return t("Wealth action {value1}. Review the current report before retrying.",{value1:String(status.replaceAll('_',' '))});
+}
+function WealthEmpty({dark,phase,message,fallback,retry}:{dark:boolean;phase:string;message:string|null;fallback:string;retry():void}){
+  if(phase==='loading')return <WealthLoading dark={dark}/>;
+  return <View accessibilityLiveRegion="polite"><WealthError dark={dark} message={message??fallback} onRetry={retry}/></View>;
+}
+function WealthTabContent(props:{
+  dark:boolean;selected:WealthView;data:WealthWireSnapshot;
+  support:WealthSupportState;detail:WealthDetailState;csv:WealthCsvStateHook;
+  summarised:{periodStart:string;periodEnd:string;periodError:string;investmentOperation:string|undefined};
+  onPeriod(start:string,end:string):void;onAction(action:string,body?:string,draftId?:string):void;onRetryEvents():void;
+  service:WealthService;
+}){
+  const {dark,selected,data,support,detail,csv,summarised,onPeriod,onAction,onRetryEvents,service}=props;
+  if(selected==='overview')return <WealthOverview dark={dark} data={data} onAction={onAction}/>;
+  if(selected==='cash-flow')return <WealthCashFlow dark={dark} data={data} periodStart={summarised.periodStart} periodEnd={summarised.periodEnd} periodError={summarised.periodError} onPeriod={onPeriod} onAction={onAction}/>;
+  return <WealthInvestments dark={dark} data={data} revision={data.revision} events={support.investmentEvents??data.events} eventsError={support.investmentEventsError} bankAccounts={support.bankAccounts} bankTransactions={support.bankTransactions} quote={support.quoteSettings??data.quote} csv={csv.csvPreview??data.csv} csvSourceOperationId={csv.csvSourceOperationId} detail={detail.investmentDetail} detailError={detail.detailError} detailLoading={detail.detailLoading} operation={summarised.investmentOperation} onCsvImport={service.startCsvImport?csv.startCsvImport:undefined} onCsvRemap={service.startCsvRemap?csv.remapCsv:undefined} onCsvTemplate={service.startCsvTemplate?csv.saveCsvTemplate:undefined} onRetryDetail={()=>{if(detail.detailBody)detail.loadInvestmentDetail({body:detail.detailBody});}} onRetryEvents={onRetryEvents} onCloseDetail={detail.closeInvestmentDetail} onAction={onAction}/>;
+}
+export function WealthScreen({ dark, service, isFocused = true }: Props) {
+  const detailService=service??nativeWealthService;
+  const support=useWealthSupport(detailService);
+  const detail=useInvestmentDetail(detailService);
   const [, render] = useReducer((value: number) => value + 1, 0);
   const ports = useMemo(() => portsFor(service), [service]);
   const controller = useMemo(() => new WealthController(ports, render), [ports]);
@@ -229,118 +370,30 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const [periodEnd, setPeriodEnd] = useState('');
   const [periodError, setPeriodError] = useState('');
   const [investmentOperation, setInvestmentOperation] = useState<string | undefined>();
-  const [quoteSettings, setQuoteSettings] = useState<WealthWireSnapshot['quote'] | null>(null);
-  const [investmentDetail, setInvestmentDetail] = useState<WealthInvestmentDetail | null>(null);
-  const [bankTransactions, setBankTransactions] = useState<WealthBankTransaction[]>([]);
-  const [bankAccounts, setBankAccounts] = useState<WealthBankAccount[]>([]);
-  const [investmentEvents, setInvestmentEvents] = useState<WealthEventRow[] | null>(null);
-  const [investmentEventsError, setInvestmentEventsError] = useState('');
-  const [detailLoading, setDetailLoading] = useState(false);
   const [mutationAction, setMutationAction] = useState('');
-  const [csvPreview, setCsvPreview] = useState<WealthCsvState | null>(null);
-  const [csvSourceOperationId, setCsvSourceOperationId] = useState<string | null>(null);
-  const [detailError, setDetailError] = useState('');
   const [writeError, setWriteError] = useState<string | null>(null);
-  const [detailBody, setDetailBody] = useState<string | null>(null);
-  const detailService = service ?? nativeWealthService;
-  const detailRequest = useRef(0);
-  const quoteRequest = useRef(0);
-  const quoteReceiptError = useRef<string | null>(null);
-  const bankTransactionsRequest = useRef(0);
-  const bankAccountsRequest = useRef(0);
-  const investmentEventsRequest = useRef(0);
-  const pendingCsvImport = useRef<string | null>(null);
+  const csv=useWealthCsv(controller,setMutationAction);
+  const pendingCsvImport=csv.pendingCsvImport;
   const operationIdentities = useRef(new DraftOperationIdentityRegistry());
-
-  const closeInvestmentDetail = () => {
-    detailRequest.current += 1;
-    setDetailBody(null);
-    setInvestmentDetail(null);
-    setDetailError('');
-    setDetailLoading(false);
-  };
-  const detailOpen = Boolean(detailBody || investmentDetail || detailLoading || detailError);
-
-  const refreshQuoteSettings = () => {
-    const readQuoteSettings = detailService.readQuoteSettings;
-    if (!readQuoteSettings) return;
-    const request = quoteRequest.current + 1;
-    quoteRequest.current = request;
-    void readQuoteSettings().then(raw => {
-      if (quoteRequest.current === request) setQuoteSettings({ ...decodeWealthQuoteSettings(raw), error: quoteReceiptError.current });
-    }).catch(() => { /* The report remains usable when quote settings are unavailable. */ });
-  };
-
-  const refreshBankTransactions = () => {
-    const readBankTransactions = detailService.readBankTransactions;
-    if (!readBankTransactions) return;
-    const request = bankTransactionsRequest.current + 1;
-    bankTransactionsRequest.current = request;
-    void readBankTransactions().then(rows => {
-      if (bankTransactionsRequest.current === request) setBankTransactions(rows);
-    }).catch(() => {
-      if (bankTransactionsRequest.current === request) setBankTransactions([]);
-    });
-  };
-
-  const applyQuoteReceipt = (operation: Operation | null) => {
-    quoteReceiptError.current = decodeQuoteReceiptError(operation?.resultId ?? null);
-    setQuoteSettings(previous => previous ? { ...previous, error: quoteReceiptError.current } : previous);
-  };
-
-  const refreshBankAccounts = () => {
-    const readBankAccounts = detailService.readBankAccounts;
-    if (!readBankAccounts) return;
-    const request = bankAccountsRequest.current + 1;
-    bankAccountsRequest.current = request;
-    void readBankAccounts().then(rows => {
-      if (bankAccountsRequest.current === request) setBankAccounts(rows);
-    }).catch(() => {
-      if (bankAccountsRequest.current === request) setBankAccounts([]);
-    });
-  };
-
-  const refreshInvestmentEvents = () => {
-    const readEvents = detailService.readEvents;
-    if (!readEvents) return;
-    const request = investmentEventsRequest.current + 1;
-    investmentEventsRequest.current = request;
-    void readEvents(null).then(raw => {
-      if (investmentEventsRequest.current === request) { setInvestmentEvents(decodeWealthEvents(raw) ?? []); setInvestmentEventsError(''); }
-    }).catch(() => {
-      if (investmentEventsRequest.current === request) setInvestmentEventsError('Event history is unavailable.');
-    });
-  };
+  const detailOpen=detail.detailOpen;
+  const refreshInvestmentEvents=support.refreshInvestmentEvents;
 
   useEffect(() => {
     void controller.start();
-    refreshQuoteSettings();
-    refreshBankTransactions();
-    refreshBankAccounts();
-    refreshInvestmentEvents();
+    support.refreshQuoteSettings();support.refreshBankTransactions();support.refreshBankAccounts();support.refreshInvestmentEvents();
     const resume = AppState.addEventListener('change', state => {
       if (state !== 'active') return;
       if (controller.mutation.current().status !== 'saving') void controller.recover();
       void controller.load();
-      refreshQuoteSettings();
-      refreshBankTransactions();
-      refreshBankAccounts();
-      refreshInvestmentEvents();
+      support.refreshQuoteSettings();support.refreshBankTransactions();support.refreshBankAccounts();support.refreshInvestmentEvents();
     });
     return () => { resume.remove(); controller.dispose(); };
   }, [controller]);
 
   useEffect(() => {
     if (!detailOpen) return;
-    if (!isFocused) {
-      closeInvestmentDetail();
-      return undefined;
-    }
-    // Subscribe after the shell so Back closes the active detail first.
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      closeInvestmentDetail();
-      return true;
-    });
+    if (!isFocused) { detail.closeInvestmentDetail(); return undefined; }
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { detail.closeInvestmentDetail(); return true; });
     return () => subscription.remove();
   }, [isFocused, detailOpen]);
 
@@ -352,8 +405,7 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
       if (!pending) return;
       void controller.resumeCsvImport({ operationId: pending }).then(raw => {
         if (!raw || pendingCsvImport.current !== pending) return;
-        pendingCsvImport.current = null;
-        setCsvPreview(decodeWealthCsvPreview(raw));
+        csv.applyPreview(raw);
       });
     });
     return () => subscription.remove();
@@ -368,77 +420,22 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   };
 
   const choosePeriod = (start: string, end: string) => {
-    setPeriodStart(start);
-    setPeriodEnd(end);
-    const error = validatePeriod({ start, end });
-    setPeriodError(error);
+    setPeriodStart(start);setPeriodEnd(end);
+    const error = validatePeriod({ start, end });setPeriodError(error);
     if (error) return;
     void controller.load({ view: 'cash-flow', asOf: end || null, periodStart: start || null, periodEnd: end || null });
   };
 
-  const loadInvestmentDetail = ({ body }: { body: string }) => {
-    const target = detailTarget({ body });
-    if (!target) return;
-    const readEvents = detailService.readEvents;
-    if (!readEvents) { setDetailError('Event history is unavailable. Retry after refreshing the Wealth report.'); return; }
-    const readValuations = detailService.readValuations;
-    if (!readValuations) { setDetailError('Dated value history is unavailable. Retry after refreshing the Wealth report.'); return; }
-    const request = detailRequest.current + 1;
-    detailRequest.current = request;
-    setDetailBody(body);
-    setDetailError('');
-    setDetailLoading(true);
-    void Promise.all([readEvents(target.accountId), readValuations(target.accountId)])
-      .then(([events, valuations]) => {
-        if (detailRequest.current !== request) return;
-        setInvestmentDetail({ accountId: target.accountId, instrumentKey: target.instrumentKey, events: decodeWealthEvents(events) ?? [], valuations: decodeWealthValuations(valuations) });
-      })
-      .catch(() => { if (detailRequest.current === request) setDetailError('History could not be loaded. Retry to fetch server events and dated values.'); })
-      .finally(() => { if (detailRequest.current === request) setDetailLoading(false); });
-  };
-
-  const startCsvImport = () => {
-    const id = operationId();
-    setMutationAction('csv-preview');
-    pendingCsvImport.current = id;
-    void controller.importCsv({ operationId: id }).then(raw => {
-      if (pendingCsvImport.current !== id) return;
-      if (raw) {
-        pendingCsvImport.current = null;
-        setCsvSourceOperationId(id);
-        setCsvPreview(decodeWealthCsvPreview(raw));
-      } else if (controller.mutation.current().status !== 'reconciliation_required') {
-        pendingCsvImport.current = null;
-      }
-    });
-  };
-
-  const remapCsv = (mapping: WealthCsvMapping) => {
-    const source = csvSourceOperationId;
-    const operation = operationId();
-    if (!source) return;
-    setMutationAction('csv-preview');
-    pendingCsvImport.current = operation;
-    void controller.remapCsv({ sourceOperationId: source, operationId: operation, mapping }).then(raw => {
-      if (pendingCsvImport.current !== operation) return;
-      pendingCsvImport.current = null;
-      if (raw) setCsvPreview(decodeWealthCsvPreview(raw));
-    });
-  };
-
-  const saveCsvTemplate = () => { setMutationAction('csv-template'); void controller.saveCsvTemplate({ operationId: operationId() }); };
-
   const onAction = (action: string, body?: string, draftId?: string) => {
     const routed = routeWealthAction({ command: { action, body, draftId }, routing: {
       refresh: () => { void controller.load(); },
-      clearCsv: () => setCsvPreview(null),
+      clearCsv: csv.clearCsvPreview,
       openEditor: operation => { setInvestmentOperation(operation); chooseView('investments'); },
-      openDetail: detail => { setInvestmentOperation(undefined); setInvestmentDetail(null); chooseView('investments'); if (detail) loadInvestmentDetail({ body: detail }); },
+      openDetail: bodyDetail => { setInvestmentOperation(undefined); detail.clearInvestmentDetail(); chooseView('investments'); if (bodyDetail) detail.loadInvestmentDetail({ body: bodyDetail }); },
     } });
     if (routed) return;
-    setMutationAction(action);
-    setInvestmentOperation(undefined);
-    writeWealthAction({ action, body, draftId, runtime: { controller, operationIdentities: operationIdentities.current, refreshQuoteSettings, applyQuoteReceipt, refreshInvestmentEvents, clearCsvPreview: () => setCsvPreview(null), setWriteError } });
+    setMutationAction(action);setInvestmentOperation(undefined);
+    writeWealthAction({ action, body, draftId, runtime: { controller, operationIdentities: operationIdentities.current, refreshQuoteSettings: support.refreshQuoteSettings, applyQuoteReceipt: support.applyQuoteReceipt, refreshInvestmentEvents, clearCsvPreview: csv.clearCsvPreview, setWriteError } });
   };
 
   const colors = palette(dark);
@@ -447,20 +444,20 @@ export function WealthScreen({ dark, service, isFocused = true }: Props) {
   const mutation = controller.mutation.current();
   useRouteRefresh(isFocused && !detailOpen && !investmentOperation && !mutation.blocked ? ()=>controller.load() : undefined);
   const message = controller.message();
-  const overviewCoverage = selected === 'overview' && state.phase === 'ready' && (data?.stale || data?.missingData?.length);
+  const overviewCoverage = selected === 'overview' && (state.phase === 'ready' || (state.phase === 'loading' && data !== null)) && (data?.stale || data?.missingData?.length);
   const retry = () => { void controller.load(); };
 
   return <View style={styles.root}>
     {message && data && !overviewCoverage ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.message, { color: colors.error }]}>{message}</Text> : null}
-    {!data && state.phase === 'loading' ? <WealthLoading dark={dark}/> : null}
-    {!data && state.phase !== 'loading' ? <View accessibilityLiveRegion="polite"><WealthError dark={dark} message={state.message ?? message} onRetry={retry}/></View> : null}
+    {!data ? <WealthEmpty dark={dark} phase={state.phase} message={state.message ?? message} fallback={message} retry={retry}/> : null}
     {data ? <>
       <WealthTabs dark={dark} selected={selected} onSelect={chooseView}/>
-      {selected === 'overview' ? <WealthOverview dark={dark} data={data} onAction={onAction}/> : null}
-      {selected === 'investments' ? <WealthInvestments dark={dark} data={data} revision={data.revision} events={investmentEvents ?? data.events} eventsError={investmentEventsError} bankAccounts={bankAccounts} bankTransactions={bankTransactions} quote={quoteSettings ?? data.quote} csv={csvPreview ?? data.csv} csvSourceOperationId={csvSourceOperationId} detail={investmentDetail} detailError={detailError} detailLoading={detailLoading} operation={investmentOperation} onCsvImport={detailService.startCsvImport ? startCsvImport : undefined} onCsvRemap={detailService.startCsvRemap ? remapCsv : undefined} onCsvTemplate={detailService.startCsvTemplate ? saveCsvTemplate : undefined} onRetryDetail={() => { if (detailBody) loadInvestmentDetail({ body: detailBody }); }} onRetryEvents={refreshInvestmentEvents} onCloseDetail={closeInvestmentDetail} onAction={onAction}/> : null}
-      {selected === 'cash-flow' ? <WealthCashFlow dark={dark} data={data} periodStart={periodStart} periodEnd={periodEnd} periodError={periodError} onPeriod={choosePeriod} onAction={onAction}/> : null}
-      {writeError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.mutation, { color: colors.error }]}>{translateUi("Wealth save could not be applied:")} {writeError}</Text> : null}
-      {showMutationStatus(mutationAction, mutation.status) ? <Text accessibilityLiveRegion="polite" style={[styles.mutation, { color: mutation.status === 'completed' ? colors.accent : colors.error }]}>{mutation.status === 'saving' ? translateUi("Saving Wealth change…") : mutation.status === 'completed' ? translateUi("Saved. Refreshing server-calculated Wealth…") : translateUi("Wealth action {value1}. Review the current report before retrying.", {value1: String(mutation.status.replaceAll('_', ' '))})}</Text> : null}
+      <WealthTabContent dark={dark} selected={selected} data={data}
+        support={{quoteSettings:support.quoteSettings,bankTransactions:support.bankTransactions,bankAccounts:support.bankAccounts,investmentEvents:support.investmentEvents,investmentEventsError:support.investmentEventsError}}
+        detail={detail} csv={csv}
+        summarised={{periodStart,periodEnd,periodError,investmentOperation}}
+        onPeriod={choosePeriod} onAction={onAction} onRetryEvents={refreshInvestmentEvents} service={detailService}/>
+      <WealthMutationStatus dark={dark} action={mutationAction} status={mutation.status} writeError={writeError}/>
     </> : null}
   </View>;
 }

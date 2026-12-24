@@ -20,15 +20,37 @@ type Guard = ReturnType<typeof financialAuthorityPredicate>;
 const stale = (code='preview_changed') => json({code,message:'This change was not accepted. Refresh, check the details, then try again.'},409);
 const digest = (value:string) => hashBytes(new TextEncoder().encode(value));
 
-function parseText(value:unknown):PulseText {
-  if((value as Fields).purchase!==undefined){
-    const {provider,purchase}=fields(value,['kind','provider','purchase']);
-    if(provider!=='openai'||!merchantFragment(purchase))invalidPreference();
-    return {kind:'text',provider,purchase};
-  }
+type TextWithPurchase={kind:'text';provider:Extract<PulseText,{purchase:string}>['provider'];purchase:string};
+type TextWithPeriod={kind:'text';provider:Extract<PulseText,{from:string}>['provider'];from:string;to:string;ask?:PulseText extends {ask:unknown}?never:never};
+function hasPurchase(value:Fields){
+  return value.purchase!==undefined;
+}
+function parsePurchaseText(value:unknown):TextWithPurchase {
+  const {provider,purchase}=fields(value,['kind','provider','purchase']);
+  if(provider!=='openai'||!merchantFragment(purchase))invalidPreference();
+  return {kind:'text',provider,purchase};
+}
+function optionalAsk(ask:unknown,from:string,to:string){
+  return ask===undefined?{}:{ask:parseQuestion(ask,from,to)};
+}
+function chatProvider(provider:unknown){
+  const chat=pulseProvider(provider);
+  if(chat==='azure')invalidPreference();
+  return chat;
+}
+function stringField(value:unknown){
+  if(typeof value!=='string')invalidPreference();
+  return value;
+}
+function parseChatText(value:unknown):PulseText {
   const {provider,from,to,ask}=fields(value,['kind','provider','from','to','ask']);
-  if(typeof from!=='string' || typeof to!=='string') invalidPreference();
-  return {kind:'text',provider:pulseProvider(provider),from,to,...(ask===undefined?{}:{ask:parseQuestion(ask,from,to)})};
+  const fromText=stringField(from);
+  const toText=stringField(to);
+  const chat=chatProvider(provider);
+  return {kind:'text',provider:chat,from:fromText,to:toText,...optionalAsk(ask,fromText,toText)};
+}
+function parseText(value:unknown):PulseText {
+  return hasPurchase(value as Fields)?parsePurchaseText(value):parseChatText(value);
 }
 const changeParsers:Record<string,(value:unknown)=>PulseChange>={
   tool:parsePulseTool,
@@ -61,14 +83,24 @@ function identityGuard({context,web}:Route):Guard {
     bindings:[context.userId,web.issuer,web.subject,web.expiresAt??null,web.expiresAt??null]};
 }
 
+type WriteAuthority='ledger:review'|'preferences:write';
+function writeAuthority(operation:unknown):WriteAuthority{
+  return operation==='confirm'?'ledger:review':'preferences:write';
+}
+function combineGuards(left:Guard,right:Guard):Guard{
+  return {sql:`${left.sql} AND ${right.sql}`,bindings:[...left.bindings,...right.bindings]};
+}
+function isReadOrPreview(operation:unknown){
+  return operation==='read'||operation==='preview';
+}
 function authority(route:Route,operation:unknown):Guard {
   const {context}=route;
   const read=financialAuthorityPredicate(context,'ledger:read');
   const identity=identityGuard(route);
-  const guard={sql:`${read.sql} AND ${identity.sql}`,bindings:[...read.bindings,...identity.bindings]};
-  if(operation==='read' || operation==='preview') return guard;
-  const write=financialAuthorityPredicate(context,operation==='confirm'?'ledger:review':'preferences:write');
-  return {sql:guard.sql+' AND '+write.sql,bindings:[...guard.bindings,...write.bindings]};
+  const guard=combineGuards(read,identity);
+  if(isReadOrPreview(operation)) return guard;
+  const write=financialAuthorityPredicate(context,writeAuthority(operation));
+  return combineGuards(guard,write);
 }
 
 async function prepare(route:Route,change:PulseChange,current:PulseSettings) {
@@ -81,18 +113,34 @@ async function prepare(route:Route,change:PulseChange,current:PulseSettings) {
 }
 type Decision=NonNullable<Awaited<ReturnType<typeof prepare>>>;
 
-function decisionGuard(route:Route,guard:Guard,review:{decision:Decision;current:PulseSettings;expiresAt:number}):Guard {
-  const {decision,current,expiresAt}=review;
-  const {ledgerId,userId}=route.context;
-  const sql=`${guard.sql} AND unixepoch()<? AND EXISTS (
+type DecisionReview={decision:Decision;current:PulseSettings;expiresAt:number};
+function snapshotSql(guardSql:string){
+  return `${guardSql} AND unixepoch()<? AND EXISTS (
     SELECT 1 FROM (SELECT 1) LEFT JOIN pulse_settings ON ledger_id=? AND user_id=?
     WHERE COALESCE(revision,1)=? AND COALESCE(forget_generation,0)=?)`;
-  const snapshot={sql,bindings:[...guard.bindings,expiresAt,ledgerId,userId,current.revision,current.forgetGeneration]};
-  if(decision.kind==='local')return preferenceGuard(route,decision,snapshot);
-  const provider=providerGuard(route,decision,snapshot);
-  if(decision.kind!=='tool')return provider;
+}
+function snapshotGuard(route:Route,guard:Guard,review:DecisionReview):Guard{
+  const {current,expiresAt}=review;
+  const {ledgerId,userId}=route.context;
+  return {sql:snapshotSql(guard.sql),bindings:[...guard.bindings,expiresAt,ledgerId,userId,current.revision,current.forgetGeneration]};
+}
+function toolGuard(route:Route,provider:Guard,decision:Extract<Decision,{kind:'tool'}>):Guard{
+  const {ledgerId}=route.context;
   const {target,offer}=decision.fingerprint;
   return offerGuard(iconGuard(provider,ledgerId,target),ledgerId,offer);
+}
+function isLocalDecision(decision:Decision){
+  return decision.kind==='local';
+}
+function isToolDecision(decision:Decision){
+  return decision.kind==='tool';
+}
+function decisionGuard(route:Route,guard:Guard,review:DecisionReview):Guard {
+  const {decision}=review;
+  const snapshot=snapshotGuard(route,guard,review);
+  if(isLocalDecision(decision))return preferenceGuard(route,decision,snapshot);
+  const provider=providerGuard(route,decision,snapshot);
+  return isToolDecision(decision)?toolGuard(route,provider,decision):provider;
 }
 
 async function sign(request:Request,{context,sessionKey}:Route,binding:{current:PulseSettings;decision:Decision;nonce:string;expiresAt:number}) {
@@ -140,6 +188,15 @@ function reviewAuthority(route:Route,change:PulseChange,operation:unknown){
   return authority(route,search?'confirm':operation);
 }
 
+function isAskChange(change:PulseChange){
+  return change.kind==='text'&&!!change.ask;
+}
+function standardConfirmation(){
+  return {rejection:'preview_changed',prepareDecision:prepare};
+}
+function askConfirmation(){
+  return {rejection:'ask_not_sent',prepareDecision:prepareAskConfirmation};
+}
 async function prepareAskConfirmation(route:Route,change:PulseChange,current:PulseSettings){
   try{return await prepare(route,change,current);}
   catch(error){
@@ -149,34 +206,53 @@ async function prepareAskConfirmation(route:Route,change:PulseChange,current:Pul
 }
 
 function confirmationPolicy(change:PulseChange,proof:PulseProof|null){
-  const question=change.kind==='text' && change.ask;
-  if(proof && question){
-    return {rejection:'ask_not_sent',prepareDecision:prepareAskConfirmation};
-  }
-  return {rejection:'preview_changed',prepareDecision:prepare};
+  return proof&&isAskChange(change)?askConfirmation():standardConfirmation();
 }
 
+type DecisionBinding={current:PulseSettings;decision:Decision;nonce:string;expiresAt:number};
+type ProofDeadline={nonce:string;expiresAt:number};
+type DecisionContext={request:Request;route:Route;binding:DecisionBinding;snapshot:Guard;previewHash:string;now:number};
+type ConfirmationContext=DecisionContext&{proof:PulseProof;rejection:string};
+function proofDeadline(proof:PulseProof|null,now:number):ProofDeadline{
+  const {expiresAt=now+300,nonce=crypto.randomUUID()}=proof??{};
+  return {expiresAt,nonce};
+}
+function bindingFor(current:PulseSettings,decision:Decision,deadline:ProofDeadline):DecisionBinding{
+  return {current,decision,nonce:deadline.nonce,expiresAt:deadline.expiresAt};
+}
+function previewResponse(route:Route,deadline:ProofDeadline,previewHash:string,decision:Decision){
+  return success({version:1,operation:'preview',userId:route.context.userId,ledgerId:route.context.ledgerId,proof:{nonce:deadline.nonce,expiresAt:deadline.expiresAt,previewHash},disclosure:decision.disclosure});
+}
+async function activeSnapshot(route:Route,snapshot:Guard){
+  return route.db.prepare(`SELECT 1 WHERE ${snapshot.sql}`).bind(...snapshot.bindings).first();
+}
+async function previewDecision(context:DecisionContext){
+  const {route,binding,snapshot,previewHash,now}=context;
+  if(binding.expiresAt<=now) return stale();
+  if(!await activeSnapshot(route,snapshot)) return stale();
+  return previewResponse(route,binding,previewHash,binding.decision);
+}
+async function confirmDecision(context:ConfirmationContext){
+  const {request,binding,snapshot,proof,previewHash,rejection}=context;
+  if(proof.previewHash!==previewHash) return stale(rejection);
+  return apply(context.route,{decision:binding.decision,proof,guard:snapshot,request,current:binding.current});
+}
 async function decide(request:Request,route:Route,body:Fields) {
   const change=parseChange(body.change);
   const proof=approval(body,change);
   const {rejection,prepareDecision}=confirmationPolicy(change,proof);
   const now=Math.floor(Date.now()/1000);
-  const {expiresAt=now+300,nonce=crypto.randomUUID()}=proof??{};
-  if(expiresAt<=now) return stale(rejection);
+  const deadline=proofDeadline(proof,now);
+  if(deadline.expiresAt<=now) return stale(rejection);
   const guard=reviewAuthority(route,change,body.operation);
   const current=await settings(route,guard);
   const decision=await prepareDecision(route,change,current);
   if(!decision) return stale(rejection);
-  const binding={current,decision,nonce,expiresAt};
+  const binding=bindingFor(current,decision,deadline);
   const previewHash=await sign(request,route,binding);
   const snapshot=decisionGuard(route,guard,binding);
-  if(!proof){
-    const active=await route.db.prepare(`SELECT 1 WHERE ${snapshot.sql}`).bind(...snapshot.bindings).first();
-    if(!active) return stale();
-    return success({version:1,operation:'preview',userId:route.context.userId,ledgerId:route.context.ledgerId,proof:{nonce,expiresAt,previewHash},disclosure:decision.disclosure});
-  }
-  if(proof.previewHash!==previewHash) return stale(rejection);
-  return apply(route,{decision,proof,guard:snapshot,request,current});
+  const context={request,route,binding,snapshot,previewHash,now};
+  return proof?confirmDecision({...context,proof,rejection}):previewDecision(context);
 }
 
 const reviewedOperations=new Set<unknown>(['preview','edit','forget','confirm']);

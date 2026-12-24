@@ -1,5 +1,5 @@
 import {getReportWindows,type ReportingTimezone} from '../src/domain/reporting';
-import type {AskReply,AskStep,PulseQuestion,PulseText} from '../shared/pulse-operations';
+import {askRequests,type AskReply,type AskStep,type PulseQuestion,type PulseText} from '../shared/pulse-operations';
 import {readableAmounts} from './ai-amounts';
 import type {Route} from './ai-http-common';
 import {requestAiAnalysis} from './ai-provider';
@@ -8,7 +8,7 @@ import {runLooks,type Look} from './ask-tools';
 import {searchesWeb,searchWeb} from './ask-web';
 
 type Disclosure=PulseText&{endpoint:string;model:string;configurationRevision:string;prompt:string};
-const rounds=3,longest=75000;
+const rounds=askRequests-1,longest=75000;
 
 function step({what,category,shop,from,to,month}:Look):AskStep{
   const about=shop??category??month;

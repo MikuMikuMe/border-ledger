@@ -1,9 +1,10 @@
 import {modeChange,puzzlesOn} from '../../shared/ask-discovery-session';
 import {useEffect,useMemo,useState,useSyncExternalStore} from 'react';
-import {ChevronDown,ShieldCheck} from 'lucide-react';
+import {ChevronDown,ChevronRight,ShieldCheck} from 'lucide-react';
 import {settingsCopy} from '../../shared/i18n/pulse-settings';
-import {alternatives,defaultScreens,flags,providerChoice,providerNames,SettingsEditor,type SettingsIdentity} from '../../shared/pulse-settings-editor';
+import {alternatives,consentChange,defaultScreens,providerNames,SettingsEditor,type SettingsIdentity} from '../../shared/pulse-settings-editor';
 import type {PulseMemory,PulseSettings} from '../../shared/pulse-preferences';
+import {aiAllowed} from '../../shared/ai-consent';
 import type {LedgerApi} from '../domain/api';
 import {useWebLanguage} from '../i18n/web-language';
 import {webPulsePreferences} from '../pulse-preferences';
@@ -59,18 +60,11 @@ function Privacy({editor,profile,onAnalysis}:EditorProps&{profile:PulseSettings;
       <button type="button" aria-disabled={editor.busy} onClick={()=>void editor.change({clearAll:true})}>{text('clear')}</button>
     </div>
     <h3>{text('sharing')}</h3>
-    <p>{text('help')}</p>
-    {configurations?.map(config=>{
-      const sharing=providerChoice(profile,config);
-      return <fieldset key={config.provider}>
-        <legend>{providerNames[config.provider]} · {config.model}</legend>
-        {flags.map(key=><label key={key} className="preference-option">
-          <input type="checkbox" aria-disabled={editor.busy} checked={sharing[key]}
-            onChange={()=>void editor.change({sharing:{...sharing,[key]:!sharing[key]}})}/>
-          {text(key)}
-        </label>)}
-      </fieldset>;
-    })}
+    {configurations?.map(config=><label key={config.provider} className="preference-switch">
+      <span><strong>{providerNames[config.provider]}</strong><small>{config.model}</small></span>
+      <input type="checkbox" role="switch" className="pulse-switch" aria-disabled={editor.busy} checked={aiAllowed(profile,config)}
+        onChange={event=>void editor.change(consentChange(config,event.target.checked))}/>
+    </label>)}
     <p>{text('setup')}</p>
     <div className="preference-actions">
       <button type="button" onClick={onAnalysis}>{t('AI analysis')}</button>
@@ -121,6 +115,7 @@ function useReloadOnReturn(editor:SettingsEditor){
 type Props={api:LedgerApi;identity:SettingsIdentity;onAnalysis():void};
 export function PulsePreferences({api,identity,onAnalysis}:Props){
   const {text,review}=useCopy();
+  const {t}=useWebLanguage();
   const [expanded,setExpanded]=useState(false),[choosing,choose]=useState(false);
   const editor=useMemo(()=>new SettingsEditor(identity,()=>webPulsePreferences(api),()=>api('/api/analysis')),
     [api,identity.userId,identity.ledgerId]);
@@ -143,10 +138,12 @@ export function PulsePreferences({api,identity,onAnalysis}:Props){
       </div>}
     </div>
     <PreferenceStatus editor={editor} phase={phase}/>
-    {profile&&<button type="button" className="privacy-trigger" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
-      <ShieldCheck size={22} aria-hidden/>{text('privacy')}<ChevronDown size={20} aria-hidden/>
+    {profile&&<button type="button" className="privacy-trigger" aria-haspopup="dialog" onClick={()=>setExpanded(true)}>
+      <ShieldCheck size={22} aria-hidden/>{text('privacy')}<ChevronRight size={20} aria-hidden/>
     </button>}
-    {profile&&expanded&&<Privacy editor={editor} profile={profile} onAnalysis={onAnalysis}/>}
+    {profile&&expanded&&<PulseSheet label={text('privacy')} onClose={()=>setExpanded(false)}>
+      <Privacy editor={editor} profile={profile} onAnalysis={onAnalysis}/>
+    </PulseSheet>}
     {profile&&<PuzzleSwitch editor={editor} profile={profile}/>}
     <ReviewSheet editor={editor} prompt={prompt}/>
   </section>;

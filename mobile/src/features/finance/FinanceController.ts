@@ -1,6 +1,6 @@
 import type {Snapshot,ActivityQuery,Report,ReportQuery,Reporting,Transactions,Transaction,Stream,Lens,RecurringData,FinancePorts,Page,Summary} from './contracts';
 export type {FinancePorts} from './contracts';
-import {matchesAccount,mergeRows,MutationGate,previousReportQuery,reportQuery,Resource,type LoadState} from './model';
+import {matchesAccount,mergeRows,MutationGate,previousReportQuery,reloading,reportQuery,Resource,usable,type LoadState} from './model';
 import {reportingDateForInstant} from '../../../../src/domain/alert-lifecycle';
 const PAGE_SIZE=50;
 function readOnce<T>(pending:Map<string,Promise<T>>,key:string,read:()=>Promise<T>):Promise<T>{
@@ -15,15 +15,12 @@ function rememberRows<T extends {id:string;revision:number}>(known:Map<string,T>
   rows.forEach(row=>{if(!known.has(row.id)||known.get(row.id)!.revision<=row.revision)known.set(row.id,row);});
   return rows.map(row=>known.get(row.id)!);
 }
-function activityPaginationBlocked(state:LoadState<Transactions>,more:boolean){
-  if(!more)return false;
-  if(state.phase==='loading')return true;
-  return !state.data?.nextCursor;
+// The next page is read from the cursor on screen. Pressed during a reload, it starts after that reload has finished.
+function nextPageBlocked<T extends {nextCursor:string|null}>(state:LoadState<T>,more:boolean){
+  return more&&(!usable(state)||!state.data?.nextCursor);
 }
 function recurringPaginationBlocked(state:LoadState<RecurringData>,more:boolean){
-  if(!more)return false;
-  if(state.phase==='loading')return true;
-  return !state.data?.page.nextCursor;
+  return more&&(!usable(state)||!state.data?.page.nextCursor);
 }
 function activityQuery(filters:Partial<ActivityQuery>,cursor:string|null):ActivityQuery {
   return {cursor,limit:PAGE_SIZE,...(filters.accountId!=null?{accountId:filters.accountId}:{}),query:filters.query||null,currency:filters.currency??null,status:filters.status??null,source:filters.source??null,category:filters.category??null,...(filters.from&&filters.to?{from:filters.from,to:filters.to}:{})};
@@ -31,7 +28,27 @@ function activityQuery(filters:Partial<ActivityQuery>,cursor:string|null):Activi
 function recurringQuery(filters:{currency?:string|null;classification?:string|null},cursor:string|null){
   return {cursor,limit:PAGE_SIZE,currency:filters.currency??null,classification:filters.classification??null};
 }
-function shouldSeedActivity(state:LoadState<Transactions>,more:boolean,reset:boolean,snapshot:Snapshot|null){return !more&&!reset&&!state.data&&Boolean(snapshot);}
+type ActivityLoad={more:boolean;reset:boolean};
+function shouldSeedActivity(state:LoadState<Transactions>,load:ActivityLoad,snapshot:Snapshot|null){return !load.more&&!load.reset&&!state.data&&Boolean(snapshot);}
+function annotationBlocked(draftCategory:string,mutationStatus:string){return !draftCategory.trim()||mutationStatus==='revision_conflict';}
+function mutationRevisionConflict(mutationStatus:string){return mutationStatus==='revision_conflict';}
+function mutationStopped(disposed:boolean,mutationStatus:string,current:LoadState<unknown>){
+  if(disposed)return true;
+  if(mutationRevisionConflict(mutationStatus))return true;
+  return !usable(current);
+}
+function newestRevision<T extends {id:string;revision:number}>(cache:Map<string,T>,item:T):T{
+  const latest=cache.get(item.id);
+  return latest&&latest.revision>=item.revision?latest:item;
+}
+function activityFiltersEmpty(filters:Partial<ActivityQuery>){return !Object.values(filters).some(Boolean);}
+function completedMutationStopped(disposed:boolean,mutationStatus:string){return disposed||mutationStatus!=='completed';}
+function activityLoadedCount(current:LoadState<Transactions>,load:ActivityLoad){return load.more||load.reset?0:current.data?.items.length??0;}
+function shouldSeedFromSnapshot(request:{filters:Partial<ActivityQuery>;state:LoadState<Transactions>;load:ActivityLoad;snapshot:Snapshot|null}){
+  if(!activityFiltersEmpty(request.filters))return false;
+  return shouldSeedActivity(request.state,request.load,request.snapshot);
+}
+function seedActivityRows(transactions:Map<string,Transaction>,snapshot:Snapshot){return {items:rememberRows(transactions,snapshot.transactions),nextCursor:null,limit:PAGE_SIZE};}
 function recurringRange(now:Date){
   const today=reportQuery({window:'Today',now,preferences:{reportingTimezone:'America/Toronto',weekStart:1,preferredCurrency:null,revision:0,updatedAt:null},includeProvisional:false,currency:null,reportingCurrency:null}).endDate;
   const start=new Date(`${today}T12:00:00Z`),end=new Date(start),month=start.getUTCMonth();
@@ -165,16 +182,20 @@ export class FinanceController {
   }
   async setLens(lens:Lens){this.lens=lens;this.changed();await this.loadReport(true);}
   async loadActivity(more=false,reset=false) {
-    const current=this.activity.current();if(activityPaginationBlocked(current,more))return;
+    if(more&&reloading(this.activity.current()))await this.activity.whenSettled();
+    const current=this.activity.current();if(nextPageBlocked(current,more))return;
     const previous=more?current.data:null,query=activityQuery(this.activityFilters,previous?.nextCursor??null);
-    const loadedCount=more||reset?0:current.data?.items.length??0;
+    const load={more,reset};
+    const loadedCount=activityLoadedCount(current,load);
     // The cached owner snapshot is the offline fallback, never a fabricated feed.
-    const snapshot=this.snapshot.current().data;if(!Object.values(this.activityFilters).some(Boolean)&&shouldSeedActivity(current,more,reset,snapshot))this.activity.seed({items:rememberRows(this.transactions,snapshot!.transactions),nextCursor:null,limit:PAGE_SIZE});
+    const snapshot=this.snapshot.current().data;
+    if(shouldSeedFromSnapshot({filters:this.activityFilters,state:current,load,snapshot}))this.activity.seed(seedActivityRows(this.transactions,snapshot!));
     await this.activity.load(()=>this.readActivityWindow(query,previous,loadedCount),!reset);
     if(this.activity.current().phase==='locked')this.lock();
   }
   async filterActivity(filters:Partial<ActivityQuery>){this.activityFilters=filters;await this.loadActivity(false,true);}
   async loadRecurring(more=false,reset=false) {
+    if(more&&reloading(this.recurring.current()))await this.recurring.whenSettled();
     const current=this.recurring.current();if(recurringPaginationBlocked(current,more))return;
     const previous=more?current.data:null,query=recurringQuery(this.recurringFilters,previous?.page.nextCursor??null);
     await this.recurring.load(()=>this.readRecurringPage(query,previous),!reset);
@@ -182,14 +203,23 @@ export class FinanceController {
   }
   async filterRecurring(filters:{currency?:string|null;classification?:string|null}){this.recurringFilters=filters;await this.loadRecurring(false,true);}
   async annotate(id:string,transaction:Transaction,draft:{category:string;note:string}) {
-    if(!draft.category.trim()||this.mutation.current().status==='revision_conflict')return;
-    await this.mutation.submit(id,()=>this.ports.review.startAnnotate(id,{transactionId:transaction.id,expectedRevision:transaction.revision,category:draft.category,note:draft.note.trim()?draft.note.slice(0,1000):null}),key=>this.ports.session.queryOperation(key));
-    if(!this.disposed&&this.mutation.current().status==='completed')await this.reload(false);
+    if(annotationBlocked(draft.category,this.mutation.current().status))return;
+    // A save pressed during a refresh starts after it and uses the newest revision read, never an older one.
+    if(reloading(this.activity.current()))await this.activity.whenSettled();
+    if(mutationStopped(this.disposed,this.mutation.current().status,this.activity.current()))return;
+    const current=newestRevision(this.transactions,transaction);
+    await this.mutation.submit(id,()=>this.ports.review.startAnnotate(id,{transactionId:current.id,expectedRevision:current.revision,category:draft.category,note:draft.note.trim()?draft.note.slice(0,1000):null}),key=>this.ports.session.queryOperation(key));
+    if(completedMutationStopped(this.disposed,this.mutation.current().status))return;
+    await this.reload(false);
   }
   async classify(id:string,stream:Stream,classification:string) {
-    if(this.mutation.current().status==='revision_conflict')return;
-    await this.mutation.submit(id,()=>this.ports.recurring.startClassify(id,stream.id,stream.revision,classification),key=>this.ports.session.queryOperation(key));
-    if(!this.disposed&&this.mutation.current().status==='completed')await this.loadRecurring();
+    if(mutationRevisionConflict(this.mutation.current().status))return;
+    if(reloading(this.recurring.current()))await this.recurring.whenSettled();
+    if(mutationStopped(this.disposed,this.mutation.current().status,this.recurring.current()))return;
+    const current=newestRevision(this.streams,stream);
+    await this.mutation.submit(id,()=>this.ports.recurring.startClassify(id,current.id,current.revision,classification),key=>this.ports.session.queryOperation(key));
+    if(completedMutationStopped(this.disposed,this.mutation.current().status))return;
+    await this.loadRecurring();
   }
   async refreshTransaction(id:string) {
     const cache=this.transactions;

@@ -46,6 +46,9 @@ beforeEach(async()=>{
   tenant=await seedRouteTenants(fixture.db);
   vi.stubGlobal('fetch',outgoing);outgoing.mockReset();
   expect((await call('/analysis/configuration',config)).status).toBe(200);
+  // The saved one-time consent for this provider (the preview also confirms it).
+  await fixture.db.prepare("INSERT OR IGNORE INTO pulse_settings(ledger_id,user_id) SELECT DISTINCT ledger_id,user_id FROM ai_credentials").run();
+  await fixture.db.prepare("INSERT OR REPLACE INTO pulse_sharing SELECT ledger_id,user_id,provider,revision,1,1 FROM ai_credentials").run();
   expect((await call('/categories',{name:'Rent'})).status).toBe(201);
   target={categoryId:(await category()).categoryId,revision:0};
 });

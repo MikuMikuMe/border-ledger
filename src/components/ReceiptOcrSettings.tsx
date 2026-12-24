@@ -35,7 +35,7 @@ export function ReceiptOcrSettings({api,disabled,onConfiguration}:Props) {
     try {await api('/api/analysis/ocr/configuration',{method:'DELETE'});onConfiguration(null);setConfigured(false);setCredential('');setMessage('OCR settings removed.');}
     catch {setMessage('Could not remove OCR settings.');}finally {setBusy(false);}
   }
-  return <details><summary>{draftCopy(language,"receipt")}</summary><strong>{t("Receipt OCR provider settings")}</strong><p>{t("These settings are separate from spending analysis. Your provider may charge for use.")}</p>
+  return <details><summary>{draftCopy(language,"receipt")}</summary><strong>{t("Receipt OCR provider settings")}</strong>
     <label>{t("OCR provider")}<select value={provider} disabled={unavailable} onChange={event=>{const next=event.target.value as OcrProvider;setProvider(next);setEndpoint(defaults[next]);setModel('');setCredential('');}}><option value="azure">Microsoft Document Intelligence</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
     {needsModel?<><p>{t("Official endpoint:")} {endpoint}</p><label>{t("Vision model")}<input value={model} disabled={unavailable} onChange={event=>setModel(event.target.value)} autoComplete="off"/></label><label>{t("OCR provider key")}<input type="password" value={credential} disabled={unavailable} onChange={event=>setCredential(event.target.value)} autoComplete="off"/></label></>:<p>{t("Uses the Microsoft resource configured by the application administrator.")}</p>}
     <button type="button" disabled={cannotSave({unavailable,endpoint,credential,needsModel,model})} onClick={()=>{void save();}}>{t("Save OCR settings")}</button>

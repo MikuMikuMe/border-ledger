@@ -1,4 +1,4 @@
-import { canCompareReportScopes, type ReportEvidenceRow } from './report-evidence';
+import { canCompareReportScopes, shopKey, type ReportEvidenceRow } from './report-evidence';
 import { previousChartPeriod, type PeriodKey } from './spending-periods';
 import type { ChartSeries } from './spending-series';
 
@@ -22,6 +22,40 @@ function accumulate(entries: Map<string, Entry>, dimension: Dimension, side: Sid
   }
 }
 
+type Rows = readonly ReportEvidenceRow[];
+const samePayment = (row: ReportEvidenceRow) => JSON.stringify([shopKey(row.merchant), row.currency, row.sourceMinorUnits]);
+
+function byPayment(rows: Rows) {
+  const groups = new Map<string, ReportEvidenceRow[]>();
+  for (const row of rows) {
+    const key = samePayment(row), group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}
+
+const categoriesOf = (rows: Rows) => [...new Set(rows.map(row => row.category))];
+
+/** Payments of one amount to one shop that only changed category between the periods. */
+function movedPayments(current: Rows, previous: Rows) {
+  const earlier = byPayment(previous);
+  return [...byPayment(current)].flatMap(([key, rows]) => {
+    const before = earlier.get(key) ?? [];
+    const [from, ...older] = categoriesOf(before), [to, ...newer] = categoriesOf(rows);
+    // Two categories within one period are a choice, not a move.
+    if (older.length + newer.length || from === to) return [];
+    return before.length ? [{ merchant: rows[0].merchant, from, to, ids: [...before, ...rows].map(row => row.id) }] : [];
+  });
+}
+export type MovedPayment = ReturnType<typeof movedPayments>[number];
+
+// A payment that was only filed elsewhere is no change in spending, so read it under its category of today.
+function refiled(rows: Rows, moved: readonly MovedPayment[]) {
+  const category = new Map(moved.flatMap(({ ids, to }) => ids.map(id => [id, to])));
+  return rows.map(row => ({ ...row, category: category.get(row.id) ?? row.category }));
+}
+
 function summarize(entry: Entry) {
   const currentMinor = Number(entry.currentMinor);
   const previousMinor = Number(entry.previousMinor);
@@ -41,10 +75,10 @@ function topChanges(rows: Change[]) {
   return changes;
 }
 
-function breakdown(current: ChartSeries, previous: ChartSeries, dimension: Dimension) {
+function breakdown(current: Rows, previous: Rows, dimension: Dimension) {
   const entries = new Map<string, Entry>();
-  accumulate(entries, dimension, 'current', current.lanes[0].rows);
-  accumulate(entries, dimension, 'previous', previous.lanes[0].rows);
+  accumulate(entries, dimension, 'current', current);
+  accumulate(entries, dimension, 'previous', previous);
   const rows = [...entries.values()].map(summarize);
   if (rows.some(row => ![row.currentMinor, row.previousMinor, row.deltaMinor].every(Number.isSafeInteger))) return null;
   const changes = topChanges(rows);
@@ -77,11 +111,13 @@ export function compareCharts(current: ChartSeries | null, previous: ChartSeries
   const currency = current.lanes[0].currency;
   const deltaMinor = current.totalMinor - previous.totalMinor;
   if (!Number.isSafeInteger(deltaMinor)) return null;
-  const categories = breakdown(current, previous, 'category');
-  const merchants = breakdown(current, previous, 'merchant');
+  const rows = current.lanes[0].rows, earlier = previous.lanes[0].rows;
+  const moved = movedPayments(rows, earlier);
+  const categories = breakdown(rows, refiled(earlier, moved), 'category');
+  const merchants = breakdown(rows, earlier, 'merchant');
   if (!categories || !merchants) return null;
   return {
     currency, deltaMinor, currentMinor: current.totalMinor, previousMinor: previous.totalMinor,
-    currentScope: current.scope, previousScope: previous.scope, categories, merchants, canExplain: deltaMinor !== 0,
+    currentScope: current.scope, previousScope: previous.scope, categories, merchants, moved, canExplain: deltaMinor !== 0,
   };
 }

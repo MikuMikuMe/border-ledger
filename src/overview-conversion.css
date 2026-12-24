@@ -23,7 +23,7 @@
   font-size: .9375rem;
   font-weight: 650;
 }
-.period-trigger:hover { background: var(--action-soft); }
+@media (hover: hover) { .period-trigger:hover { background: var(--action-soft); } }
 .period-dialog {
   position: fixed;
   inset: min(var(--picker-top), 40dvh) max(16px, var(--picker-right)) auto auto;
@@ -49,7 +49,8 @@
   background: transparent;
   text-align: start;
 }
-.period-options button:hover, .period-options [aria-pressed='true'] { background: var(--action-soft); }
+.period-options [aria-pressed='true'] { background: var(--action-soft); }
+@media (hover: hover) { .period-options button:hover { background: var(--action-soft); } }
 .period-options [aria-pressed='true'] { border-color: var(--action); color: var(--action); font-weight: 700; }
 .period-options .period-cancel { margin-top: 4px; color: var(--muted); }
 .custom-window-form label { display: grid; gap: 6px; font-size: .875rem; }

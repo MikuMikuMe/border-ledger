@@ -1983,6 +1983,20 @@ CREATE TABLE pulse_permissions (
   FOREIGN KEY(ledger_id,user_id,provider,configuration_revision) REFERENCES ai_credentials(ledger_id,user_id,provider,revision) ON DELETE CASCADE
 );
 
+-- A provider update revokes approvals, but the fact that a nonce was spent must survive it. Otherwise restoring
+-- the exact earlier provider row would let a consumed proof be spent again. This table is never deleted by that update.
+CREATE TABLE pulse_provider_nonces (
+  ledger_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  nonce TEXT NOT NULL CHECK(length(nonce)=36),
+  preview_hash TEXT NOT NULL CHECK(length(preview_hash)=64 AND preview_hash NOT GLOB '*[^0-9a-f]*'),
+  expires_at INTEGER NOT NULL CHECK(typeof(expires_at)='integer'),
+  consumed_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY(ledger_id,user_id,nonce),
+  FOREIGN KEY(ledger_id,user_id) REFERENCES ledgers(id,user_id) ON DELETE CASCADE
+);
+
 CREATE TRIGGER pulse_revoke_provider AFTER UPDATE OF revision,endpoint,model,ciphertext,iv ON ai_credentials
 BEGIN DELETE FROM pulse_permissions WHERE ledger_id=OLD.ledger_id AND user_id=OLD.user_id AND provider=OLD.provider; END;
 
@@ -1992,14 +2006,32 @@ BEGIN UPDATE pulse_settings SET forget_generation=forget_generation+1,revision=r
 CREATE TABLE pulse_sharing (
   ledger_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
-  provider TEXT NOT NULL,
+  provider TEXT NOT NULL CHECK(provider IN ('openai','anthropic','deepseek','azure')),
   configuration_revision TEXT NOT NULL CHECK(length(trim(configuration_revision))>0),
   merchant_summary INTEGER NOT NULL CHECK(merchant_summary IN (0,1)),
   transaction_details INTEGER NOT NULL CHECK(transaction_details IN (0,1)),
   PRIMARY KEY(ledger_id,user_id,provider),
-  FOREIGN KEY(ledger_id,user_id) REFERENCES pulse_settings(ledger_id,user_id) ON DELETE CASCADE,
-  FOREIGN KEY(ledger_id,user_id,provider,configuration_revision) REFERENCES ai_credentials(ledger_id,user_id,provider,revision) ON DELETE CASCADE
+  FOREIGN KEY(ledger_id,user_id) REFERENCES pulse_settings(ledger_id,user_id) ON DELETE CASCADE
 );
+
+CREATE TRIGGER pulse_sharing_azure_revision BEFORE INSERT ON pulse_sharing
+WHEN NEW.provider='azure'
+BEGIN SELECT RAISE(ABORT,'azure sharing needs current OCR revision')
+  WHERE NOT EXISTS (SELECT 1 FROM receipt_ocr_settings WHERE ledger_id=NEW.ledger_id AND user_id=NEW.user_id AND provider='azure' AND revision=NEW.configuration_revision); END;
+CREATE TRIGGER pulse_sharing_azure_revision_upd BEFORE UPDATE ON pulse_sharing
+WHEN NEW.provider='azure'
+BEGIN SELECT RAISE(ABORT,'azure sharing needs current OCR revision')
+  WHERE NOT EXISTS (SELECT 1 FROM receipt_ocr_settings WHERE ledger_id=NEW.ledger_id AND user_id=NEW.user_id AND provider='azure' AND revision=NEW.configuration_revision); END;
+CREATE TRIGGER pulse_sharing_chat_revision BEFORE INSERT ON pulse_sharing
+WHEN NEW.provider<>'azure'
+BEGIN SELECT RAISE(ABORT,'sharing needs current provider revision')
+  WHERE NOT EXISTS (SELECT 1 FROM ai_credentials WHERE ledger_id=NEW.ledger_id AND user_id=NEW.user_id AND provider=NEW.provider AND revision=NEW.configuration_revision)
+    AND NOT EXISTS (SELECT 1 FROM receipt_ocr_settings WHERE ledger_id=NEW.ledger_id AND user_id=NEW.user_id AND provider=NEW.provider AND revision=NEW.configuration_revision); END;
+CREATE TRIGGER pulse_sharing_chat_revision_upd BEFORE UPDATE ON pulse_sharing
+WHEN NEW.provider<>'azure'
+BEGIN SELECT RAISE(ABORT,'sharing needs current provider revision')
+  WHERE NOT EXISTS (SELECT 1 FROM ai_credentials WHERE ledger_id=NEW.ledger_id AND user_id=NEW.user_id AND provider=NEW.provider AND revision=NEW.configuration_revision)
+    AND NOT EXISTS (SELECT 1 FROM receipt_ocr_settings WHERE ledger_id=NEW.ledger_id AND user_id=NEW.user_id AND provider=NEW.provider AND revision=NEW.configuration_revision); END;
 
 -- Signed previews include this revision, even before a profile exists. A credential reset must also invalidate unused previews.
 CREATE TRIGGER pulse_reset_sharing AFTER UPDATE OF revision,endpoint,model,ciphertext,iv ON ai_credentials
@@ -2008,7 +2040,12 @@ BEGIN DELETE FROM pulse_sharing WHERE ledger_id=OLD.ledger_id AND user_id=OLD.us
   ON CONFLICT(ledger_id,user_id) DO UPDATE SET revision=revision+1; END;
 
 CREATE TRIGGER pulse_provider_removed AFTER DELETE ON ai_credentials
-BEGIN INSERT INTO pulse_settings(ledger_id,user_id,revision)
+BEGIN DELETE FROM pulse_sharing WHERE ledger_id=OLD.ledger_id AND user_id=OLD.user_id AND provider=OLD.provider; INSERT INTO pulse_settings(ledger_id,user_id,revision)
+  SELECT l.id,l.user_id,2 FROM ledgers l JOIN users u ON u.id=l.user_id WHERE l.id=OLD.ledger_id AND l.user_id=OLD.user_id
+  ON CONFLICT(ledger_id,user_id) DO UPDATE SET revision=revision+1; END;
+
+CREATE TRIGGER pulse_reset_azure_sharing AFTER UPDATE OF revision ON receipt_ocr_settings
+BEGIN DELETE FROM pulse_sharing WHERE ledger_id=OLD.ledger_id AND user_id=OLD.user_id AND provider='azure'; INSERT INTO pulse_settings(ledger_id,user_id,revision)
   SELECT l.id,l.user_id,2 FROM ledgers l JOIN users u ON u.id=l.user_id WHERE l.id=OLD.ledger_id AND l.user_id=OLD.user_id
   ON CONFLICT(ledger_id,user_id) DO UPDATE SET revision=revision+1; END;
 
@@ -2026,3 +2063,98 @@ CREATE TABLE pulse_review_operations (
   PRIMARY KEY(ledger_id,user_id,operation_id),
   FOREIGN KEY(ledger_id,user_id) REFERENCES ledgers(id,user_id) ON DELETE CASCADE
 );
+
+-- One receipt belongs to one payment. Its lines are evidence and never change the payment.
+CREATE TABLE payment_receipts (
+  ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+  transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL CHECK(length(request_id) BETWEEN 16 AND 128),
+  content_digest TEXT NOT NULL CHECK(length(content_digest)=64 AND content_digest NOT GLOB '*[^0-9a-f]*'),
+  shop TEXT NOT NULL CHECK(length(trim(shop)) BETWEEN 1 AND 160),
+  shop_key TEXT NOT NULL CHECK(length(shop_key) BETWEEN 1 AND 320),
+  currency TEXT NOT NULL REFERENCES currencies(code),
+  naming_request_id TEXT CHECK(length(naming_request_id) BETWEEN 16 AND 128),
+  naming_until INTEGER CHECK(naming_until IS NULL OR typeof(naming_until)='integer'),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(ledger_id,transaction_id),
+  UNIQUE(ledger_id,request_id)
+);
+CREATE INDEX payment_receipts_transaction_idx ON payment_receipts(transaction_id);
+CREATE INDEX payment_receipts_shop_idx ON payment_receipts(ledger_id,shop_key);
+
+CREATE TABLE receipt_items (
+  ledger_id TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK(typeof(position)='integer' AND position BETWEEN 1 AND 120),
+  printed TEXT NOT NULL CHECK(length(trim(printed)) BETWEEN 1 AND 160),
+  printed_key TEXT NOT NULL CHECK(length(printed_key) BETWEEN 1 AND 320),
+  name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 160),
+  kind TEXT NOT NULL CHECK(kind IN ('food','drink','household','other')),
+  food_group TEXT CHECK(food_group IS NULL OR (kind IN ('food','drink') AND length(food_group) BETWEEN 1 AND 40 AND food_group NOT GLOB '*[^a-z_]*')),
+  quantity REAL CHECK(quantity IS NULL OR (quantity>0 AND quantity<=100000)),
+  unit TEXT CHECK(unit IS NULL OR (quantity IS NOT NULL AND length(unit) BETWEEN 1 AND 16)),
+  amount_minor INTEGER CHECK(amount_minor IS NULL OR (typeof(amount_minor)='integer' AND amount_minor BETWEEN -9999999999 AND 9999999999)),
+  currency TEXT NOT NULL REFERENCES currencies(code),
+  name_source TEXT NOT NULL CHECK(name_source IN ('printed','known','ai','search','person')),
+  sure INTEGER NOT NULL CHECK(sure IN (0,1)),
+  PRIMARY KEY(ledger_id,transaction_id,position),
+  FOREIGN KEY(ledger_id,transaction_id) REFERENCES payment_receipts(ledger_id,transaction_id) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX receipt_items_printed_idx ON receipt_items(ledger_id,printed_key);
+
+-- What a shop's short word means. A row that is not sure says it was looked up and stayed unclear.
+CREATE TABLE receipt_names (
+  ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+  shop_key TEXT NOT NULL CHECK(length(shop_key) BETWEEN 1 AND 320),
+  printed_key TEXT NOT NULL CHECK(length(printed_key) BETWEEN 1 AND 320),
+  name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 160),
+  kind TEXT NOT NULL CHECK(kind IN ('food','drink','household','other')),
+  food_group TEXT CHECK(food_group IS NULL OR (kind IN ('food','drink') AND length(food_group) BETWEEN 1 AND 40 AND food_group NOT GLOB '*[^a-z_]*')),
+  source TEXT NOT NULL CHECK(source IN ('ai','search','person')),
+  sure INTEGER NOT NULL CHECK(sure IN (0,1) AND (sure=1 OR source<>'person')),
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(ledger_id,shop_key,printed_key)
+);
+
+-- Per-receipt search budget: at most five web searches for one receipt, each printed word
+-- searched once. Counts live with the receipt so an "again" request cannot spend them twice.
+CREATE TABLE receipt_search_counts (
+  ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+  transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  search_count INTEGER NOT NULL CHECK(search_count BETWEEN 0 AND 5),
+  PRIMARY KEY(ledger_id,transaction_id)
+);
+CREATE TABLE receipt_search_lines (
+  ledger_id TEXT NOT NULL,
+  transaction_id TEXT NOT NULL,
+  printed_key TEXT NOT NULL CHECK(length(printed_key) BETWEEN 1 AND 320),
+  PRIMARY KEY(ledger_id,transaction_id,printed_key),
+  FOREIGN KEY(ledger_id,transaction_id) REFERENCES receipt_search_counts(ledger_id,transaction_id) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE TRIGGER receipt_search_counts_scope_insert BEFORE INSERT ON receipt_search_counts BEGIN SELECT RAISE(ABORT,'receipt search ledger mismatch') WHERE NOT EXISTS (SELECT 1 FROM transactions WHERE id=NEW.transaction_id AND ledger_id=NEW.ledger_id); END;
+
+CREATE TRIGGER payment_receipts_scope_insert BEFORE INSERT ON payment_receipts BEGIN SELECT RAISE(ABORT,'receipt ledger mismatch') WHERE NOT EXISTS (SELECT 1 FROM transactions WHERE id=NEW.transaction_id AND ledger_id=NEW.ledger_id); END;
+CREATE TRIGGER payment_receipts_scope_update BEFORE UPDATE OF ledger_id,transaction_id ON payment_receipts BEGIN SELECT RAISE(ABORT,'receipt ledger mismatch') WHERE NEW.ledger_id IS NOT OLD.ledger_id OR NOT EXISTS (SELECT 1 FROM transactions WHERE id=NEW.transaction_id AND ledger_id=NEW.ledger_id); END;
+
+-- A correction by the person is never replaced by a guess, whichever code writes.
+CREATE TRIGGER receipt_names_person_wins BEFORE UPDATE ON receipt_names WHEN OLD.source='person' AND NEW.source<>'person' BEGIN SELECT RAISE(ABORT,'receipt name was corrected by the person'); END;
+
+-- A payment that is emptied after a year in Recently deleted loses its receipt too, also when an older Worker runs the cleanup.
+CREATE TRIGGER payment_receipts_retention AFTER INSERT ON transaction_retention_cleanup BEGIN DELETE FROM payment_receipts WHERE ledger_id=NEW.ledger_id AND transaction_id=NEW.transaction_id; END;
+
+-- A receipt follows its payment only to the same payment: the bank alert to the statement
+-- row its confirms link names, and an early LunchFlow payment to its final row. The final
+-- row must be the same merchant (or the old row has none) and, where the provider gave an
+-- identity, the same provider record. Amount and date alone never move a receipt.
+CREATE TRIGGER payment_receipts_follow_confirmed BEFORE DELETE ON transactions WHEN OLD.source='alert' AND EXISTS (SELECT 1 FROM payment_receipts WHERE transaction_id=OLD.id) BEGIN UPDATE OR IGNORE payment_receipts SET transaction_id=(SELECT l.to_transaction_id FROM transaction_source_records r JOIN alert_event_links l ON l.ledger_id=r.ledger_id AND l.from_event_id=r.event_id AND l.relation='confirms' JOIN transactions t ON t.id=l.to_transaction_id AND t.ledger_id=l.ledger_id WHERE r.ledger_id=OLD.ledger_id AND r.transaction_id=OLD.id AND l.to_transaction_id IS NOT NULL AND (OLD.merchant='' OR lower(trim(t.merchant))=lower(trim(OLD.merchant)) OR NOT EXISTS (SELECT 1 FROM payment_receipts pr WHERE pr.transaction_id=l.to_transaction_id)) ORDER BY l.created_at DESC,l.id DESC LIMIT 1) WHERE transaction_id=OLD.id AND EXISTS (SELECT 1 FROM transaction_source_records r JOIN alert_event_links l ON l.ledger_id=r.ledger_id AND l.from_event_id=r.event_id AND l.relation='confirms' JOIN transactions t ON t.id=l.to_transaction_id AND t.ledger_id=l.ledger_id WHERE r.ledger_id=OLD.ledger_id AND r.transaction_id=OLD.id AND l.to_transaction_id IS NOT NULL AND (OLD.merchant='' OR lower(trim(t.merchant))=lower(trim(OLD.merchant)) OR NOT EXISTS (SELECT 1 FROM payment_receipts pr WHERE pr.transaction_id=l.to_transaction_id))); END;
+CREATE TRIGGER payment_receipts_follow_final BEFORE DELETE ON transactions WHEN OLD.status='provisional' AND OLD.source<>'alert' AND EXISTS (SELECT 1 FROM payment_receipts WHERE transaction_id=OLD.id) BEGIN UPDATE OR IGNORE payment_receipts SET transaction_id=(SELECT MIN(t.id) FROM transactions t WHERE t.ledger_id=OLD.ledger_id AND t.source=OLD.source AND t.account_id=OLD.account_id AND t.currency=OLD.currency AND t.kind=OLD.kind AND t.amount_minor=OLD.amount_minor AND t.status='confirmed' AND t.created_at>=OLD.created_at AND ABS(julianday(t.date)-julianday(OLD.date))<=7 AND (OLD.merchant='' OR lower(trim(t.merchant))=lower(trim(OLD.merchant))) AND (
+      (OLD.provider_pending_transaction_id IS NOT NULL AND t.provider_transaction_id=OLD.provider_pending_transaction_id)
+      OR (OLD.provider_transaction_id IS NOT NULL AND t.provider_transaction_id=OLD.provider_transaction_id)
+      OR EXISTS (SELECT 1 FROM transaction_source_records ro JOIN transaction_source_records rn ON rn.ledger_id=ro.ledger_id AND rn.identity_key=ro.identity_key WHERE ro.ledger_id=OLD.ledger_id AND ro.transaction_id=OLD.id AND rn.transaction_id=t.id)
+      OR ((OLD.merchant='' OR lower(trim(t.merchant))=lower(trim(OLD.merchant))) AND NOT EXISTS (SELECT 1 FROM transaction_source_records ro WHERE ro.ledger_id=OLD.ledger_id AND ro.transaction_id=OLD.id AND ro.provider_transaction_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM transaction_source_records rn2 WHERE rn2.ledger_id=OLD.ledger_id AND rn2.transaction_id=t.id AND rn2.provider_transaction_id IS NOT NULL))
+    )) WHERE transaction_id=OLD.id AND (SELECT COUNT(*) FROM transactions t WHERE t.ledger_id=OLD.ledger_id AND t.source=OLD.source AND t.account_id=OLD.account_id AND t.currency=OLD.currency AND t.kind=OLD.kind AND t.amount_minor=OLD.amount_minor AND t.status='confirmed' AND t.created_at>=OLD.created_at AND ABS(julianday(t.date)-julianday(OLD.date))<=7 AND (OLD.merchant='' OR lower(trim(t.merchant))=lower(trim(OLD.merchant))) AND (
+      (OLD.provider_pending_transaction_id IS NOT NULL AND t.provider_transaction_id=OLD.provider_pending_transaction_id)
+      OR (OLD.provider_transaction_id IS NOT NULL AND t.provider_transaction_id=OLD.provider_transaction_id)
+      OR EXISTS (SELECT 1 FROM transaction_source_records ro JOIN transaction_source_records rn ON rn.ledger_id=ro.ledger_id AND rn.identity_key=ro.identity_key WHERE ro.ledger_id=OLD.ledger_id AND ro.transaction_id=OLD.id AND rn.transaction_id=t.id)
+      OR ((OLD.merchant='' OR lower(trim(t.merchant))=lower(trim(OLD.merchant))) AND NOT EXISTS (SELECT 1 FROM transaction_source_records ro WHERE ro.ledger_id=OLD.ledger_id AND ro.transaction_id=OLD.id AND ro.provider_transaction_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM transaction_source_records rn2 WHERE rn2.ledger_id=OLD.ledger_id AND rn2.transaction_id=t.id AND rn2.provider_transaction_id IS NOT NULL))
+    ))=1; END;

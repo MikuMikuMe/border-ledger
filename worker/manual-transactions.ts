@@ -13,7 +13,7 @@ export class ManualTransactionConflict extends Error {
   constructor() { super('This transaction or match has changed. Refresh and try again.'); }
 }
 
-async function publishManual(db:D1Database,context:FinancialContext,statements:D1Statement[]) {
+export async function publishManual(db:D1Database,context:FinancialContext,statements:D1Statement[]) {
   try { await publishReview(db,context,statements); }
   catch(error) {
     if (isReviewStateConflict(error) || /UNIQUE constraint failed: manual_transaction_matches/.test(String(error))) throw new ManualTransactionConflict();
@@ -26,7 +26,8 @@ async function sha256(value:string) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function createManualTransaction(db: D1Database, authority: FinancialContext, value: unknown) {
+/** `also` is saved in the same batch, so a payment and its receipt are saved together or not at all. */
+export async function createManualTransaction(db: D1Database, authority: FinancialContext, value: unknown, also: (id: string) => D1Statement[] = () => []) {
   const context = immutableFinancialContext(authority);
   await assertFinancialAuthority(db, context, 'ledger:review');
   const { requestId, accountId, date, merchant, category, currency, kind, amountMinor, note } = validateInput(value);
@@ -45,6 +46,7 @@ export async function createManualTransaction(db: D1Database, authority: Financi
       VALUES(?,?,'manual',?,?,?,?,?)`).bind(sourceId, context.ledgerId, `manual:${requestId}`, id, accountId, requestId, digest),
     reviewStateGuard(db, context, `EXISTS(SELECT 1 FROM transaction_source_records s JOIN transactions t ON t.id=s.transaction_id AND t.ledger_id=s.ledger_id
       WHERE s.ledger_id=? AND s.id=? AND s.transaction_id=? AND s.content_digest=? AND t.source='manual' AND t.fingerprint=?)`, [context.ledgerId, sourceId, id, digest, digest]),
+    ...also(id),
   ]);
   return { id };
 }

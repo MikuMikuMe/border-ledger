@@ -12,7 +12,7 @@ import {ManualEntryForm,type ManualDraft} from './ManualEntryForm';
 import {ReceiptScan,ScanStatus,type ScanFeedback} from './ReceiptScan';
 import {markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSuggestion} from '../../../../src/domain/receipt';
 import type {CategoryCleanup} from './CategoryPicker';
-import {signedAmount} from './model';
+import {signedAmount,usable} from './model';
 import type {FinanceController} from './FinanceController';
 import type {MutationState,Snapshot,Operation} from './contracts';
 
@@ -87,8 +87,9 @@ type EntryStatusProps={dark:boolean;snapshot:AccountSnapshot;mutation:MutationSt
 function EntryStatusContent({dark,snapshot,mutation,empty,request,onRetry,onCheck,onResend}:EntryStatusProps) {
   const {t:translateUi}=useMobileLanguage();
 
-  if(snapshot.phase==='loading')return <Copy dark={dark}>{translateUi("Loading accounts…")}</Copy>;
-  if(snapshot.phase!=='ready'||snapshot.data===null)return <><Copy dark={dark}>{translateUi("Accounts are unavailable. Refresh and try again.")}</Copy>
+  // Only the first load has no account on screen; a reload keeps the form as it is.
+  if(snapshot.phase==='loading'&&snapshot.data===null)return <Copy dark={dark}>{translateUi("Loading accounts…")}</Copy>;
+  if(!usable(snapshot)||snapshot.data===null)return <><Copy dark={dark}>{translateUi("Accounts are unavailable. Refresh and try again.")}</Copy>
     <Action dark={dark} label={translateUi("Refresh accounts")} onPress={onRetry}/></>;
   if(empty)return <><Copy dark={dark}>{translateUi("Add an account before recording a transaction.")}</Copy>
     <Action dark={dark} label={translateUi("Open Accounts")} onPress={request.onAccounts}/></>;
@@ -143,7 +144,7 @@ function useEntryStarted(ready:boolean,locked:boolean,onClose:()=>void) {
 
 function entryAccounts(snapshot:AccountSnapshot){
   const accounts=(snapshot.data?.accounts??[]).filter(account=>account.currencies.length>0);
-  const loaded=snapshot.phase==='ready'&&snapshot.data!==null;
+  const loaded=usable(snapshot)&&snapshot.data!==null;
   return {accounts,empty:loaded&&!accounts.length,available:loaded&&accounts.length>0};
 }
 function entryHistory(snapshot:AccountSnapshot){return snapshot.data?.transactions??[];}
@@ -162,7 +163,7 @@ function AddTransaction({dark,owner,controller,request,onCreate,last,onRetry}:Re
 
 function canCreateTransaction(controller:FinanceController,accountId:string) {
   const snapshot=controller.snapshot.current();
-  if(controller.mutation.current().blocked||snapshot.phase!=='ready')return false;
+  if(controller.mutation.current().blocked||!usable(snapshot))return false;
   const account=snapshot.data?.accounts.find(item=>item.id===accountId);
   return Boolean(account?.currencies.length);
 }

@@ -1,5 +1,5 @@
-import {Fragment,useId,useLayoutEffect,useMemo,useReducer,useRef,useState,type KeyboardEvent,type ReactNode} from 'react';
-import {ArrowUp,ArrowUpRight,CalendarDays,ChevronDown,LockKeyhole,SlidersHorizontal,Square} from 'lucide-react';
+import {Fragment,useLayoutEffect,useMemo,useReducer,useRef,useState,type KeyboardEvent,type ReactNode} from 'react';
+import {ArrowUp,ArrowUpRight,CalendarDays,ChevronDown,Square} from 'lucide-react';
 import {AskThread,type AskContext,type Turn} from '../../shared/ask-thread';
 import {providerNames} from '../../shared/pulse-settings-editor';
 import {askCopy} from '../../shared/i18n/ask';
@@ -12,7 +12,7 @@ import {useWebLanguage} from '../i18n/web-language';
 import {CategoryTile} from './CategoryIcon';
 import {PublicShop} from './PublicShop';
 import type {AskPeriod} from '../../shared/ask-periods';
-import {AskDiscovery,DiscoveryChoices,InviteCard} from './AskDiscovery';
+import {AskDiscovery,InviteCard} from './AskDiscovery';
 import './pulse-controls.css';
 import './ask-ledger.css';
 
@@ -62,7 +62,7 @@ function Payments({turn,thread,onEvidence}:AnswerProps){
       </Fragment>)}
       {all.length>count&&<button type="button" onClick={()=>setCount(count+20)}>{t('more')}</button>}
     </details>
-    {isPuzzle(answer)&&<button type="button" className="ask-link" disabled={thread.busy} onClick={()=>void thread.ask(t('highest'))}>{t('categories')}<ArrowUpRight aria-hidden="true" size={18}/></button>}
+    {isPuzzle(answer)&&<button type="button" className="ask-link" disabled={thread.busy} onClick={()=>void thread.send(t('highest'))}>{t('categories')}<ArrowUpRight aria-hidden="true" size={18}/></button>}
   </>;
 }
 
@@ -89,16 +89,16 @@ function Ranking({answer}:{answer:Turn['answer']}){
 }
 
 function SpendingFigure({answer}:{answer:Turn['answer']}){
-  const {amount,comparison}=useAskCopy();
+  const {amount,comparison,others}=useAskCopy(),more=others(answer);
   if(answer.focus?.ranking)return <Ranking answer={answer}/>;
-  return <><strong className="ask-total">{amount(answer.total,answer.currency)}</strong><p className="ask-change">{comparison(answer)}</p></>;
+  return <><strong className="ask-total">{amount(answer.total,answer.currency)}</strong>{more&&<strong className="ask-also">{more}</strong>}<p className="ask-change">{comparison(answer)}</p></>;
 }
 
-function SpendingAnswer({answer,thread}:{answer:Turn['answer'];thread:AskThread}){
+function SpendingAnswer({turn,thread}:Omit<AnswerProps,'onEvidence'>){
   const {t,answered,headline}=useAskCopy();
-  const {scenario,focus}=answer,line=headline(answer);
+  const {answer,evidence=thread.context.evidence}=turn,{scenario,focus}=answer,line=headline(answer);
   return <>
-    <small>{answered(thread.context.evidence,answer)} · {scenario?t('scenario')+' · '+t('exclude')+' '+scenario:t('actual')}</small>
+    <small>{answered(evidence,answer)} · {scenario?t('scenario')+' · '+t('exclude')+' '+scenario:t('actual')}</small>
     {line&&<h4>{line}</h4>}
     <SpendingFigure answer={answer}/>
     {!scenario&&!focus&&<MerchantChanges answer={answer} thread={thread}/>}
@@ -121,7 +121,7 @@ function AnswerBody({turn,thread}:Omit<AnswerProps,'onEvidence'>){
     const {basis,outcome}=plan(answer.budget,answer.total,answer.currency);
     return <p>{basis} <strong className="ask-outcome">{outcome}</strong></p>;
   }
-  return isPuzzle(answer)?<PuzzleAnswer answer={answer}/>:<SpendingAnswer answer={answer} thread={thread}/>;
+  return isPuzzle(answer)?<PuzzleAnswer answer={answer}/>:<SpendingAnswer turn={turn} thread={thread}/>;
 }
 
 function MemoryCard({turn,thread}:Omit<AnswerProps,'onEvidence'>){
@@ -139,14 +139,11 @@ function MemoryCard({turn,thread}:Omit<AnswerProps,'onEvidence'>){
   </div>;
 }
 
-function SearchCard({turn,thread}:Omit<AnswerProps,'onEvidence'>){
+function SearchOffer({turn,thread}:Omit<AnswerProps,'onEvidence'>){
   const {t}=useAskCopy(),words=turn.reply?.search;
   if(!words||turn.searched)return null;
   if(thread.turns.at(-1)!==turn)return null;
-  return <div className="ask-card">
-    <small>{t('searchAsk')}</small><strong>{words}</strong><small>{t('searchNote')}</small>
-    <div className="ask-actions"><button type="button" disabled={thread.sharingLocked} onClick={()=>void thread.search(turn)}>{t('searchYes')}</button></div>
-  </div>;
+  return <button type="button" className="ask-link" disabled={thread.locked} onClick={()=>void thread.search(turn)}>{t('searchAsk').replace('{}',()=>words)}<ArrowUpRight aria-hidden="true" size={18}/></button>;
 }
 
 function ReplyNotes({reply}:{reply:NonNullable<Turn['reply']>}){
@@ -161,7 +158,7 @@ function ReplyNotes({reply}:{reply:NonNullable<Turn['reply']>}){
 
 function NextQuestions({thread,questions}:{thread:AskThread;questions:string[]}){
   if(!questions.length)return null;
-  return <div className="ask-next">{questions.map(question=><button type="button" key={question} disabled={thread.sharingLocked} onClick={()=>void thread.follow(question)}>{question}</button>)}</div>;
+  return <div className="ask-next">{questions.map(question=><button type="button" key={question} disabled={thread.locked} onClick={()=>void thread.send(question)}>{question}</button>)}</div>;
 }
 
 // The person's question gets a person's answer first. The ledger's own figures stay one click away.
@@ -171,7 +168,7 @@ function SpokenAnswer(props:AnswerProps){
   return <>
     <p className="ask-spoken">{turn.explanation}</p>
     {reply&&<ReplyNotes reply={reply}/>}
-    <SearchCard turn={turn} thread={thread}/>
+    <SearchOffer turn={turn} thread={thread}/>
     <MemoryCard turn={turn} thread={thread}/>
     <details className="ask-numbers"><summary>{t('numbers')}</summary><AnswerBody turn={turn} thread={thread}/><Payments {...props}/></details>
     {reply&&thread.turns.at(-1)===turn&&<NextQuestions thread={thread} questions={reply.next}/>}
@@ -186,7 +183,7 @@ function LedgerAnswer(props:AnswerProps&{last:boolean}){
     {note&&<p>{note}</p>}
     <AnswerBody turn={turn} thread={thread}/>
     <Payments {...props}/>
-    {last&&thread.context.config&&!turn.answer.budget&&<button type="button" className="ask-link" disabled={thread.sharingLocked} onClick={()=>void thread.explain(turn.question)}>{t('explain')}<ArrowUpRight aria-hidden="true" size={18}/></button>}
+    {last&&thread.context.config&&!turn.answer.budget&&<button type="button" className="ask-link" disabled={thread.locked} onClick={()=>void thread.explain(turn.question)}>{t('explain')}<ArrowUpRight aria-hidden="true" size={18}/></button>}
   </>;
 }
 
@@ -204,7 +201,7 @@ function Answer(props:AnswerProps){
 
 function useThread(api:LedgerApi,context:AskContext){
   const [,render]=useReducer(n=>n+1,0);
-  const approvalScope=JSON.stringify([context.config,context.detailsAllowed]);
+  const approvalScope=JSON.stringify(context.config);
   const draft=useRef('');
   const thread=useMemo(()=>new AskThread(context,{
     budget:(month,mode,signal)=>api('/api/budget/view?month='+month+'&mode='+mode,{signal}),
@@ -226,70 +223,30 @@ function useThread(api:LedgerApi,context:AskContext){
   return {thread,approvalScope};
 }
 
-const sharingFields=[
-  {field:'merchantSummary',labelKey:'summary',helpKey:'summaryHelp',grant:'shareMerchant'},
-  {field:'transactionDetails',labelKey:'details',helpKey:'detailsHelp',grant:'shareDetails'},
-] as const;
-
-function AskFields({thread,detailsAllowed}:{thread:AskThread;detailsAllowed:boolean}){
-  const {t}=useAskCopy();
-  return <div className="ask-fields">
-    {sharingFields.map(({field,labelKey,helpKey})=><label key={field}>
-      <input type="checkbox" role="switch" className="pulse-switch" checked={thread.fields[field]} disabled={thread.sharingLocked} onChange={()=>thread.toggle(field)}/>
-      <span>{t(labelKey)}<small>{t(helpKey)}</small></span>
-    </label>)}
-    {thread.context.evidence.budgetMode&&<label>
-      <input type="checkbox" role="switch" className="pulse-switch" checked={thread.shareBudget} disabled={!thread.draft.trim()||thread.sharingLocked} onChange={()=>thread.toggleBudget()}/>
-      {t('shareBudget')}
-    </label>}
-    {!detailsAllowed&&<small>{t('global')}</small>}
-  </div>;
-}
-
-function SharingGrant({thread}:{thread:AskThread}){
-  const {t}=useAskCopy();
-  const pending=thread.sharingReview;
-  if(!pending)return null;
-  const name=providerNames[pending.disclosure.provider];
-  const grants=sharingFields.filter(({field})=>pending.disclosure[field]);
-  return <div className="ask-disclosure ask-sharing-grant">
-    <strong>{t('shareGrant')} · {name}</strong>
-    {grants.map(({field,grant})=><p key={field}>{t(grant).replace('{provider}',name)}</p>)}
+function ConsentCard({thread}:{thread:AskThread}){
+  const {t,consent}=useAskCopy(),{card,busy}=thread;
+  const top=useRef<HTMLElement>(null),shown=Boolean(card);
+  useLayoutEffect(()=>{if(shown)top.current?.scrollIntoView?.({block:'nearest'});},[shown]);
+  if(!card)return null;
+  const {title,lines}=consent(providerNames[thread.context.config!.provider]);
+  return <section className="ask-card" ref={top} aria-label={title}>
+    <h4>{title}</h4>
+    {lines.map(line=><p key={line}>{line}</p>)}
+    {card.failed&&<p role="alert" className="ask-unchecked">{t('consentFailed')}</p>}
     <div className="ask-actions">
-      <button type="button" disabled={thread.busy} onClick={()=>thread.confirmSharing()}>{t('confirm')}</button>
-      <button type="button" disabled={thread.busy} onClick={()=>thread.cancelSharing()}>{t('cancel')}</button>
+      <button type="button" disabled={busy} onClick={()=>void thread.allow()}>{t('allowAsk')}</button>
+      <button type="button" disabled={busy} onClick={()=>thread.decline()}>{t('notNow')}</button>
     </div>
-  </div>;
+  </section>;
 }
 
 function ThreadStatus({thread}:{thread:AskThread}){
   const {t,unanswered}=useAskCopy();
   const {status,notice}=thread;
-  if(status==='provider'&&notice)return <p className="ask-provider-error" role="alert">
-    {t(notice)} {t('unknown')}
-  </p>;
+  if(status==='provider'&&notice)return <p className="ask-provider-error" role="alert">{t(notice)}</p>;
   if(status==='waiting')return <p role="status" className="ask-thinking">{t('thinking')}</p>;
-  if(status==='unanswered')return <div><p role="status">{unanswered(thread.context)}</p>
-    {thread.context.config&&thread.canPreview&&<button type="button" className="ask-link" onClick={()=>void thread.preview()}>{t('preview')}<ArrowUpRight aria-hidden="true" size={18}/></button>}</div>;
+  if(status==='unanswered')return <p role="status">{unanswered(thread.context.evidence)}</p>;
   return <span role="status" className={status==='done'?'shell-sr':''}>{status&&t(status)}</span>;
-}
-
-function RequestReview({thread,review}:{thread:AskThread;review:NonNullable<AskThread['review']>}){
-  const {t,outgoing}=useAskCopy();
-  const top=useRef<HTMLElement>(null);
-  useLayoutEffect(()=>{top.current?.scrollIntoView?.({block:'start'});},[]);
-  return <article ref={top}>
-    <h3 className="ask-question">{thread.draft}</h3>
-    <div className="ask-card ask-disclosure">
-      <p>{outgoing(providerNames[review.change.provider],review.prompt)}</p>
-      <small>{t('charge')}</small>
-      <details><summary>{t('exact')}</summary><small>{review.model} · {review.endpoint}</small><pre>{review.prompt}</pre></details>
-      <div className="ask-actions">
-        <button type="button" onClick={()=>void thread.confirm()}>{t('send')}</button>
-        <button type="button" onClick={()=>thread.stop()}>{t('cancel')}</button>
-      </div>
-    </div>
-  </article>;
 }
 
 function PeriodSelect({label,periods,disabled}:{label:string;periods:AskPeriod[];disabled:boolean}){
@@ -309,28 +266,15 @@ function PeriodChoice({thread,periods}:{thread:AskThread;periods?:AskPeriod[]}){
 }
 
 function ScopeRow({thread,periods}:{thread:AskThread;periods?:AskPeriod[]}){
-  const {t,details,included}=useAskCopy();
-  const {evidence,config,detailsAllowed}=thread.context;
-  const [fields,setFields]=useState(false),open=fields||Boolean(thread.sharingReview);
-  const id=useId();
-  return <div className="ask-scope">
-    <div>
-      <PeriodChoice thread={thread} periods={periods}/>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={()=>setFields(!open)}><SlidersHorizontal aria-hidden="true" size={18}/>{t(open?'hideFields':'fields')}</button>
-    </div>
-    <div id={id} hidden={!open} className="ask-panel">
-      <div>{config&&<small>{included(evidence,thread.fields)}</small>}<small>{details(evidence)}</small></div>
-      {config?<><AskFields thread={thread} detailsAllowed={detailsAllowed}/><SharingGrant thread={thread}/></>:<small>{t('onDevice')}</small>}
-      {thread.discoveries&&<DiscoveryChoices model={thread.discoveries}/>}
-    </div>
-  </div>;
+  const {details}=useAskCopy();
+  return <div className="ask-scope"><PeriodChoice thread={thread} periods={periods}/><small>{details(thread.context.evidence)}</small></div>;
 }
 
 function PuzzleCard({thread}:{thread:AskThread}){
   const {t}=useAskCopy(),puzzle=thread.discoveries?.puzzle;
   if(!puzzle)return null;
   const question=t(puzzle.kind==='sum'?'sumCard':'busiestCard');
-  return <InviteCard title={question} note={t('puzzleNote')} disabled={thread.busy} onClick={()=>void thread.solve(question)}/>;
+  return <InviteCard title={question} note={t('puzzleNote')} disabled={thread.locked} onClick={()=>void thread.solve(question)}/>;
 }
 
 function Welcome({thread}:{thread:AskThread}){
@@ -338,7 +282,7 @@ function Welcome({thread}:{thread:AskThread}){
   return <div className="ask-welcome">
     <h3>{welcome(evidence)}</h3>
     <PuzzleCard thread={thread}/>
-    <ul>{starters(evidence).map(question=><li key={question}><button type="button" disabled={thread.busy} onClick={()=>void thread.ask(question)}><span>{question}</span><ArrowUpRight aria-hidden="true" size={18}/></button></li>)}</ul>
+    <ul>{starters(evidence).map(question=><li key={question}><button type="button" disabled={thread.locked} onClick={()=>void thread.send(question)}><span>{question}</span><ArrowUpRight aria-hidden="true" size={18}/></button></li>)}</ul>
   </div>;
 }
 
@@ -356,8 +300,8 @@ function pressedSend(event:KeyboardEvent){
 function Composer({thread}:{thread:AskThread}){
   const {t}=useAskCopy(),{busy,draft}=thread;
   const input=useGrowingField(draft);
-  const ready=busy||Boolean(draft.trim())&&!thread.review&&!thread.sharingReview;
-  const act=()=>{if(!ready)return;if(busy)thread.stop();else void thread.send();};
+  const ready=busy||Boolean(draft.trim())&&!thread.locked;
+  const act=()=>void thread.press();
   const pressed=(event:KeyboardEvent)=>{
     if(!pressedSend(event))return;
     event.preventDefault();
@@ -370,21 +314,20 @@ function Composer({thread}:{thread:AskThread}){
         onKeyDown={pressed}/>
       <button type="submit" disabled={!ready} aria-label={t(busy?'stop':'sendQuestion')}>{busy?<Square aria-hidden="true" size={20}/>:<ArrowUp aria-hidden="true" size={23}/>}</button>
     </form>
-    <p><LockKeyhole aria-hidden="true" size={15}/>{t(thread.context.config?'reviewFirst':'onDevice')}</p>
   </div>;
 }
 
 export function AskLedger({api,context,onEvidence,periods,children}:Props){
   const {t}=useAskCopy();
   const {thread,approvalScope}=useThread(api,context);
-  const {review,outgoing,turns}=thread;
+  const {outgoing,turns,card}=thread;
   return <section className="pulse-ask" aria-label={t('title')}>
     <ScopeRow thread={thread} periods={periods}/>
     <div className="ask-story">
-      {!turns.length&&!review&&!outgoing&&<Welcome thread={thread}/>}
+      {!turns.length&&!card&&!outgoing&&<Welcome thread={thread}/>}
       {turns.map((turn,index)=><Answer key={index+turn.question} turn={turn} thread={thread} onEvidence={onEvidence}/>)}
-      {review&&<RequestReview thread={thread} review={review}/>}
       {outgoing&&<article><h3 className="ask-question">{outgoing}</h3></article>}
+      <ConsentCard thread={thread}/>
       <AskDiscovery model={thread.discoveries}/>
       {turns.length>0&&<PuzzleCard thread={thread}/>}
     </div>

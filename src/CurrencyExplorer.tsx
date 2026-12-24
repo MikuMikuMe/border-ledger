@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import { getCurrencyMeta, listCurrencyMeta, type CurrencyCode } from './domain/currencies';
-import { classifyConversion, fetchPublicRates, parseAmountText, unitRateText, type AmountParse, type PublicRates } from './public-fx';
+import { classifyConversion, fetchPublicRates, parseAmountText, unitRateText, type AmountParse, type LandingRatesWarm, type PublicRates } from './public-fx';
 import { useWebLanguage } from './i18n/web-language';
 import { useWebFormats } from './i18n/web-formats';
 
@@ -213,25 +213,58 @@ function FxResult({
   return <FxResultBody rates={rates} amount={amount} from={from} to={to} onRetry={onRetry} />;
 }
 
-export function LandingCurrencyExplorer({
-  sampleTotals,
-  sampleFrom,
-  sampleTo,
-}: {
+function initialRateState(warm: LandingRatesWarm | undefined): { rates: PublicRates | null; status: FxStatus } {
+  if (warm?.peek()) return { rates: warm.peek() ?? null, status: 'ready' };
+  return { rates: null, status: warm ? 'loading' : 'idle' };
+}
+
+// Takes the per-mount warm request on first mount; a retry always fetches directly.
+function loadLandingRates(
+  warm: LandingRatesWarm | undefined,
+  attempt: number,
+  update: (rates: PublicRates | null, status: FxStatus) => void,
+) {
+  if (attempt === 0 && warm) {
+    const request = warm.take() ?? warm.start();
+    void request.then(
+      (parsed) => update(parsed, 'ready'),
+      () => update(null, 'error'),
+    );
+    return () => {};
+  }
+  const controller = new AbortController();
+  update(null, 'loading');
+  fetchPublicRates(fetch, controller.signal)
+    .then((parsed) => { if (!controller.signal.aborted) update(parsed, 'ready'); })
+    .catch(() => { if (!controller.signal.aborted) update(null, 'error'); });
+  return () => controller.abort();
+}
+
+function useLandingRates(warm: LandingRatesWarm | undefined) {
+  const [state, setState] = useState(() => initialRateState(warm));
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const update = (rates: PublicRates | null, status: FxStatus) => {
+      if (live) setState({ rates, status });
+    };
+    const cancel = loadLandingRates(warm, attempt, update);
+    return () => { live = false; cancel(); };
+  }, [attempt, warm]);
+  const retry = useCallback(() => { setState({ rates: null, status: 'idle' }); setAttempt((value) => value + 1); }, []);
+  return { ...state, retry };
+}
+
+type FxInputs = {
   sampleTotals: Record<string, number>;
   sampleFrom: CurrencyCode;
   sampleTo: CurrencyCode;
-}) {
-  const { t } = useWebLanguage();
-  const { locale } = useWebFormats();
+};
+
+function useFxInputs({ sampleTotals, sampleFrom, sampleTo }: FxInputs) {
   const [amountText, setAmountText] = useState('100');
   const [from, setFrom] = useState<CurrencyCode>('CAD');
   const [to, setTo] = useState<CurrencyCode>('USD');
-  const [rates, setRates] = useState<PublicRates | null>(null);
-  const [status, setStatus] = useState<FxStatus>('idle');
-  const [attempt, setAttempt] = useState(0);
-  const amount = parseAmountText(amountText, from);
-  const amountInvalid = !amount.ok;
   const applySample = (code: CurrencyCode) => {
     const minor = sampleTotals[code];
     if (minor === undefined) return;
@@ -246,15 +279,23 @@ export function LandingCurrencyExplorer({
     setTo(preset.to);
   };
   const swap = useCallback(() => { setFrom(to); setTo(from); }, [from, to]);
-  const retry = useCallback(() => { setRates(null); setStatus('idle'); setAttempt((value) => value + 1); }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    setStatus('loading');
-    fetchPublicRates(fetch, controller.signal)
-      .then((parsed) => { if (!controller.signal.aborted) { setRates(parsed); setStatus('ready'); } })
-      .catch(() => { if (!controller.signal.aborted) setStatus('error'); });
-    return () => controller.abort();
-  }, [attempt]);
+  return { amountText, setAmountText, from, setFrom, to, setTo, applySample, applyExample, swap };
+}
+
+export function LandingCurrencyExplorer({
+  sampleTotals,
+  sampleFrom,
+  sampleTo,
+  warm,
+}: FxInputs & {
+  warm?: LandingRatesWarm;
+}) {
+  const { t } = useWebLanguage();
+  const { locale } = useWebFormats();
+  const { amountText, setAmountText, from, setFrom, to, setTo, applySample, applyExample, swap } = useFxInputs({ sampleTotals, sampleFrom, sampleTo });
+  const { rates, status, retry } = useLandingRates(warm);
+  const amount = parseAmountText(amountText, from);
+  const amountInvalid = !amount.ok;
   return (
     <section className="landing-fx" aria-labelledby="landing-fx-title">
       <h2 id="landing-fx-title">{t('Currency explorer')}</h2>

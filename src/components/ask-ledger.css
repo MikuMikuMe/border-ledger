@@ -6,17 +6,12 @@
 .budget-page .pulse-ask :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .budget-page .pulse-ask svg { flex:none; }
 
-.budget-page .ask-scope { border-block-end:1px solid var(--rule); }
-.budget-page .ask-scope > div:first-child { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 var(--space-inset); }
-.budget-page .ask-scope :is(button,.ask-period) { display:inline-flex; align-items:center; gap:8px; min-height:var(--shape-target); color:var(--accent); font:var(--type-support); font-weight:700; }
+.budget-page .ask-scope { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 var(--space-inset); padding-block-end:4px; border-block-end:1px solid var(--rule); }
+.budget-page .ask-scope .ask-period { display:inline-flex; align-items:center; gap:8px; min-height:var(--shape-target); color:var(--accent); font:var(--type-support); font-weight:700; }
 .budget-page .ask-period { position:relative; max-width:100%; }
 .budget-page .ask-period > svg { pointer-events:none; }
 .budget-page .ask-period select { appearance:none; min-width:0; max-width:100%; min-height:var(--shape-target); padding:0 24px 0 0; margin-inline-end:-24px; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
 .budget-page .ask-period option { background:var(--surface); color:var(--ink); }
-.budget-page .ask-panel:not([hidden]) { display:grid; gap:var(--space-inset); padding-block:var(--space-inset); }
-.budget-page .ask-panel small + small { margin-block-start:6px; }
-.budget-page .ask-fields { display:grid; }
-.budget-page .ask-fields label { display:flex; flex-direction:row-reverse; justify-content:space-between; align-items:center; gap:var(--space-inset); min-height:56px; border-block-end:1px solid var(--rule); font:var(--type-amount); }
 
 .budget-page .ask-story { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-group); padding-block:var(--space-inset); }
 .budget-page .ask-welcome { display:grid; gap:18px; padding-block:clamp(16px,8vh,72px) var(--space-inset); }
@@ -37,6 +32,7 @@
 .budget-page .pulse-ask .ask-question { justify-self:end; max-inline-size:90%; padding:12px 16px; border-radius:var(--shape-sheet) var(--shape-sheet) 4px var(--shape-sheet); background:var(--selection); font:var(--type-body); white-space:pre-wrap; }
 .budget-page .ask-story h4 { font:var(--type-section); }
 .budget-page .ask-total { font:var(--type-page); }
+.budget-page .ask-also { font:var(--type-amount); }
 .budget-page .ask-change,.budget-page .ask-outcome { color:var(--accent); font:var(--type-amount); }
 .budget-page .pulse-ask :is(.ask-spoken,.ask-card p,.ask-story article > p) { color:var(--ink); }
 .budget-page .ask-spoken { font-size:1.0625rem; line-height:1.6; white-space:pre-wrap; text-wrap:pretty; }
@@ -64,7 +60,6 @@
 .budget-page .ask-payment > :nth-child(2) { flex:1 1 10rem; }
 .budget-page .ask-payment strong { margin-inline-start:auto; }
 .budget-page .ask-period-heading { padding-block:12px 4px; color:var(--muted); font:var(--type-support); font-weight:700; }
-.budget-page .pulse-ask pre { font:var(--type-support); white-space:pre-wrap; overflow-wrap:anywhere; }
 
 .budget-page .ask-foot { position:sticky; inset-block-end:0; z-index:2; display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:8px; padding-block:8px calc(12px + env(safe-area-inset-bottom)); background:var(--canvas); }
 .budget-page .ask-composer { display:flex; align-items:flex-end; min-width:0; gap:8px; padding:7px; border:1px solid var(--boundary); border-radius:32px; background:var(--surface); }
@@ -73,20 +68,18 @@
 .budget-page .ask-composer textarea::placeholder { color:var(--muted); opacity:1; }
 .budget-page .pulse-ask .ask-composer button { flex:none; display:grid; place-items:center; inline-size:var(--shape-target); block-size:var(--shape-target); padding:0; border-radius:50%; background:var(--accent); color:var(--onAccent); }
 .budget-page .pulse-ask .ask-composer button:disabled { background:var(--rule); color:var(--muted); }
-.budget-page .ask-foot > p:last-child { display:flex; align-items:center; justify-content:center; gap:8px; color:var(--muted); font:var(--type-support); }
 .budget-page .ask-thinking { color:var(--accent); font:var(--type-support); }
-.budget-page .analysis-monthly { border-block-start:1px solid var(--rule); }
+.budget-page .analysis-monthly-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; min-height:var(--shape-target); padding-block:12px; border-block-start:1px solid var(--rule); color:var(--accent); font:var(--type-amount); cursor:pointer; text-align:start; }
+.budget-page .analysis-monthly-trigger svg { flex:none; margin-inline-start:auto; }
 .budget-page .analysis-setup > details > summary { min-height:var(--shape-target); padding-block:12px; color:var(--accent); font:var(--type-amount); cursor:pointer; }
 
-.budget-page .ask-discovery:focus { outline:0; }
+.budget-page .ask-discovery:focus-visible { outline:0; }
 .budget-page .discovery-result { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-related); padding-block:var(--space-related); }
 .budget-page .discovery-result h3 { font:var(--type-section); text-wrap:balance; }
 .budget-page .discovery-result > button { text-align:start; justify-self:start; padding-inline:0; }
-.budget-page .ask-discovery :is(.discovery-choices > div,.discovery-controls,.discovery-totals) { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-related) var(--space-inset); }
+.budget-page .ask-discovery :is(.discovery-controls,.discovery-totals) { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-related) var(--space-inset); }
 .budget-page .ask-discovery .discovery-totals { font:var(--type-amount); font-variant-numeric:tabular-nums; }
 .budget-page .ask-discovery .discovery-controls button { color:var(--muted); padding-inline:0; }
-.budget-page .ask-discovery .discovery-choices summary { font:var(--type-support); color:var(--muted); }
-.budget-page .ask-discovery [aria-pressed="true"] { background:var(--selection); text-decoration:underline; }
 .budget-page .discovery-rows .ask-payment { font:var(--type-body); }
 .budget-page .discovery-rows .ask-payment strong { text-align:end; font:var(--type-amount); font-variant-numeric:tabular-nums; }
 .budget-page .discovery-totals strong { text-wrap:balance; }
