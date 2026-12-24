@@ -172,12 +172,15 @@ export class PublicShopSession {
     if(this.pending?.controller===controller)this.pending=undefined;
     this.render();
   }
-  async submit(){
-    if(!this.canSubmit())return;
-    const review=this.review;
-    // Gate first (sync when no consent is wired), then preview-or-confirm.
-    if(this.consent&&review&&!await this.granted(review))return;
-    const {change,controller}=this.beginSubmit(review);
+  // Undefined when no consent check applies, so submit() reaches beginSubmit()
+  // in the same tick: session.stop() right after submit() must still see the
+  // review before any yield. Otherwise the consent gate must answer yes.
+  private pendingConsent(review:Review|undefined):Promise<boolean>|undefined{
+    if(!this.consent)return undefined;
+    if(!review)return undefined;
+    return this.granted(review);
+  }
+  private async completeSubmit(controller:AbortController,change:Change,review:Review|undefined){
     try{
       const reply=await this.send(request(change,review),controller.signal);
       if(controller.signal.aborted)return;
@@ -186,5 +189,16 @@ export class PublicShopSession {
       this.failSubmit(controller,review,error,Boolean(review));
     }
     this.finishSubmit(controller);
+  }
+  async submit(){
+    if(!this.canSubmit())return;
+    const review=this.review;
+    // Gate first (sync when no consent is wired), then preview-or-confirm.
+    const gate=this.pendingConsent(review);
+    if(gate){
+      if(!await gate)return;
+    }
+    const {change,controller}=this.beginSubmit(review);
+    await this.completeSubmit(controller,change,review);
   }
 }
