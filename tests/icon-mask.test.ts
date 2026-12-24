@@ -49,12 +49,26 @@ it.each([
   expect(line).toBeLessThan(4.5);
 });
 
+const boxInk=mask(box);
+
 it.each([
   ['a soft halo in the outer band',softHalo],
   ['a faint halo 29 px from the edge',faint],
-  ['a busy drawing with many separate strokes',keys],
-] as const)('accepts %s as a centred icon',(_,shape)=>{
-  const {left,right,bottom}=mask(shape);
+] as const)('fits %s to the drawing, not the glow',(_,shape)=>{
+  // A bulb glow or soft halo is not part of the subject: the fitted icon keeps
+  // the box's own height and centring and gains no bars from the band ink.
+  const {ink,left,right,top,bottom}=mask(shape);
+  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(2);
+  expect(bottom-top).toBeGreaterThanOrEqual(40);
+  expect(Math.abs(ink-boxInk.ink)).toBeLessThanOrEqual(12);
+  expect(Math.abs(left-boxInk.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(right-boxInk.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(top-boxInk.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(bottom-boxInk.bottom)).toBeLessThanOrEqual(1);
+});
+
+it('accepts a busy drawing with many separate strokes as a centred icon',()=>{
+  const {left,right,bottom}=mask(keys);
   expect(Math.abs(left+right-47)).toBeLessThanOrEqual(2);
   expect(bottom).toBeGreaterThanOrEqual(40);
 });
