@@ -213,29 +213,58 @@ function FxResult({
   return <FxResultBody rates={rates} amount={amount} from={from} to={to} onRetry={onRetry} />;
 }
 
-export function LandingCurrencyExplorer({
-  sampleTotals,
-  sampleFrom,
-  sampleTo,
-  warm,
-}: {
+function initialRateState(warm: LandingRatesWarm | undefined): { rates: PublicRates | null; status: FxStatus } {
+  if (warm?.peek()) return { rates: warm.peek() ?? null, status: 'ready' };
+  return { rates: null, status: warm ? 'loading' : 'idle' };
+}
+
+// Takes the per-mount warm request on first mount; a retry always fetches directly.
+function loadLandingRates(
+  warm: LandingRatesWarm | undefined,
+  attempt: number,
+  update: (rates: PublicRates | null, status: FxStatus) => void,
+) {
+  if (attempt === 0 && warm) {
+    const request = warm.take() ?? warm.start();
+    void request.then(
+      (parsed) => update(parsed, 'ready'),
+      () => update(null, 'error'),
+    );
+    return () => {};
+  }
+  const controller = new AbortController();
+  update(null, 'loading');
+  fetchPublicRates(fetch, controller.signal)
+    .then((parsed) => { if (!controller.signal.aborted) update(parsed, 'ready'); })
+    .catch(() => { if (!controller.signal.aborted) update(null, 'error'); });
+  return () => controller.abort();
+}
+
+function useLandingRates(warm: LandingRatesWarm | undefined) {
+  const [state, setState] = useState(() => initialRateState(warm));
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const update = (rates: PublicRates | null, status: FxStatus) => {
+      if (live) setState({ rates, status });
+    };
+    const cancel = loadLandingRates(warm, attempt, update);
+    return () => { live = false; cancel(); };
+  }, [attempt, warm]);
+  const retry = useCallback(() => { setState({ rates: null, status: 'idle' }); setAttempt((value) => value + 1); }, []);
+  return { ...state, retry };
+}
+
+type FxInputs = {
   sampleTotals: Record<string, number>;
   sampleFrom: CurrencyCode;
   sampleTo: CurrencyCode;
-  warm?: LandingRatesWarm;
-}) {
-  const { t } = useWebLanguage();
-  const { locale } = useWebFormats();
+};
+
+function useFxInputs({ sampleTotals, sampleFrom, sampleTo }: FxInputs) {
   const [amountText, setAmountText] = useState('100');
   const [from, setFrom] = useState<CurrencyCode>('CAD');
   const [to, setTo] = useState<CurrencyCode>('USD');
-  const [rates, setRates] = useState<PublicRates | null>(() => warm?.peek() ?? null);
-  const [status, setStatus] = useState<FxStatus>(
-    warm?.peek() ? 'ready' : warm ? 'loading' : 'idle',
-  );
-  const [attempt, setAttempt] = useState(0);
-  const amount = parseAmountText(amountText, from);
-  const amountInvalid = !amount.ok;
   const applySample = (code: CurrencyCode) => {
     const minor = sampleTotals[code];
     if (minor === undefined) return;
@@ -250,36 +279,23 @@ export function LandingCurrencyExplorer({
     setTo(preset.to);
   };
   const swap = useCallback(() => { setFrom(to); setTo(from); }, [from, to]);
-  const retry = useCallback(() => { setRates(null); setStatus('idle'); setAttempt((value) => value + 1); }, []);
-  useEffect(() => {
-    // First mount takes the request the landing page warmed for this mount
-    // (it runs in parallel with this chunk); a retry always fetches directly
-    // so a failed attempt never replays the warm. The warm promise is owned
-    // by the landing page, so an unmount here just stops the state update
-    // (the cancelled flag also covers StrictMode effect replay, which
-    // re-takes the same promise). If the warm already settled before this
-    // chunk landed, the initial state already carries peek() and attaching
-    // to the settled promise below is a no-op repeat. Child effects run
-    // before LandingPage's, so take() can still be empty on the first commit
-    // when the chunk was cached; start() is idempotent, so whichever effect
-    // runs first issues the one request.
-    if (attempt === 0 && warm) {
-      let cancelled = false;
-      setStatus(warm.peek() ? 'ready' : 'loading');
-      const request = warm.take() ?? warm.start();
-      void request.then(
-        (parsed) => { if (!cancelled) { setRates(parsed); setStatus('ready'); } },
-        () => { if (!cancelled) setStatus('error'); },
-      );
-      return () => { cancelled = true; };
-    }
-    const controller = new AbortController();
-    setStatus('loading');
-    fetchPublicRates(fetch, controller.signal)
-      .then((parsed) => { if (!controller.signal.aborted) { setRates(parsed); setStatus('ready'); } })
-      .catch(() => { if (!controller.signal.aborted) setStatus('error'); });
-    return () => controller.abort();
-  }, [attempt, warm]);
+  return { amountText, setAmountText, from, setFrom, to, setTo, applySample, applyExample, swap };
+}
+
+export function LandingCurrencyExplorer({
+  sampleTotals,
+  sampleFrom,
+  sampleTo,
+  warm,
+}: FxInputs & {
+  warm?: LandingRatesWarm;
+}) {
+  const { t } = useWebLanguage();
+  const { locale } = useWebFormats();
+  const { amountText, setAmountText, from, setFrom, to, setTo, applySample, applyExample, swap } = useFxInputs({ sampleTotals, sampleFrom, sampleTo });
+  const { rates, status, retry } = useLandingRates(warm);
+  const amount = parseAmountText(amountText, from);
+  const amountInvalid = !amount.ok;
   return (
     <section className="landing-fx" aria-labelledby="landing-fx-title">
       <h2 id="landing-fx-title">{t('Currency explorer')}</h2>
