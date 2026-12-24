@@ -89,7 +89,7 @@ function searchResult(call:Fields,content:Fields|undefined,{credential}:ReadCont
   if(content?.type!=='output_text') invalid();
   const text=citedText(content,{limit:8192,credential});
   const scope={text,sources,credential};
-  const raw=content.annotations===undefined?[]:list(content.annotations,{max:24});
+  const raw=list(content.annotations,{max:24});
   const citations=raw.map(item=>citation(item,scope));
   const result=withoutMarks(text,citations);
   if(!result.text.trim() || /(?:https?|javascript|data|file):|\]\s*\(/i.test(result.text)) invalid();
