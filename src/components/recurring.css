@@ -21,6 +21,8 @@
 .pulse-recurring :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .pulse-recurring :is(h2, h3, p) { margin: 0; }
 .pulse-recurring :is(h2, h3) { font: 700 1.25rem/1.3 var(--font-body); }
+.pulse-recurring .manual-form :is(p, small) { font: inherit; letter-spacing: normal; }
+.pulse-recurring .manual-form .manual-field-error { color: var(--danger); }
 .pulse-recurring :is(small, p, .recurring-state-panel p, .recurring-filters label, .recurring-detail-summary span,
 .recurring-detail-controls label > span, .recurring-history-row small, .recurring-history-heading > span, .recurring-summary-cell span,
 .recurring-summary-total span, .recurring-summary-meta span, .recurring-detail-state, .recurring-source-status) {
@@ -95,6 +97,7 @@
 .plan-segments label:has(input:checked), .plan-segments label:has(input:focus-visible) { font-weight: 650; }
 .plan-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 dialog.pulse-sheet .manual-form { padding-block-start: var(--space-related); }
+dialog.pulse-sheet .manual-field-error { color: var(--danger); font-size: 13px; }
 .pulse-recurring .recurring-stream-row { transition: background-color 120ms ease; }
 @media (hover: hover) { .pulse-recurring .recurring-stream-row:hover { padding-left: 0; } }
 .pulse-recurring :is(.recurring-stream-main strong, .recurring-stream-row b, .recurring-history-row strong,
