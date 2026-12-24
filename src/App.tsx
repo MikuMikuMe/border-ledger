@@ -82,6 +82,12 @@ const AccountsView=lazyView(async()=>(await import('./AccountsView')).AccountsVi
 const MobileAuthorizationPage=lazyView(async()=>(await import('./MobileAuthorizationPage')).default);
 // The public landing page loads this below the fold; keep it out of the workspace first load.
 const LandingCurrencyExplorer=lazyView(async()=>(await import('./CurrencyExplorer')).LandingCurrencyExplorer);
+// Below-the-fold landing chunk: fetch it as soon as the landing entry runs so the
+// explorer is mounted in the same commit as the landing page whenever possible.
+if(typeof window!=='undefined'&&window.location.pathname!=='/app')void LandingCurrencyExplorer.preload();
+// Only used when a person starts a bank connection; start the import now so the
+// click path never waits on a module transform at that moment.
+const plaidLinkModule=import('./plaid-link');
 const workspaceViews=[BudgetView,RecurringView,AccountsView,ImportsView,AnalysisPanel,WealthView];
 
 export function preloadViews(){
@@ -361,7 +367,7 @@ function WorkspaceApp() {
     setPlaidNoticeError(false);
     try {
       const { link_token: linkToken } = await ledgerApi<{ link_token: string }>('/api/plaid/link-token', { method: 'POST' });
-      const { openPlaidLink } = await import('./plaid-link');
+      const { openPlaidLink } = await plaidLinkModule;
       await openPlaidLink({
         token: linkToken, signal:handoff.signal,
         onSuccess: (publicToken, metadata: PlaidInstitutionMetadata) => {
