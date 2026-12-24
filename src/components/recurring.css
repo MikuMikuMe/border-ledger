@@ -71,11 +71,8 @@
 @media (hover: hover) { .pulse-recurring .quiet-button:hover { background: var(--selection); } }
 .pulse-recurring .recurring-plan-heading .outline-button,
 .pulse-recurring .recurring-plan-row .quiet-button,
-.pulse-recurring .recurring-plan-form :is(input, select),
 .pulse-recurring .recurring-filters select,
 .pulse-recurring .recurring-detail-controls select { min-height: 48px; font-size: 1rem; }
-.pulse-recurring .recurring-plan-form > div { display: flex; gap: .5rem; flex-wrap: wrap; }
-.pulse-recurring .recurring-plan-form label { min-width: 0; }
 .pulse-recurring .recurring-summary-grid .recurring-summary-cell strong { white-space: normal; }
 .pulse-recurring .recurring-state-panel { gap: 1rem; }
 .recurring-changes button + button { border-top: 1px solid var(--rule); border-radius: 0; }
@@ -90,15 +87,14 @@
 .pulse-recurring :is(.recurring-plan-heading, .recurring-list-heading, .recurring-plan-row, .recurring-stream-row,
 .recurring-load-more, .recurring-toolbar, .recurring-state-panel) { padding: .75rem 0; margin: 0; }
 .pulse-recurring .recurring-list-heading { flex-wrap: wrap; }
-.pulse-recurring .recurring-plan-form { padding: 1rem; background: var(--selection); border-radius: 20px; }
-.plan-segments { display: flex; flex-wrap: wrap; gap: var(--space-related); align-items: center; min-width: 0; margin: 0; padding: 0; border: 0; }
+.plan-segments { display: flex; flex-wrap: wrap; gap: var(--space-related); align-items: center; min-width: 0; margin: 0; padding: 0; border: 0; font: var(--type-body); }
 .plan-segments legend { width: 100%; margin: 0 0 var(--space-related); color: var(--muted); font: var(--type-body); }
-.plan-segments label { display: flex; align-items: center; justify-content: center; gap: var(--space-related); min-height: var(--shape-target); padding: 0 var(--space-inset); border-radius: var(--shape-control); background: var(--surface); color: var(--ink); font: var(--type-amount); cursor: pointer; }
+.plan-segments label { display: flex; align-items: center; justify-content: center; gap: var(--space-related); min-height: var(--shape-target); padding: 0 var(--space-inset); border-radius: var(--shape-control); background: var(--surface); color: var(--ink); font: var(--type-body); cursor: pointer; }
 .plan-segments label:has(input:checked) { background: var(--selection); color: var(--accent); }
 .plan-segments label:has(input:focus-visible) { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
-.plan-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.plan-segments label:has(input:checked), .plan-segments label:has(input:focus-visible) { font-weight: 650; }
+.plan-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 dialog.pulse-sheet .manual-form { padding-block-start: var(--space-related); }
-dialog.pulse-sheet .recurring-plan-form { padding: 0; background: none; border-radius: 0; }
 .pulse-recurring .recurring-stream-row { transition: background-color 120ms ease; }
 @media (hover: hover) { .pulse-recurring .recurring-stream-row:hover { padding-left: 0; } }
 .pulse-recurring :is(.recurring-stream-main strong, .recurring-stream-row b, .recurring-history-row strong,

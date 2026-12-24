@@ -405,10 +405,6 @@ h2 { margin-bottom: 0; font: var(--type-section); letter-spacing: -.015em; }
 .lunchflow-connection-controls .lunchflow-actions button { min-height: 44px; font-size: 14px; }
 .lunchflow-connection-controls .lunchflow-state p { margin-block: 0 16px; line-height: 1.5; }
 
-.recurring-plan-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; padding: 18px 25px; }
-.recurring-plan-form label { display: grid; gap: 6px; font-size: 0.875rem; }
-.recurring-plan-form input, .recurring-plan-form select { min-height: 44px; min-width: 0; padding: 8px; border: 1px solid var(--deep-rule); border-radius: 6px; background: var(--panel); color: var(--ink); }
-.recurring-plan-form > div { align-self: end; }
 .recurring-plan-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 8px 14px; padding: 14px 20px; border-bottom: 1px solid var(--rule); }
 .recurring-plan-overview { display: grid; grid-template-columns: minmax(5rem,.45fr) minmax(0,1fr) auto; align-items: start; gap: 10px 12px; }
 .recurring-plan-overview small { display: block; margin-top: 3px; color: var(--muted); font-size: .875rem; }
@@ -423,7 +419,6 @@ h2 { margin-bottom: 0; font: var(--type-section); letter-spacing: -.015em; }
   .recurring-plan-row { grid-template-columns: minmax(0,1fr); padding-inline: 12px; }
   .recurring-plan-overview { grid-template-columns: minmax(0,.65fr) minmax(0,1fr); }
   .recurring-plan-amount { grid-column: 2; text-align: start; }
-  .recurring-plan-form { padding-inline: 16px; }
   .recurring-state-panel { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; }
   .recurring-state-panel button { grid-column: 2; justify-self: start; margin-inline-start: 0; }
 }
