@@ -97,16 +97,18 @@ export class LedgerSession {
     this.verification = verification;
     return verification;
   }
+  private acceptIdentity(captured: SessionView, identity: LedgerIdentity): void {
+    const epoch = sameIdentity(captured.identity, identity) ? captured.epoch : captured.epoch + 1;
+    this.view = { epoch, identity, error: null, checking: false, notice: epoch === captured.epoch ? this.view.notice : null };
+    this.publish();
+  }
   private async revalidate(captured: SessionView): Promise<void> {
     try {
       const response = await send(`${apiBaseUrl}/api/session`, { credentials: 'include', cache: 'no-store' });
       const value = await payload(response);
       if (captured.epoch !== this.view.epoch) return;
       if (!response.ok) throw apiFailure(response, value);
-      const identity = requiredIdentity(response);
-      const epoch = sameIdentity(captured.identity, identity) ? captured.epoch : captured.epoch + 1;
-      this.view = { epoch, identity, error: null, checking: false, notice: epoch === captured.epoch ? this.view.notice : null };
-      this.publish();
+      this.acceptIdentity(captured, requiredIdentity(response));
     } catch (error) {
       if (captured.epoch !== this.view.epoch) return;
       if (this.keepSessionOnFailure(error)) return;

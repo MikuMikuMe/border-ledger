@@ -37,29 +37,55 @@ const controller:any={snapshot:{current:()=>({phase:'ready',data:{accounts:[acco
 const element=(overview?:boolean)=>React.createElement(EntryLayer,null,React.createElement(CategoryServicesContext.Provider,{value:categoryServices},
   React.createElement(ManualTransactions,{dark:false,controller,operationId:()=>'op',addRequest:null,overview})));
 const settle=()=>act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
-beforeEach(()=>{native.matchesCalls=0;native.matchesImpl.mockReset().mockImplementation(async()=>{native.matchesCalls++;return JSON.stringify({matches:[]});});native.changedListeners.clear();native.operations=[];});
+
+const BUSY_MESSAGE='The ledger database is busy right now. Your data is safe. Try again shortly.';
+
+function resetNative() {
+  native.matchesCalls = 0;
+  native.matchesImpl.mockReset().mockImplementation(async () => {
+    native.matchesCalls++;
+    return JSON.stringify({matches: []});
+  });
+  native.changedListeners.clear();
+  native.operations = [];
+}
+beforeEach(resetNative);
+
+async function mountSurface(overview: boolean) {
+  let tree: any;
+  await act(async () => { tree = create(element(overview)); });
+  await settle();
+  const notify = () => act(async () => {
+    for (const listener of native.changedListeners) listener({sequence: 2});
+  });
+  const content = () => JSON.stringify(tree.toJSON());
+  const unmount = () => act(() => tree.unmount());
+  return {tree, notify, content, unmount};
+}
+
+function expectBusyCopy(content: string) {
+  expect(content).toContain(BUSY_MESSAGE);
+  expect(content).not.toContain('Access is not enabled');
+  expect(content).not.toContain('Renew your owner session');
+}
 
 describe('mobile manual matches clear failures',()=>{
   it('does not reload matches on a background ledger change (Activity surface)',async()=>{
-    let tree:any;
-    await act(async()=>{tree=create(element(false));});
+    const {notify, unmount} = await mountSurface(false);
+    expect(native.matchesCalls).toBe(1);
+    await notify();
     await settle();
     expect(native.matchesCalls).toBe(1);
-    await act(async()=>{for(const listener of native.changedListeners)listener({sequence:2});});
-    await settle();
-    expect(native.matchesCalls).toBe(1);
-    act(()=>tree.unmount());
+    unmount();
   });
 
   it('never loads matches on the Overview surface, even on background changes',async()=>{
-    let tree:any;
-    await act(async()=>{tree=create(element(true));});
+    const {notify, unmount} = await mountSurface(true);
+    expect(native.matchesCalls).toBe(0);
+    await notify();
     await settle();
     expect(native.matchesCalls).toBe(0);
-    await act(async()=>{for(const listener of native.changedListeners)listener({sequence:2});});
-    await settle();
-    expect(native.matchesCalls).toBe(0);
-    act(()=>tree.unmount());
+    unmount();
   });
 
   it('shares one in-flight matches load across concurrent triggers',async()=>{
@@ -78,13 +104,8 @@ describe('mobile manual matches clear failures',()=>{
   it('shows the busy message for a ledger_unavailable failure without sign-out copy',async()=>{
     const busyError=Object.assign(new Error('ledger_unavailable'),{code:'ledger_unavailable'});
     native.matchesImpl.mockRejectedValue(busyError);
-    let tree:any;
-    await act(async()=>{tree=create(element(false));});
-    await settle();
-    const content=JSON.stringify(tree.toJSON());
-    expect(content).toContain('The ledger database is busy right now. Your data is safe. Try again shortly.');
-    expect(content).not.toContain('Access is not enabled');
-    expect(content).not.toContain('Renew your owner session');
-    act(()=>tree.unmount());
+    const {content, unmount} = await mountSurface(false);
+    expectBusyCopy(content());
+    unmount();
   });
 });
