@@ -45,9 +45,7 @@ describe('icon suggestion parsing',()=>{
     expect(reason.indexOf('<script>')).toBeLessThan(120);
     await expect(suggest(message(json('book',reason)))).rejects.toMatchObject({code:'invalid_result'});
   });
-  it('accepts a script tag inside the JSON but past the reason cut only when the enclosing text stays clean',async()=>{
-    // The enclosing reply is screened as a whole, so this belongs to the reject set above;
-    // the reason-level cut is proved by the control-character test below instead.
+  it('truncates a long plain reason over the cut without discarding the suggestion',async()=>{
     const reason='A book fits hobbies. '.repeat(8).trim()+' hobbies.';
     expect(reason.length).toBeGreaterThan(120);
     await expect(suggest(message(json('book',reason))))
@@ -203,6 +201,12 @@ describe('web search with split output text',()=>{
       {type:'output_text',text:'Met',annotations:[{...annotation,start_index:0,end_index:9}]},
       {type:'output_text',text:'ro history',annotations:[]}]};
     await expect(readToolResult(reply(lookup,split),searchPlan,credential)).rejects.toMatchObject({code:'invalid_result'});
+  });
+  it('rejects a single-part reply whose annotations field is omitted',async()=>{
+    const single={type:'message',role:'assistant',status:'completed',content:[
+      {type:'output_text',text:'Metro history'}]};
+    await expect(readToolResult(reply(lookup,single),searchPlan,credential))
+      .rejects.toMatchObject({code:'invalid_result'});
   });
   it('rejects an unannotated split claim without falling back to a plain-text result',async()=>{
     const split={type:'message',role:'assistant',status:'completed',content:[
