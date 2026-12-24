@@ -26,3 +26,10 @@ it('keeps the design and smoothness rules where every agent starts',()=>{
   expect(readFileSync('CLAUDE.md','utf8')).toContain('@AGENTS.md');
   expect(readFileSync('DESIGN.md','utf8')).toContain('Required in every version');
 });
+it('records the shipped missing-rate headlines as the owner’s newer decision',()=>{
+  const agreed=readFileSync('docs/design/agreed/README.md','utf8');
+  expect(agreed).toContain('December 24, 2026: the missing-rate headlines');
+  expect(agreed).toContain('"Total is not complete"');
+  expect(agreed).toContain('Can’t convert these amounts yet');
+  expect(agreed).toContain('"Conversion unavailable"');
+});

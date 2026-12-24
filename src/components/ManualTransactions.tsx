@@ -1,4 +1,3 @@
-import {PurchaseDescription} from './PurchaseDescription';
 import {lazyPanel} from './lazy-panel';
 import {duplicateReview,type Purchase} from '../../shared/purchase-description';
 import {purchaseCopy} from '../../shared/i18n/purchase';
@@ -39,6 +38,12 @@ function ReceiptScanPlaceholder({state,retry}:{state:'loading'|'failed';retry():
   return <div className="receipt-scan"><button type="button" className="receipt-picker" disabled={state==='loading'} aria-disabled={state==='loading'} onClick={state==='failed'?retry:undefined}><ScanLine size={22} aria-hidden="true"/>{t('Scan receipt image')}{state==='failed'&&<> ({t('Retry')})</>}</button></div>;
 }
 const ReceiptScanLazy=lazyPanel(async()=>(await import('./ReceiptScan')).ReceiptScan,ReceiptScanPlaceholder);
+// Only read when the describing panel opens, so it stays out of the first-load graph.
+function PurchaseDescriptionPlaceholder({state,retry}:{state:'loading'|'failed';retry():void}){
+  const {language,t}=useWebLanguage(),copy=purchaseCopy(language);
+  return <div className="purchase-description"><button type="button" disabled={state==='loading'} aria-disabled={state==='loading'} onClick={state==='failed'?retry:undefined}>{copy('open')}{state==='failed'&&` (${t('Retry')})`}</button></div>;
+}
+const PurchaseDescriptionLazy=lazyPanel(async()=>(await import('./PurchaseDescription')).PurchaseDescription,PurchaseDescriptionPlaceholder);
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
@@ -173,7 +178,7 @@ function AddCategory({entry,api,update,history=[],disabled,description,timeZone,
   const picker=useCategoryPicker(api,entry.category,name=>update('category',name));
   const owner=ledgerSession.snapshot().identity;
   return <>
-    {description.open&&<PurchaseDescription key={JSON.stringify([owner?.userId,owner?.ledgerId,timeZone])}
+    {description.open&&<PurchaseDescriptionLazy key={JSON.stringify([owner?.userId,owner?.ledgerId,timeZone])}
       {...{api,owner,timeZone,history,account}} accountId={entry.accountId} currentCategory={entry.category}
       categories={picker.snapshot?.categories??[]} onUse={description.use} onClose={description.close}/>}
     <DraftCategory {...{api,picker,disabled}} value={entry.category} merchant={entry.merchant} amountLabel={amountPreview(entry)}

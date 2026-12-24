@@ -12,7 +12,7 @@ import {dark,light,icon} from '../../shared/ui/pulse';
 import {Search} from 'lucide-react';
 import {webPulsePreferences} from '../pulse-preferences';
 import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
-import {openAiConfigurationRevision} from './PurchaseDescription';
+import {openAiConfigurationRevision} from './open-ai-revision';
 import {PulseSheet} from './PulseControls';
 import './category-icon.css';
 

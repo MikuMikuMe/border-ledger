@@ -70,6 +70,17 @@ it('does not paint the chart before a fresh quick_look default settles',async()=
   expect(div.textContent).toContain('195.00 CAD');
 });
 
+it('names the mode toggle by its target first, then the view it leaves',async()=>{
+  await render();
+  const toggle=div.querySelector<HTMLButtonElement>('[data-focus="home-mode"]')!;
+  expect(toggle.getAttribute('aria-label')).toBe('Quick look · Chart');
+  expect(toggle.textContent).toBe('Quick look');
+  expect(toggle.getAttribute('aria-label')?.startsWith(toggle.textContent!)).toBe(true);
+  await click('Quick look');
+  expect(toggle.getAttribute('aria-label')).toBe('Chart · Quick look');
+  expect(toggle.textContent).toBe('Chart');
+});
+
 it('settles the fresh mode gate when the preference read fails',async()=>{
   await render(answer,'chart',{pulse:async()=>{throw Error('offline');}});
   expect(div.querySelector('.home-wait')).toBeNull();
