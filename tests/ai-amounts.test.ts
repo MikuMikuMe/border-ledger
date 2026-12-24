@@ -90,6 +90,32 @@ it('treats a bare year-like amount as a year even when the person meant money',(
   expect(unknownAmounts('You can spend 2,000.00 CAD.',prompt,'Can I spend 2000 on rent?')).toEqual(['2000']);
   expect(unknownAmounts('You paid 2026.00 CAD.',prompt,'Can I spend 2026 CAD?')).toEqual([]);
 });
+it('labels a Japanese time count even when kanji follows it',()=>{
+  const prompt='{"total":"999.00"}';
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 時間前にコーヒーを買った')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 週間前に買った')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 ヶ月前に買った')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 か月前に買った')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 ヵ月前に買った')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 カ月前に買った')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 時間')).toEqual(['3']);
+});
+it('does not label a currency name as a count',()=>{
+  const prompt='{"total":"999.00"}';
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'45 台币')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'45 台幣')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'45 台元')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'45 日元')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'45 円')).toEqual([]);
+});
+it('labels further Chinese counters',()=>{
+  const prompt='{"total":"999.00"}';
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 瓶')).toEqual(['3']);
+  expect(unknownAmounts('You spent 2.00 CAD.',prompt,'2 页')).toEqual(['2']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 歲')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 碗')).toEqual(['3']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 冊')).toEqual(['3']);
+});
 it('still recognizes a typed amount written without decimals or currency',()=>{
   const prompt='{"total":"45.00"}';
   expect(unknownAmounts('You spent $45.00.',prompt,'Is $45 too much?')).toEqual([]);
