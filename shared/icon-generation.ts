@@ -148,8 +148,10 @@ export class IconGeneration {
     try{
       return await mayUseAiForProviderGate(consent.store,consent,'openai');
     }catch{
-      this.error=unavailable();
-      this.show('error');
+      if(this.stage==='concept'){
+        this.error=unavailable();
+        this.show('error');
+      }
       return false;
     }
   }

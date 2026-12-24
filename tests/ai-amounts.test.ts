@@ -151,7 +151,7 @@ it('excludes 日币/日幣/人币/人幣 currency names and keeps 人民币 guar
 });
 it('keeps 分/秒/日 duration compounds as counts',()=>{
   const prompt='{"total":"999.00"}';
-  for(const typed of ['3 分前','3 秒前','3 秒間','3 分間','3 秒钟前','3 秒鐘前','3 分鐘前','3 秒後','3 日前','3 日間','3 日间'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual(['3']);
+  for(const typed of ['3 分前','3 秒前','3 秒間','3 分間','3 秒钟前','3 秒鐘前','3 分鐘前','3 秒後','3 日前','3 日間','3 日间','3 日目','3 日ぶり','3 日おき','3 日以内','3 分おき','3 分以内','3 分ぶり'])expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual(['3']);
 });
 it('keeps currency and noun exclusions and attached counters',()=>{
   const prompt='{"total":"999.00"}';

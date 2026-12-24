@@ -138,6 +138,21 @@ describe('Icon generation state',()=>{
     expect(editor.error).toMatchObject({code:'unavailable',mayHaveBeenCharged:false,source:'local'});
     expect(panelLines(editor,iconCopy('en'))).toContain('The provider is unavailable.');
   });
+  it('stays closed when a pending consent read fails after the editor was kept',async()=>{
+    let reject!: (error: Error) => void;
+    const read=vi.fn(() => new Promise((_, fail) => { reject = fail; }));
+    const editor=new IconGeneration({category:{name:'Rent',categoryId:'rent'},save:vi.fn(),close:vi.fn(),setChoice:vi.fn(),notify:vi.fn(),send:vi.fn() as never,
+      consent:{store:{async allowed(){return false;},async save(){return {} as never;}} as never,read:read as never,revision:async()=>'qa',
+        prompt:async()=>true,labels:{title:'Allow AI?',message:'OpenAI will receive.',allow:'Allow',cancel:'Cancel'}}});
+    editor.start('image_generation');
+    const pending=editor.preview();
+    editor.keep();
+    expect(editor.stage).toBe('idle');
+    reject(new Error('read failed'));
+    await pending;
+    expect(editor.stage).toBe('idle');
+    expect(editor.error).toBeUndefined();
+  });
   it('shows a consent failure on confirm as an error and sends nothing',async()=>{
     const {editor,send}=fixture();
     (send as any).mockImplementationOnce(async({change}:any)=>({version:1,operation:'preview',userId:'u',ledgerId:'l',
