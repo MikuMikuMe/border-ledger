@@ -35,7 +35,7 @@ function Evidence({detail,api}:{detail:Detail;api:LedgerApi}){
   </>;
 }
 
-type BrowseRow={key?:string;label:string;meta?:string;checked?:boolean;note?:string;run():unknown;longPress?:()=>void};
+type BrowseRow={key?:string;label:string;meta?:string;metaValue?:string;checked?:boolean;note?:string;run():unknown;longPress?:()=>void};
 
 type LongPressHandlers={onPointerDown(event:React.PointerEvent):void};
 function useLongPress(longPress?:()=>void):LongPressHandlers{
@@ -55,7 +55,8 @@ function isSelecting(row:BrowseRow){ return row.checked!==undefined; }
 function spaceSelectsRow(event:React.KeyboardEvent,row:BrowseRow,selecting:boolean){
   return event.key===' '&&Boolean(row.longPress)&&!selecting;
 }
-function rowAriaLabel(row:BrowseRow){ return [row.label,row.meta].filter(Boolean).join(' · '); }
+function rowAriaLabel(row:BrowseRow){ return row.label; }
+function rowAriaDescription(row:BrowseRow){ return row.metaValue??row.meta; }
 function BrowseRowMain({row,selecting}:{row:BrowseRow;selecting:boolean}){
   return <span className="review-suggestion-main">
     <strong><bdi>{row.label}</bdi></strong>
@@ -75,7 +76,7 @@ function BrowseRowButton({row}:{row:BrowseRow}){
     event.preventDefault();row.longPress!();
   };
   return <button type="button" className="pulse-row review-suggestion"
-    aria-selected={selecting?row.checked:undefined} aria-label={rowAriaLabel(row)}
+    aria-selected={selecting?row.checked:undefined} aria-label={rowAriaLabel(row)} title={rowAriaDescription(row)}
     onClick={row.run} onContextMenu={event=>{event.preventDefault();row.longPress?.();}}
     onKeyDown={spaceToSelect}
     onPointerDown={onPointerDown}>
@@ -87,7 +88,7 @@ function BrowseRowButton({row}:{row:BrowseRow}){
 
 function BrowseRows({panel}:{panel:Panel}){
   const rows=panel.options as BrowseRow[];
-  if(!rows.length||!rows[0]?.meta)return null;
+  if(!rows.length)return null;
   return <div className="review-browse" role="listbox" aria-multiselectable="true">
     {rows.map(row=><BrowseRowButton key={row.key??row.label} row={row}/>)}
   </div>;
@@ -128,17 +129,22 @@ function SavedBar({panel}:{panel:Panel}){
   </div>;
 }
 
+function isBrowsePanel(panel:Panel){
+  return panel.options.some(item=>Object.hasOwn(item,'meta')||Object.hasOwn(item,'metaValue'));
+}
+function PagedOptionButtons({panel,limit}:{panel:Panel;limit:number}){
+  return <>{panel.options.slice(0,limit).map(option=><button type="button" key={option.key??option.label}
+    className={option.primary?'primary-button':option.key?'pulse-row':'text-button'} disabled={option.disabled} onClick={option.run}>
+    {option.label}{option.key&&<ChevronRight size={20} aria-hidden="true"/>}
+  </button>)}</>;
+}
 function Actions({panel,session}:{panel:Panel;session:HousekeepingSession}){
   const [limit,setLimit]=useState(20);
-  const isBrowse=panel.options.some(item=>Object.hasOwn(item,'meta'));
-  const options=isBrowse?[]:panel.options;
+  const isBrowse=isBrowsePanel(panel);
   return <>
     {isBrowse&&<BrowseRows panel={panel}/>}
-    {!isBrowse&&options.slice(0,limit).map(option=><button type="button" key={option.key??option.label}
-      className={option.primary?'primary-button':option.key?'pulse-row':'text-button'} disabled={option.disabled} onClick={option.run}>
-      {option.label}{option.key&&<ChevronRight size={20} aria-hidden="true"/>}
-    </button>)}
-    {!isBrowse&&limit<options.length&&<button type="button" className="text-button" onClick={()=>setLimit(limit+20)}>{panel.t('more')}</button>}
+    {!isBrowse&&<PagedOptionButtons panel={panel} limit={limit}/>}
+    {!isBrowse&&limit<panel.options.length&&<button type="button" className="text-button" onClick={()=>setLimit(limit+20)}>{panel.t('more')}</button>}
     <SelectionBar panel={panel}/>
   </>;
 }

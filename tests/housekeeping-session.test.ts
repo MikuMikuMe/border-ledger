@@ -215,6 +215,47 @@ it('shows date and amount or payment count on every list row',async()=>{
   }
 });
 
+type HistoryRow=Parameters<HousekeepingSession['toggleHistory']>[0];
+function historyEntry(operationId:string,rowIds:string[],undoneAt:number|null=null):HistoryRow{
+  return {
+    operationId,appliedAt:1,undoneAt,
+    disclosure:{
+      proposal:{id:'p-'+operationId,selected:false,kind:'category',category:'Food',categoryId:'food',reason:'previous_correction',rows:rowIds.map(id=>({id,date:'2026-12-12',accountId:'a',source:'statement',merchant:'Shop',originalMerchant:'Shop',amountMinor:-100,currency:'CAD',category:'Uncategorized',revision:0,annotationRevision:0}))},
+      choice:{decision:'selected',proposalId:'p-'+operationId},
+      budget:{startMonth:null,mode:null,currency:'CAD',revision:null,fromCategory:null,toCategory:null,spendingDeltaMinor:null,currencyCovered:true},
+      userId:'u',ledgerId:'l',reportingTimezone:'UTC',revision:'r',
+    },
+  } as HistoryRow;
+}
+function directSession(history:HistoryRow[]){
+  const session=new HousekeepingSession(vi.fn(async()=>{throw Error('unused');}) as never,()=>{});
+  session.page='history';
+  session.history=history;
+  session.startUndoSelecting();
+  return session;
+}
+
+it('history toggle rejects an overlapping entry, unticks freely, and select-all skips clashes and stops at the limit',()=>{
+  const first=historyEntry('op-1',['r1']);
+  const clash=historyEntry('op-2',['r1']);
+  const free=historyEntry('op-3',['r2']);
+  const session=directSession([first,clash,free]);
+  expect(session.toggleHistory(first)).toBe(true);
+  expect(session.isHistoryBlocked(clash)).toBe(true);
+  expect(session.toggleHistory(clash)).toBe(false);
+  expect(session.undoChosen.size).toBe(1);
+  expect(session.toggleHistory(first)).toBe(true);
+  expect(session.undoChosen.size).toBe(0);
+  expect(session.toggleHistory(free)).toBe(true);
+  expect(session.undoChosen.size).toBe(1);
+  session.selectAllHistory();
+  expect(session.undoChosen).toEqual(new Set(['op-1','op-3']));
+  const many=directSession(Array.from({length:21},(_,index)=>historyEntry('op-'+index,['row-'+index])));
+  many.selectAllHistory();
+  expect(many.undoChosen.size).toBeLessThanOrEqual(20);
+  expect(many.undoChosen.size).toBe(20);
+});
+
 it('updates the title and eligible rows when the user changes the desired spelling',async()=>{
   const {session,panel}=review(reply=>reply);
   await session.load('list');

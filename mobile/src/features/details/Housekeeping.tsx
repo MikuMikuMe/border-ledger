@@ -64,7 +64,7 @@ function Evidence({dark,detail}:{dark:boolean;detail:Detail}){
   </>;
 }
 
-type BrowseRow={key?:string;label:string;meta?:string;checked?:boolean;note?:string;run():unknown;longPress?:()=>void};
+type BrowseRow={key?:string;label:string;meta?:string;metaValue?:string;checked?:boolean;note?:string;run():unknown;longPress?:()=>void};
 
 function BrowseMark({dark,row}:{dark:boolean;row:BrowseRow}){
   if(row.checked===undefined)return null;
@@ -96,14 +96,19 @@ function BrowseRowButton({dark,row}:{dark:boolean;row:BrowseRow}){
   const content=<BrowseContent dark={dark} row={row}/>;
   return <Pressable accessibilityRole={selecting?'checkbox':'button'}
     accessibilityState={selecting?{checked:!!row.checked}:undefined}
-    accessibilityLabel={[row.label,row.meta,row.note].filter(Boolean).join(' · ')}
+    accessibilityLabel={row.label}
+    accessibilityValue={row.metaValue?{text:row.metaValue}:undefined}
+    accessibilityHint={row.note||undefined}
     onPress={row.run} onLongPress={row.longPress}
     android_ripple={{color:p.ripple}} style={{minHeight:48}}>{content}</Pressable>;
 }
 
+function browseRows(panel:Panel){
+  return panel.options as BrowseRow[];
+}
 function BrowseRows({dark,panel}:{dark:boolean;panel:Panel}){
-  const rows=panel.options as BrowseRow[];
-  if(!rows.length||!rows[0]?.meta)return null;
+  const rows=browseRows(panel);
+  if(!rows.length)return null;
   return <>{rows.map(row=><BrowseRowButton key={row.key??row.label} dark={dark} row={row}/>)}</>;
 }
 
@@ -172,7 +177,7 @@ function PanelPicker({dark,panel,isBrowse}:{dark:boolean;panel:Panel;isBrowse: b
   return <PagedActions dark={dark} panel={panel}/>;
 }
 function ReviewBody({dark,panel,send}:{dark:boolean;panel:Panel;send:Props['send']}){
-  const isBrowse=panel.options.some(item=>Object.hasOwn(item,'meta'));
+  const isBrowse=panel.options.some(item=>Object.hasOwn(item,'meta')||Object.hasOwn(item,'metaValue'));
   return <>
     <PanelStatus dark={dark} panel={panel}/>
     <PanelNotice dark={dark} panel={panel}/>

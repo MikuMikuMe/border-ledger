@@ -12,12 +12,24 @@ afterEach(()=>document.body.replaceChildren());
 const probePath='../mobile/qa/housekeeping-pulse.js';
 const {housekeepingProbe}=await import(probePath);
 
-async function setup(){
+function overlapSecondHistoryEntry(history:any[]){
+  if(history.length<2)return history;
+  const [first,...rest]=history;
+  const overlapped={...rest[0],operationId:'00000000-0000-4000-8000-000000009099',disclosure:{...rest[0].disclosure,proposal:{...rest[0].disclosure.proposal,rows:first.disclosure.proposal.rows}}};
+  return [first,overlapped,...rest.slice(1)];
+}
+async function overlappingHistory(seed:object){
+  const history=await housekeepingProbe({version:1,operation:'housekeeping',action:'history'},seed).then((raw:string)=>JSON.parse(raw));
+  history.history=overlapSecondHistoryEntry(history.history);
+  return history;
+}
+async function setup(overlapHistory=false){
   const seed={};
   const calls:unknown[]=[];
   const api=vi.fn(async(_path:string,init?:RequestInit)=>{
     const body=init?.body?JSON.parse(String(init.body)):null;
     if(body)calls.push(body);
+    if(overlapHistory&&body?.action==='history')return overlappingHistory(seed);
     return JSON.parse(await housekeepingProbe(body,seed));
   });
   const onChanged=vi.fn(async()=>{});
@@ -98,6 +110,71 @@ it('web: clicking the backdrop dismisses the sheet, clicking inside does not',as
   const inside=again.querySelector('button')!;
   await act(async()=>{inside.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));});
   expect(ui.el.querySelector('dialog')).toBeTruthy();
+  ui.close();
+});
+
+it('web: Decision history selects many, previews once and undoes the batch in one step',async()=>{
+  const ui=await setup();
+  await ui.press('Find suggestions');
+  await ui.press('Select');
+  const listRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  await act(async()=>{listRows[0].click();});
+  await act(async()=>{listRows[1].click();});
+  await act(async()=>{listRows[2].click();});
+  expect(ui.el.textContent).toContain('3 selected');
+  await ui.press('Review 3 changes');
+  await ui.press('Review 3 changes');
+  await ui.press('Apply 3 changes');
+  expect(ui.el.textContent).toContain('3 changes saved.');
+  await ui.press('Decision history');
+  const historyRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  expect(historyRows).toHaveLength(3);
+  expect(historyRows[0].getAttribute('aria-label')).toBeTruthy();
+  expect(ui.button('Select')).toBeDefined();
+  await ui.press('Select');
+  const selectingRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  expect(selectingRows[0].querySelector('input[type="checkbox"]')).toBeTruthy();
+  await act(async()=>{selectingRows[0].click();});
+  await act(async()=>{selectingRows[1].click();});
+  await act(async()=>{selectingRows[2].click();});
+  expect(ui.el.textContent).toContain('3 selected');
+  await ui.press('Review 3 changes');
+  expect(ui.el.querySelectorAll('.review-many-line')).toHaveLength(3);
+  await ui.press('Review 3 changes');
+  const appliesBefore=ui.calls.filter((c:any)=>c.action==='apply').length;
+  await ui.press('Apply 3 changes');
+  expect(ui.calls.filter((c:any)=>c.action==='apply').length).toBe(appliesBefore+1);
+  const undoApply=ui.calls.filter((c:any)=>c.action==='apply').at(-1) as any;
+  expect(undoApply.choice.decision).toBe('undo_many');
+  expect(undoApply.choice.operationIds).toHaveLength(3);
+  expect(ui.el.textContent).toContain('Changes undone.');
+  ui.close();
+});
+
+
+
+it('web: history selection refuses the overlapping row and Review shows one change',async()=>{
+  const ui=await setup(true);
+  await ui.press('Find suggestions');
+  await ui.press('Select');
+  const listRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  await act(async()=>{listRows[0].click();});
+  await act(async()=>{listRows[1].click();});
+  await act(async()=>{listRows[2].click();});
+  await ui.press('Review 3 changes');
+  await ui.press('Review 3 changes');
+  await ui.press('Apply 3 changes');
+  expect(ui.el.textContent).toContain('3 changes saved.');
+  await ui.press('Decision history');
+  await ui.press('Select');
+  const selectingRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  expect(selectingRows).toHaveLength(3);
+  await act(async()=>{selectingRows[0].click();});
+  await act(async()=>{selectingRows[1].click();});
+  expect(ui.el.textContent).toContain('1 selected');
+  expect(selectingRows[1].querySelector('input[type="checkbox"]')?.hasAttribute('checked')).toBe(false);
+  expect(ui.el.textContent).not.toContain('Review 2 changes');
+  expect(ui.button('Review 2 changes')).toBeUndefined();
   ui.close();
 });
 

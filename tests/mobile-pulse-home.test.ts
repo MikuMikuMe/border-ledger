@@ -62,7 +62,7 @@ async function mountExchange(){
   timing.mockClear();
   const {tree,home,render}=await mountRefresh();
   home.update.mockImplementation((change:any)=>Object.assign(home.state,change));
-  const button=()=>tree.root.findByProps({accessibilityLabel:home.state.mode==='chart'?'Quick look':'Chart'});
+  const button=()=>tree.root.findByProps({accessibilityLabel:home.state.mode==='chart'?'Quick look · Chart':'Chart · Quick look'});
   let timestamp=1000;
   const swap=async(reduced=false,elapsed=500)=>{
     timestamp+=elapsed;
@@ -107,6 +107,21 @@ describe('Chart exchange happy',()=>{
     }finally{act(()=>tree.unmount());}
   });
 
+  it('names the mode toggle by its target first, then the view it leaves',async()=>{
+    const {tree,home,render,button}=await mountExchange();
+    try{
+      const toggle=button();
+      expect(toggle.props.accessibilityLabel).toBe('Quick look · Chart');
+      const visible=toggle.findAllByType('Text').filter((node:any)=>!node.props.accessible).map((node:any)=>[node.props.children].flat().join('').replaceAll('\u00a0',' '));
+      expect(visible).toContain('Quick look');
+      expect(toggle.props.accessibilityLabel?.startsWith('Quick look')).toBe(true);
+      act(()=>toggle.props.onPress({nativeEvent:{timestamp:2000}}));
+      expect(home.state.mode).toBe('quick_look');
+      await render();
+      expect(button().props.accessibilityLabel).toBe('Chart · Quick look');
+    }finally{act(()=>tree.unmount());}
+  });
+
   it('animates only the plot and keeps the total toggle and unfinished date',async()=>{
     const {tree,home,render,swap,button}=await mountExchange();
     try{
@@ -142,7 +157,7 @@ describe('Chart exchange happy',()=>{
       Object.assign(home.state,{mode:'quick_look',defaultApplied:true});
       await render();
       await render();
-      expect(tree.root.findByProps({accessibilityLabel:'Chart'})).toBeTruthy();
+      expect(tree.root.findByProps({accessibilityLabel:'Chart · Quick look'})).toBeTruthy();
       expect(timing).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
@@ -193,7 +208,7 @@ describe('Saved mode and scroll restore',()=>{
       await render();
       expect(home.state.mode).toBe('quick_look');
       expect(home.state.defaultApplied).toBe(true);
-      expect(tree.root.findByProps({accessibilityLabel:'Chart'})).toBeTruthy();
+      expect(tree.root.findByProps({accessibilityLabel:'Chart · Quick look'})).toBeTruthy();
       expect(total()).toHaveLength(1);
     }finally{act(()=>tree.unmount());}
   });

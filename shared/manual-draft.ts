@@ -56,9 +56,19 @@ function postingCurrency(account?:Account,last?:PostingChoice){
 
 export const draftToday=(timeZone?:string)=>reportingDateForInstant(new Date().toISOString(),timeZone??Intl.DateTimeFormat().resolvedOptions().timeZone);
 
-/** A comma typed as the decimal mark. A currency with three decimals is left alone, because “1,234” could then mean either. */
+/** Digits and one decimal separator only: a mistyped category name must never land in the amount. For a two-decimal currency a trailing comma with at most two digits after it is the decimal mark (“23,50”); a comma followed by three digits stays a thousands separator (“1,234”), and a thousands comma in a paste like “1,234.56” is dropped. A three-decimal currency keeps its comma free of that guess. */
+function amountSeparator(value:string,digits:number|undefined){
+  if(digits===2){
+    if(value.includes('.'))return value.replace(/,/g,'');
+    const match=/^(\d*),(\d{0,2})$/.exec(value);
+    return match&&match[1]!==''?match[1]+'.'+match[2]:value;
+  }
+  return value;
+}
 export function typedAmount(value:string,currency:PostingChoice['currency']){
-  return getCurrencyMeta(currency)?.minorUnitDigits===2?value.replace(/^(\s*\d+),(\d{0,2}\s*)$/,'$1.$2'):value;
+  const text=amountSeparator(value.replace(/[^\d.,]/g,''),getCurrencyMeta(currency)?.minorUnitDigits);
+  const parts=text.split('.');
+  return parts.length>2?parts[0]+'.'+parts.slice(1).join(''):text;
 }
 
 export function newManualDraft(accounts:Account[],last?:PostingChoice,timeZone?:string){

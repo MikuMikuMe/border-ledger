@@ -259,6 +259,58 @@ it('says so when an undo fails',async()=>{
   expect(button('Undo')).toBeUndefined();
 });
 
+type PlainWrite=(init?:RequestInit)=>Promise<unknown>;
+function plainListApi(write:PlainWrite){
+  return vi.fn(async(path:string,init?:RequestInit)=>{
+    if(path==='/api/transactions/deleted')return {items:[]};
+    if(['/api/transactions/by-id/restore','/api/transactions/by-id/delete'].includes(path))return write(init);
+    if(path==='/api/categories')return {categories:[]};
+    throw Error(path);
+  });
+}
+function plainListAccounts(){
+  return [{id:transaction.accountId,name:'Everyday',institution:'Bank',kind:'chequing' as const,currency:'CAD',status:'connected' as const,lastSyncedAt:null,provider:null}];
+}
+async function deleteViaRealNavigation(deleted:boolean){
+  await act(async()=>document.querySelector<HTMLButtonElement>('[data-focus="payment:tx"]')!.click());
+  await click('Delete transaction');
+  deleted=true;
+  const back=new Promise<void>(resolve=>window.addEventListener('popstate',()=>resolve(),{once:true}));
+  await act(async()=>{button('Delete')!.click();await back;});
+  return deleted;
+}
+it('offers Undo after a plain-list delete reached through the real navigation hook',async()=>{
+  history.replaceState(null,'','/app');
+  const identity={userId:march.ownerId,ledgerId:march.ledgerId,session:'synthetic'};
+  vi.spyOn(ledgerSession,'snapshot').mockReturnValue({...ledgerSession.snapshot(),identity});
+  const write=vi.fn(async(init?:RequestInit)=>({revision:JSON.parse(String(init?.body)).expectedRevision+1}));
+  const api=plainListApi(write);
+  let gone=false;
+  function Workspace(){
+    const nav=useWorkspaceNavigation();
+    const [rows,setRows]=useState<Transaction[]>([transaction]);
+    if(nav.entry.view!=='transactions')return createElement('button',{onClick:()=>nav.navigate('transactions')},'Go transactions');
+    const openPayment=(paymentId:string)=>nav.navigate('transactions',{...nav.entry.evidence,paymentId});
+    return createElement(ActivityOutlet,{key:nav.entry.key,entry:nav.entry,api:api as never,transactions:rows,
+      accounts:plainListAccounts(),
+      onChanged:async()=>{await new Promise(resolve=>setTimeout(resolve,5));setRows(gone?[]:[transaction]);},
+      onExport:vi.fn(),openPayment,closePayment:nav.closePayment});
+  }
+  root=createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async()=>root.render(createElement(Workspace)));
+  await click('Go transactions');
+  gone=await deleteViaRealNavigation(gone);
+  expect(document.querySelector('.activity-sticky-notice')?.textContent).toBe('Transaction deleted.Undo');
+  const undo=button('Undo')!;
+  expect(undo).toBeDefined();
+  act(()=>undo.focus());
+  expect(document.activeElement).toBe(undo);
+  await click('Undo');
+  expect(write.mock.calls.map(call=>JSON.parse(String((call[0] as RequestInit)?.body))).at(-1)).toMatchObject({transactionId:'tx',expectedRevision:3});
+  expect(document.querySelector('.activity-sticky-notice')?.textContent).toBe('Transaction restored.');
+  expect(button('Undo')).toBeUndefined();
+});
+
 it('undoes a delete from the Transactions message through the restore call',async()=>{
   const {write}=await setup('overview',{},undefined,[{...transaction,editRevision:0}]);
   await deletePayment();

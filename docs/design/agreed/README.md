@@ -25,6 +25,7 @@ Decided later, and so newer than the pictures:
 - Because of that, Ask has no **Preview fields**, no switches, no review of each request, no lock line under the field and no privacy or cost sentence after the card. This replaces those parts of the Ask pictures, and all of the Preview fields picture.
 - A question may name any period, such as yesterday or last week. Without AI the device answers the plain ones by itself, in every language of the app.
 - Settings, AI and privacy, has one switch for each company, the remembered notes and where the key is.
+- **December 24, 2026: the missing-rate headlines.** When some amounts cannot be converted the headline is "Total is not complete"; when none can be, it is “Can’t convert these amounts yet”. These shipped words replace the plan's oracle words "Conversion unavailable" and "See original amounts" as the unavailable headline. "See original amounts" stays as the action that shows the unconverted rows. This wording is the owner decision recorded after the F4 v61 review; changing the words means changing this note.
 
 ## What the AI is for
 

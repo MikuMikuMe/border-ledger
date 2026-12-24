@@ -4,7 +4,7 @@ import type {Point} from '../pulse-home';
 
 const words={
   spending:['Spending','支出','支出','支出','Dépenses','Gastos'],
-  quick:['Quick look','速览','速覽','概要','Aperçu','Resumen'],
+  quick:['Quick look','速览','速覽','ひと目で確認','Aperçu','Vista rápida'],
   chart:['Chart','图表','圖表','グラフ','Graphique','Gráfico'],
   ask:['Ask','提问','提問','質問','Demander','Preguntar'],
   through:['Through @','截至@','截至@','@まで','Jusqu’au @','Hasta el @'],

@@ -41,10 +41,14 @@ async function approveProvider(api:LedgerApi,{configuration,detail}:{configurati
   return true;
 }
 
+function providerSettingsChanged(request:Preview,revision:string,selection:AnalysisSelection) {
+  const fields=['provider','from','to','detail','mode','merchantPatterns'] as const;
+  return request.configurationRevision!==revision||fields.some(key=>request[key]!==selection[key]);
+}
+
 function providerRunBody(request:Preview,revision:string,selection:AnalysisSelection) {
   const {provider,from,to,detail,mode,comparison,reportingCurrency,merchantPatterns,configurationRevision}=request;
-  const fields=['provider','from','to','detail','mode','merchantPatterns'] as const;
-  if(configurationRevision!==revision||fields.some(key=>request[key]!==selection[key]))throw new Error('Provider settings changed. Refresh and try again.');
+  if(providerSettingsChanged(request,revision,selection))throw new Error('Provider settings changed. Refresh and try again.');
   requireBudgetPreview(mode,request);
   return {
     provider,from,to,detail,mode,comparePreviousMonth:Boolean(comparison),usePreferredCurrency:true,

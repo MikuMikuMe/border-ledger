@@ -171,7 +171,7 @@ function housekeepingCopy(locale:Locale){
 
 type Option={label:string;run():unknown;primary?:boolean;disabled?:boolean;checked?:boolean;key?:string};
 
-type BrowseRow=Option&{meta?:string;checked?:boolean;note?:string;proposalId?:string;longPress?:()=>void};
+type BrowseRow=Option&{meta?:string;metaValue?:string;checked?:boolean;note?:string;proposalId?:string;operationId?:string;longPress?:()=>void};
 
 function proposalMeta(session:HousekeepingSession,copy:Copy,proposal:HousekeepingProposal){
   const first=proposal.rows[0];
@@ -199,12 +199,32 @@ function listBrowseRows(session:HousekeepingSession,copy:ReturnType<typeof house
     };
   });
 }
+function historyEntryRun(session:HousekeepingSession,item:ReviewHistory){
+  return ()=>{ if(session.selecting)session.toggleHistory(item); else session.select(item.disclosure.proposal,item); };
+}
+function historyRowMeta(session:HousekeepingSession,copy:Copy,item:ReviewHistory,undoable:boolean){
+  const meta=proposalMeta(session,copy,item.disclosure.proposal);
+  return {meta:undoable?meta:undefined,metaValue:undoable&&item.undoneAt===null?meta:undefined};
+}
+function historyRowChecked(session:HousekeepingSession,item:ReviewHistory){
+  return session.selecting&&item.undoneAt===null?session.undoChosen.has(item.operationId):undefined;
+}
+function historyRow(session:HousekeepingSession,copy:ReturnType<typeof housekeepingCopy>,item:ReviewHistory,undoable:boolean):BrowseRow{
+  return {
+    key:item.operationId,label:copy.entry(item),
+    ...historyRowMeta(session,copy,item,undoable),
+    checked:historyRowChecked(session,item),
+    note:session.selecting&&session.isHistoryBlocked(item)?copy.t('alreadySelected'):'',
+    operationId:item.operationId,
+    run:historyEntryRun(session,item),
+    longPress:item.undoneAt===null?()=>session.startUndoSelecting(item):undefined,
+  };
+}
 function historyRows(session:HousekeepingSession,copy:ReturnType<typeof housekeepingCopy>):BrowseRow[]{
-  const records:Option[]=session.history.map(item=>({
-    key:item.operationId,label:copy.entry(item),run:()=>session.select(item.disclosure.proposal,item),
-  }));
-  if(session.more)records.push({label:copy.t('more'),run:()=>session.load('history',true)});
-  return records as BrowseRow[];
+  const undoable=session.undoableHistory.length>=2;
+  const records:BrowseRow[]=session.history.map(item=>historyRow(session,copy,item,undoable));
+  if(session.more)records.push({label:copy.t('more'),meta:undefined,run:()=>session.load('history',true)});
+  return records;
 }
 function browse(session:HousekeepingSession,copy:ReturnType<typeof housekeepingCopy>):BrowseRow[]{
   if(session.page==='list')return listBrowseRows(session,copy);
@@ -220,13 +240,32 @@ function selectingBar(session:HousekeepingSession,copy:Copy):Option[]{
     {label:copy.t('cancel'),run:()=>session.cancelSelecting()},
   ];
 }
+function selectingUndoBar(session:HousekeepingSession,copy:Copy):Option[]{
+  const count=session.undoChosen.size;
+  const countText=counted(copy,'selectedCount','selectedCount',count);
+  return [
+    {label:copy.t('selectAll'),run:()=>session.selectAllHistory()},
+    {label:countText,disabled:true,run:()=>{}},
+    {label:copy.t('cancel'),run:()=>session.cancelSelecting()},
+  ];
+}
+function selectingBarFor(session:HousekeepingSession,copy:Copy):Option[]{
+  return session.page==='history'?selectingUndoBar(session,copy):selectingBar(session,copy);
+}
+function selectEntry(session:HousekeepingSession,copy:Copy):Option[]{
+  const run=session.page==='history'?()=>session.startUndoSelecting():()=>session.startSelecting();
+  return [{label:copy.t('select'),run}];
+}
+function selectionCount(session:HousekeepingSession){
+  return session.page==='history'?session.undoableHistory.length:session.proposals.length;
+}
 function selectionBar(session:HousekeepingSession,copy:Copy):Option[]{
-  if(session.page!=='list' || !session.proposals.length)return [];
+  if(!selectionCount(session))return [];
   if(!session.selecting){
-    if(session.proposals.length<2)return [];
-    return [{label:copy.t('select'),run:()=>session.startSelecting()}];
+    if(selectionCount(session)<2)return [];
+    return selectEntry(session,copy);
   }
-  return selectingBar(session,copy);
+  return selectingBarFor(session,copy);
 }
 function changeShop(proposal:HousekeepingProposal){
   return proposal.kind==='alias'?description(proposal):proposal.rows[0].merchant;
@@ -242,17 +281,18 @@ function changeWhen(copy:Copy,proposal:HousekeepingProposal){
   const text=counted(copy,'paymentsOne','paymentsOther',proposal.rows.length);
   return first.date+' · '+text;
 }
-function changeLine(locale:Locale,copy:Copy,disclosure:ReviewDisclosure){
+function changeLine(locale:Locale,copy:Copy,disclosure:ReviewDisclosure,operationId?:string){
   const {proposal}=disclosure;
   const shop=changeShop(proposal);
   const first=proposal.rows[0];
   const amount=copy.money(first.amountMinor,first.currency);
   const what=changeWhat(locale,proposal);
   const when=changeWhen(copy,proposal);
-  return {proposalId:proposal.id,shop,detail:[when,amount,what].join(' · '),what};
+  return {proposalId:proposal.id,operationId,shop,detail:[when,amount,what].join(' · '),what};
 }
 
 function fallbackDisclosures(session:HousekeepingSession):ReviewDisclosure[]{
+  if(session.page==='history')return session.undoableChosen.map(entry=>entry.disclosure);
   return session.chosenProposals.map(proposal=>({proposal,choice:({decision:proposal.kind==='duplicate'?'link':'selected',proposalId:proposal.id} as ReviewChoice)} as ReviewDisclosure));
 }
 function reviewDisclosures(session:HousekeepingSession):ReviewDisclosure[]{
@@ -266,7 +306,8 @@ function reviewOptions(args:ReviewOptionsArgs):Option[]{
   const options:Option[]=[];
   if(!session.preview){
     // Previewing the set binds the proof; the page itself is the review. Apply is next.
-    options.push({label:reviewLabel,primary:true,disabled:count<2,run:()=>session.inspectMany()});
+    const inspect=session.page==='history'?()=>session.inspectUndoHistory():()=>session.inspectMany();
+    options.push({label:reviewLabel,primary:true,disabled:count<2,run:inspect});
   }else{
     options.push({label:applyLabel,primary:true,run:()=>session.apply(refresh)});
   }
@@ -275,12 +316,15 @@ function reviewOptions(args:ReviewOptionsArgs):Option[]{
 }
 function reviewManyView(session:HousekeepingSession,copy:Copy,refresh:()=>Promise<unknown>){
   const disclosures=reviewDisclosures(session);
-  const lines=disclosures.map(item=>changeLine(copy.locale,copy,item));
+  const lines=session.page==='history'
+    ?session.undoableChosen.map(entry=>changeLine(copy.locale,copy,entry.disclosure,entry.operationId))
+    :disclosures.map(item=>changeLine(copy.locale,copy,item));
   const count=lines.length;
   const reviewLabel=counted(copy,'reviewOneChange','reviewOtherChanges',count);
   const applyLabel=counted(copy,'applyOneChange','applyOtherChanges',count);
   const options=reviewOptions({session,copy,refresh,count,reviewLabel,applyLabel});
-  const withRemove=lines.map(line=>({...line,remove:()=>session.removeChosen(line.proposalId)}));
+  const removeLine=(line:ReturnType<typeof changeLine>)=>session.page==='history'&&line.operationId?()=>session.removeUndoChosen(line.operationId!):()=>session.removeChosen(line.proposalId);
+  const withRemove=lines.map(line=>({...line,remove:removeLine(line)}));
   return {label:reviewLabel,notice:'',detail:undefined,options,lines:withRemove,title:reviewLabel};
 }
 function savedManyOptions(session:HousekeepingSession,copy:Copy,refresh:()=>Promise<unknown>,count:number):Option[]{
@@ -368,7 +412,8 @@ function detailView(session:HousekeepingSession,proposal:HousekeepingProposal,co
 
 function browseLimitNote(session:HousekeepingSession,copy:Copy){
   if(!session.selecting)return '';
-  if(session.chosen.size<MANY_LIMIT)return '';
+  const count=session.page==='history'?session.undoChosen.size:session.chosen.size;
+  if(count<MANY_LIMIT)return '';
   return copy.t('atMostTwenty');
 }
 function browseView(session:HousekeepingSession,copy:Copy){
@@ -396,9 +441,11 @@ type PanelBase={
 
 function reviewBar(session:HousekeepingSession,copy:Copy,locale:Locale,bar:Option[]){
   const options=[...bar];
-  if(session.selecting&&session.chosen.size>=2){
-    const n=new Intl.NumberFormat(locale).format(session.chosen.size);
-    options.push({label:copy.t('reviewOtherChanges').replace('{count}',n),primary:true,run:()=>session.openReview()});
+  const history=session.page==='history';
+  const count=history?session.undoChosen.size:session.chosen.size;
+  if(session.selecting&&count>=2){
+    const n=new Intl.NumberFormat(locale).format(count);
+    options.push({label:copy.t('reviewOtherChanges').replace('{count}',n),primary:true,run:()=>history?session.openUndoReview():session.openReview()});
   }
   return options;
 }

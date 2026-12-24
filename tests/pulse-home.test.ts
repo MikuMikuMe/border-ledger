@@ -70,6 +70,17 @@ it('does not paint the chart before a fresh quick_look default settles',async()=
   expect(div.textContent).toContain('195.00 CAD');
 });
 
+it('names the mode toggle by its target first, then the view it leaves',async()=>{
+  await render();
+  const toggle=div.querySelector<HTMLButtonElement>('[data-focus="home-mode"]')!;
+  expect(toggle.getAttribute('aria-label')).toBe('Quick look · Chart');
+  expect(toggle.textContent).toBe('Quick look');
+  expect(toggle.getAttribute('aria-label')?.startsWith(toggle.textContent!)).toBe(true);
+  await click('Quick look');
+  expect(toggle.getAttribute('aria-label')).toBe('Chart · Quick look');
+  expect(toggle.textContent).toBe('Chart');
+});
+
 it('settles the fresh mode gate when the preference read fails',async()=>{
   await render(answer,'chart',{pulse:async()=>{throw Error('offline');}});
   expect(div.querySelector('.home-wait')).toBeNull();
@@ -312,6 +323,19 @@ it('tells a new owner how to begin instead of offering an entry that needs an ac
 it('says why the ledger did not load when the reason is known',async()=>{
   await render(answer,'chart',{host:{workspaceStatus:'error',workspaceError:'This private connection needs Cloudflare Access before it can open.'}});
   expect(div.querySelector('[role=alert]')?.textContent).toContain('needs Cloudflare Access');
+});
+
+it.each([
+  ['empty',false,'No earlier period to compare','The comparison could not be loaded'],
+  ['failed',true,'The comparison could not be loaded. Refresh to try again.','No earlier period to compare'],
+] as const)('shows the %s previous copy (%s)',async(kind,shouldFail,shown,hidden)=>{
+  await render(url=>{
+    if(url.searchParams.get('from')===february.from&&shouldFail)throw new TypeError('offline');
+    return url.searchParams.get('from')===march.from?current:report(february,[]);
+  });
+  expect(div.querySelector('.home-delta')?.textContent).toContain(shown);
+  expect(div.textContent).not.toContain(hidden);
+  void kind;
 });
 
 it('selects the highlighted last day and exposes zero, refund and grouping data separately',async()=>{

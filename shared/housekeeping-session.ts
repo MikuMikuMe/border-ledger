@@ -116,6 +116,7 @@ function overlaps(a:HousekeepingProposal,b:HousekeepingProposal){
   const mine=new Set(rowIdsOf(a));
   return rowIdsOf(b).some(id=>mine.has(id));
 }
+function overlapsHistory(a:ReviewHistory,b:ReviewHistory){return overlaps(a.disclosure.proposal,b.disclosure.proposal);}
 
 export class HousekeepingSession {
   page?:Page;
@@ -129,9 +130,10 @@ export class HousekeepingSession {
   preview?:Preview;
   reversed=false;
   excluded=new Set<string>();
-  // Selection mode (list page only): chosen proposal ids, in list order.
+  // Selection mode: chosen proposal ids on the list page, chosen history operations on the history page.
   selecting=false;
   chosen=new Set<string>();
+  undoChosen=new Set<string>();
   reviewing=false;
   savedManyIds:string[]=[];
   previewChoice?:ReviewSelection;
@@ -155,6 +157,7 @@ export class HousekeepingSession {
   clearSelection(){
     this.selecting=false;
     this.chosen.clear();
+    this.undoChosen.clear();
     this.reviewing=false;
     this.savedManyIds=[];
     this.previewChoice=undefined;
@@ -200,13 +203,22 @@ export class HousekeepingSession {
   startSelecting(proposal?:HousekeepingProposal){
     this.selecting=true;
     this.chosen.clear();
+    this.undoChosen.clear();
     if(proposal && this.chosenProposalIds(proposal).length===1)this.chosen.add(proposal.id);
+    this.render();
+  }
+  startUndoSelecting(entry?:ReviewHistory){
+    this.selecting=true;
+    this.chosen.clear();
+    this.undoChosen.clear();
+    if(entry&&entry.undoneAt===null)this.undoChosen.add(entry.operationId);
     this.render();
   }
   cancelSelecting(){
     this.selecting=false;
     this.reviewing=false;
     this.chosen.clear();
+    this.undoChosen.clear();
     this.preview=undefined;
     this.previewChoice=undefined;
     this.render();
@@ -248,6 +260,71 @@ export class HousekeepingSession {
     }
     this.render();
   }
+  toggleHistory(entry:ReviewHistory):boolean{
+    if(entry.undoneAt!==null)return false;
+    if(this.undoChosen.has(entry.operationId)){
+      this.undoChosen.delete(entry.operationId);
+      this.preview=undefined;
+      this.previewChoice=undefined;
+      this.render();
+      return true;
+    }
+    if(this.isHistoryBlocked(entry))return false;
+    if(this.undoChosen.size>=MANY_LIMIT)return false;
+    this.undoChosen.add(entry.operationId);
+    this.render();
+    return true;
+  }
+  get undoableHistory(){
+    return this.history.filter(item=>item.undoneAt===null);
+  }
+  get undoableChosen(){
+    return this.undoableHistory.filter(item=>this.undoChosen.has(item.operationId));
+  }
+  historyBlockedBy(entry:ReviewHistory):ReviewHistory|undefined{
+    return this.undoableChosen.find(item=>item.operationId!==entry.operationId&&overlapsHistory(item,entry));
+  }
+  isHistoryBlocked(entry:ReviewHistory){return !!this.historyBlockedBy(entry);}
+  selectAllHistory(){
+    this.undoChosen.clear();
+    for(const entry of this.undoableHistory){
+      if(this.undoChosen.size>=MANY_LIMIT)break;
+      const clash=[...this.undoChosen].some(id=>{
+        const other=this.history.find(item=>item.operationId===id);
+        return other&&overlapsHistory(other,entry);
+      });
+      if(clash)continue;
+      this.undoChosen.add(entry.operationId);
+    }
+    this.render();
+  }
+  get canReviewUndo(){return this.undoChosen.size>=2;}
+  openUndoReview(){
+    if(!this.canReviewUndo)return;
+    this.reviewing=true;
+    this.preview=undefined;
+    this.previewChoice=undefined;
+    this.render();
+  }
+  removeUndoChosen(operationId:string){
+    if(!this.undoChosen.delete(operationId))return;
+    this.preview=undefined;
+    this.previewChoice=undefined;
+    this.render();
+  }
+  get historyUndoChoice():ReviewSelection|undefined{
+    if(this.undoChosen.size<2)return undefined;
+    return {decision:'undo_many',operationIds:this.undoableChosen.map(item=>item.operationId)};
+  }
+  inspectUndoHistory(){
+    const choice=this.historyUndoChoice;
+    if(!choice||this.busy)return;
+    this.previewChoice=choice;
+    return this.run({version:1,operation:'housekeeping',action:'preview',choice},reply=>{
+      this.preview=checkedPreview(reply,choice);
+      (this.preview as Preview & {choice?:ReviewSelection}).choice=choice;
+    });
+  }
   get canReview(){return this.chosen.size>=2;}
   openReview(){
     if(!this.canReview)return;
@@ -273,6 +350,7 @@ export class HousekeepingSession {
     return {decision:'selected_many',proposalIds:this.chosenProposals.map(item=>item.id)};
   }
   get undoManyChoice():ReviewSelection|undefined{
+    if(this.page==='history')return this.historyUndoChoice;
     if(this.savedManyIds.length<2)return undefined;
     return {decision:'undo_many',operationIds:[...this.savedManyIds]};
   }
@@ -313,7 +391,7 @@ export class HousekeepingSession {
     this.render();
   }
   private startMessage(input:Request){
-    const keep=input.action==='preview'&&this.previewChoice?.decision==='undo_many';
+    const keep=input.action==='preview'&&this.previewChoice?.decision==='undo_many'&&this.page!=='history';
     this.message=keep?'savedMany':undefined;
   }
   private async run(input:Request,receive:(reply:Reply)=>void){
@@ -365,7 +443,7 @@ export class HousekeepingSession {
   }
   private manyChoiceStale(choice:ReviewSelection){
     if(choice.decision==='selected_many')return choice.proposalIds.some(id=>!this.chosen.has(id));
-    if(choice.decision==='undo_many')return choice.operationIds.some(id=>!this.savedManyIds.includes(id));
+    if(choice.decision==='undo_many')return choice.operationIds.some(id=>!this.savedManyIds.includes(id)&&!this.undoChosen.has(id));
     return false;
   }
   private applyMany(reply:Reply,preview:Preview,tokenChoice:ReviewSelection,refresh:()=>Promise<unknown>){
@@ -376,6 +454,7 @@ export class HousekeepingSession {
     this.reviewing=false;
     this.selecting=false;
     this.chosen.clear();
+    this.undoChosen.clear();
     const token=this.request;
     void refresh().catch(()=>{
       if(this.request===token){this.message='refresh';this.render();}
