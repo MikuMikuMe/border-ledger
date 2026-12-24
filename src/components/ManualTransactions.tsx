@@ -312,7 +312,7 @@ async function saveWithItems(api:LedgerApi,entry:Entry,reading:ReceiptReading,se
   const itemsSession=session??new ReceiptItemsSession(receiptSend(api));
   await itemsSession.save({
     accountId:entry.accountId,date:entry.date,merchant:entry.merchant,category:entry.category,
-    currency:reading.currency??entry.currency,kind:entry.kind,amount:reading.total??entry.amount,
+    currency:entry.currency,kind:entry.kind,amount:entry.amount,
     note:entry.note.trim()||null,
   },reading);
   const id=itemsSession.state.transactionId??'';

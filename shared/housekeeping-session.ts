@@ -222,6 +222,8 @@ export class HousekeepingSession {
   toggleProposal(proposal:HousekeepingProposal):boolean{
     if(this.chosen.has(proposal.id)){
       this.chosen.delete(proposal.id);
+      this.preview=undefined;
+      this.previewChoice=undefined;
       this.render();
       return true;
     }
@@ -261,8 +263,9 @@ export class HousekeepingSession {
     this.render();
   }
   removeChosen(proposalId:string){
-    this.chosen.delete(proposalId);
-    if(this.chosen.size<2)this.preview=undefined;
+    if(!this.chosen.delete(proposalId))return;
+    this.preview=undefined;
+    this.previewChoice=undefined;
     this.render();
   }
   get manyChoice():ReviewSelection|undefined{
@@ -360,6 +363,11 @@ export class HousekeepingSession {
       this.preview=checkedPreview(reply,choice,proposal);
     });
   }
+  private manyChoiceStale(choice:ReviewSelection){
+    if(choice.decision==='selected_many')return choice.proposalIds.some(id=>!this.chosen.has(id));
+    if(choice.decision==='undo_many')return choice.operationIds.some(id=>!this.savedManyIds.includes(id));
+    return false;
+  }
   private applyMany(reply:Reply,preview:Preview,tokenChoice:ReviewSelection,refresh:()=>Promise<unknown>){
     this.message=checkedManyReceipt(reply,preview);
     this.savedManyIds=tokenChoice.decision==='selected_many'?[...((reply as Extract<Reply,{action:'apply'}>).operationIds??[])]:[];
@@ -382,14 +390,22 @@ export class HousekeepingSession {
       if(this.request===token){this.message='refresh';this.render();}
     });
   }
+  private clearPreview(){ this.preview=undefined; this.previewChoice=undefined; }
+  private freshPreview(){
+    const many=this.previewChoice;
+    if(!many||!this.manyChoiceStale(many))return true;
+    this.clearPreview();
+    this.render();
+    return false;
+  }
+  private canApply(){ return !!this.preview&&!this.busy&&this.freshPreview(); }
   apply(refresh:()=>Promise<unknown>){
-    const preview=this.preview;
-    if(!preview || this.busy)return;
+    if(!this.canApply())return;
+    const preview=this.preview!;
     const many=this.previewChoice;
     const choice:ReviewSelection=many??preview.disclosure.choice;
     return this.run({version:1,operation:'housekeeping',action:'apply',choice,consent:true,proof:preview.proof},reply=>{
-      const isMany=many?.decision==='selected_many'||many?.decision==='undo_many';
-      if(isMany&&many) this.applyMany(reply,preview,many,refresh);
+      if(many?.decision==='selected_many'||many?.decision==='undo_many') this.applyMany(reply,preview,many,refresh);
       else this.applySingle(reply,preview,refresh);
     });
   }
