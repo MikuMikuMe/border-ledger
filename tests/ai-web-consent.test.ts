@@ -16,37 +16,62 @@ type ApiMock=(path:string,init?:RequestInit)=>Promise<unknown>;
 
 type Sharing={provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean};
 function pulseSettings(sharing:Sharing[],revision=1){return {userId:'owner',ledgerId:'personal',revision,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing,memory:[]};}
-function fixture(initial:typeof configuration|null=configuration,initialPermission=false,sharing:Sharing[]=[{provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true}]) {
-  let config=initial;
-  let detailedTransactions=initialPermission;
-  let saved=sharing;
+const defaultSharing:Sharing[]=[{provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true}];
+const fallbackSharing:Sharing={provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true};
+type FixtureState={config:typeof configuration|null;detailedTransactions:boolean;saved:Sharing[]};
+function configureOpenAi(state:FixtureState,body:{model?:string;sharingConfirmed?:unknown}){
+  state.config={...configuration,model:body.model as string,sharingConfirmed:body.sharingConfirmed===true||state.config?.sharingConfirmed===true};
+  return {};
+}
+function removeOpenAi(state:FixtureState){state.config=null;return {};}
+function confirmSharing(state:FixtureState){
+  if(state.config)state.config={...state.config,sharingConfirmed:true};
+  return {};
+}
+function setDetailedTransactions(state:FixtureState,body:{enabled?:unknown}){
+  state.detailedTransactions=body.enabled as boolean;
+  return {};
+}
+function previewReply(state:FixtureState,body:Record<string,unknown>){
+  return {...body,configurationRevision:state.config?.revision,reportingCurrency:'CAD',comparison};
+}
+function runReply(){return {analysis:'Synthetic observations',comparison};}
+function pulseRead(state:FixtureState){return {version:1,operation:'read',settings:pulseSettings(state.saved,1)};}
+function pulsePreview(body:{change?:unknown}){
+  return {version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:body.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}};
+}
+function pulseEdit(state:FixtureState,body:{change?:{sharing?:Sharing}}){
+  state.saved=[body.change?.sharing??fallbackSharing];
+  return {version:1,operation:'edit',settings:pulseSettings(state.saved,2)};
+}
+function pulseReply(state:FixtureState,body:{
+  operation?:string;change?:{sharing?:Sharing};
+}) {
+  const change=body.change;
+  if(body.operation==='read')return pulseRead(state);
+  if(body.operation==='preview')return pulsePreview({change});
+  return pulseEdit(state,{change});
+}
+function defaultReply(state:FixtureState){
+  return {configurations:state.config?[state.config]:[],detailedTransactions:state.detailedTransactions};
+}
+function fixtureReply(state:FixtureState,path:string,body:Record<string,unknown>){
+  switch(path) {
+    case `${base}/configuration`: return configureOpenAi(state,body);
+    case `${base}/configuration/openai`: return removeOpenAi(state);
+    case `${base}/consent`: return confirmSharing(state);
+    case `${base}/sharing`: return setDetailedTransactions(state,body);
+    case `${base}/preview`: return previewReply(state,body);
+    case `${base}/run`: return runReply();
+    case `${base}/pulse`: return pulseReply(state,body as {operation?:string;change?:{sharing?:Sharing}});
+    default: return defaultReply(state);
+  }
+}
+function fixture(initial:typeof configuration|null=configuration,initialPermission=false,sharing:Sharing[]=defaultSharing) {
+  const state:FixtureState={config:initial,detailedTransactions:initialPermission,saved:sharing};
   return vi.fn<ApiMock>(async(path,init)=>{
     const body=JSON.parse(String(init?.body??'{}'));
-    switch(path) {
-      case `${base}/configuration`:
-        config={...configuration,model:body.model,sharingConfirmed:body.sharingConfirmed===true||config?.sharingConfirmed===true};
-        return {};
-      case `${base}/configuration/openai`:
-        config=null;
-        return {};
-      case `${base}/consent`:
-        if(config) config={...config,sharingConfirmed:true};
-        return {};
-      case `${base}/sharing`:
-        detailedTransactions=body.enabled;
-        return {};
-      case `${base}/preview`:
-        return {...body,configurationRevision:config?.revision,reportingCurrency:'CAD',comparison};
-      case `${base}/run`:
-        return {analysis:'Synthetic observations',comparison};
-      case `${base}/pulse`:
-        if(body.operation==='read')return {version:1,operation:'read',settings:pulseSettings(saved,1)};
-        if(body.operation==='preview')return {version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:body.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}};
-        saved=[body.change?.sharing??{provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true}];
-        return {version:1,operation:'edit',settings:pulseSettings(saved,2)};
-      default:
-        return {configurations:config?[config]:[],detailedTransactions};
-    }
+    return fixtureReply(state,path,body);
   });
 }
 

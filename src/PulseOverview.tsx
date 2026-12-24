@@ -302,6 +302,36 @@ function paymentPrefixInfo(comparison:boolean|undefined,scope:Scope,copy:HomeCop
     :{prefix:'payment-',period:''};
 }
 
+function initialLimit(comparison:boolean|undefined,prefix:string,rows:Rows['rows'],home:HomeNavigation){
+  return Math.max(comparison?3:8,rows.findIndex(row=>prefix+row.id===home.state.focus)+1);
+}
+
+function sameEvidenceRow(a:ReportEvidenceRow,b:ReportEvidenceRow){
+  return a.spendingMinorUnits===b.spendingMinorUnits
+    &&a.sourceMinorUnits===b.sourceMinorUnits
+    &&a.category===b.category
+    &&a.status===b.status
+    &&a.date===b.date;
+}
+
+type PaymentsArrivalInfo={
+  comparison?:boolean;
+  scope:Scope;
+  limit:number;
+  shown:Rows['rows'][number][];
+  locale:ReturnType<typeof useWebLanguage>['language'];
+};
+function paymentsArrivalOptions({comparison,scope,limit,shown,locale}:PaymentsArrivalInfo){
+  const reason: 'initial'|'refresh' = comparison ? 'initial' : 'refresh';
+  return {
+    rows:comparison?[]:shown,
+    viewKey:comparison?'comparison':JSON.stringify([scope,limit]),
+    reason,
+    locale,
+    same:sameEvidenceRow,
+  };
+}
+
 function PaymentRow({row,scope,home,copy,categories,prefix}:{
   row:ReportEvidenceRow;scope:Scope;home:HomeNavigation;copy:HomeCopy;categories:IconCategory[];prefix:string;
 }){
@@ -319,12 +349,11 @@ function PaymentRow({row,scope,home,copy,categories,prefix}:{
 
 export function Payments({scope,home,copy,rows,categories,comparison}:Rows){
   const {prefix,period}=paymentPrefixInfo(comparison,scope,copy);
-  const [limit,show]=useState(()=>Math.max(comparison?3:8,rows.findIndex(row=>prefix+row.id===home.state.focus)+1));
+  const [limit,show]=useState(()=>initialLimit(comparison,prefix,rows,home));
   const {language}=useWebLanguage();
   const shown=useMemo(()=>rows.slice(0,limit),[rows,limit]);
   // Only the latest payments on the home page open new rows; an explanation keeps its two fixed lists.
-  const arrivals=useRowArrivals({rows:comparison?[]:shown,viewKey:comparison?'comparison':JSON.stringify([scope,limit]),reason:comparison?'initial':'refresh',locale:language,
-    same:(a,b)=>a.spendingMinorUnits===b.spendingMinorUnits&&a.sourceMinorUnits===b.sourceMinorUnits&&a.category===b.category&&a.status===b.status&&a.date===b.date});
+  const arrivals=useRowArrivals(paymentsArrivalOptions({comparison,scope,limit,shown,locale:language}));
   const list=comparison?shown:arrivals.rows;
   if(!rows.length)return <p>{period}{copy.text('noPayment')}</p>;
   return <div ref={arrivals.hostRef as React.RefObject<HTMLDivElement>} className="home-payments">
