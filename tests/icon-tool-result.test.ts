@@ -243,6 +243,16 @@ describe('web search with split output text',()=>{
     expect(result).toMatchObject({tool:'web_search',text:'Metro history',
       citations:[{start:0,end:3,url,title:'History'}]});
   });
+  it('logs parse-stage failures from the shared URL check',async()=>{
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      const bad='https://1.2.3.4/x';
+      const replyBad=reply({...lookup,action:{type:'search',sources:[{type:'url',url:bad}]}},{type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'Metro history',annotations:[{type:'url_citation',start_index:0,end_index:5,url:bad,title:'History'}]}]});
+      const error=await readToolResult(replyBad,searchPlan,credential).then(()=>null,reason=>reason);
+      expect(error).toMatchObject({code:'invalid_result',stage:'parse'});
+      expect(warn).toHaveBeenCalledWith('pulse_tool_result_invalid','parse','web_search','targeted=' + ('target' in searchPlan && !!searchPlan.target));
+    } finally {warn.mockRestore();}
+  });
   it('remaps a second-part citation by its offset in the joined text',async()=>{
     const partA='Metro ';
     const partB='history today';

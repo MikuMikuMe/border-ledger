@@ -100,7 +100,7 @@ function takeChunk({bytes,binary,view,chunks}:{bytes:string;binary:Uint8Array<Ar
 function collectChunks({bytes,binary,view}:{bytes:string;binary:Uint8Array<ArrayBuffer>;view:DataView}){
   const chunks:Chunks={blocks:[],data:[],offset:chunkAt({bytes,view,offset:8}).next};
   for(let total=0;chunks.offset<bytes.length-PNG.end.length;total++){
-    if(total>1024) fail('png_chunk');
+    if(total>=1024) fail('png_chunk');
     takeChunk({bytes,binary,view,chunks});
   }
   if(chunks.offset!==bytes.length-PNG.end.length) fail('png_iend');

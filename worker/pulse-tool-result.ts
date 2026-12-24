@@ -247,7 +247,6 @@ function logInvalidResult(error:ToolFailure,plan:PulseToolDisclosure) {
   const targeted='target' in plan && !!plan.target;
   console.warn('pulse_tool_result_invalid',error.stage ?? error.code,plan.tool,'targeted='+targeted);
 }
-
 async function readData(response:Response,plan:PulseToolDisclosure,credential:string) {
   const limit=plan.tool==='image_generation' && response.ok?8*1024*1024:262144;
   const data=await envelope(response,{limit,credential});
@@ -260,6 +259,8 @@ export async function readToolResult(response:Response,plan:PulseToolDisclosure,
     return {...result,model:plan.model,configurationRevision:plan.configurationRevision,accountAccess:'verified'};
   } catch(error) {
     if(error instanceof ToolFailure){logInvalidResult(error,plan);throw error;}
-    invalid('parse');
+    const parsed=withStage(new ToolFailure('invalid_result'),'parse');
+    logInvalidResult(parsed,plan);
+    throw parsed;
   }
 }
