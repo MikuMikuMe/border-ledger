@@ -51,8 +51,10 @@ class ClearFailureApiTest {
             gate.await()
             RecurringHttpResponse(200, """{"matches":[]}""".encodeToByteArray())
         })
-        val first = async { api.matches(0) }
-        val second = async { api.matches(0) }
+        // Start both before releasing the gate so the test does not depend on
+        // the scheduler running the two callers on Dispatchers.IO in any order.
+        val first = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { api.matches(0) }
+        val second = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { api.matches(0) }
         gate.complete(Unit)
         assertEquals("""{"matches":[]}""", first.await())
         assertEquals("""{"matches":[]}""", second.await())
