@@ -36,15 +36,14 @@ function scanRow(bytes:Uint8Array,{y,previous,sums}:ScanState){
   for(let x=0;x<1024;x++){
     const up=previous[x];
     left=(bytes[offset+x*4+4]+predictor({filter:bytes[offset],left,up,corner}))&255;
-    // The model draws close to the canvas edge sometimes (a bulb's base glow, a
-    // long receipt). Ink in the outer band is left out of the measurement, so a
-    // drawing that lightly touches the frame still yields its interior shape;
-    // only solid ink clipped by the frame itself is rejected. The filter chain
-    // keeps the raw alpha in `previous` and only the cell sums skip the band.
+    // The model draws close to the canvas edge sometimes (a bulb's glow, a long
+    // receipt). Every pixel still counts toward the measured drawing; only ink
+    // actually cut off by the frame (within `clip` px) rejects the result. A
+    // full-bleed drawing whose ink reaches the frame is refused by design.
     const edge=Math.min(x,y,1023-x,1023-y);
     if(left>64&&edge<clip)invalid();
     previous[x]=left;corner=up;
-    if(edge>=margin)sums[row+(x>>>2)]+=left;
+    sums[row+(x>>>2)]+=left;
   }
 }
 

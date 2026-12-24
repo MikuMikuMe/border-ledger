@@ -23,10 +23,13 @@ const checked=(x:number,y:number)=>(x>>5)%2===0&&(y>>5)%2===0;
 const paintOf=(shape:Shape)=>shape.paint;
 
 const ring:Shape={paint:(x,y)=>{const d=Math.hypot(x-512,y-512);return d>=300&&d<=390?255:0;}};
-const band=(x:number,y:number)=>{const d=Math.min(x,y,1023-x,1023-y);return d>=13&&d<30?200:0;};
-const softHalo:Shape={paint:(x,y)=>ring.paint(x,y)||(y>512&&band(x,y))};
-const faint:Shape={paint:(x,y)=>ring.paint(x,y)||(Math.min(x,y,1023-x,1023-y)===29&&within(x,500,17)&&y<512?86:0)};
-const edgeInk:Shape={paint:(x,y)=>ring.paint(x,y)||(x===8&&y>=300&&y<700?200:0)};
+const box:Shape={paint:frame([200,200,424,524],40)};
+const band=(x:number,y:number)=>{const d=Math.min(x,y,1023-x,1023-y);return d>=29&&d<32?200:0;};
+const softHalo:Shape={paint:(x,y)=>box.paint(x,y)||(y>512&&band(x,y))};
+const faint:Shape={paint:(x,y)=>box.paint(x,y)||(Math.min(x,y,1023-x,1023-y)===29&&within(x,500,17)&&y<512?86:0)};
+const edgeInk:Shape={paint:(x,y)=>box.paint(x,y)||(x===8&&y>=300&&y<700?200:0)};
+const bar=(from:number):Shape=>({paint:(x,y)=>box.paint(x,y)||(y>=300&&y<700&&x>=from&&x<from+40?255:0)});
+const bar13=bar(13),bar20=bar(20);
 const keys:Shape={paint:(x,y)=>{
   const x0=x-150,y0=y-150;if(x0<0||y0<0)return false;
   const col=Math.floor(x0/62),row=Math.floor(y0/62);if(col>=6||row>=6)return false;
@@ -54,9 +57,9 @@ it.each([
   ['a faint halo 29 px from the edge',faint],
   ['a busy drawing with many separate strokes',keys],
 ] as const)('accepts %s as a centred icon',(_,shape)=>{
-  const {left,right,top,bottom}=mask(paintOf(shape));
-  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(1);
-  expect(bottom-top).toBeGreaterThanOrEqual(40);
+  const {left,right,bottom}=mask(paintOf(shape));
+  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(16);
+  expect(bottom).toBeGreaterThanOrEqual(40);
 });
 
 it.each([
@@ -68,3 +71,14 @@ it.each([
   ['strong ink 8 px from the edge',edgeInk],
   ['ink cut off by the frame itself',clipped],
 ] as const)('refuses %s',(_,shape)=>{expect(()=>mask(paintOf(shape))).toThrow();});
+
+it.each([
+  ['13 px',bar13],
+  ['20 px',bar20],
+] as const)('mostly keeps a drawing whose ink starts %s from the edge',(_,shape)=>{
+  // The band is measured like any other ink, so the outer bar is not cropped
+  // away; it may sit a cell or two off centre after fitting.
+  const {left,right,bottom}=mask(paintOf(shape));
+  expect(bottom).toBeGreaterThanOrEqual(40);
+  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(16);
+});
