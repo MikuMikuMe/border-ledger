@@ -161,6 +161,31 @@ it('review page lists shop date amount and change, removes a line and applies on
   expect(applies).toHaveLength(1);
 });
 
+it('removing a line after preview requires a fresh preview of the remaining set',async()=>{
+  const {session,panel,refresh,send}=review(reply=>reply);
+  await session.load('list');
+  session.startSelecting(session.proposals[0]);
+  session.toggleProposal(session.proposals[1]);
+  session.toggleProposal(session.proposals[2]);
+  panel().bar.find(item=>item.label==='Review 3 changes')!.run();
+  await panel().options.find(item=>item.label==='Review 3 changes')!.run();
+  expect(panel().options.map(item=>item.label)).toContain('Apply 3 changes');
+  const removedId=session.proposals[1].id;
+  panel().lines.find(line=>line.proposalId===removedId)!.remove?.();
+  expect(session.preview).toBeUndefined();
+  expect(session.previewChoice).toBeUndefined();
+  expect(panel().options.map(item=>item.label)).toContain('Review 2 changes');
+  expect(panel().options.map(item=>item.label)).not.toContain('Apply 3 changes');
+  await panel().options.find(item=>item.label==='Review 2 changes')!.run();
+  await panel().options.find(item=>item.label==='Apply 2 changes')!.run();
+  expect(session.message).toBe('savedMany');
+  const applies=send.mock.calls.map(([body])=>body as {action?:string;choice?:{proposalIds?:string[]}})
+    .filter(body=>body.action==='apply');
+  expect(applies).toHaveLength(1);
+  for(const applied of applies)expect(applied.choice?.proposalIds).not.toContain(removedId);
+  expect(session.savedManyIds).toHaveLength(2);
+});
+
 it('undo of all goes through one preview and one apply',async()=>{
   const {session,panel,refresh}=review(reply=>reply);
   await session.load('list');
