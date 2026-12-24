@@ -459,21 +459,23 @@ function skeletonWaits(ready:boolean,current?:ChartRead,awaitingDefault?:boolean
   return ready&&(!current||awaitingDefault);
 }
 
-function reportLoadingState(state:ReturnType<FinanceController['report']['current']>,ready:boolean):ReturnType<FinanceController['report']['current']>{
+function reportLoadingState(state:ReturnType<FinanceController['report']['current']>,ready:boolean,snapshot:ReturnType<FinanceController['snapshot']['current']>):ReturnType<FinanceController['report']['current']>{
   // Ready but selectionless: the report phase is ready, so Status would go
-  // quiet. Present the wait as loading (data kept) so its spinner shows.
+  // quiet. Carry the snapshot's wait or failure instead of blanking.
   if(state.phase!=='ready'||ready)return state;
-  return {...state,phase:'loading'};
+  if(snapshot.phase!=='loading'&&snapshot.message)return {phase:snapshot.phase,data:null,message:snapshot.message};
+  return {phase:'loading',data:null,message:null};
 }
 function PulseHome({report,scope,current,ready,awaitingDefault,...context}:Context&{report:Report|null;scope?:ChartSelection;current?:ChartRead;ready:boolean;awaitingDefault:boolean}){
   const {dark,controller,home,reload}=context;
   const {t}=useMobileLanguage();
   const state=controller.report.current();
+  const snapshot=controller.snapshot.current();
   if(home.state.done)return <DoneForNow dark={dark} copy={context.copy} home={home}/>;
   const data=current?.data,quick=quickLook(home,data);
   return <>
     <Controls {...context} report={report} scope={scope}/>
-    {!skeletonWaits(ready,current,awaitingDefault)&&<Status showReadyRefresh={false} dark={dark} state={reportLoadingState(state,ready)} label={t('report')} onRetry={reload}/>}
+    {!skeletonWaits(ready,current,awaitingDefault)&&<Status showReadyRefresh={false} dark={dark} state={reportLoadingState(state,ready,snapshot)} label={t('report')} onRetry={reload}/>}
     <ReportContent {...context} current={current} ready={ready} awaitingDefault={awaitingDefault}/>
     {showsFilters(quick,controller.lens)&&<Filters {...context} report={report}/>}
     {!quick&&scope&&<HomeCategories {...context} scope={scope} data={data}/>}

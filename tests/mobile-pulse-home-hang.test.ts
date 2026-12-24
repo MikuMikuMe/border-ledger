@@ -145,7 +145,6 @@ describe('Overview hang deadlines',()=>{
       expect(controller.reloadNow).toHaveBeenCalledTimes(1);
       expect(controller.reload).not.toHaveBeenCalled();
       services.readReportEvidence.mockImplementation(marchEvidence);
-      controller.report.revision++;
       await render();
       expect(totalOf(tree)).toHaveLength(1);
     }finally{act(()=>tree.unmount());}
@@ -313,6 +312,46 @@ describe('Overview hang deadlines',()=>{
       await render();
       expect(totalOf(tree)).toHaveLength(1);
       expect(skeletonOf(tree)).toHaveLength(0);
+    }finally{act(()=>tree.unmount());}
+  });
+
+  it('T11a shows the loading spinner (not the skeleton) for a selectionless ready report while the snapshot loads',async()=>{
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      expect(totalOf(tree)).toHaveLength(1);
+      // Ready report with data, but the snapshot has not landed: no selection
+      // can form, so ready=false. The synthesized loading state must lose
+      // the data (else Status goes quiet and the empty screen has nothing).
+      controller.snapshot.current=()=>({phase:'loading',data:null,message:null} as never);
+      await render();
+      expect(totalOf(tree)).toHaveLength(0);
+      expect(skeletonOf(tree)).toHaveLength(0);
+      const spinner=tree.root.findAllByType('ActivityIndicator');
+      expect(spinner).toHaveLength(1);
+      expect(spinner[0].props.accessibilityLabel).toBe('Loading report');
+      const pull=()=>tree.root.findByType('ScrollView').props.refreshControl.props;
+      act(()=>pull().onRefresh());
+      expect(controller.reloadNow).toHaveBeenCalledTimes(1);
+      expect(controller.reload).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
+
+  it('T11b shows the snapshot error message and a working Refresh report action for a selectionless ready report',async()=>{
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      expect(totalOf(tree)).toHaveLength(1);
+      controller.snapshot.current=()=>({phase:'error',data:null,message:'The native service could not load this view. Try again.'} as never);
+      await render();
+      expect(totalOf(tree)).toHaveLength(0);
+      expect(skeletonOf(tree)).toHaveLength(0);
+      const message=tree.root.findAll((node:any)=>node.type==='Text'&&typeof node.props.children==='string'&&node.props.children.includes('The native service could not load this view. Try again.'));
+      expect(message).toHaveLength(1);
+      const refresh=tree.root.findAllByProps({accessibilityLabel:'Refresh report'});
+      expect(refresh).toHaveLength(1);
+      expect(refresh[0].props.accessibilityRole).toBe('button');
+      act(()=>refresh[0].props.onPress());
+      expect(controller.reloadNow).toHaveBeenCalledTimes(1);
+      expect(controller.reload).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
 });
