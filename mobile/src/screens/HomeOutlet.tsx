@@ -286,8 +286,10 @@ function changeLens({controller,home,copy}:Context,lens:Lens){
 function ModeToggle({dark,copy,chart,onToggle}:{dark:boolean;copy:HomeCopy;chart:boolean;onToggle:Context['exchange']['toggle']}){
   const {text}=copy,p=palette(dark);
   const mode=text(chart?'quick':'chart');
+  // Same pairing as web: the spoken label starts with the visible target, then names the view being left.
+  const spoken=mode+' · '+text(chart?'chart':'quick');
   const modeStyle={...pulseText.support,fontFamily:pulseText.section.fontFamily,color:p.accent,textAlign:'center' as const};
-  return <Link dark={dark} label={mode} onPress={onToggle}>
+  return <Link dark={dark} label={spoken} onPress={onToggle}>
     <View style={{backgroundColor:p.selection,paddingVertical:8,paddingHorizontal:12,borderRadius:32,maxWidth:'100%'}}>
       {[text('quick'),text('chart')].map(label=>
         <Text key={label} accessible={false} style={[modeStyle,label!==mode&&{height:0,opacity:0}]}>

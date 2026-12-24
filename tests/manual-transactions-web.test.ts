@@ -323,11 +323,13 @@ describe('Pulse Add',()=>{
       change(field('Amount'),'9');
       expect(button('Describe purchase')).toBeTruthy();
       act(()=>button('Describe purchase').click());
+      await act(async()=>{for(let tick=0;tick<6&&!host.querySelector('.purchase-description input');tick++)await new Promise(resolve=>setTimeout(resolve));});
       change(field('Purchase description'),'Lunch at Metro yesterday CAD 23.50');
       act(()=>button('Cancel').click());
       expect(field('Amount').value).toBe('9');
       change(field('Amount'),'');
       act(()=>button('Describe purchase').click());
+      await act(async()=>{for(let tick=0;tick<6&&!host.querySelector('.purchase-description input');tick++)await new Promise(resolve=>setTimeout(resolve));});
       change(field('Purchase description'),'Lunch at Metro yesterday CAD 23.50');
       act(()=>button('Use details').click());
       expect([field('Amount').value,field('Merchant').value,host.querySelector<HTMLInputElement>('.draft-category input')?.value]).toEqual(['23.50','Metro','Food']);

@@ -9,13 +9,7 @@ import type {Category} from '../domain/category-tree';
 import {webPulsePreferences} from '../pulse-preferences';
 import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
 import {openAiRevision} from '../../shared/ai-consent-ui';
-import type {LedgerApi as Api} from '../domain/api';
-
-/** The current OpenAI configuration revision for the one-time consent. */
-export async function openAiConfigurationRevision(api:Api){
-  const settings=await api<{configurations:{provider:string;revision:string}[]}>('/api/analysis');
-  return openAiRevision(settings.configurations);
-}
+import {openAiConfigurationRevision} from './open-ai-revision';
 
 type Props={api:LedgerApi;categories:Category[];currentCategory:string;owner:PurchaseOwner|null;timeZone?:string;history:EntryHistory[];accountId:string;account:string;
   onUse(value:Purchase):void;onClose():void};

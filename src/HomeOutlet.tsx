@@ -116,7 +116,8 @@ function useReports(props:Props,window:ReportWindow){
 function HomeModeButton({mode,text,onToggle}:{mode:HomeNavigation['state']['mode'];text:ReturnType<typeof homeCopy>['text'];onToggle():void}){
   const next=mode==='chart'?'quick':'chart';
   const current=mode==='chart'?'chart':'quick';
-  return <button type="button" className="home-mode" data-focus="home-mode" onClick={onToggle}>
+  // Visible text names where the press goes; the accessible name starts with it, so voice users hear the target and the view they are leaving.
+  return <button type="button" className="home-mode" data-focus="home-mode" aria-label={text(next)+' · '+text(current)} onClick={onToggle}>
     <span data-alternate={text(current)}>{text(next)}</span>
   </button>;
 }

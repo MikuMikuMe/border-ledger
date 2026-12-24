@@ -7,7 +7,7 @@ import type {LedgerApi} from '../domain/api';
 import {useWebLanguage} from '../i18n/web-language';
 import {webPulsePreferences} from '../pulse-preferences';
 import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
-import {openAiConfigurationRevision} from './PurchaseDescription';
+import {openAiConfigurationRevision} from './open-ai-revision';
 import {PulseSheet} from './PulseControls';
 import './public-shop.css';
 
