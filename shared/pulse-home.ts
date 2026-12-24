@@ -28,12 +28,20 @@ export function homeSelection({identity,state}:HomeNavigation,accounts:readonly 
     reportingCurrency:state.original?null:target,filters:{currency:state.currency??null,category:null}};
 }
 
+function mayApplyDefault(home:HomeNavigation,owner:HomeNavigation['identity'],active:boolean){
+  // A late read after the gate deadline must not overwrite an explicit
+  // toggle or an already-applied default.
+  if(!active)return false;
+  if(!owner)return false;
+  return !home.state.defaultApplied;
+}
+
 export function readDefault(home:HomeNavigation,session:PulsePreferenceSession){
   const owner=home.identity;
   let active=true;
   void session.read().then(value=>{
-    if(!active||!owner)return;
-    if(matches(value,{userId:owner.userId,ledgerId:owner.ledgerId}))
+    if(!mayApplyDefault(home,owner,active))return;
+    if(matches(value,{userId:owner!.userId,ledgerId:owner!.ledgerId}))
       home.update({mode:value.defaultScreen,defaultApplied:true});
   }).catch(()=>{ /* The chart remains usable offline. */ });
   return ()=>{active=false;session.close();};
