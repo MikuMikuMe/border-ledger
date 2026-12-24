@@ -123,6 +123,16 @@ describe('mobile manual matches clear failures',()=>{
     act(()=>tree.unmount());
   });
 
+  it('does not show the busy message for a native_unavailable failure',async()=>{
+    const nativeError=Object.assign(new Error('native_unavailable'),{code:'native_unavailable'});
+    native.matchesImpl.mockRejectedValue(nativeError);
+    const {content, unmount} = await mountSurface(false);
+    const text=content();
+    expect(text).toContain('Could not load possible duplicates. Refresh and try again.');
+    expect(text).not.toContain(BUSY_MESSAGE);
+    unmount();
+  });
+
   it('shows the busy message for a ledger_unavailable failure without sign-out copy',async()=>{
     const busyError=Object.assign(new Error('ledger_unavailable'),{code:'ledger_unavailable'});
     native.matchesImpl.mockRejectedValue(busyError);

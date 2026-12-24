@@ -203,6 +203,8 @@ describe('web clear failures', () => {
   function PageData() {
     const api = useLedgerApi();
     const [data, setData] = useState<string | null>(null);
+    const [draft, setDraft] = useState('');
+    const [dialogOpen, setDialogOpen] = useState(false);
     useEffect(() => {
       let live = true;
       void api<{ accounts: Array<{ id: string }> }>('/api/accounts')
@@ -210,10 +212,19 @@ describe('web clear failures', () => {
         .catch(() => { /* the session notice carries the busy reason */ });
       return () => { live = false; };
     }, [api]);
-    return createElement('div', { id: 'page-data' }, data ?? 'no data yet');
+    return createElement('div', { id: 'page-data' },
+      createElement('span', { id: 'page-loaded' }, data ?? 'no data yet'),
+      createElement('span', { id: 'draft-state' }, draft),
+      createElement('input', {
+        id: 'draft-field', value: draft, 'aria-label': 'Draft',
+        onInput: (event: { target: HTMLInputElement }) => setDraft(event.target.value),
+      }),
+      createElement('button', { id: 'open-dialog', type: 'button', onClick: () => setDialogOpen(true) }, 'Open'),
+      dialogOpen ? createElement('div', { id: 'draft-dialog', role: 'dialog' }, 'Dialog open') : null,
+    );
   }
 
-  it('Retry reloads the failed page data and clears the notice', async () => {
+  async function mountBusyPage(accountId: string) {
     const { ledgerSession } = await import('../src/domain/api');
     session = ledgerSession;
     const url = (input: unknown) => String(input);
@@ -222,7 +233,7 @@ describe('web clear failures', () => {
       if (url(input).endsWith('/api/session')) return identified();
       if (url(input).endsWith('/api/accounts')) {
         accountsCalls += 1;
-        return accountsCalls === 1 ? headerlessUnavailableError() : identified({ accounts: [{ id: 'acct-1' }] });
+        return accountsCalls === 1 ? headerlessUnavailableError() : identified({ accounts: [{ id: accountId }] });
       }
       return identified();
     });
@@ -236,17 +247,58 @@ describe('web clear failures', () => {
     await act(async () => {
       root!.render(createElement(PrivateSession, null, createElement(PageData)));
     });
-    expect(host.querySelector('#page-data')?.textContent).toBe('no data yet');
+    expect(host.querySelector('#page-loaded')?.textContent).toBe('no data yet');
     expect(host.textContent).toContain(BUSY);
     expect(accountsCalls).toBe(1);
     expect(ledgerSession.snapshot().identity).not.toBeNull();
-    const retry = [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry loading data');
+    return { ledgerSession, calls: () => accountsCalls };
+  }
+
+  async function typeDraft(text: string) {
+    const field = host!.querySelector<HTMLInputElement>('#draft-field');
+    expect(field).toBeTruthy();
+    await act(async () => {
+      field!.focus();
+      field!.value = text;
+      field!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host!.querySelector('#draft-state')?.textContent).toBe(text);
+  }
+
+  it('Retry reloads the failed page data and clears the notice', async () => {
+    const { ledgerSession, calls } = await mountBusyPage('acct-1');
+    // Type an unsaved draft and open a dialog before the retry: neither may
+    // be wiped by the successful revalidation that follows.
+    await typeDraft('unsaved coffee draft');
+    await act(async () => { host!.querySelector<HTMLButtonElement>('#open-dialog')!.click(); });
+    expect(host!.querySelector('#draft-dialog')?.textContent).toBe('Dialog open');
+    const retry = [...host!.querySelectorAll('button')].find(button => button.textContent === 'Retry loading data');
     expect(retry).toBeTruthy();
     await act(async () => { retry!.click(); });
     await act(async () => { await ledgerSession.bootstrap(); });
     expect(ledgerSession.snapshot().notice).toBeNull();
-    expect(accountsCalls).toBe(2);
-    expect(host.querySelector('#page-data')?.textContent).toBe('acct-1');
-    expect(host.textContent).not.toContain(BUSY);
+    expect(calls()).toBe(2);
+    expect(host!.querySelector('#page-loaded')?.textContent).toBe('acct-1');
+    expect(host!.textContent).not.toContain(BUSY);
+    // Draft state and open dialog survived: the tree was not remounted.
+    expect(host!.querySelector('#draft-state')?.textContent).toBe('unsaved coffee draft');
+    expect(host!.querySelector<HTMLInputElement>('#draft-field')?.value).toBe('unsaved coffee draft');
+    expect(host!.querySelector('#draft-dialog')?.textContent).toBe('Dialog open');
+  });
+
+  it('focus bootstrap after a busy notice keeps draft state and refetches', async () => {
+    const { ledgerSession, calls } = await mountBusyPage('acct-2');
+    await typeDraft('focus draft');
+    // The focus/visibility bootstrap path (not the Retry button) must also
+    // clear the notice, refetch, and keep the draft.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await ledgerSession.bootstrap();
+    });
+    expect(ledgerSession.snapshot().notice).toBeNull();
+    expect(calls()).toBe(2);
+    expect(host!.querySelector('#page-loaded')?.textContent).toBe('acct-2');
+    expect(host!.querySelector('#draft-state')?.textContent).toBe('focus draft');
+    expect(host!.querySelector<HTMLInputElement>('#draft-field')?.value).toBe('focus draft');
   });
 });

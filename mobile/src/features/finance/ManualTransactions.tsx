@@ -26,7 +26,9 @@ let sharedMatchesLoad:Promise<Match[]>|null=null;
 function matchesFailureMessage(error:unknown):string {
   const code=(error as {code?:unknown})?.code;
   const message=error instanceof Error?error.message:'';
-  return code==='ledger_unavailable'||code==='native_unavailable'||message.includes(LEDGER_BUSY_MESSAGE)
+  // Only the ledger's own ledger_unavailable busy response gets the busy copy;
+  // native_unavailable (unrelated 5xx/oversize) stays on the generic message.
+  return code==='ledger_unavailable'||message.includes(LEDGER_BUSY_MESSAGE)
     ? LEDGER_BUSY_MESSAGE : 'Could not load possible duplicates. Refresh and try again.';
 }
 function readMatchesShared() {

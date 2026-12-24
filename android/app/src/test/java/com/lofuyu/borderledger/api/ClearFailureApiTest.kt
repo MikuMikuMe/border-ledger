@@ -70,6 +70,46 @@ class ClearFailureApiTest {
         assertTrue(failure is LedgerUnavailable)
     }
 
+    @Test fun cancelledAwaiterDoesNotDuplicateTheRunningRequest() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val api = ManualTransactionApi("https://pf.example", "sandbox", ownerCredentials("owner-token"), RecurringHttpTransport { _: MobileRequest ->
+            calls++
+            gate.await()
+            RecurringHttpResponse(200, """{"matches":[]}""".encodeToByteArray())
+        })
+        // Holder makes the cancelled awaiter's coroutine cancellable: a plain
+        // async child cancelled while blocked in await must not clear the
+        // shared slot (the request lives in matchesScope, not the awaiter).
+        val first = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { api.matches(0) }
+        first.cancel()
+        // Let the cancelled awaiter's finally run while the gate is still held.
+        kotlinx.coroutines.yield()
+        val second = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { api.matches(0) }
+        gate.complete(Unit)
+        assertEquals("""{"matches":[]}""", second.await())
+        assertEquals(1, calls)
+        // Sequential call after completion refetches.
+        assertEquals("""{"matches":[]}""", api.matches(0))
+        assertEquals(2, calls)
+    }
+
+    @Test fun failingFlightIsNotCachedForTheNextCall() = runTest {
+        var calls = 0
+        val api = ManualTransactionApi("https://pf.example", "sandbox", ownerCredentials("owner-token"), RecurringHttpTransport { _: MobileRequest ->
+            calls++
+            if (calls == 1) {
+                RecurringHttpResponse(503, """{"error":"The ledger database is busy right now. Your data is safe. Try again shortly.","code":"ledger_unavailable","retryable":true}""".encodeToByteArray())
+            } else {
+                RecurringHttpResponse(200, """{"matches":[]}""".encodeToByteArray())
+            }
+        })
+        val failure = runCatching { api.matches(0) }.exceptionOrNull()
+        assertTrue(failure is LedgerUnavailable)
+        assertEquals("""{"matches":[]}""", api.matches(0))
+        assertEquals(2, calls)
+    }
+
     @Test fun concurrentIdenticalMatchesShareOneRequestAndSequentialCallsRefetch() = runTest {
         val gate = CompletableDeferred<Unit>()
         var calls = 0

@@ -10,11 +10,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Retryable database outage: keep the page and say the data is safe. Never sign out. */
@@ -194,7 +196,7 @@ class ManualTransactionApi(origin: String, environment: String, credentials: Own
 
     // The matches list joins two full effective views, so identical in-flight
     // reads share one request instead of repeating the expensive query.
-    private val matchesScope = CoroutineScope(Dispatchers.IO + Job())
+    private val matchesScope = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val matchesGuard = Mutex()
     private var matchesInFlight: InFlightMatches? = null
 
@@ -202,25 +204,52 @@ class ManualTransactionApi(origin: String, environment: String, credentials: Own
         RequestPath("${base.transactionsPath}/manual-matches?offset=${page.pageIndex}")
 
     suspend fun matches(offset: Int): String = matches(MatchesOffset(offset))
+
+    // Clear only a finished flight, under NonCancellable so cleanup still runs
+    // when the caller is cancelled. The identity check keeps a newer flight
+    // for the same page intact.
+    private suspend fun clearFinishedFlight(page: MatchesOffset, flight: kotlinx.coroutines.Deferred<String>) {
+        withContext(NonCancellable) {
+            matchesGuard.withLock {
+                val current = matchesInFlight
+                val isCurrentFlight = current?.page == page && current.result === flight
+                if (isCurrentFlight && flight.isCompleted) matchesInFlight = null
+            }
+        }
+    }
+
     private suspend fun matches(page: MatchesOffset): String {
+        // Join the running flight first; a cancelled awaiter must not clear
+        // it while the HTTP request is still going (that would duplicate it).
         val flight = matchesGuard.withLock {
-            matchesInFlight?.takeIf { it.page == page }?.result ?: run {
-                val deferred = matchesScope.async {
-                    execute(ApiRequest(HttpVerb("GET"), matchesPath(page), null))
+            matchesInFlight?.takeIf { it.page == page && !it.result.isCompleted }?.result ?: run {
+                lateinit var deferred: kotlinx.coroutines.Deferred<String>
+                deferred = matchesScope.async {
+                    try {
+                        execute(ApiRequest(HttpVerb("GET"), matchesPath(page), null))
+                    } finally {
+                        // The flight's own completion clears the slot even if
+                        // every awaiter cancelled before the request finished.
+                        // A failed request must not cancel the shared scope for
+                        // later flights, hence SupervisorJob.
+                        withContext(NonCancellable) {
+                            matchesGuard.withLock {
+                                if (matchesInFlight?.result === deferred) matchesInFlight = null
+                            }
+                        }
+                    }
                 }
                 matchesInFlight = InFlightMatches(page, deferred)
                 deferred
             }
         }
-        // Clear the slot before any awaiter returns, so a sequential call
-        // refetches instead of reusing a just-completed flight. The identity
-        // check keeps a newer flight for the same page intact.
         try {
             return flight.await()
         } finally {
-            matchesGuard.withLock {
-                if (matchesInFlight?.result === flight) matchesInFlight = null
-            }
+            // Only a normally finished flight is cleared here. On cancellation
+            // of this awaiter the request is still running, so the slot stays
+            // for other callers; the async's own finally clears it at the end.
+            if (flight.isCompleted) clearFinishedFlight(page, flight)
         }
     }
     suspend fun write(action: String, body: String): String? =

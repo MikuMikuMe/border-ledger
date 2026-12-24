@@ -90,7 +90,9 @@ export function PrivateSession({ children }: { children: ReactNode }) {
     {session.checking && <CheckingNotice />}
     {!session.checking && session.notice && <SessionNotice notice={session.notice} />}
     <div ref={page} hidden={session.checking} inert={session.checking} aria-hidden={session.checking}>
-      <ApiContext.Provider key={`${session.epoch}:${session.revision}`} value={api}>{children}</ApiContext.Provider>
+      {/* Key stays the epoch only: a busy-retry must reload data via the new
+          api binding, never remount (which would wipe drafts/dialog state). */}
+      <ApiContext.Provider key={session.epoch} value={api}>{children}</ApiContext.Provider>
     </div>
   </>;
 }
