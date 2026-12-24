@@ -77,16 +77,17 @@ async function readHome(controller:FinanceController,selection:ChartSelection,pr
   });
   const first=read(selection);
   const next=readAhead(selection,preset,read);
-  // Start every optional refinement and its deadline now, beside the
-  // required first chart, so a slow branch costs no extra serial wait.
-  const totals=settleWithin(laneTotals(selection,first,read),null,refinementMs);
-  const original=settleWithin(first.then(chart=>readOriginalLane(chart,selection,next)),null as Awaited<ReturnType<typeof readMobileChart>>|null,refinementMs);
+  // Start the optional work in parallel with the first chart; its deadlines
+  // start only after the first chart settles, so a cold bridge queue cannot
+  // expire a refinement that never had a chance.
+  const totalsRead=laneTotals(selection,first,read);
   // The current chart is the read that must settle: if even it fails (or
   // returns nothing usable), let the failure reach the caller, which keeps
   // the shown chart or offers retry.
   const firstChart=await first;
   if(!firstChart)throw Error();
-  const current=await original??firstChart;
+  const totals=settleWithin(totalsRead,null,refinementMs);
+  const current=await settleWithin(readOriginalLane(firstChart,selection,next),firstChart,refinementMs);
   const data=await settleWithin(comparisonFor(current,preset,next,cached),comparisonFallback(current),refinementMs);
   return {data,totals:await totals};
 }
@@ -125,15 +126,16 @@ function useAwaitingDefault(home:HomeNavigation){
   useEffect(()=>{
     if(!defaultPending(fresh,identityKey,settled.current))return;
     let active=true;
-    // A preference read that never settles must not strand the skeleton
-    // over a ready chart: the gate settles at the deadline while the read
-    // stays subscribed, so a late matching read may still apply the saved
-    // mode (readDefault skips it once a default is applied or chosen).
     const settle=()=>{
       if(!active)return;
       settled.current=identityKey;setSettledFor(identityKey);
     };
-    const timer=setTimeout(settle,defaultMs);
+    let cleanup:(()=>void)|undefined;
+    // A preference read that never settles must not strand the skeleton
+    // over a ready chart: at the deadline settle the gate and close the
+    // session, so a late read cannot apply over a later toggle. The saved
+    // default is retried on the next fresh mount.
+    const timer=setTimeout(()=>{settle();cleanup?.();},defaultMs);
     const session=mobilePulsePreferences(NativeAnalysis);
     const read=session.read.bind(session);
     // readDefault swallows failures without setting defaultApplied, so settle
@@ -141,7 +143,7 @@ function useAwaitingDefault(home:HomeNavigation){
     // but only while this effect is still active (Home visible). A hidden
     // completion is left unsettled so the next show retries/applies.
     session.read=async()=>{try{return await read();}finally{clearTimeout(timer);settle();}};
-    const cleanup=readDefault(home,session);
+    cleanup=readDefault(home,session);
     return ()=>{active=false;clearTimeout(timer);cleanup();};
   },[fresh,identityKey,home.visible]);
   return fresh&&!defaultSettled(settled.current,settledFor,identityKey);
