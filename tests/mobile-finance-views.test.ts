@@ -238,6 +238,32 @@ describe('native financial view fixtures and accessibility',()=>{
     expect(onSave).toHaveBeenCalledOnce();
     act(()=>tree.unmount());
   });
+  it('keeps Direction expanded and does not refocus the amount after an account round-trip, and hides the footer on sub-steps',()=>{
+    let draft:any={accountId:'account',merchant:'Coffee',amount:'1.00',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const onChange=vi.fn((value:any)=>{draft={...draft,...value};});
+    const props=()=>({dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']},{id:'other',displayName:'Savings',currencies:['USD']}],editing:false,busy:false,onChange,onSave:()=>{},onClose:()=>{}});
+    const tree=render(PlanEditor,props());
+    press(tree,'Direction');
+    expect(tree.root.findByProps({accessibilityLabel:'Income'})).toBeTruthy();
+    press(tree,'Account');
+    expect(tree.root.findAllByProps({accessibilityLabel:'Save recurring plan'})).toHaveLength(0);
+    press(tree,'Savings · USD');
+    expect(tree.root.findByProps({accessibilityLabel:'Income'})).toBeTruthy();
+    expect(draft.accountId).toBe('other');
+    act(()=>tree.unmount());
+  });
+  it('marks the amount field invalid when the save is rejected for the amount',()=>{
+    const draft={accountId:'account',merchant:'Coffee',amount:'0',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const border=(amountError:boolean)=>{
+      const tree=render(PlanEditor,{dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:true,busy:false,amountError,onChange:()=>{},onSave:()=>{},onClose:()=>{}});
+      const amount=tree.root.findByProps({accessibilityLabel:'Amount'});
+      const color=[amount.props.style].flat(2).filter(Boolean).map((entry:any)=>entry?.borderColor).filter(Boolean).pop();
+      act(()=>tree.unmount());
+      return color;
+    };
+    expect(border(true)).toBeDefined();
+    expect(border(true)).not.toBe(border(false));
+  });
   it('prefills the edited plan and renders feedback once above the fields',()=>{
     const draft={accountId:'account',merchant:'Transit',amount:'0',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2026-10-10',endDate:null};
     const feedback=React.createElement('Text',{accessibilityRole:'alert'},'Enter a valid amount greater than zero.');

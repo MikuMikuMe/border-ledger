@@ -95,9 +95,10 @@
 .plan-segments label:has(input:checked) { background: var(--selection); color: var(--accent); }
 .plan-segments label:has(input:focus-visible) { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
 .plan-segments label:has(input:checked), .plan-segments label:has(input:focus-visible) { font-weight: 650; }
-.plan-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.plan-segments input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 dialog.pulse-sheet .manual-form { padding-block-start: var(--space-related); }
 dialog.pulse-sheet .manual-field-error { color: var(--danger); font-size: 13px; }
+dialog.pulse-sheet .draft-details > div > p { grid-column: 1 / -1; }
 .pulse-recurring .recurring-stream-row { transition: background-color 120ms ease; }
 @media (hover: hover) { .pulse-recurring .recurring-stream-row:hover { padding-left: 0; } }
 .pulse-recurring :is(.recurring-stream-main strong, .recurring-stream-row b, .recurring-history-row strong,

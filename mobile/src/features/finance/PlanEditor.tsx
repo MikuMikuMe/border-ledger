@@ -193,7 +193,8 @@ export function PlanEditor(props:PlanEditorProps) {
   const {step}=form;
   const currentClose=step==='draft'?form.close:form.back;
   const title=planTitle(editing,step,translateUi);
-  return <DetailModal inWindow={!editing} dark={dark} title={title} fullScreen compactClose closeLabel={step==='draft'?translateUi('Cancel plan editing'):translateUi('Back')} onClose={currentClose} dismissOutside footer={<PlanEditorFooter props={props} step={step}/>}>
+  const footer=step==='draft'?<PlanEditorFooter props={props} step={step}/>:undefined;
+  return <DetailModal inWindow={!editing} dark={dark} title={title} fullScreen compactClose closeLabel={step==='draft'?translateUi('Cancel plan editing'):translateUi('Back')} onClose={currentClose} dismissOutside footer={footer}>
     <PlanEditorStep props={props} form={form}/>
   </DetailModal>;
 }
