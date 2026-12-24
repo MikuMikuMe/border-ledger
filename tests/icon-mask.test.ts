@@ -21,7 +21,6 @@ const frame=({x,y,w,h,line}:{x:number;y:number;w:number;h:number;line:number}):P
 const solid=filled({x:100,y:100,w:824,h:824});
 const checked=(x:number,y:number)=>(x>>5)%2===0&&(y>>5)%2===0;
 
-const ring:Shape={paint:(x,y)=>{const d=Math.hypot(x-512,y-512);return d>=300&&d<=390?255:0;}};
 const box:Shape={paint:frame({x:200,y:200,w:424,h:524,line:40})};
 const band=(x:number,y:number)=>{const d=Math.min(x,y,1023-x,1023-y);return d>=29&&d<32?200:0;};
 const softHalo:Shape={paint:(x,y)=>box.paint(x,y)||(y>512&&band(x,y))};
@@ -56,8 +55,14 @@ it.each([
   ['a busy drawing with many separate strokes',keys],
 ] as const)('accepts %s as a centred icon',(_,shape)=>{
   const {left,right,bottom}=mask(shape);
-  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(16);
+  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(2);
   expect(bottom).toBeGreaterThanOrEqual(40);
+});
+
+it('keeps a tall narrow drawing in the middle',()=>{
+  const {left,right,top,bottom}=mask({paint:frame({x:300,y:150,w:240,h:720,line:26})});
+  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(2);
+  expect(bottom-top).toBeGreaterThanOrEqual(40);
 });
 
 it.each([
@@ -73,10 +78,10 @@ it.each([
 it.each([
   ['13 px',bar(13)],
   ['20 px',bar(20)],
-] as const)('mostly keeps a drawing whose ink starts %s from the edge',(_,shape)=>{
+] as const)('keeps a drawing whose ink starts %s from the edge whole and centred',(_,shape)=>{
   // The band is measured like any other ink, so the outer bar is not cropped
-  // away; it may sit a cell or two off centre after fitting.
+  // away; the fitted icon stays centred on the full drawing.
   const {left,right,bottom}=mask(shape);
   expect(bottom).toBeGreaterThanOrEqual(40);
-  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(16);
+  expect(Math.abs(left+right-47)).toBeLessThanOrEqual(2);
 });
