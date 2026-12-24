@@ -6,9 +6,12 @@ import receiptScanner from '../../native/receiptScanner';
 import {receiptLabel} from '../../../../shared/i18n/receipt';
 import {localReceipt,receiptReview} from '../../../../src/domain/receipt-review';
 import {palette} from '../../components/ui/palette';
-import {parseReceipt,receiptImageConsentMessage,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../../../../src/domain/receipt';
+import {parseReceipt,receiptProviderMessage,receiptScanMessage,type ReceiptSuggestion} from '../../../../src/domain/receipt';
 import {Action,Copy} from './FinanceViews';
 import {ReceiptOcrSettings,type OcrConfiguration} from './ReceiptOcrSettings';
+import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
+import {mayUseAi} from '../../../../shared/ai-consent-ui';
+import {mobilePulsePreferences} from '../pulse/preferences';
 
 type Configuration={provider:string;model:string;revision:string};
 export type ScanFeedback={busy:boolean;message:string};
@@ -156,11 +159,24 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,sca
     }catch {if(current(operation))setMessage('AI interpretation was unavailable. Your local suggestions are still here.');}
     finally {if(current(operation))setText('');finish(operation);}
   }
-  function improve() {
+  async function allowedToSend(target:{provider:string;revision:string},consentOperation:ScanOperation) {
+    const {default:analysis}=await import('../../native/specs/NativeAnalysis');
+    if(!canSend(consentOperation))return false;
+    return mayUseAi(createAiConsentStore(mobilePulsePreferences(analysis)),{
+      provider:target.provider,revision:target.revision,
+      prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),
+      labels:{title:translateUi('Allow AI?'),message:aiConsentMessage(target.provider,language),allow:translateUi('Allow'),cancel:translateUi('Cancel')},
+    });
+  }
+  async function improve() {
     const chosen=configurations.find(item=>item.provider===provider);
     const consentOperation=active.current;
     if(!chosen||!consentOperation)return;
-    Alert.alert(translateUi('Send receipt text?'),translateUi('Send recognized text and your active category names to {value1} ({value2})? The text may contain sensitive information.', {value1: chosen.provider, value2: chosen.model}),[{text:translateUi('Cancel'),style:'cancel'},{text:translateUi('Send'),onPress:()=>void send(chosen,consentOperation,text)}]);
+    let allowed=false;
+    try {allowed=await allowedToSend(chosen,consentOperation);}
+    catch {if(current(consentOperation))setMessage('Your AI settings could not be read, so nothing was sent. Check the connection and try again.');return;}
+    if(!allowed||!canSend(consentOperation))return;
+    void send(chosen,consentOperation,text);
   }
   async function scanWithProvider(chosen:OcrConfiguration,consentOperation:ScanOperation) {
     if(!canSend(consentOperation))return;
@@ -181,11 +197,15 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,sca
     }catch(error) {if(current(operation))setMessage(providerFailureMessage(error,submitted,chosen.provider));}
     finally {finish(operation);}
   }
-  function confirmProviderScan() {
+  async function confirmProviderScan() {
     const chosen=ocrConfiguration;
     const consentOperation=active.current;
     if(!chosen||!consentOperation)return;
-    Alert.alert(translateUi('Send receipt image?'),receiptImageConsentMessage(chosen,language),[{text:translateUi('Cancel'),style:'cancel'},{text:translateUi('Continue'),onPress:()=>void scanWithProvider(chosen,consentOperation)}]);
+    let allowed=false;
+    try {allowed=await allowedToSend(chosen,consentOperation);}
+    catch {if(current(consentOperation))setMessage('Your AI settings could not be read, so nothing was sent. Check the connection and try again.');return;}
+    if(!allowed||!canSend(consentOperation))return;
+    void scanWithProvider(chosen,consentOperation);
   }
   if(preparing)return <><ScanStatus dark={dark} busy={busy||!message} message={message}/>
     {message&&!busy?<><Action dark={dark} label={translateUi("Try again")} variant="primary" disabled={disabled} onPress={()=>{void scan(true);}}/><Action dark={dark} label={translateUi("Enter manually")} onPress={enterManually}/></>:null}
@@ -199,7 +219,7 @@ export function ReceiptScan({dark,disabled,preparing=false,allowRescan=false,sca
     {!inline&&<ScanStatus dark={dark} busy={busy} message={message}/>}
     {message||busy?<Action dark={dark} label={conflict?receiptLabel(language,'verify'):translateUi('Enter manually')} disabled={disabled} onPress={enterManually}/>:null}
     <Action dark={dark} label={translateUi('Receipt options')} variant="disclosure" expanded={options} onPress={()=>setOptions(!options)}/>
-    {options?<><Copy dark={dark}>{receiptLabel(language,'privacy')}</Copy><ReceiptOcrSettings dark={dark} disabled={disabled||busy} execute={executeOcr} onConfiguration={setOcrConfiguration}/>
+    {options?<><ReceiptOcrSettings dark={dark} disabled={disabled||busy} execute={executeOcr} onConfiguration={setOcrConfiguration}/>
     {ocrConfiguration?<Action dark={dark} label={translateUi("Scan with OCR provider")} disabled={disabled||busy} onPress={confirmProviderScan}/>:null}
     {Boolean(text)&&configurations.length>0?<AiControls dark={dark} configurations={configurations} provider={provider} disabled={disabled||busy} onProvider={setProvider} onImprove={improve}/>:null}</>:null}
   </View>;

@@ -91,6 +91,130 @@ it('returns an unanswered apply to history after the deadline and ignores late s
   }finally{vi.useRealTimers();}
 });
 
+it('long press starts selection with the pressed suggestion chosen and checkboxes shown',async()=>{
+  const {session,panel}=review(reply=>reply);
+  await session.load('list');
+  const rows=panel().options as Array<{label:string;longPress?:()=>void;checked?:boolean}>;
+  rows[0].longPress?.();
+  expect(session.selecting).toBe(true);
+  expect(session.chosen.size).toBe(1);
+  expect(session.chosen.has(session.proposals[0].id)).toBe(true);
+  const selected=panel().options as Array<{checked?:boolean}>;
+  expect(selected.map(row=>row.checked)).toEqual([true,false,false]);
+});
+
+it('shows Select when at least two suggestions exist and toggling keeps the exact Review count',async()=>{
+  const {session,panel}=review(reply=>reply);
+  await session.load('list');
+  expect(panel().bar.map(item=>item.label)).toContain('Select');
+  panel().bar.find(item=>item.label==='Select')!.run();
+  expect(session.selecting).toBe(true);
+  expect(panel().bar.map(item=>item.label)).toContain('0 selected');
+  const rows=panel().options as Array<{run():unknown}>;
+  rows[0].run(); rows[2].run();
+  expect(session.chosen.size).toBe(2);
+  expect(panel().bar.map(item=>item.label)).toContain('2 selected');
+  expect(panel().bar.map(item=>item.label)).toContain('Review 2 changes');
+  expect(panel().bar.map(item=>item.label)).toContain('Select all');
+  expect(panel().bar.map(item=>item.label)).toContain('Cancel');
+});
+
+it('back leaves review then selection before closing',async()=>{
+  const {session,panel}=review(reply=>reply);
+  await session.load('list');
+  session.startSelecting(session.proposals[1]);
+  session.toggleProposal(session.proposals[0]);
+  panel().bar.find(item=>item.label==='Review 2 changes')!.run();
+  expect(session.reviewing).toBe(true);
+  expect(session.back()).toBe(true);
+  expect(session.reviewing).toBe(false);
+  expect(session.selecting).toBe(true);
+  expect(session.back()).toBe(true);
+  expect(session.selecting).toBe(false);
+  expect(session.page).toBe('list');
+});
+
+it('review page lists shop date amount and change, removes a line and applies once',async()=>{
+  const {session,panel,refresh,send}=review(reply=>reply);
+  await session.load('list');
+  session.startSelecting(session.proposals[0]);
+  session.toggleProposal(session.proposals[1]);
+  panel().bar.find(item=>item.label==='Review 2 changes')!.run();
+  expect(panel().lines).toHaveLength(2);
+  expect(panel().lines.map(line=>line.detail).join(' ')).toContain('Metro');
+  expect(panel().lines.map(line=>line.detail).join(' ')).toContain('2026-12-12');
+  panel().lines[0].remove?.();
+  expect(session.chosen.size).toBe(1);
+  expect(panel().lines).toHaveLength(1);
+  session.toggleProposal(session.proposals[2]);
+  await panel().options.find(item=>item.label==='Review 2 changes')!.run();
+  expect(session.preview).toBeDefined();
+  expect(panel().options.map(item=>item.label)).toContain('Apply 2 changes');
+  await panel().options.find(item=>item.label==='Apply 2 changes')!.run();
+  expect(session.message).toBe('savedMany');
+  expect(refresh).toHaveBeenCalled();
+  const panelAfter=panel();
+  expect(panelAfter.status).toContain('2 changes saved.');
+  expect(panelAfter.saved?.text).toContain('2 changes saved.');
+  expect(panelAfter.saved?.options.map(item=>item.label)).toContain('Undo');
+  const applies=send.mock.calls.filter(([body])=>(body as {action?:string}).action==='apply');
+  expect(applies).toHaveLength(1);
+});
+
+it('removing a line after preview requires a fresh preview of the remaining set',async()=>{
+  const {session,panel,refresh,send}=review(reply=>reply);
+  await session.load('list');
+  session.startSelecting(session.proposals[0]);
+  session.toggleProposal(session.proposals[1]);
+  session.toggleProposal(session.proposals[2]);
+  panel().bar.find(item=>item.label==='Review 3 changes')!.run();
+  await panel().options.find(item=>item.label==='Review 3 changes')!.run();
+  expect(panel().options.map(item=>item.label)).toContain('Apply 3 changes');
+  const removedId=session.proposals[1].id;
+  panel().lines.find(line=>line.proposalId===removedId)!.remove?.();
+  expect(session.preview).toBeUndefined();
+  expect(session.previewChoice).toBeUndefined();
+  expect(panel().options.map(item=>item.label)).toContain('Review 2 changes');
+  expect(panel().options.map(item=>item.label)).not.toContain('Apply 3 changes');
+  await panel().options.find(item=>item.label==='Review 2 changes')!.run();
+  await panel().options.find(item=>item.label==='Apply 2 changes')!.run();
+  expect(session.message).toBe('savedMany');
+  const applies=send.mock.calls.map(([body])=>body as {action?:string;choice?:{proposalIds?:string[]}})
+    .filter(body=>body.action==='apply');
+  expect(applies).toHaveLength(1);
+  for(const applied of applies)expect(applied.choice?.proposalIds).not.toContain(removedId);
+  expect(session.savedManyIds).toHaveLength(2);
+});
+
+it('undo of all goes through one preview and one apply',async()=>{
+  const {session,panel,refresh}=review(reply=>reply);
+  await session.load('list');
+  session.startSelecting(session.proposals[0]);
+  session.toggleProposal(session.proposals[1]);
+  panel().bar.find(item=>item.label==='Review 2 changes')!.run();
+  await panel().options.find(item=>item.label==='Review 2 changes')!.run();
+  await panel().options.find(item=>item.label==='Apply 2 changes')!.run();
+  expect(session.message).toBe('savedMany');
+  await panel().saved!.options.find(item=>item.label==='Undo')!.run();
+  expect(session.previewChoice?.decision).toBe('undo_many');
+  await panel().saved!.options.find(item=>item.label==='Confirm decision')!.run();
+  expect(session.message).toBe('undoneMany');
+});
+
+it('shows date and amount or payment count on every list row',async()=>{
+  const {session,panel}=review(reply=>reply);
+  await session.load('list');
+  const rows=panel().options as Array<{meta?:string}>;
+  expect(rows[0].meta).toContain('2 payments');
+  expect(rows[0].meta).toContain('2026-12-12');
+  expect(rows[1].meta).toContain('2026-12-12');
+  for(const locale of localeTags){
+    const localized=reviewPanel(session,locale,vi.fn(async()=>{}));
+    const meta=(localized.options[0] as {meta?:string}).meta??'';
+    expect(meta.length).toBeGreaterThan(0);
+  }
+});
+
 it('updates the title and eligible rows when the user changes the desired spelling',async()=>{
   const {session,panel}=review(reply=>reply);
   await session.load('list');

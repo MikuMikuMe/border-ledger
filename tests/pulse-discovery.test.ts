@@ -19,7 +19,7 @@ async function visit(client:string){
   const selection={ownerId:'owner',ledgerId:'personal',accountIds:['owner-account'],timeZone:'America/Toronto',
     from:month.start,to:month.end,lens:'confirmed',timeBasis:'accounting_date',transferPolicy:'exclude',
     reportingCurrency:'CAD',filters:{category:null,currency:null}} as const;
-  const thread=new AskThread({identity:OWNER_LEDGER,detailsAllowed:false,evidence:{selection,periodKey:'month'}},{
+  const thread=new AskThread({identity:OWNER_LEDGER,evidence:{selection,periodKey:'month'}},{
     read:async scope=>chartSeries(await readLedgerReport(fixture.db,OWNER_LEDGER,scope),scope),
     send:async request=>{
       const reply=await fixture.request(client,request);

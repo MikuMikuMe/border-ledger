@@ -9,7 +9,7 @@ import {pulseText} from '../../components/ui/typography';
 import {useAccessibilityReturnFocus} from './accessibilityFocus';
 import {Action,Choices,Copy,DetailModal,FilterDisclosure,LedgerRow,MutationStatus,Status} from './FinanceViews';
 import type {Stream,RecurringData,MutationState} from './contracts';
-import {dayLabel,formatMoney,frequencyLabel,recurringMessage,type LoadState,signedAmount} from './model';
+import {dayLabel,formatMoney,frequencyLabel,recurringMessage,usable,type LoadState,signedAmount} from './model';
 
 type Theme={dark:boolean};
 const recurringClassifications=['unclassified','subscription','bill','other','excluded'];
@@ -190,7 +190,7 @@ export function RecurringView({dark,onRouteRefresh,state,filters,currencies,onRe
     {summary?<RecurringMoneySummary dark={dark} summary={summary}/>:null}
     <Copy dark={dark} heading>{translateUi("Detected payments")}</Copy>
     <RecurringFilters dark={dark} filters={filters} currencies={currencies} onFilter={onFilter}/>
-    {page?<RecurringPage {...rowProps} page={page} loading={state.phase==='loading'} onLoadMore={onLoadMore}/>:null}
+    {page?<RecurringPage {...rowProps} page={page} loading={!usable(state)} onLoadMore={onLoadMore}/>:null}
     {selected?<RecurringSelection dark={dark} selected={selected} mutation={mutation} onClassify={onClassify} onClose={onClose}/>:null}
   </View>;
 }

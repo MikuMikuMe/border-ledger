@@ -34,10 +34,11 @@ describe('canonical native login without auth behavior changes',()=>{
  });
  it('closes login options when tapping outside',()=>{const tree=render();act(()=>control(tree,'Login options').props.onPress());act(()=>control(tree,'Dismiss login options').props.onPress());expect(tree.root.findAll((n:any)=>n.type==='Modal')[0].props.visible).toBe(false);});
  it('does not clip the 48dp options target inside a shorter header row',()=>{const tree=render();const options=control(tree,'Login options');expect(options.parent.props.style[0].minHeight).toBeGreaterThanOrEqual(48);expect(options.props.style({pressed:false})[0].minWidth).toBeGreaterThanOrEqual(48);expect(options.props.style({pressed:false})[0].minHeight).toBeGreaterThanOrEqual(48);});
- it('keeps the wordmark, sign-in guidance and privacy with an unchecked session choice',()=>{
+ it('keeps the wordmark and sign-in guidance with an unchecked session choice',()=>{
   const tree=render();
   const json=JSON.stringify(tree.toJSON());
-  for(const text of ['Border Ledger','See the flow.','Keep the perspective.','Continue in your verified browser.','Bank passwords never enter Border Ledger.'])expect(json).toContain(text);
+  for(const text of ['Border Ledger','See the flow.','Keep the perspective.','Continue in your verified browser.'])expect(json).toContain(text);
+  expect(json).not.toContain('Bank passwords never enter Border Ledger.');
   for(const text of ['Personal finance, composed.','Welcome back','Passkey ready'])expect(json).not.toContain(text);
   expect(control(tree,'Stay signed in for up to 30 days').props.accessibilityState.checked).toBe(false);
  });

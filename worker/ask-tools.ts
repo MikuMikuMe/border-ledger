@@ -33,7 +33,6 @@ export function parseLooks(input:unknown):Look[]{
 
 // A day as YYYY-MM-DD, in the person's own time zone.
 type Day=string;
-type Period={from:Day;to:Day};
 function range({from,to}:Look,today:Day){
   const end=to&&to<today?to:today,first=from&&from<=end?from:addPlanDays(end,-90);
   const limit=addPlanDays(end,-400);
@@ -41,43 +40,57 @@ function range({from,to}:Look,today:Day){
 }
 const amountOf=(row:ReportEvidenceRow)=>row.convertedMinorUnits??row.spendingMinorUnits;
 function weekday(date:Day){return new Date(date+'T00:00:00Z').getUTCDay();}
+export const weekdayName=(date:Day)=>weekdays[weekday(date)];
 function weekStart(date:Day){return addPlanDays(date,-((weekday(date)+6)%7));}
 function monthEnd(date:Day){return addPlanDays(addPlanDays(date.slice(0,7)+'-28',4).slice(0,7)+'-01',-1);}
 const labels:Record<Grouping,(row:ReportEvidenceRow)=>string>={
   month:row=>row.date.slice(0,7),
   week:row=>'week of '+weekStart(row.date),
   day:row=>row.date,
-  weekday:row=>weekdays[weekday(row.date)],
+  weekday:row=>weekdayName(row.date),
   category:row=>row.category,
   shop:row=>row.merchant,
 };
 function sameName(value:string,wanted?:string|null){return !wanted||shopKey(value)===shopKey(wanted);}
 
-async function matching(route:Route,look:Look,{ask,today,timeZone,currency}:LookScope){
-  const period=range(look,today),{filters,reportingCurrency}=ask.selection;
-  // A question asked inside one category stays inside it.
-  const category=filters.category??look.category,includeProvisional=ask.selection.lens==='with_provisional';
-  const report=await readLedgerReport(route.db,route.context,{...period,timeZone,reportingCurrency,currency:filters.currency,includeProvisional});
-  const usable=(report.rows??[]).filter(row=>row.currency===currency||row.convertedMinorUnits!==null);
-  const rows=usable.filter(row=>sameName(row.category,category)&&sameName(row.merchant,look.shop));
-  return {period,rows,missing:(report.rows??[]).length-usable.length};
-}
-const noSingles={unavailable:'They have not allowed single payments, so ask for a week or longer, for two weeks or longer by weekday, and not by day. They can switch it on under Preview fields.'};
-const noShops={unavailable:'They have not allowed shop names. They can switch it on under Preview fields.'};
+/** A period as YYYY-MM-DD, in UTC calendar arithmetic so no DST boundary is crossed. */
+type Period={from:string;to:string};
 // One day, or a few, can hold a single purchase. That is what the switch for single payments is about.
 function showsSingles({from,to}:Period,by?:Grouping){
   return by==='day'||addPlanDays(from,by==='weekday'?13:6)>to;
 }
 // A month or week group cut at an end could hold only one day. Read the whole group instead, never after today.
 const groupKind=(by:Grouping|undefined)=>by==='week'?'week':by==='month'||!by?'month':null;
-const groupStart=(date:Day,kind:Grouping)=>kind==='week'?weekStart(date):date.slice(0,7)+'-01';
-const groupEnd=(date:Day,kind:Grouping)=>kind==='week'?addPlanDays(weekStart(date),6):monthEnd(date);
+const groupStart=(date:string,kind:Grouping)=>kind==='week'?weekStart(date):date.slice(0,7)+'-01';
+const groupEnd=(date:string,kind:Grouping)=>kind==='week'?addPlanDays(weekStart(date),6):monthEnd(date);
 function wholeGroups({from,to}:Period,by:Grouping|undefined,today:Day){
   const kind=groupKind(by);
   if(!kind)return {from,to};
   const end=[groupEnd(to,kind),today].sort()[0],limit=addPlanDays(end,-400);
   return {from:[groupStart(from,kind),limit].sort()[1],to:end};
 }
+
+/** The one consent covers the whole ledger. An app from before it still sends its two old switches. */
+export function wholeLedgerAllowed({merchantSummary,transactionDetails}:Pick<PulseQuestion,'merchantSummary'|'transactionDetails'>){
+  return merchantSummary&&transactionDetails;
+}
+// A category that the AI names wins over the page's, and a list of categories needs them all.
+function categoryFor(look:Look,ask:PulseQuestion){
+  const page=ask.selection.filters.category;
+  if(!wholeLedgerAllowed(ask))return page??look.category;
+  return look.category??(look.by==='category'?null:page);
+}
+async function matching(route:Route,look:Look,{ask,today,timeZone,currency}:LookScope){
+  const period=range(look,today),{filters,reportingCurrency}=ask.selection;
+  const category=categoryFor(look,ask),includeProvisional=ask.selection.lens==='with_provisional';
+  const report=await readLedgerReport(route.db,route.context,{...period,timeZone,reportingCurrency,currency:filters.currency,includeProvisional});
+  const usable=(report.rows??[]).filter(row=>row.currency===currency||row.convertedMinorUnits!==null);
+  const rows=usable.filter(row=>sameName(row.category,category)&&sameName(row.merchant,look.shop));
+  return {period,category,rows,missing:(report.rows??[]).length-usable.length};
+}
+// Only an app from before the one consent can meet these. Its switches are under Preview fields.
+const noSingles={unavailable:'They have not allowed single payments, so ask for a week or longer, for two weeks or longer by weekday, and not by day. They can switch it on under Preview fields.'};
+const noShops={unavailable:'They have not allowed shop names. They can switch it on under Preview fields.'};
 const largestFirst=new Set<Grouping>(['shop','category','weekday']);
 function grouped(rows:readonly ReportEvidenceRow[],by:Grouping){
   const groups=new Map<string,{label:string;totalMinor:number;payments:number}>();
@@ -103,8 +116,8 @@ async function spending(route:Route,look:Look,scope:LookScope){
   if(named&&!scope.ask.merchantSummary)return noShops;
   const period=periodFor(look,scope);
   if(!period)return noSingles;
-  const {rows,missing}=await matching(route,{...look,from:period.from,to:period.to},scope);
-  return {...period,totalMinor:rows.reduce((sum,row)=>sum+amountOf(row),0),payments:rows.length,...shownGroups(rows,look.by??'month'),...(missing?{paymentsWithoutRate:missing}:{})};
+  const {category,rows,missing}=await matching(route,{...look,...period},scope);
+  return {...period,...(category?{category}:{}),totalMinor:rows.reduce((sum,row)=>sum+amountOf(row),0),payments:rows.length,...shownGroups(rows,look.by??'month'),...(missing?{paymentsWithoutRate:missing}:{})};
 }
 async function payments(route:Route,look:Look,scope:LookScope){
   if(!scope.ask.transactionDetails)return noSingles;
@@ -163,7 +176,7 @@ const readers:Record<Look['what'],(route:Route,look:Look,scope:LookScope)=>Promi
   income:(route,_look,{today,currency})=>readIncome(route,today,currency),
   bills:(route,_look,{today,ask})=>readBills(route,today,ask.merchantSummary),
   cash:(route,_look,{timeZone})=>cash(route,new Date(),timeZone),
-  plan:async(route,{month},{today,ask})=>await readPlan(route,dayIn(month,today),ask.selection.filters.category)??{unavailable:'No plan is set for that month.'},
+  plan:async(route,{month,category},{today,ask})=>await readPlan(route,dayIn(month,today),wholeLedgerAllowed(ask)?category??null:ask.selection.filters.category)??{unavailable:'No plan is set for that month.'},
 };
 const wholeLedger=new Set<Look['what']>(['cash','income','bills']);
 // What the question is about, when this look-up would leave it.
@@ -178,7 +191,7 @@ function onlyAbout(look:Look,{selection,day,paymentId}:PulseQuestion){
   return day?'the chosen days':null;
 }
 async function one(route:Route,look:Look,scope:LookScope):Promise<unknown>{
-  const only=onlyAbout(look,scope.ask);
+  const only=wholeLedgerAllowed(scope.ask)?null:onlyAbout(look,scope.ask);
   if(only)return {unavailable:'This question is only about '+only+'.'};
   return readers[look.what](route,look,scope);
 }

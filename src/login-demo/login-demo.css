@@ -16,7 +16,7 @@
 .thread-field::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(6 19 15 / 45%), transparent 30%, #06130f 75%); }
 .thread-copy, .thread-card-wrap { z-index: 1; }
 .thread-brand { z-index: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: .9375rem; font-weight: 650; }
-.thread-brand .language-trigger:not(:hover) { color: inherit; }
+@media (hover: hover) { .thread-brand .language-trigger:not(:hover) { color: inherit; } }
 .thread-copy { align-self: end; padding-block: 28px 16px; }
 .thread-copy h1 { margin: 0; color: inherit; font: 400 clamp(2rem, 5vw, 2.55rem)/1.01 var(--font-title); }
 .thread-card { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--rule); border-radius: 14px; background: var(--panel); color: var(--ink); }
@@ -27,7 +27,4 @@
 .thread-remember { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 5px; font-size: .875rem; cursor: pointer; }
 .thread-remember input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); flex: none; }
 .thread-remember small { color: var(--muted); }
-.thread-separator { height: 1px; background: var(--rule); }
-.thread-card-footer { display: flex; gap: 7px; align-items: center; color: var(--muted); font-size: .825rem; }
-.thread-card-footer svg { width: 15px; height: 15px; color: var(--action); flex: 0 0 auto; }
 @media (max-width: 451px) { .login-demo-page { padding: 0; } .thread-login { width: 100%; min-height: 100dvh; border-radius: 0; } }

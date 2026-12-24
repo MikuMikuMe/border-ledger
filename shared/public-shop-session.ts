@@ -2,6 +2,8 @@ import {isPreview,matches,parseProof,type PulseBridgeResponse,type PulseRequest}
 import {invalidPreference} from './pulse-preferences';
 import {publicEvidence,publicName,publicPrompt,purposes,regions,validUntil,type PublicEvidence,type PublicQuery,type Topic} from './public-shop';
 import {toolMessages,type PulseToolDisclosure} from './pulse-tools';
+import type {AiConsentStore} from './ai-consent';
+import {mayUseAi,mayUseAiForProviderGate,type AiProviderGate} from './ai-consent-ui';
 
 type Send=(body:PulseRequest,signal:AbortSignal)=>Promise<PulseBridgeResponse>;
 type Owner={userId:string;ledgerId:string};
@@ -63,9 +65,11 @@ export class PublicShopSession {
   private cache?:{key:string;evidence:PublicEvidence};
   private pending?:{controller:AbortController;paid:boolean};
   private timer?:ReturnType<typeof setTimeout>;
+  private consent?:AiProviderGate&{store:AiConsentStore};
   constructor(private send:Send,private render:()=>void,private owner?:Owner,identityOnly=false){
     if(identityOnly)this.input.topic='identity';
   }
+  setConsent(consent:NonNullable<PublicShopSession['consent']>){this.consent=consent;}
   get busy(){return Boolean(this.pending);}
   get ready(){
     const {name,region,topic,offerConsent}=this.input;
@@ -132,25 +136,80 @@ export class PublicShopSession {
     if(review)this.display(review.key,finding(reply,review));
     else this.preview(reply,change);
   }
-  async submit(){
-    if(this.busy||!this.ready)return;
+  private async allowed(review:Review){
+    if(!this.consent)return true;
+    try{
+      const ok=await mayUseAi(this.consent.store,{provider:review.plan.provider,revision:review.plan.configurationRevision,prompt:this.consent.prompt,labels:this.consent.labels});
+      return ok&&this.review===review;
+    }catch{
+      if(this.review===review)this.status='unavailable';
+      return false;
+    }
+  }
+  // The server refuses the first preview until the yes is saved, so ask
+  // before it. The reviewed revision still gates the confirm below.
+  private async askBeforePreview(){
+    const consent=this.consent!;
     const review=this.review;
+    try{
+      const ok=await mayUseAiForProviderGate(consent.store,consent,'openai');
+      if(!ok)this.status='unavailable';
+      return ok&&this.review===review;
+    }catch{
+      if(this.review===review)this.status='unavailable';
+      return false;
+    }
+  }
+  private async granted(review:Review){
+    if(!this.consent)return true;
+    return this.allowed(review);
+  }
+  private canSubmit(){ return !this.busy&&this.ready; }
+  private beginSubmit(review:Review|undefined){
     this.dispose();
     const change=review?.change??this.change();
     const controller=new AbortController();
-    this.pending={controller,paid:!!review};
+    this.pending={controller,paid:Boolean(review)};
     this.status='waiting';
     this.render();
+    return {change,controller};
+  }
+  private failSubmit(controller:AbortController,review:Review|undefined,error:unknown,sent:boolean){
+    if(controller.signal.aborted)return;
+    this.cache=undefined;
+    this.status=failure(error,sent||Boolean(review));
+  }
+  private finishSubmit(controller:AbortController){
+    if(this.pending?.controller===controller)this.pending=undefined;
+    this.render();
+  }
+  // Undefined when no consent check applies, so submit() reaches beginSubmit()
+  // in the same tick: session.stop() right after submit() must still see the
+  // review before any yield. Before the first preview the provider gate
+  // asks the one-time question the server requires.
+  private pendingConsent(review:Review|undefined):Promise<boolean>|undefined{
+    if(!this.consent)return undefined;
+    return review?this.granted(review):this.askBeforePreview();
+  }
+  private async completeSubmit(controller:AbortController,change:Change,review:Review|undefined){
     try{
       const reply=await this.send(request(change,review),controller.signal);
       if(controller.signal.aborted)return;
       this.accept(reply,change,review);
     }catch(error){
-      if(controller.signal.aborted)return;
-      this.cache=undefined;
-      this.status=failure(error,!!review);
+      this.failSubmit(controller,review,error,Boolean(review));
     }
-    this.pending=undefined;
-    this.render();
+    this.finishSubmit(controller);
+  }
+  async submit(){
+    if(!this.canSubmit())return;
+    const review=this.review;
+    // Gate first (sync when no consent is wired), then preview-or-confirm.
+    const gate=this.pendingConsent(review);
+    if(gate){
+      if(!await gate)return;
+    }
+    const {change,controller}=this.beginSubmit(review);
+    await this.completeSubmit(controller,change,review);
   }
 }

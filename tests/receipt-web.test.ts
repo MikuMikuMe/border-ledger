@@ -3,7 +3,7 @@ import {act,createElement} from 'react';
 import {createRoot} from 'react-dom/client';
 import {expect,it,vi} from 'vitest';
 import type {LedgerApi} from '../src/domain/api';
-vi.mock('../src/components/ReceiptScan',()=>({ReceiptScan:(props:{onBegin():void;onResult(value:unknown,clearMissingDate?:boolean):void})=>createElement('div',null,createElement('button',{type:'button',onClick:()=>{props.onBegin();props.onResult({merchant:'Shop',date:null,amount:'12.50',currency:null});}},'Test scan'),createElement('button',{type:'button',onClick:()=>{props.onBegin();props.onResult({merchant:'Second Shop',date:null,amount:null,currency:null});}},'Unreadable total'),createElement('button',{type:'button',onClick:()=>props.onResult({merchant:'AI Shop',date:'2026-11-20',amount:'13.50',currency:null},false)},'Test AI'))}));
+vi.mock('../src/components/ReceiptScan',()=>({ReceiptScan:(props:{onBegin():void;onItems?(reading:unknown):void;onResult(value:unknown,clearMissingDate?:boolean,clearMissingAmount?:boolean,reading?:unknown):void})=>createElement('div',null,createElement('button',{type:'button',onClick:()=>{props.onBegin();props.onResult({merchant:'Shop',date:null,amount:'12.50',currency:null});}},'Test scan'),createElement('button',{type:'button',onClick:()=>{props.onBegin();props.onResult({merchant:'Second Shop',date:null,amount:null,currency:null});}},'Unreadable total'),createElement('button',{type:'button',onClick:()=>props.onResult({merchant:'AI Shop',date:'2026-11-20',amount:'13.50',currency:null},false)},'Test AI'),createElement('button',{type:'button',onClick:()=>{props.onBegin();const reading={shop:'Shop',currency:'JPY',total:'99.99',incomplete:false,items:[{printed:'TEA',name:'TEA',kind:'drink',foodGroup:null,quantity:null,unit:null,amount:'99.99',nameSource:'printed',sure:true}]};props.onItems?.(reading);props.onResult({merchant:'Shop',date:'2026-11-20',amount:null,currency:null,category:'Food'},false,true,reading);}},'Test conflicted AI'))}));
 import {ManualTransactions} from '../src/components/ManualTransactions';
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 it('requires review and currency confirmation after a scan',async()=>{
@@ -34,15 +34,26 @@ it('preserves edits after local OCR while applying untouched AI suggestions',asy
  }finally{act(()=>root.unmount());host.remove();}
 });
 
-it.each([false,true])('replacing a receipt clears only an unedited scan amount (edited: %s)',async(edited)=>{
- const api:LedgerApi=async<T>(path:string)=> (path.includes('manual-matches')?{matches:[]}:{categories:[]}) as T;
- const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
- try {
+function editField(host:HTMLElement,label:string,value:string){
+  const input=[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith(label))!.querySelector('input,select') as HTMLInputElement;
+  act(()=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),'value')!.set!.call(input,value);input.dispatchEvent(new Event(input.tagName==='SELECT'?'change':'input',{bubbles:true}));});
+  return input;
+}
+function fieldInput(host:HTMLElement,label:string){
+  return [...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith(label))!.querySelector('input')!;
+}
+async function openDraft(api:LedgerApi){
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
   await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
   const click=(name:string)=>act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent===name)!.click());
   click('Add transaction');click('Test scan');
-  const amount=[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith('Amount'))!.querySelector('input')!;
-  if(edited)act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(amount,'17.00');amount.dispatchEvent(new Event('input',{bubbles:true}));});
+  return {host,root,click};
+}
+it.each([false,true])('replacing a receipt clears only an unedited scan amount (edited: %s)',async(edited)=>{
+ const api:LedgerApi=async<T>(path:string)=>(path.includes('manual-matches')?{matches:[]}:{categories:[]}) as T;
+ const {host,root,click}=await openDraft(api);
+ try {
+  const amount=edited?editField(host,'Amount','17.00'):fieldInput(host,'Amount');
   click('Unreadable total');
   expect(amount.value).toBe(edited?'17.00':'');
  }finally{act(()=>root.unmount());host.remove();}
@@ -50,14 +61,34 @@ it.each([false,true])('replacing a receipt clears only an unedited scan amount (
 
 it('keeps deliberate draft edits across a successful rescan',async()=>{
  const api:LedgerApi=async<T>(path:string)=>(path.includes('manual-matches')?{matches:[]}:{categories:[]}) as T;
- const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+ const {host,root,click}=await openDraft(api);
  try{
-  await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
-  const click=(name:string)=>act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent===name)!.click());
-  click('Add transaction');click('Test scan');
-  const description=[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith('Merchant'))!.querySelector('input')!;
-  act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(description,'My edit');description.dispatchEvent(new Event('input',{bubbles:true}));});
+  const description=editField(host,'Merchant','My edit');
   click('Unreadable total');
   expect(description.value).toBe('My edit');
+ }finally{act(()=>root.unmount());host.remove();}
+});
+const savedReceipt={transactionId:'saved-tx',receipt:{id:'r1',transactionId:'saved-tx',shop:'Shop',currency:'CAD',items:[{position:1,printed:'TEA',name:'TEA',kind:'drink',foodGroup:null,quantity:null,unit:null,amountMinor:9999,currency:'CAD',nameSource:'printed',sure:true}],toName:0,naming:false}};
+function conflictApi(writes:{path:string;body:Record<string,unknown>}[]):LedgerApi{
+  return async<T,>(path:string,init?:RequestInit)=>{
+    if(path.includes('manual-matches'))return {matches:[]} as T;
+    if(path==='/api/categories')return {categories:[{name:'Food',archived:false}]} as T;
+    if(init?.body)writes.push({path,body:JSON.parse(String(init.body)) as Record<string,unknown>});
+    return (path.endsWith('/receipt-items')?savedReceipt:{id:'saved-tx'}) as T;
+  };
+}
+it('saves the typed amount and currency, not the disputed reading total, after an amount conflict',async()=>{
+ const writes:{path:string;body:Record<string,unknown>}[]=[];
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+ try{
+  await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api:conflictApi(writes),onChanged:async()=>{}})));
+  const click=(name:string)=>act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent===name)!.click());
+  click('Add transaction');click('Test conflicted AI');
+  editField(host,'Amount','42.00');editField(host,'Merchant','Shop');
+  const confirm=host.querySelector<HTMLInputElement>('.receipt-currency input[type="checkbox"]');
+  expect(confirm).toBeTruthy();
+  act(()=>{confirm!.click();});
+  await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+  expect(writes.find(w=>w.path.endsWith('/receipt-items'))?.body.payment).toMatchObject({amount:'42.00',currency:'CAD'});
  }finally{act(()=>root.unmount());host.remove();}
 });

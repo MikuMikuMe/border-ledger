@@ -1,0 +1,9 @@
+.receipt-items-section { display: grid; gap: var(--spacerelated, var(--space-related)); min-width: 0; }
+.receipt-items-section h3 { margin: 0; font: var(--type-section); }
+.receipt-items-list-saved { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-related); }
+.receipt-item-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-related); min-width: 0; }
+.receipt-item-open { flex: 1 1 auto; min-width: 0; text-align: start; background: none; border: 0; padding: 0; font: inherit; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
+.receipt-item-amount { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.receipt-item-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-related); flex: 1 1 auto; min-width: 0; }
+.receipt-item-edit input { flex: 1 1 10rem; min-width: 0; max-width: 100%; }
+.receipt-item-notsure, .receipt-item-printed, .receipt-item-quantity { color: var(--muted); }

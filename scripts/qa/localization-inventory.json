@@ -97,7 +97,8 @@
     "Could not read the image. Try a receipt photo under 3.75 MB.": 1,
     "Could not read this receipt. Try again or enter the details manually.": 1,
     "Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.": 1,
-    "Provider analysis was unavailable. You can use local scanning or enter the details manually.": 1
+    "Provider analysis was unavailable. You can use local scanning or enter the details manually.": 1,
+    "Your AI settings could not be read, so nothing was sent. Check the connection and try again.": 2
   },
   "mobile/src/features/finance/TransactionEditor.tsx": {
     "Category changes could not be refreshed. Refresh before saving.": 1,
@@ -160,10 +161,10 @@
     "Border Ledger": 1
   },
   "src/App.tsx": {
-    "Ask your ledger": 1,
     "Accounts & settings": 1,
     "America/Toronto": 1,
     "Asia/Shanghai": 1,
+    "Ask your ledger": 1,
     "Budget": 1,
     "CAD": 1,
     "CNY": 1,
@@ -185,6 +186,7 @@
     "This authorization request could not be completed. Try again.": 1
   },
   "src/components/AnalysisPanel.tsx": {
+    "Allow AI?": 1,
     "Anthropic": 1,
     "DeepSeek": 1,
     "OpenAI": 1,
@@ -219,7 +221,8 @@
     "Choose an image smaller than 10 MB.": 1,
     "Could not read this receipt. Try another image or enter the details manually.": 1,
     "Microsoft analysis was unavailable. Microsoft may retain the image and result for up to 24 hours.": 1,
-    "Provider analysis was unavailable. Your local suggestions are still here.": 1
+    "Provider analysis was unavailable. Your local suggestions are still here.": 1,
+    "Your AI settings could not be read, so nothing was sent. Check the connection and try again.": 2
   },
   "src/components/TransactionDetail.tsx": {
     "Category updated, but refresh failed. Refresh Activity before continuing.": 1,
@@ -307,6 +310,9 @@
     "Invalid provider": 1,
     "Preferred currency changed; review the request again": 1,
     "Provider settings changed; review the request again": 1
+  },
+  "worker/ai-consent.ts": {
+    "Confirm receipt sharing first": 1
   },
   "worker/ai-conversion.ts": {
     "Analysis amount exceeds safe range": 1
@@ -536,6 +542,7 @@
     "Week start is not valid.": 1
   },
   "worker/receipt-ai.ts": {
+    "Confirm sharing with this provider before sending": 1,
     "Invalid receipt analysis": 3,
     "Invalid receipt request": 1,
     "Provider settings changed; review the request again": 3
@@ -545,6 +552,14 @@
   },
   "worker/receipt-azure.ts": {
     "Invalid receipt image": 1
+  },
+  "worker/receipt-items-read.ts": {
+    "Invalid receipt analysis": 1
+  },
+  "worker/receipt-items-store.ts": {
+    "Invalid product name.": 1,
+    "Invalid receipt items.": 1,
+    "Name one payment for this receipt.": 1
   },
   "worker/receipt-ocr-image.ts": {
     "Invalid receipt image": 5

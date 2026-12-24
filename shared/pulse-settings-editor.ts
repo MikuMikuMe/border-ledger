@@ -12,11 +12,12 @@ export type EditorState={
   review?:Review;
 };
 export const defaultScreens=['chart','quick_look'] as const;
-export const flags=['merchantSummary','transactionDetails'] as const;
-export const providerNames={openai:'OpenAI',anthropic:'Anthropic',deepseek:'DeepSeek'};
+export const providerNames={openai:'OpenAI',anthropic:'Anthropic',deepseek:'DeepSeek',azure:'Microsoft'};
 
 function needsConfirmation(change:Change){
-  return 'sharing' in change||'itemId' in change||'clearAll' in change;
+  // Switching AI on says once what that means. Switching it off works at once.
+  if('sharing' in change)return change.sharing.transactionDetails;
+  return 'itemId' in change||'clearAll' in change;
 }
 function configuration(input:Configuration){
   const {revision,model}=input;
@@ -24,9 +25,9 @@ function configuration(input:Configuration){
   if(typeof model!=='string'||!/^[\w.\-:/]{1,160}$/.test(model))throw Error();
   return {provider:pulseProvider(input.provider),revision,model};
 }
-export function providerChoice(profile:PulseSettings,{provider,revision}:Configuration):PulseSharing{
-  return profile.sharing.find(row=>row.provider===provider&&row.configurationRevision===revision)??
-    {provider,configurationRevision:revision,merchantSummary:false,transactionDetails:false};
+/** The one consent for a company, on or off as a whole. */
+export function consentChange({provider,revision}:Configuration,on:boolean){
+  return {sharing:{provider,configurationRevision:revision,merchantSummary:on,transactionDetails:on}};
 }
 export function alternatives(value:PulseValue):PulseValue[]{
   if(value.type==='discoveries')return (['question','fact','fewer','off'] as const).map(mode=>({type:value.type,mode}));

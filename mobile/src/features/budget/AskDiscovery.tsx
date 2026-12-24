@@ -2,7 +2,7 @@ import React,{useState} from 'react';
 import {Pressable,Text,View} from 'react-native';
 import type {AskDiscoveries} from '../../../../shared/ask-discovery-session';
 import type {DiscoveryResult} from '../../../../shared/ask-discovery';
-import {discoveryCopy,discoveryModes} from '../../../../shared/i18n/discovery';
+import {discoveryCopy} from '../../../../shared/i18n/discovery';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
@@ -61,21 +61,6 @@ export function InviteCard({dark,title,note,disabled,onPress}:{dark:boolean;titl
     <View style={{flex:1,gap:4}}><Text style={[pulseText.amount,{color:colors.ink}]}>{title}</Text><Text style={[pulseText.support,{color:colors.muted}]}>{note}</Text></View>
     <PulseIcon name="open" size={18} color={colors.accent}/>
   </Pressable>;
-}
-
-export function DiscoveryChoices({dark,model}:{dark:boolean;model?:AskDiscoveries}){
-  const {label,text}=useCopy();
-  const [expanded,setExpanded]=useState(false);
-  if(!model)return null;
-  return <View style={{gap:8}}>
-    <Action dark={dark} variant="disclosure" label={text('discoveries')} value={text(model.mode)}
-      expanded={expanded} onPress={()=>setExpanded(!expanded)}/>
-    {expanded&&<>
-      <Text style={[pulseText.body,{color:palette(dark).ink}]}>{label('help')}</Text>
-      {discoveryModes.map(mode=><Action key={mode} radio dark={dark} label={text(mode)} selected={model.mode===mode}
-        disabled={model.busy} onPress={()=>{setExpanded(false);void model.choose(mode);}}/>)}
-    </>}
-  </View>;
 }
 
 function ResultCard({dark,model,result}:Props&{result:DiscoveryResult}){

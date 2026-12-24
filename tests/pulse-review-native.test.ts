@@ -8,6 +8,7 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Text:'Text',Image:'Image',View:'View',Pressable:'Pressable',TextInput:'TextInput',Modal:'Modal',ScrollView:'ScrollView',
   ActivityIndicator:'ActivityIndicator',KeyboardAvoidingView:'KeyboardAvoidingView',StyleSheet:{create:(v:unknown)=>v},
   AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,
+  TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>body,execute:async()=>'{}'})},
 }));
 const {ReviewView}=await import('../mobile/src/features/details/DetailsViews');
 const view=(overrides:object={})=>React.createElement(ReviewView,{
@@ -64,6 +65,26 @@ it('shows the original payment for a bounded authorization reversal before confi
   expect(ui.text()).toMatch(/Apply the bank reversal to this pending payment[\s\S]*Original store/);
   expect(ui.button('Confirm decision').props.disabled).toBe(false);
   ui.close();
+});
+
+it('dismisses the housekeeping sheet when the area outside it is tapped',async()=>{
+  const {Housekeeping}=await import('../mobile/src/features/details/Housekeeping');
+  const path='../mobile/qa/housekeeping-pulse.js';
+  const {housekeepingProbe}=await import(path);
+  const seed={missing:false};
+  const send=async(body:string)=>housekeepingProbe(JSON.parse(body),seed);
+  let tree:any;
+  await act(async()=>{tree=create(React.createElement(Housekeeping,{dark:false,send,refresh:vi.fn(async()=>{})}));});
+  const button=(label:string)=>tree.root.findAllByType('Pressable').find((item:any)=>item.props.accessibilityLabel?.includes(label));
+  try{
+    await act(async()=>{button('Find suggestions').props.onPress();});
+    expect(tree.root.findByType('Modal')).toBeTruthy();
+    const dismiss=tree.root.findAllByType('Pressable').find((item:any)=>String(item.props.accessibilityLabel).startsWith('Dismiss'));
+    expect(dismiss).toBeTruthy();
+    await act(async()=>{dismiss.props.onPress();});
+    expect(tree.root.findAllByType('Modal')).toHaveLength(0);
+    expect(button('Find suggestions')).toBeTruthy();
+  }finally{act(()=>tree.unmount());}
 });
 
 it('previews only the selected alias on Android and reloads undo from the server journal',async()=>{

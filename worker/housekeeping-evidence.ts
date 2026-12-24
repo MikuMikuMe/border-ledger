@@ -58,7 +58,7 @@ export async function readEvidence({db,context}:Route,rowIds?:string[]) {
 
 export type Evidence=Awaited<ReturnType<typeof readEvidence>>;
 
-function groupBy(rows:ReviewPayment[],key:(row:ReviewPayment)=>string) {
+export function groupBy(rows:ReviewPayment[],key:(row:ReviewPayment)=>string) {
   const groups=new Map<string,ReviewPayment[]>();
   for(const row of rows){
     const id=key(row);
@@ -104,9 +104,13 @@ function acceptedCategory(payments:ReviewPayment[],active:Map<string,string|unde
   return category==='Uncategorized'?null:{category,categoryId};
 }
 
+export function activeCategories(tree:CategoryTree) {
+  return new Map(tree.categories.filter(item=>!item.archived).map(item=>[item.name,item.categoryId]));
+}
+
 function categoryProposals(rows:ReviewPayment[],tree:CategoryTree) {
   const proposals:HousekeepingProposal[]=[];
-  const active=new Map(tree.categories.filter(item=>!item.archived).map(item=>[item.name,item.categoryId]));
+  const active=activeCategories(tree);
   const groups=groupBy(rows,row=>JSON.stringify([merchantKey(row.merchant),row.accountId,row.currency]));
   for(const payments of groups.values()){
     const match=acceptedCategory(payments,active);
@@ -148,7 +152,7 @@ function byRank(suggestionIds:string[]) {
   return (left:HousekeepingProposal,right:HousekeepingProposal)=>rank(left.id)-rank(right.id);
 }
 
-function eligibleRows(facts:Facts) {
+export function eligibleRows(facts:Facts) {
   const linked=new Set(facts.matches.filter(item=>item.decision==='confirmed').flatMap(item=>[item.manualId,item.bankId]));
   return facts.payments.filter(row=>!linked.has(row.id) && row.merchant.trim() && row.merchant.length<=120);
 }

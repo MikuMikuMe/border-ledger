@@ -3,6 +3,7 @@ import {expect,it,vi} from 'vitest';
 import {march,february,report,purchase} from './fixtures/pulse-chart';
 import {AskThread} from '../shared/ask-thread';
 import {chartSeries} from '../shared/spending-series';
+import {askServer,spoken} from './helpers/ask-server';
 
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');
@@ -10,10 +11,11 @@ const {create,act}=require('react-test-renderer');
 const dismiss=vi.hoisted(()=>vi.fn());
 const ports=vi.hoisted(()=>({execute:vi.fn(),executePulse:vi.fn(),readReportEvidence:vi.fn(),readModeView:vi.fn(),readReporting:async()=>({reportingTimezone:'America/Toronto'})}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
+  Alert:{alert:(_t:string,_m:string,buttons:{text?:string;onPress?:()=>void}[])=>{buttons?.find(b=>b.text==='Allow')?.onPress?.();}},
   TurboModuleRegistry:{getEnforcing:()=>ports},findNodeHandle:()=>null,AppState:{currentState:'active',addEventListener:()=>({remove(){}})},
   Keyboard:{addListener:()=>({remove(){}}),metrics:()=>null,dismiss},Dimensions:{get:()=>({height:768})},
   NativeModules:{},Platform:{OS:'android'},Image:'Image',Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',
-  ScrollView:'ScrollView',KeyboardAvoidingView:'KeyboardAvoidingView',Linking:{openURL:vi.fn()},RefreshControl:'RefreshControl',StyleSheet:{create:(v:unknown)=>v},useWindowDimensions:()=>({width:390,fontScale:1}),
+  ScrollView:'ScrollView',KeyboardAvoidingView:'KeyboardAvoidingView',Linking:{openURL:vi.fn()},RefreshControl:'RefreshControl',Modal:'Modal',StyleSheet:{create:(v:unknown)=>v},useWindowDimensions:()=>({width:390,fontScale:1}),
 }));
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 const path='../mobile/qa/public-pulse.js';
@@ -24,9 +26,17 @@ const {AskLedger}=await import('../mobile/src/features/budget/AskLedger');
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
 
 const question='Ask about your spending';
-const reviewed=(change:unknown)=>'Review\n'+JSON.stringify(change);
+const person={userId:'ux-user',ledgerId:'ux-ledger'};
 const shop='Public shop name';
-const settings=(revision:string)=>JSON.stringify({configurations:[{provider:'openai',revision,model:'sample',sharingConfirmed:true}],detailedTransactions:false});
+const settings=(revision:string)=>JSON.stringify({configurations:[{provider:'openai',revision,model:'fixture',sharingConfirmed:true}],detailedTransactions:false});
+const pulseSettings=(revision:string,sharing:{provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean}[],profileRevision=1)=>({version:1,operation:'read',settings:{userId:'ux-user',ledgerId:'ux-ledger',revision:profileRevision,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:sharing.map(row=>({...row,configurationRevision:revision})),memory:[]}});
+const savedSharing=(revision:string)=>[{provider:'openai',configurationRevision:revision,merchantSummary:true,transactionDetails:true}];
+function pulseReplyLocal(body:string,revision:string){
+  const sent=JSON.parse(body) as {operation:string;change?:{sharing:unknown}};
+  if(sent.operation==='read')return JSON.stringify(pulseSettings(revision,savedSharing(revision)));
+  if(sent.operation==='edit')return JSON.stringify({version:1,operation:'edit',settings:{...pulseSettings(revision,savedSharing(revision),2).settings,sharing:[sent.change?.sharing]}});
+  return body;
+}
 
 function route(userId='ux-user',budget=false){
   const identity={userId,ledgerId:'ux-ledger'};
@@ -36,10 +46,17 @@ function route(userId='ux-user',budget=false){
     React.createElement(AnalysisScreen,{dark:false,identity,evidence,scrollToTop(){}}));
 }
 
-async function mount(budget=false,profile='{}'){
+// With a server, questions for the AI go to it. The key is the one that its consent is for.
+async function mount({budget=false,server}:{budget?:boolean;server?:ReturnType<typeof askServer>}={}){
   const send=createPublicProbe({id:'comparison-ask-refresh'});
-  ports.execute.mockReset().mockResolvedValue(settings('r1'));
-  ports.executePulse.mockReset().mockImplementation((body:string)=>JSON.parse(body).operation==='read'?Promise.resolve(profile):send(body));
+  const revision=server?'c1':'r1';
+  ports.execute.mockReset().mockResolvedValue(settings(revision));
+  ports.executePulse.mockReset().mockImplementation(async(body:string)=>{
+    if(server)return JSON.stringify(await server.send(JSON.parse(body)));
+    const operation=JSON.parse(body).operation;
+    if(operation==='read'||operation==='edit')return pulseReplyLocal(body,revision);
+    return send(body);
+  });
   let tree:ReturnType<typeof create>;
   await act(async()=>{tree=create(route(undefined,budget));});
   const fields=(label:string)=>tree.root.findAllByProps({accessibilityLabel:label});
@@ -51,7 +68,7 @@ async function mount(budget=false,profile='{}'){
 }
 
 it('reveals the selected payment in its route on return and ignores a detached measurement',async()=>{
-  const context={identity:{userId:march.ownerId,ledgerId:march.ledgerId},evidence:{selection:march,day:'2026-03-08'},detailsAllowed:false};
+  const context={identity:{userId:march.ownerId,ledgerId:march.ledgerId},evidence:{selection:march,day:'2026-03-08'}};
   const data=report(march,Array.from({length:8},(_,i)=>purchase('payment-'+i,100)));
   ports.readReportEvidence.mockResolvedValue(JSON.stringify({report:data}));
   const thread=new AskThread(context,{read:async()=>chartSeries(data,march),send:vi.fn()},vi.fn());
@@ -114,7 +131,7 @@ it('keeps only authorized draft fields through a held, changed or failed setting
     expect(control(question).value).toBe('Edited during refresh');
     expect(control(shop).value).toBe('Page One');
     expect(fields('Search once')).toHaveLength(0);
-    expect(ports.execute).toHaveBeenCalledTimes(2);
+    expect(ports.execute).toHaveBeenCalledTimes(3);
     await press('Review search');
     expect(fields('Search once')).toHaveLength(1);
     ports.execute.mockRejectedValueOnce(Error('offline'));
@@ -151,7 +168,8 @@ it('retires a late shop answer on provider change and avoids another preference 
     ports.execute.mockResolvedValueOnce(settings('r2'));
     await act(async()=>refresh());
     await act(async()=>release());
-    expect(reads()).toBe(2);
+    // The before-preview consent read plus the refresh read (the held search's post-preview check is coalesced with the refresh read).
+    expect(reads()).toBe(4);
     expect(control(shop).value).toBe('Page One');
     expect(fields('pageone.example.org')).toHaveLength(0);
     expect(fields('Search once')).toHaveLength(0);
@@ -164,7 +182,7 @@ it('keeps the conversation of a chosen period when a person returns from a payme
   const identity={userId:march.ownerId,ledgerId:march.ledgerId},evidence={selection:march,periodKey:'month'},onEvidence=vi.fn();
   ports.readReportEvidence.mockImplementation(async({startDate:from,endDate:to}:{startDate:string;endDate:string})=>
     JSON.stringify({report:report({...march,from,to,revision:from},from===february.from?[purchase('cab',5000,{date:from})]:[])}));
-  const {tree,fields,press}=await mount();
+  const {tree,fields,type,press}=await mount();
   const show=(isFocused:boolean)=>act(async()=>tree.update(React.createElement(RouteRefreshFrame,{dark:false,header:()=>null,scrollRef:React.createRef()},
     React.createElement(AnalysisScreen,{dark:false,isFocused,identity,evidence,onEvidence,scrollToTop(){}}))));
   const asked=()=>tree.root.findAll((node:{type:unknown;props:{accessibilityRole?:string;children?:unknown}})=>node.type==='Text'&&node.props.accessibilityRole==='header'&&node.props.children==='How much did I spend?');
@@ -172,7 +190,8 @@ it('keeps the conversation of a chosen period when a person returns from a payme
     await show(true);
     await press('Mar 1–9, 2026');
     await press('Last month');
-    await press('How much did I spend?');
+    type(question,'How much did I spend?');
+    await press('Send question');
     await press('Check the payments');
     await act(async()=>tree.root.findAll((node:{type:unknown;props:{onPress?:unknown};findAllByProps(props:object):unknown[]})=>node.type==='Pressable'&&node.findAllByProps({children:'cab'}).length>0)[0].props.onPress());
     expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({paymentId:'cab'}));
@@ -183,29 +202,20 @@ it('keeps the conversation of a chosen period when a person returns from a payme
   }finally{act(()=>tree.unmount());vi.useRealTimers();}
 });
 
-it('renders the approved AI explanation alongside the local budget answer',async()=>{
-  const identity={userId:'ux-user',ledgerId:'ux-ledger'};
-  const selection={...march,ownerId:identity.userId,ledgerId:identity.ledgerId,filters:{category:'Travel',currency:null}};
+it('renders the answer of the AI alongside the local budget answer',async()=>{
+  const selection={...march,ownerId:person.userId,ledgerId:person.ledgerId,filters:{category:'Travel',currency:null}};
   ports.readReportEvidence.mockResolvedValue(JSON.stringify({report:report(selection,[purchase('rail',35000)])}));
   ports.readModeView.mockResolvedValue(JSON.stringify({mode:'tracking',settings:{revision:5,currency:'CAD',preferredMode:'tracking'},
     summary:{month:'2026-03',categories:[{category:'Travel',direction:'expense',plannedMinor:50000,actualMinor:35000,varianceMinor:15000}]},
     activity:[{id:'rail',date:'2026-03-08',category:'Travel',activityMinor:-35000,kind:'expense'}]}));
-  const {tree,control,type,press}=await mount(true);
+  const server=askServer(person,{answer:()=>spoken('A short trip fits.',{next:['Why?'],sources:[{url:'https://example.org/a',title:'Hours'}]})});
+  const {tree,control,type,press}=await mount({budget:true,server});
   try{
     type(question,'Can I afford another trip?');
     await press('Send question');
-    expect(ports.executePulse.mock.calls.map(([body])=>JSON.parse(body).operation)).toEqual(['read']);
-    await press('Preview fields');
-    await act(async()=>control('Share planned and remaining amounts for this question').onValueChange());
-    ports.executePulse.mockImplementationOnce(async(body:string)=>JSON.stringify({version:1,operation:'preview',...identity,
-      proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300},
-      disclosure:{...JSON.parse(body).change,endpoint:'https://example.org',model:'sample',configurationRevision:'r1',prompt:reviewed({question:'Can I afford another trip?',budget:JSON.parse(body).change.ask.budgetAmounts})}}));
-    await press('Send question');
-    expect(tree.root.findAllByType('Text').flatMap((node:{children:unknown[]})=>node.children).join(' ')).toMatch(/Goes to OpenAI: .*your budget/);
-    ports.executePulse.mockResolvedValueOnce(JSON.stringify({version:1,operation:'confirm',analysis:'Reviewed budget explanation',reply:{answer:'Reviewed budget explanation',next:['Why?'],remember:null,unchecked:[],steps:[],search:null,sources:[{url:'https://example.org/a',title:'Hours'}]}}));
-    await press('Send once');
+    expect(server.steps()).toEqual(['read','preview text','confirm']);
     const text=()=>tree.root.findAllByType('Text').flatMap((node:{children:unknown[]})=>node.children);
-    expect(text()).toContain('Reviewed budget explanation');
+    expect(text()).toContain('A short trip fits.');
     // Follow-up chips and source links keep the 48 dp target.
     for(const label of ['Why?','Hours, example.org'])expect(control(label).style.minHeight).toBe(48);
     await press('Check the numbers');
@@ -213,30 +223,24 @@ it('renders the approved AI explanation alongside the local budget answer',async
   }finally{act(()=>tree.unmount());}
 });
 
-it('closes the keyboard for the review and the answer, and empties the field only once the question is sent',async()=>{
-  const identity={userId:'ux-user',ledgerId:'ux-ledger'};
-  ports.readReportEvidence.mockResolvedValue(JSON.stringify({report:report({...march,ownerId:identity.userId,ledgerId:identity.ledgerId},[purchase('rail',35000)])}));
-  const {tree,control,type,press}=await mount();
+it('empties the field and closes the keyboard the moment a question is sent, and gives it back after a failure',async()=>{
+  ports.readReportEvidence.mockResolvedValue(JSON.stringify({report:report({...march,ownerId:person.userId,ledgerId:person.ledgerId},[purchase('rail',35000)])}));
+  let fail!:(error:unknown)=>void;
+  const server=askServer(person,{answer:()=>new Promise((_,reject)=>{fail=reject;})});
+  const {tree,control,type,press}=await mount({server});
   try{
     type(question,'Is this normal for me?');
     dismiss.mockClear();
-    ports.executePulse.mockImplementationOnce(async(body:string)=>JSON.stringify({version:1,operation:'preview',...identity,
-      proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300},
-      disclosure:{...JSON.parse(body).change,endpoint:'https://example.org',model:'sample',configurationRevision:'r1',prompt:reviewed({question:'Is this normal for me?'})}}));
     await press('Send question');
-    expect(control(question).value).toBe('Is this normal for me?');
-    expect(dismiss).toHaveBeenCalledOnce();
-    let fail!:(error:unknown)=>void;
-    ports.executePulse.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject;}));
-    await press('Send once');
     expect(control(question).value).toBe('');
-    expect(dismiss).toHaveBeenCalledTimes(2);
+    expect(tree.root.findAllByProps({children:'Is this normal for me?'}).length).toBeGreaterThan(0);
+    expect(dismiss).toHaveBeenCalledOnce();
     await act(async()=>fail(Error('offline')));
     expect(control(question).value).toBe('Is this normal for me?');
     type(question,'How much did I spend?');
     await press('Send question');
     expect(control(question).value).toBe('');
-    expect(dismiss).toHaveBeenCalledTimes(3);
+    expect(server.asked).toHaveLength(1);
   }finally{act(()=>tree.unmount());}
 });
 
@@ -254,56 +258,36 @@ it('pins one composer with one send button below the scrolling page',async()=>{
   }finally{act(()=>tree.unmount());}
 });
 
-it('replaces sharing controls with the review and restores the unsent question on cancel',async()=>{
-  const identity={userId:'ux-user',ledgerId:'ux-ledger'};
-  const profile={...identity,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,memory:[],sharing:[]};
-  const {tree,fields,control,type,press}=await mount(false,JSON.stringify({version:1,operation:'read',settings:profile}));
-  const hint='Allow transaction details in provider settings before including them here.';
-  const text=()=>tree.root.findAllByType('Text').flatMap((node:{children:unknown[]})=>node.children);
+it('shows one card before the first question for the AI, and sends the question with the yes',async()=>{
+  const {userId,ledgerId}=person,server=askServer(person,{allowed:false});
+  ports.readReportEvidence.mockResolvedValue(JSON.stringify({report:report({...march,ownerId:userId,ledgerId},[purchase('rail',35000)])}));
+  const {tree,fields,control,type,press}=await mount({server});
+  const text=()=>tree.root.findAllByType('Text').flatMap((node:{children:unknown[]})=>node.children).join(' ');
   try{
+    expect(text()).not.toMatch(/Preview fields|Nothing is sent|review every|may charge/);
     type(question,'Why is it higher?');
-    expect(fields('Merchant summaries')).toHaveLength(0);
-    await press('Preview fields');
-    expect(text()).toContain(hint);
-    ports.executePulse.mockImplementationOnce(async(body:string)=>JSON.stringify({version:1,operation:'preview',...identity,
-      proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300},disclosure:JSON.parse(body).change}));
-    await act(async()=>control('Merchant summaries').onValueChange());
-    expect(text()).toContain('Allow OpenAI to receive merchant summaries for AI questions?');
-    expect(fields('Confirm')).toHaveLength(1);
-    for(const label of ['Merchant summaries','Transaction details','Send once','Review AI request']){
-      expect(fields(label)).toHaveLength(0);
-    }
+    await press('Send question');
+    expect(text()).toMatch(/OpenAI answers.*payments.*4 requests.*charge.*Settings/);
     expect(control('Send question').disabled).toBe(true);
-    await press('Cancel');
-    expect(fields('Confirm')).toHaveLength(0);
+    await press('Not now');
     expect(control(question).value).toBe('Why is it higher?');
-    expect(control('Merchant summaries').value).toBe(false);
-    expect(control('Transaction details').value).toBe(false);
-    expect(text()).toContain(hint);
-    expect(control('Send question').disabled).toBe(false);
-    expect(ports.executePulse.mock.calls.map(([body])=>JSON.parse(body).operation)).toEqual(['read','preview']);
-  }finally{act(()=>tree.unmount());}
-});
-
-it('hides the provider-settings hint while a sharing consent is waiting',async()=>{
-  const identity={userId:'ux-user',ledgerId:'ux-ledger'};
-  const profile={...identity,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:true,remindersDisabled:true,memory:[],sharing:[]};
-  const {tree,control,press}=await mount(false,JSON.stringify({version:1,operation:'read',settings:profile}));
-  const hint='Allow transaction details in provider settings before including them here.';
-  const text=()=>tree.root.findAllByType('Text').flatMap((node:{children:unknown[]})=>node.children);
-  try{
-    await press('Preview fields');
-    expect(text()).toContain(hint);
-    ports.executePulse.mockImplementationOnce(async(body:string)=>JSON.stringify({version:1,operation:'preview',...identity,
-      proof:{previewHash:'a'.repeat(64),nonce:'x'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300},disclosure:JSON.parse(body).change}));
-    await act(async()=>control('Merchant summaries').onValueChange());
-    expect(text()).toContain('Allow OpenAI to receive merchant summaries for AI questions?');
-    expect(text()).not.toContain(hint);
+    expect(fields('Allow and ask')).toHaveLength(0);
+    await press('Send question');
+    server.fail('edit');
+    await press('Allow and ask');
+    expect(text()).toContain('could not be saved');
+    expect(server.asked).toEqual([]);
+    await press('Allow and ask');
+    expect(text()).toContain('Rail rose.');
+    type(question,'And now?');
+    await press('Send question');
+    expect([fields('Allow and ask').length,server.asked.length]).toEqual([0,2]);
+    expect(text()).not.toMatch(/may charge/);
   }finally{act(()=>tree.unmount());}
 });
 
 it('lists payments newest first under a heading per period, and shows a puzzle its payments before the link',async()=>{
-  const context={identity:{userId:march.ownerId,ledgerId:march.ledgerId},evidence:{selection:march,periodKey:'month' as const},detailsAllowed:false};
+  const context={identity:{userId:march.ownerId,ledgerId:march.ledgerId},evidence:{selection:march,periodKey:'month' as const}};
   const current=[purchase('first',100,{date:march.from}),purchase('second',200),purchase('third',300,{date:march.to})];
   const before=[purchase('old',50,{date:february.from}),purchase('newer',60,{date:february.to})];
   ports.readReportEvidence.mockImplementation(async(query:{startDate:string})=>JSON.stringify({report:query.startDate===march.from?report(march,current):report(february,before)}));

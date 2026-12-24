@@ -193,27 +193,32 @@ describe('Pulse settings happy',()=>{
     expect(view.row('Purchase puzzles').value).toBe(true);
     expect(await modes()).toEqual([{type:'discoveries',mode:'question'}]);
   });
-  it('reviews provider choices separately and restores off',async()=>{
+  it('switches the one consent on after saying once what it means, and off at once',async()=>{
     await db.install();
     const view=await mount();
     await view.press('AI and privacy');
-    expect(view.checked('Merchant summaries')).toBe(false);
-    expect(view.checked('Transaction details')).toBe(false);
-    await view.press('Merchant summaries');
-    expect(view.operations).toEqual(['read','preview']);
-    expect(view.text()).toContain('Merchant names, totals and payment counts.');
+    expect(view.row('OpenAI').value).toBe(false);
+    expect(view.text()).not.toMatch(/Merchant summaries|Transaction details|Review each request/);
+    await view.toggle('OpenAI',true);
+    expect(view.text()).toMatch(/OpenAI answers.*amounts, dates, shops.*charge.*Settings/);
     await view.press('Cancel');
-    expect(view.operations).toEqual(['read','preview']);
-    for(const label of ['Merchant summaries','Transaction details','Merchant summaries','Transaction details']){
-      await view.press(label);
-      if(label==='Transaction details'&&!view.checked(label)){
-        expect(view.text()).toContain('Dates, categories, currencies, amounts and payment status.');
-        expect(view.text()).toContain('Allow transaction details');
-        expect(view.text()).not.toContain('accounts, notes and sources');
-      }
-      await view.press('Confirm sharing');
-    }
-    expect((await db.clients().web.read()).sharing).toEqual([{...sharing,merchantSummary:false}]);
+    expect([view.operations,view.row('OpenAI').value]).toEqual([['read','preview'],false]);
+    await view.toggle('OpenAI',true);
+    await view.press('Allow');
+    expect(view.row('OpenAI').value).toBe(true);
+    expect((await db.clients().web.read()).sharing).toEqual([{...sharing,merchantSummary:true,transactionDetails:true}]);
+    await view.toggle('OpenAI',false);
+    expect(view.row('OpenAI').value).toBe(false);
+    expect((await db.clients().web.read()).sharing).toEqual([{...sharing,merchantSummary:false,transactionDetails:false}]);
+  });
+  it('shows half of an older choice as off',async()=>{
+    await db.install();
+    const {web}=db.clients();
+    await web.read();
+    await (await web.review({sharing})).approve();
+    const view=await mount();
+    await view.press('AI and privacy');
+    expect(view.row('OpenAI').value).toBe(false);
   });
   it('explains edits pauses and forgets memory before reconnect',async()=>{
     const {web,android,connect}=db.clients();
@@ -254,9 +259,9 @@ describe('Pulse settings failure',()=>{
     await db.install();
     const view=await mount();
     await view.press('AI and privacy');
-    await view.press('Merchant summaries');
+    await view.toggle('OpenAI',true);
     await db.db.prepare("UPDATE ai_credentials SET ciphertext='replacement'").run();
-    await view.press('Confirm sharing');
+    await view.press('Allow');
     expect(view.text()).toContain('Couldn’t confirm');
     expect((await db.clients().web.read()).sharing).toEqual([]);
   });

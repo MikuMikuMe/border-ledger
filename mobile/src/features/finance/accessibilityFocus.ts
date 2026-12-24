@@ -3,22 +3,25 @@ import {AccessibilityInfo,findNodeHandle,NativeModules,Platform,type View} from 
 import type React from 'react';
 
 export type FocusTarget=React.RefObject<React.ComponentRef<typeof View>|null>;
-function focusKeyboard(target:React.ComponentRef<typeof View>){
-  // Android's preferred focus setter also enables focus in touch mode on a Pressable.
-  if(Platform.OS==='android'){
-    target.setNativeProps?.({hasTVPreferredFocus:true});
-    target.setNativeProps?.({hasTVPreferredFocus:false});
-  }else target.focus?.();
-}
 
 export function focusAccessibility(ref:FocusTarget|null) {
   const target=ref?.current;
   if(!target)return;
-  focusKeyboard(target);
   const node=findNodeHandle(target);
   if(!node)return;
-  if(Platform.OS==='android' && NativeModules.NativeAccessibilityFocus) NativeModules.NativeAccessibilityFocus.focus(node);
-  else AccessibilityInfo.setAccessibilityFocus(node);
+  // Android: one native call decides by input mode. In touch mode a plain
+  // requestFocus() is refused by Android, so no ripple "focused" state sticks;
+  // with a hardware keyboard it focuses and is visible. A screen reader still
+  // gets its reading place from the accessibility focus call below.
+  // (hasTVPreferredFocus must not be used here: ReactViewManager sets
+  // isFocusableInTouchMode=true and requestFocus(), which paints the focused
+  // ripple rectangle indefinitely after a touch return.)
+  if(Platform.OS==='android' && NativeModules.NativeAccessibilityFocus){
+    NativeModules.NativeAccessibilityFocus.focus(node);
+    return;
+  }
+  if(Platform.OS!=='android')target.focus?.();
+  AccessibilityInfo.setAccessibilityFocus(node);
 }
 export function useAccessibilityReturnFocus(open:boolean){
   const trigger=useRef<React.ComponentRef<typeof View>>(null);

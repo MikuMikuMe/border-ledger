@@ -75,7 +75,7 @@ export function DevicesView({dark,controller,operationId,onCapture}:Props){
  return <View style={stack}>
   <Status dark={dark} state={state} label={translateUi("devices")} showReadyRefresh={showReadyRefresh} onRetry={()=>{void controller.loadDevices();}}/>
   {state.data?.length===0?<Copy dark={dark}>{translateUi("No paired devices are available.")}</Copy>:null}
-  {state.data?.map(value=><DeviceCard dark={dark} controller={controller} device={value} interactive={ready(state.phase)} onCapture={onCapture} onRevoke={setRevoke} key={value.id}/>)}
+  {state.data?.map(value=><DeviceCard dark={dark} controller={controller} device={value} interactive={ready(state)} onCapture={onCapture} onRevoke={setRevoke} key={value.id}/>)}
   {showRevoke&&device?<RevokeDeviceModal dark={dark} device={device} controller={controller} operationId={operationId} onClose={close}/>:null}
  </View>;
 }

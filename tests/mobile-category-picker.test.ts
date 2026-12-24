@@ -43,6 +43,10 @@ describe('mobile category picker',()=>{
   expect(tree.root.findByProps({accessibilityLabel:'Back'})).toBeTruthy();
   const modal=tree.root.findByType('Modal');
   expect(modal.findByProps({accessibilityLabel:'Done'})).toBeTruthy();
+  // Done is a full-width 56dp primary in the sticky footer, not a corner text link.
+  const doneStyle=modal.findByProps({accessibilityLabel:'Done'}).props.style;
+  expect(doneStyle.width).toBe('100%');
+  expect(doneStyle.minHeight).toBe(56);
   expect(modal.findAllByType('ScrollView')).toHaveLength(1);
   const catalog=modal.findByType('ScrollView');
   expect(catalog.findByProps({accessibilityLabel:'Search icons'})).toBeTruthy();
@@ -53,7 +57,8 @@ describe('mobile category picker',()=>{
   const readCategories=async()=>JSON.stringify({categories:[{name:'Skin Care',categoryId:'skin',archived:false}]});
   const service={...api,readCategories,categoryAction:vi.fn()};
   const setNativeProps=vi.fn();
-  const createNodeMock=({props}:any)=>props.accessibilityLabel==='Change category icon'?{setNativeProps}:null;
+  focusAndroidView.mockClear();
+  const createNodeMock=({props}:any)=>props.accessibilityLabel==='Change category icon'?{handle:77,setNativeProps}:null;
   let tree:any;
   vi.useFakeTimers();
   try{
@@ -64,7 +69,11 @@ describe('mobile category picker',()=>{
    act(()=>button('Droplet').props.onPress());
    await act(async()=>button('Done').props.onPress());
    act(()=>vi.advanceTimersByTime(400));
-   expect(setNativeProps.mock.calls).toEqual([[{hasTVPreferredFocus:true}],[{hasTVPreferredFocus:false}]]);
+   // Touch return must not force touch-mode focus (stuck ripple); the native
+   // module receives the trigger node (plain requestFocus refused in touch
+   // mode, accepted for keyboard; accessibility focus always runs).
+   expect(focusAndroidView).toHaveBeenCalledWith(77);
+   expect(setNativeProps).not.toHaveBeenCalled();
    act(()=>button('Change category icon').props.onFocus());
    const {outlineOffset,outlineWidth}=button('Change category icon').props.style;
    expect(outlineOffset+outlineWidth).toBeLessThanOrEqual(0);
@@ -72,7 +81,8 @@ describe('mobile category picker',()=>{
    act(()=>button('Back').props.onPress());
    act(()=>button('Change category icon').props.onPress());
    act(()=>vi.advanceTimersByTime(400));
-   expect(setNativeProps).toHaveBeenCalledTimes(2);
+   expect(focusAndroidView).toHaveBeenCalledWith(77);
+   expect(setNativeProps).not.toHaveBeenCalled();
    expect(button('Change category icon').props.accessibilityState.expanded).toBe(true);
   }finally{act(()=>tree?.unmount());vi.useRealTimers();}
  });
@@ -202,7 +212,7 @@ describe('transaction category selection',()=>{
    expect(current.category).toBe('Food');
    act(()=>tree.update(React.createElement(CategoryServicesContext.Provider,{value:service},element())));
    act(()=>vi.advanceTimersByTime(400));
-   expect(setNativeProps.mock.calls).toEqual([[{hasTVPreferredFocus:true}],[{hasTVPreferredFocus:false}]]);
+   expect(setNativeProps).not.toHaveBeenCalled();
    expect(focusAndroidView).toHaveBeenCalledWith(88);
    expect(choose().props.accessibilityValue.text).toBe('Food');
   }finally{act(()=>tree?.unmount());vi.useRealTimers();}

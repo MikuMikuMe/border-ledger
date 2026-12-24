@@ -110,7 +110,9 @@
   color: var(--ink);
   cursor: pointer;
 }
-.manual-form .category-results button:is(:hover, [aria-selected=true]) {
+.manual-form .category-results button[aria-selected=true] { background: var(--selection); color: var(--accent); }
+@media (hover: hover) { .manual-form .category-results button:hover { background: var(--selection); color: var(--accent); } }
+.manual-form .category-results button:is(:focus-visible, [aria-selected=true]) {
   background: var(--selection);
   color: var(--accent);
 }
@@ -197,7 +199,7 @@
   background: none;
   color: var(--ink);
 }
-.draft-heading button:hover { background: var(--selection); }
+@media (hover: hover) { .draft-heading button:hover { background: var(--selection); } }
 .app-shell .manual-form.is-draft fieldset { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .is-draft > fieldset > * { border-block-end: 1px solid var(--rule); }
 .is-draft > fieldset > :is(.draft-day, .draft-money) { border: 0; }

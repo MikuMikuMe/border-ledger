@@ -59,9 +59,12 @@ async function services(page,{fixture,origin}){
   return state;
 }
 
-async function reviewSharing(page,label){
-  await checkbox(page,label).click();
-  await button(page,'Confirm sharing').click();
+// The one AI switch for a provider. Turning it on opens the consent sheet once;
+// confirming it saves both fields together.
+const aiSwitch=page=>page.getByRole('switch',{name:/OpenAI/});
+async function reviewSharing(page){
+  await aiSwitch(page).click();
+  await button(page,'Allow').click();
   await page.locator('.pulse-preferences [role=status]').getByText('Saved',{exact:true}).waitFor();
 }
 async function changeLanguage(page,language){

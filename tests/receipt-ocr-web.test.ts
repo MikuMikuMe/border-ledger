@@ -6,21 +6,37 @@ import type {LedgerApi} from '../src/domain/api';
 vi.mock('tesseract.js',()=>({createWorker:async()=>({recognize:async()=>({data:{text:'STORE\nTOTAL 12.50'}}),terminate:async()=>{}})}));
 import {ReceiptScan} from '../src/components/ReceiptScan';
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
-const visionDisclosure=['Shares the receipt image and active category names.','The provider may retain the image and categories under its policy.'];
+type Sharing={provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean};
+function settingsFor(sharing:Sharing[],revision:number){return {userId:'owner',ledgerId:'personal',revision,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing,memory:[]};}
+function pulseReply(sent:{operation:string;change?:{sharing?:Sharing}},sharing:Sharing[]){
+ if(sent.operation==='read')return {version:1,operation:'read',settings:settingsFor(sharing,1)};
+ if(sent.operation==='preview')return {version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:sent.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}};
+ const saved=sent.change?.sharing;
+ return {version:1,operation:'edit',settings:settingsFor(saved?[saved]:sharing,2)};
+}
+async function pulse(path:string,init:RequestInit|undefined,sharing:Sharing[]){
+ if(!path.endsWith('/pulse'))return null;
+ const sent=JSON.parse(String(init?.body));
+ const reply=pulseReply(sent,sharing);
+ if(sent.operation==='edit'&&sent.change?.sharing)sharing.splice(0,sharing.length,sent.change.sharing);
+ return reply;
+}
 it.each([
- {provider:'azure',name:'Microsoft Document Intelligence',endpoint:'https://receipt.cognitiveservices.azure.com',details:['Shares the receipt image.','Microsoft may store the image and result for up to 24 hours. The app requests earlier deletion when possible.']},
- {provider:'openai',name:'OpenAI',endpoint:'https://api.openai.com/v1/chat/completions',details:visionDisclosure},
- {provider:'anthropic',name:'Anthropic',endpoint:'https://api.anthropic.com/v1/messages',details:visionDisclosure},
-])('discloses the $provider upload and requires per-image confirmation',async({provider,name,endpoint,details})=>{
+ {provider:'azure',name:'Microsoft',endpoint:'https://receipt.cognitiveservices.azure.com'},
+ {provider:'openai',name:'OpenAI',endpoint:'https://api.openai.com/v1/chat/completions'},
+ {provider:'anthropic',name:'Anthropic',endpoint:'https://api.anthropic.com/v1/messages'},
+])('sends the $provider image only after the one-time AI consent',async({provider,name,endpoint})=>{
  const revision=`reviewed-${provider}`;
  const uploads:unknown[]=[];
+ const sharing:Sharing[]=[];
  const api:LedgerApi=async<T>(path:string,init?:RequestInit)=>{
+  const shared=await pulse(path,init,sharing);if(shared)return shared as T;
   if(path.endsWith('/ocr/configuration'))return {provider,endpoint,model:provider==='azure'?'':'test-vision',revision} as T;
   if(path.endsWith('/ocr/scan')){
    uploads.push(JSON.parse(String(init?.body)));
    return {suggestion:{merchant:'Store',date:null,amount:'12.50',currency:null},deletionRequested:provider==='azure'?true:null,amountConflict:false} as T;
   }
-  return {configurations:[]} as T;
+  return {configurations:[{provider:'openai',model:'test',revision:'r'}]} as T;
  };
  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false),host=document.createElement('div');document.body.append(host);const root=createRoot(host);
  try {
@@ -29,14 +45,14 @@ it.each([
   await act(async()=>{input.dispatchEvent(new Event('change',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,0));});
   const button=[...host.querySelectorAll('button')].find(x=>x.textContent==='Analyze receipt image')!;
   await act(async()=>button.click());
-  expect(confirm).toHaveBeenLastCalledWith(['Send receipt image?','',`To ${name} at ${endpoint}`,...details,'Provider charges may apply.'].join('\n'));
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(name+' will receive'));
   expect(uploads).toEqual([]);
   confirm.mockReturnValue(true);await act(async()=>{button.click();await vi.waitFor(()=>expect(uploads).toHaveLength(1));});
-  expect(uploads).toEqual([{configurationRevision:revision,image:'/9j/2Q==',contentType:'image/jpeg',text:'STORE\nTOTAL 12.50',confirmed:true}]);
+  expect(uploads).toEqual([{configurationRevision:revision,image:'/9j/2Q==',contentType:'image/jpeg',text:'STORE\nTOTAL 12.50',confirmed:true,items:true}]);
  }finally{act(()=>root.unmount());host.remove();confirm.mockRestore();}
 });
 it('does not submit the same receipt twice while provider analysis is running',async()=>{
- const requests:string[]=[];const api:LedgerApi=async<T>(path:string)=>{requests.push(path);if(path.endsWith('/ocr/configuration'))return {provider:'azure',endpoint:'https://receipt.cognitiveservices.azure.com',model:'',revision:'rev'} as T;if(path.endsWith('/ocr/scan'))return await new Promise<T>(()=>{});return {configurations:[]} as T;};
+ const requests:string[]=[];const sharing:Sharing[]=[];const api:LedgerApi=async<T>(path:string,init?:RequestInit)=>{const shared=await pulse(path,init,sharing);if(shared)return shared as T;requests.push(path);if(path.endsWith('/ocr/configuration'))return {provider:'azure',endpoint:'https://receipt.cognitiveservices.azure.com',model:'',revision:'rev'} as T;if(path.endsWith('/ocr/scan'))return await new Promise<T>(()=>{});return {configurations:[]} as T;};
  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true),host=document.createElement('div');document.body.append(host);const root=createRoot(host);
  try {
   await act(async()=>{root.render(createElement(ReceiptScan,{api,disabled:false,onBegin:()=>{},onBusy:()=>{},onResult:()=>{}}));await Promise.resolve();});
@@ -49,7 +65,9 @@ it('does not submit the same receipt twice while provider analysis is running',a
 });
 it('keeps recognized text for the image total check after text improvement',async()=>{
  let imageBody:Record<string,unknown>|undefined;
+ const sharing:Sharing[]=[];
  const api:LedgerApi=async<T>(path:string,init?:RequestInit)=>{
+  const shared=await pulse(path,init,sharing);if(shared)return shared as T;
   if(path.endsWith('/ocr/configuration'))return {provider:'azure',endpoint:'https://receipt.cognitiveservices.azure.com',model:'',revision:'rev'} as T;
   if(path==='/api/analysis')return {configurations:[{provider:'openai',model:'test',revision:'r'}]} as T;
   if(path.endsWith('/receipt'))return {suggestion:{merchant:'Store',date:null,amount:'12.50',currency:null},amountConflict:false} as T;

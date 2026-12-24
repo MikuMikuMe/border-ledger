@@ -55,6 +55,8 @@ describe('tracking and official-provider migration compatibility',()=>{
   expect(await credentialRows(db)).toEqual(keysAfter);
   await applyMigrations(db,['0040-ai-provider-consent.sql']);
   expect(await credentialRows(db)).toEqual(keysAfter.map(row=>({...row,sharing_confirmed:0})));
+  // Listing configurations also reads the pulse_sharing consent (0044/0045, after 0036/0039).
+  await applyMigrations(db,['0036-categories.sql','0039-category-tree.sql','0041-account-language.sql','0042-ai-analysis-preferences.sql','0043-merchant-aliases.sql','0044-pulse-storage.sql','0045-pulse-sharing.sql']);
   expect((await listAiConfigurations(db,owner)).map(row=>[row.provider,row.sharingConfirmed])).toEqual([['deepseek',false],['openai',false]]);
   expect(await readBudgetState(db,owner)).toEqual({preferredMode:'tracking',revision:2});
  },30000);

@@ -7,12 +7,19 @@ import type {IconCategory} from '../shared/category-symbols';
 import type {LedgerApi} from './domain/api';
 import {Money} from './components/PulseControls';
 import {CategoryTile} from './components/CategoryIcon';
+import {lazyView} from './lazy-view';
 import {useCategorySnapshot} from './components/useCategorySnapshot';
 import {Payments,type Rows} from './PulseOverview';
 import './main-change.css';
 
+const OneCategory=lazyView(async()=>(await import('./components/OneCategory')).OneCategory);
+
 type Base={home:HomeNavigation;copy:HomeCopy};
-type Props=Base&{data:HomeData;explain(open:boolean):void};
+type Props=Base&{data:HomeData;explain(open:boolean):void;api:LedgerApi;onChanged():Promise<void>};
+
+function Refile({data,api,onChanged}:Props){
+  return data.comparison&&<OneCategory api={api} moved={data.comparison.moved} onChanged={onChanged}/>;
+}
 
 const spark={width:92,height:52};
 export function Sparkline({series:{points}}:{series:ReturnType<typeof chartPresentation>}){
@@ -69,6 +76,7 @@ export function QuickLook(props:Props&{change:MainChange|null;categories:IconCat
         {copy.text('askAbout')} <MessageCircle size={18} aria-hidden="true"/></button>
       <button type="button" className="change-done" onClick={()=>home.update({done:true})}>{copy.text('done')}</button>
     </div>
+    <Refile {...props}/>
   </>;
 }
 
@@ -91,7 +99,7 @@ function Pair({change,scopes,...rows}:Omit<Rows,'rows'|'scope'|'comparison'>&{ch
 }
 
 /** One change explained by its own payments, then the sum that leads from the earlier total to this one. */
-export function WhatChanged(props:Props&{api:LedgerApi}){
+export function WhatChanged(props:Props){
   const {data,copy,home,explain,api}=props;
   const {text,signed}=copy,{currency,now,before,amount}=useWords(props);
   const {currentMinor,previousMinor,deltaMinor,currentScope,previousScope}=data.comparison!;
@@ -120,6 +128,7 @@ export function WhatChanged(props:Props&{api:LedgerApi}){
       <Pair {...rows} change={group}/>
     </details>)}
     <div className="change-sum is-total"><span>{now}</span><bdi>{amount(currentMinor)}</bdi></div>
+    <Refile {...props}/>
     <button type="button" data-focus="comparison-ask" onClick={()=>home.ask(currentScope,{periodKey:home.state.preset})}>
       {text('followUp')} <MessageCircle size={18} aria-hidden="true"/></button>
   </section>;

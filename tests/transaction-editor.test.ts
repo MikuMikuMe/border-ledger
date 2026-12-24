@@ -2,7 +2,7 @@ import {describe,it,expect,vi} from 'vitest';
 import {createRequire} from 'node:module';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react'),{create,act}=require('react-test-renderer');
-vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert:alerts.show},NativeModules:{},Text:'Text',Image:'Image',View:'View',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v}}));
 const alerts=vi.hoisted(()=>({show:vi.fn()}));
 const api=vi.hoisted(()=>({write:vi.fn(async()=>({status:'completed'}))}));

@@ -14,31 +14,64 @@ const comparison={from:'2026-09-01',to:'2026-09-30',currencies:[]};
 
 type ApiMock=(path:string,init?:RequestInit)=>Promise<unknown>;
 
-function fixture(initial:typeof configuration|null=configuration,initialPermission=false) {
-  let config=initial;
-  let detailedTransactions=initialPermission;
+type Sharing={provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean};
+function pulseSettings(sharing:Sharing[],revision=1){return {userId:'owner',ledgerId:'personal',revision,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing,memory:[]};}
+const defaultSharing:Sharing[]=[{provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true}];
+const fallbackSharing:Sharing={provider:'openai',configurationRevision:'revision-1',merchantSummary:true,transactionDetails:true};
+type FixtureState={config:typeof configuration|null;detailedTransactions:boolean;saved:Sharing[]};
+function configureOpenAi(state:FixtureState,body:{model?:string;sharingConfirmed?:unknown}){
+  state.config={...configuration,model:body.model as string,sharingConfirmed:body.sharingConfirmed===true||state.config?.sharingConfirmed===true};
+  return {};
+}
+function removeOpenAi(state:FixtureState){state.config=null;return {};}
+function confirmSharing(state:FixtureState){
+  if(state.config)state.config={...state.config,sharingConfirmed:true};
+  return {};
+}
+function setDetailedTransactions(state:FixtureState,body:{enabled?:unknown}){
+  state.detailedTransactions=body.enabled as boolean;
+  return {};
+}
+function previewReply(state:FixtureState,body:Record<string,unknown>){
+  return {...body,configurationRevision:state.config?.revision,reportingCurrency:'CAD',comparison};
+}
+function runReply(){return {analysis:'Synthetic observations',comparison};}
+function pulseRead(state:FixtureState){return {version:1,operation:'read',settings:pulseSettings(state.saved,1)};}
+function pulsePreview(body:{change?:unknown}){
+  return {version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:body.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}};
+}
+function pulseEdit(state:FixtureState,body:{change?:{sharing?:Sharing}}){
+  state.saved=[body.change?.sharing??fallbackSharing];
+  return {version:1,operation:'edit',settings:pulseSettings(state.saved,2)};
+}
+function pulseReply(state:FixtureState,body:{
+  operation?:string;change?:{sharing?:Sharing};
+}) {
+  const change=body.change;
+  if(body.operation==='read')return pulseRead(state);
+  if(body.operation==='preview')return pulsePreview({change});
+  return pulseEdit(state,{change});
+}
+function defaultReply(state:FixtureState){
+  return {configurations:state.config?[state.config]:[],detailedTransactions:state.detailedTransactions};
+}
+function fixtureReply(state:FixtureState,path:string,body:Record<string,unknown>){
+  switch(path) {
+    case `${base}/configuration`: return configureOpenAi(state,body);
+    case `${base}/configuration/openai`: return removeOpenAi(state);
+    case `${base}/consent`: return confirmSharing(state);
+    case `${base}/sharing`: return setDetailedTransactions(state,body);
+    case `${base}/preview`: return previewReply(state,body);
+    case `${base}/run`: return runReply();
+    case `${base}/pulse`: return pulseReply(state,body as {operation?:string;change?:{sharing?:Sharing}});
+    default: return defaultReply(state);
+  }
+}
+function fixture(initial:typeof configuration|null=configuration,initialPermission=false,sharing:Sharing[]=defaultSharing) {
+  const state:FixtureState={config:initial,detailedTransactions:initialPermission,saved:sharing};
   return vi.fn<ApiMock>(async(path,init)=>{
     const body=JSON.parse(String(init?.body??'{}'));
-    switch(path) {
-      case `${base}/configuration`:
-        config={...configuration,model:body.model,sharingConfirmed:body.sharingConfirmed===true||config?.sharingConfirmed===true};
-        return {};
-      case `${base}/configuration/openai`:
-        config=null;
-        return {};
-      case `${base}/consent`:
-        if(config) config={...config,sharingConfirmed:true};
-        return {};
-      case `${base}/sharing`:
-        detailedTransactions=body.enabled;
-        return {};
-      case `${base}/preview`:
-        return {...body,configurationRevision:config?.revision,reportingCurrency:'CAD',comparison};
-      case `${base}/run`:
-        return {analysis:'Synthetic observations',comparison};
-      default:
-        return {configurations:config?[config]:[],detailedTransactions};
-    }
+    return fixtureReply(state,path,body);
   });
 }
 
@@ -51,7 +84,8 @@ async function mountPanel(api:ApiMock,period?:{from:string;to:string}) {
   return {
     node,button,
     click:async(label:string)=>await act(async()=>{button(label).click();}),
-    openSettings:()=>act(()=>node.querySelector('summary')!.click()),
+    openSettings:async()=>{await act(async()=>{[...node.querySelectorAll('button')].find(item=>item.textContent?.trim()==='Provider setup and privacy')!.click();});},
+    openMonthly:async()=>{await act(async()=>{[...node.querySelectorAll('button')].find(item=>item.textContent?.includes('Monthly analysis with AI'))!.click();});},
     close:()=>{act(()=>root.unmount());node.remove();},
   };
 }
@@ -63,7 +97,7 @@ function setInput(input:HTMLInputElement,value:string) {
 }
 
 function enterKey(panel:Awaited<ReturnType<typeof mountPanel>>,model='new model',credential='new key') {
-  const fields=panel.node.querySelectorAll<HTMLInputElement>('details input:not([type="checkbox"])');
+  const fields=panel.node.querySelectorAll<HTMLInputElement>('dialog input:not([type="checkbox"])');
   act(()=>{setInput(fields[0],model);setInput(fields[1],credential);});
   return {model:fields[0],credential:fields[1]};
 }
@@ -72,6 +106,7 @@ it('rejects an unversioned Budget preview before sending',async()=>{
   const api=fixture();
   const panel=await mountPanel(api);
   try{
+    await panel.openMonthly();
     const mode=panel.node.querySelector<HTMLOptionElement>('option[value="budget"]')!.closest('select')!;
     act(()=>{mode.value='budget';mode.dispatchEvent(new Event('change',{bubbles:true}));});
     await panel.click('Run analysis');
@@ -80,14 +115,16 @@ it('rejects an unversioned Budget preview before sending',async()=>{
   }finally{panel.close();}
 });
 
-it('folds the monthly analysis under the conversation until it is opened',async()=>{
+it('keeps the monthly analysis in its own sheet until it is opened',async()=>{
   const api=fixture();
   const panel=await mountPanel(api);
   try{
-    const fold=panel.button('Run analysis').closest('details')!;
-    expect(fold.querySelector('summary')?.textContent).toBe('Monthly analysis with AI');
-    expect(fold.open).toBe(false);
-    expect(fold.contains([...panel.node.querySelectorAll('label')].find(item=>item.textContent?.trim()==='Share merchant summaries with AI')!)).toBe(true);
+    const trigger=[...panel.node.querySelectorAll('button')].find(item=>item.textContent?.includes('Monthly analysis with AI'))!;
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(panel.node.querySelector('dialog')?.textContent ?? '').not.toContain('Share merchant summaries with AI');
+    await act(async()=>{trigger.click();});
+    const sheet=panel.node.querySelector('dialog')!;
+    expect(sheet.textContent).toContain('Share merchant summaries with AI');
     expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
   }finally{panel.close();}
 });
@@ -95,6 +132,7 @@ it('folds the monthly analysis under the conversation until it is opened',async(
 it('associates the merchant fields shared with the optional checkbox', async()=>{
   const panel=await mountPanel(fixture());
   try {
+    await panel.openMonthly();
     const label=[...panel.node.querySelectorAll('label')].find(item=>item.textContent?.trim()==='Share merchant summaries with AI');
     const description=label?.querySelector('input')?.getAttribute('aria-describedby');
     expect(document.getElementById(description??'')?.textContent).toBe('Merchant names, totals and payment counts for this request.');
@@ -108,6 +146,7 @@ it('does not send a pending preview after the period changes, even on a double a
     : Promise.resolve({configurations:[configuration],detailedTransactions:false}));
   const panel=await mountPanel(api);
   try {
+    await panel.openMonthly();
     const run=panel.button('Run analysis');
     await act(async()=>{run.click();run.click();});
     expect(run.disabled).toBe(true);
@@ -129,6 +168,7 @@ it.each(['consent','preview','run'])('ignores a rejected %s after the analysis p
     : respond(path,init);
   const panel=await mountPanel(api);
   try {
+    await panel.openMonthly();
     await panel.click('Run analysis');
     const from=panel.node.querySelector<HTMLInputElement>('input[type="date"]')!;
     act(()=>setInput(from,'2026-10-02'));
@@ -140,11 +180,12 @@ it.each(['consent','preview','run'])('ignores a rejected %s after the analysis p
 
 it('runs a confirmed provider in one action with the selected fields and preview currency',async()=>{
   const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
-  const api=fixture(configuration,true);
+  const api=fixture({...configuration,detailsAllowed:true} as typeof configuration);
   const panel=await mountPanel(api);
   try {
-    const options=panel.node.querySelectorAll<HTMLInputElement>('.budget-form > label > input[type="checkbox"]');
-    act(()=>{options[1].click();options[2].click();});
+    await panel.openMonthly();
+    const options=panel.node.querySelectorAll<HTMLInputElement>('dialog .budget-form > label > input[type="checkbox"]');
+    act(()=>{options[0].click();options[1].click();});
     await panel.click('Run analysis');
     expect(confirm).not.toHaveBeenCalled();
     expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/preview`,`${base}/run`]);
@@ -161,19 +202,30 @@ it('runs a confirmed provider in one action with the selected fields and preview
 
 it('prompts once for an existing unconfirmed key and makes no request on cancellation',async()=>{
   const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  const api=fixture({...configuration,sharingConfirmed:false});
+  const api=fixture({...configuration,sharingConfirmed:false},false,[]);
   const panel=await mountPanel(api);
   try {
+    await panel.openMonthly();
     await panel.click('Run analysis');
-    expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('account names and notes'));
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(0);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('OpenAI will receive what you choose to use here.'));
     await panel.click('Run analysis');
-    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/consent`,`${base}/preview`,`${base}/run`]);
-    expect(api.mock.calls[1][1]).toEqual({method:'POST',body:JSON.stringify({provider:'openai',configurationRevision:configuration.revision})});
+    expect(api.mock.calls.map(([path])=>path)).toContain(`${base}/run`);
+    expect(api.mock.calls.map(([path])=>path)).toContain(`${base}/consent`);
     await panel.click('New analysis');
+    await panel.openMonthly();
     await panel.click('Run analysis');
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(api.mock.calls.slice(4).map(([path])=>path)).toEqual([`${base}/preview`,`${base}/run`]);
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(2);
+  } finally {panel.close();}
+});
+it('sends no monthly analysis when AI sharing was switched off',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  const api=fixture({...configuration,sharingConfirmed:false},false,[{provider:'openai',configurationRevision:'revision-1',merchantSummary:false,transactionDetails:false}]);
+  const panel=await mountPanel(api);
+  try {
+    await panel.openMonthly();
+    await panel.click('Run analysis');
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(0);
   } finally {panel.close();}
 });
 
@@ -185,6 +237,7 @@ it('does not send a budget when a ledger preview unexpectedly changes scope',asy
   });
   const panel=await mountPanel(api);
   try{
+    await panel.openMonthly();
     await panel.click('Run analysis');
     expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/preview`]);
   }finally{panel.close();}
@@ -197,6 +250,7 @@ it('forwards the reviewed budget revision to the provider run',async()=>{
   });
   const panel=await mountPanel(api);
   try{
+    await panel.openMonthly();
     const mode=panel.node.querySelector<HTMLSelectElement>('option[value="budget"]')!.parentElement as HTMLSelectElement;
     act(()=>{mode.value='budget';mode.dispatchEvent(new Event('change',{bubbles:true}));});
     await panel.click('Run analysis');
@@ -206,13 +260,16 @@ it('forwards the reviewed budget revision to the provider run',async()=>{
 
 it('does not send after a provider revision changes between consent and preview',async()=>{
   vi.spyOn(window,'confirm').mockReturnValue(true);
-  const api=vi.fn<ApiMock>(async(path)=>path.endsWith('/preview')
+  const respond=fixture({...configuration,sharingConfirmed:false},false,[]);
+  const api=vi.fn<ApiMock>(async(path,init)=>path.endsWith('/preview')
     ? {configurationRevision:'different-revision'}
-    : {configurations:[{...configuration,sharingConfirmed:false}],detailedTransactions:false});
+    : respond(path,init));
   const panel=await mountPanel(api);
   try {
+    await panel.openMonthly();
     await panel.click('Run analysis');
-    expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/consent`,`${base}/preview`]);
+    expect(api.mock.calls.map(([path])=>path)).toContain(`${base}/preview`);
+    expect(api.mock.calls.filter(([path])=>path===`${base}/run`)).toHaveLength(0);
     expect(panel.node.querySelector('[role="alert"]')?.textContent).toContain('Provider settings changed');
   } finally {panel.close();}
 });
@@ -222,18 +279,18 @@ it('requires consent on the first key save and makes no request on cancellation'
   const api=fixture(null);
   const panel=await mountPanel(api);
   try {
-    panel.openSettings();
+    await panel.openSettings();
     const {credential}=enterKey(panel);
     await panel.click('Save or replace key');
     expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
     expect(credential.value).toBe('new key');
     const notice=confirm.mock.calls[0][0];
-    expect(notice).toContain('Run analysis sends selected transaction totals and summaries to OpenAI.');
-    expect(notice).toContain('Provider charges may apply.');
+    expect(notice).toContain('OpenAI will receive what you choose to use here.');
+    expect(notice).toContain('may charge for its answers');
     await panel.click('Save or replace key');
     expect(api.mock.calls.map(([path])=>path)).toEqual([base,`${base}/configuration`,base]);
     expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toMatchObject({provider:'openai',credential:'new key',sharingConfirmed:true});
-    expect(panel.button('Run analysis').disabled).toBe(false);
+    expect([...panel.node.querySelectorAll('button')].find(item=>item.textContent?.includes('Monthly analysis with AI'))).toBeTruthy();
   } finally {panel.close();}
 });
 
@@ -242,7 +299,7 @@ it('replaces a confirmed key silently and prompts again when the provider is add
   const api=fixture();
   const panel=await mountPanel(api);
   try {
-    panel.openSettings();
+    await panel.openSettings();
     enterKey(panel);
     await panel.click('Save or replace key');
     expect(confirm).not.toHaveBeenCalled();
@@ -258,31 +315,32 @@ it('replaces a confirmed key silently and prompts again when the provider is add
 it('selects the official DeepSeek endpoint without permitting an editable destination',async()=>{
   const panel=await mountPanel(fixture(null));
   try {
-    const provider=panel.node.querySelector('select')!;
+    await panel.openSettings();
+    const provider=panel.node.querySelector<HTMLSelectElement>('dialog select')!;
     act(()=>{provider.value='deepseek';provider.dispatchEvent(new Event('change',{bubbles:true}));});
     expect(panel.node.textContent).toContain('https://api.deepseek.com/chat/completions');
     expect(panel.node.querySelector('input[type="url"]')).toBeNull();
   } finally {panel.close();}
 });
 
-it.each([false,true])('keeps web sharing opt-in per request when saved permission is %s',async(initiallyAllowed)=>{
-  const api=fixture(configuration,initiallyAllowed);
+it('keeps payments opt-in for each analysis, and asks once when AI was not allowed to receive them',async()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  const api=fixture(configuration,false,[]);
   const panel=await mountPanel(api);
+  const runs=()=>api.mock.calls.filter(([path])=>path===`${base}/run`).map(([,init])=>JSON.parse(String(init?.body)).detail);
   try {
-    panel.openSettings();
-    const [permission,request]=panel.node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect(permission.checked).toBe(initiallyAllowed);
-    expect(request.disabled).toBe(!initiallyAllowed);
-    expect(document.getElementById(permission.getAttribute('aria-describedby')!)?.textContent).toContain('for each request');
-    if(!initiallyAllowed) await act(async()=>{permission.click();});
-    expect(permission.checked).toBe(true);
-    expect(request.disabled).toBe(false);
-    expect(request.checked).toBe(false);
-    act(()=>request.click());
-    await act(async()=>{permission.click();});
-    expect(request.disabled).toBe(true);
-    expect(request.checked).toBe(false);
-    expect(api.mock.calls.some(([path])=>path.endsWith('/preview')||path.endsWith('/run'))).toBe(false);
+    await panel.openMonthly();
+    const details=()=>panel.node.querySelectorAll<HTMLInputElement>('dialog input[type="checkbox"]')[0];
+    expect(details().closest('label')?.textContent).toContain('Include transaction details');
+    expect([details().checked,details().disabled]).toEqual([false,false]);
+    act(()=>details().click());
+    await panel.click('Run analysis');
+    expect([confirm.mock.calls.length,runs()]).toEqual([1,[]]);
+    await panel.click('Run analysis');
+    await panel.click('New analysis');
+    await panel.openMonthly();
+    await panel.click('Run analysis');
+    expect([confirm.mock.calls.length,runs()]).toEqual([2,[true,true]]);
   } finally {panel.close();}
 });
 
@@ -294,11 +352,12 @@ it('keeps the web provider error and draft visible after a rejected save',async(
   };
   const panel=await mountPanel(api);
   try {
-    panel.openSettings();
+    await panel.openSettings();
     const {model,credential}=enterKey(panel,'draft model','draft key');
     await panel.click('Save or replace key');
     expect(panel.node.querySelector('[role="alert"]')?.textContent).toBe('Cannot save');
-    expect(panel.node.querySelector('details')!.open).toBe(true);
+    expect(panel.node.querySelector('dialog')?.textContent).toContain('Save or replace key');
+    expect(panel.node.querySelector('[role="alert"]')?.textContent).toBe('Cannot save');
     expect(model.value).toBe('draft model');
     expect(credential.value).toBe('draft key');
   } finally {panel.close();}
@@ -312,7 +371,7 @@ it('keeps a newer credential draft after a pending save finishes',async()=>{
     : respond(path,init);
   const panel=await mountPanel(api);
   try {
-    panel.openSettings();
+    await panel.openSettings();
     const {credential}=enterKey(panel);
     await panel.click('Save or replace key');
     act(()=>setInput(credential,'newer key draft'));
@@ -326,6 +385,7 @@ it('opens scoped Ask at the selected dates with no automatic send',async()=>{
   const api=fixture();
   const panel=await mountPanel(api,{from:'2026-09-28',to:'2026-10-04'});
   try {
+    await panel.openMonthly();
     expect([...panel.node.querySelectorAll<HTMLInputElement>('input[type="date"]')].map(input=>input.value)).toEqual(['2026-09-28','2026-10-04']);
     expect(api.mock.calls.map(([path])=>path)).toEqual([base]);
   } finally {panel.close();}

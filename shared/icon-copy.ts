@@ -23,6 +23,7 @@ const labels:Record<string,CatalogRow>={
   "Review request":["Review request","查看请求","檢視請求","送信内容を確認","Vérifier la demande","Revisar solicitud"],
   "Reviewing…":["Reviewing…","正在检查…","正在檢查…","確認中…","Vérification…","Revisando…"],
   "Approve once":["Approve once","仅批准一次","僅核准一次","今回のみ許可","Autoriser une fois","Autorizar una vez"],
+  "Send to OpenAI":["Send to OpenAI","发送给 OpenAI","傳送給 OpenAI","OpenAI に送信","Envoyer à OpenAI","Enviar a OpenAI"],
   "OpenAI may charge for this request. Access is unverified.":["OpenAI may charge for this request. Access is unverified.","OpenAI 可能会为本次请求收费。访问权限未经验证。","OpenAI 可能會為本次請求收費。存取權限未經驗證。","OpenAI の料金が発生する場合があります。利用権限は未確認です。","OpenAI peut facturer cette demande. Accès non vérifié.","OpenAI puede cobrar por esta solicitud. Acceso sin verificar."],
   "No reference image":["No reference image","不发送参考图片","不傳送參考圖片","参照画像なし","Aucune image de référence","Sin imagen de referencia"],
   "Generating your icon…":["Generating your icon…","正在生成图标…","正在產生圖示…","アイコンを生成中…","Création de l’icône…","Generando el icono…"],

@@ -57,7 +57,8 @@
 .recurring-next b { font: 670 clamp(2.5rem, 5cqi, 3.75rem)/1.16 var(--font-body); }
 .pulse-recurring .recurring-lead .recurring-next small { font: 650 1.25rem/1.3 var(--font-body); }
 .recurring-lead summary, .pulse-recurring .recurring-occurrences summary { color: var(--accent); padding-block: .75rem; }
-.recurring-lead button:hover span, .recurring-lead button:focus-visible span { text-decoration: underline; }
+.recurring-lead button:focus-visible span { text-decoration: underline; }
+@media (hover: hover) { .recurring-lead button:hover span { text-decoration: underline; } }
 .recurring-lead button svg { color: var(--accent); flex: none; }
 .recurring-lead .recurring-next-row { justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--rule); border-radius: 0; }
 .recurring-changes, .recurring-comparison { background: var(--selection); padding: 1.25rem; border-radius: 20px; }
@@ -67,7 +68,7 @@
 .pulse-recurring .recurring-plan-heading h2 { margin-inline-end: auto; }
 .pulse-recurring .recurring-plan-heading { justify-content: flex-start; }
 .pulse-recurring .quiet-button { color: var(--accent); border-color: transparent; font-weight: 650; }
-.pulse-recurring .quiet-button:hover { background: var(--selection); }
+@media (hover: hover) { .pulse-recurring .quiet-button:hover { background: var(--selection); } }
 .pulse-recurring .recurring-plan-heading .outline-button,
 .pulse-recurring .recurring-plan-row .quiet-button,
 .pulse-recurring .recurring-plan-form :is(input, select),
@@ -91,7 +92,7 @@
 .pulse-recurring .recurring-list-heading { flex-wrap: wrap; }
 .pulse-recurring .recurring-plan-form { padding: 1rem; background: var(--selection); border-radius: 20px; }
 .pulse-recurring .recurring-stream-row { transition: background-color 120ms ease; }
-.pulse-recurring .recurring-stream-row:hover { padding-left: 0; }
+@media (hover: hover) { .pulse-recurring .recurring-stream-row:hover { padding-left: 0; } }
 .pulse-recurring :is(.recurring-stream-main strong, .recurring-stream-row b, .recurring-history-row strong,
 .recurring-history-row b, .recurring-summary-cell strong) { font: 650 1rem/1.5 var(--font-body); white-space: normal; }
 .pulse-recurring .recurring-summary-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 0; }

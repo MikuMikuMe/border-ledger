@@ -36,13 +36,12 @@ import {
 } from 'lucide-react';
 import { calculateSpending } from './domain/ledger';
 import { demoAccounts, demoTransactions } from './domain/demo-data';
-import { LandingCurrencyExplorer } from './CurrencyExplorer';
 
 import { LedgerApiError } from './domain/api';
 import { fileCopy } from '../shared/i18n/pulse-files';
 import { useLedgerExport } from './ledger-export';
 import { useStatementDraft,type StatementPreview } from './components/useStatementDraft';
-import { openPlaidLink, type PlaidInstitutionMetadata } from './plaid-link';
+import type { PlaidInstitutionMetadata } from './plaid-link';
 import { getReportWindows, type ReportingTimezone, type WeekStartsOn } from './domain/reporting';
 import type { ReportWindow, Transaction } from './domain/types';
 import { type CurrencyCode } from './domain/currencies';
@@ -59,6 +58,7 @@ import {focusPage, RouteRefresh, usePullToRefresh, useWorkspaceData} from './wor
 import type {CurrencyTotals} from './workspace-report-chart';
 import type {PendingPlaidConnection,ReportingField} from './AccountsView';
 import {lazyView} from './lazy-view';
+import {createLandingRatesWarm} from './public-fx';
 import {HomeOutlet} from './HomeOutlet';
 import {ActivityOutlet} from './ActivityOutlet';
 import {restoreWorkspace,useWorkspaceNavigation,type View} from './workspace-navigation';
@@ -80,6 +80,14 @@ const RecurringView=lazyView(async()=>(await import('./components/RecurringView'
 const WealthView=lazyView(async()=>(await import('./components/wealth/WealthView')).WealthView);
 const AccountsView=lazyView(async()=>(await import('./AccountsView')).AccountsView);
 const MobileAuthorizationPage=lazyView(async()=>(await import('./MobileAuthorizationPage')).default);
+// The public landing page loads this below the fold; keep it out of the workspace first load.
+const LandingCurrencyExplorer=lazyView(async()=>(await import('./CurrencyExplorer')).LandingCurrencyExplorer);
+// Below-the-fold landing chunk: fetch it as soon as the landing entry runs so the
+// explorer is mounted in the same commit as the landing page whenever possible.
+if(typeof window!=='undefined'&&window.location.pathname!=='/app')void LandingCurrencyExplorer.preload();
+// Only used when a person starts a bank connection; start the import now so the
+// click path never waits on a module transform at that moment.
+const plaidLinkModule=import('./plaid-link');
 const workspaceViews=[BudgetView,RecurringView,AccountsView,ImportsView,AnalysisPanel,WealthView];
 
 export function preloadViews(){
@@ -359,6 +367,7 @@ function WorkspaceApp() {
     setPlaidNoticeError(false);
     try {
       const { link_token: linkToken } = await ledgerApi<{ link_token: string }>('/api/plaid/link-token', { method: 'POST' });
+      const { openPlaidLink } = await plaidLinkModule;
       await openPlaidLink({
         token: linkToken, signal:handoff.signal,
         onSuccess: (publicToken, metadata: PlaidInstitutionMetadata) => {
@@ -639,6 +648,19 @@ function landingTransactionsForWindow(window: ReportWindow) {
 }
 
 function LandingPage() {
+  // Per-mount warm handle: created once for this mount, disposed on unmount.
+  // The mount effect starts the single rates request from first-load code so
+  // it runs in parallel with the lazy explorer chunk instead of behind it.
+  // The explorer takes this same handle instead of fetching again, so the
+  // landing mount issues exactly one request and a retry always fetches
+  // directly; both loads are fire-and-forget, so the landing paint never
+  // waits on either. Nothing survives this mount.
+  const [warm] = useState(createLandingRatesWarm);
+  useEffect(() => {
+    void warm.start();
+    void LandingCurrencyExplorer.preload();
+    return () => warm.dispose();
+  }, [warm]);
   const { t } = useWebLanguage();
   const [selectedWindow, setSelectedWindow] = useState<ReportWindow>(landingWindows[2]);
   const [includeProvisional, setIncludeProvisional] = useState(false);
@@ -673,7 +695,6 @@ function LandingPage() {
               <a className="primary-button landing-primary-action" href="/app">{t("Enter private ledger")} <ArrowUpRight size={16} /></a>
               <a className="text-button landing-fx-link" href="#currency-explorer">{t("Try the currency explorer")}</a>
             </div>
-            <div className="landing-trust-note"><ShieldCheck size={16} /><span>{t("Bank passwords never enter the ledger.")}</span></div>
           </div>
 
           <LandingLedgerSnapshot
@@ -689,7 +710,7 @@ function LandingPage() {
         </section>
 
         <div id="currency-explorer" className="landing-fx-anchor">
-          <LandingCurrencyExplorer sampleTotals={summary} sampleFrom="CAD" sampleTo="CNY" />
+          <LandingCurrencyExplorer sampleTotals={summary} sampleFrom="CAD" sampleTo="CNY" warm={warm} />
         </div>
 
         <section id="how-it-works" className="landing-story" aria-labelledby="story-title">

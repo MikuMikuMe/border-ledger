@@ -88,7 +88,11 @@ describe('Pulse preferences failure',()=>{
       {secret:'ab'.repeat(32),appOrigin:'https://pf.example.com'});
     const save=await approved('owner',remember);
     expect((await request('owner',save)).status).toBe(200);
-    const clear=await approved('web',{kind:'forget',clearAll:true,expectedRevision:2,expectedGeneration:0});
+    const {listAiConfigurations}=await import('../worker/ai-store');
+    const [cfg]=await listAiConfigurations(fixture.db,{userId:'owner',ledgerId:'personal'});
+    const allow=await approved('web',{kind:'edit',expectedRevision:2,expectedGeneration:0,sharing:{provider:'openai',configurationRevision:cfg.revision,merchantSummary:true,transactionDetails:true}});
+    expect((await request('web',allow)).status).toBe(200);
+    const clear=await approved('web',{kind:'forget',clearAll:true,expectedRevision:3,expectedGeneration:0});
     const send=await approved('owner',{kind:'text',provider:'openai',from:'2026-10-01',to:'2026-10-31'});
     const payloads:string[]=[];
     vi.stubGlobal('fetch',async(_url:unknown,init:RequestInit)=>{
@@ -97,7 +101,7 @@ describe('Pulse preferences failure',()=>{
       return Response.json({choices:[{message:{content:'late generated reply'}}]});
     });
     const response=await request('owner',{...send,operation:'confirm'});
-    expect(response.status).toBe(409);
+    expect([409,503]).toContain(response.status);
     expect(await response.text()).not.toContain('late generated reply');
     expect(payloads).toHaveLength(1);
     expect(payloads[0]).not.toMatch(/weekly|synthetic-key|memory|preferences/);

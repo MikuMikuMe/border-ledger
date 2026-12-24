@@ -1,10 +1,14 @@
 import {useLayoutEffect,useReducer,useRef,useState} from 'react';
-import {ExternalLink} from 'lucide-react';
+import {ChevronRight,ExternalLink} from 'lucide-react';
 import {PublicShopSession} from '../../shared/public-shop-session';
 import {regions,type PublicEvidence} from '../../shared/public-shop';
 import {shopCopy} from '../../shared/i18n/public-shop';
 import type {LedgerApi} from '../domain/api';
 import {useWebLanguage} from '../i18n/web-language';
+import {webPulsePreferences} from '../pulse-preferences';
+import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
+import {openAiConfigurationRevision} from './PurchaseDescription';
+import {PulseSheet} from './PulseControls';
 import './public-shop.css';
 
 type Props={api:LedgerApi;owner?:{userId:string;ledgerId:string};identityOnly?:boolean;approvalScope?:string};
@@ -81,30 +85,36 @@ function useShopFocus(){
 
 export function PublicShop({api,owner,identityOnly,approvalScope}:Props){
   const {root,render}=useShopFocus();
-  const [expanded,setExpanded]=useState(false);
+  const {t,language}=useWebLanguage();
+  const [open,setOpen]=useState(false);
   const toggle=useRef<HTMLButtonElement>(null);
-  const [session]=useState(()=>new PublicShopSession((request,signal)=>api('/api/analysis/pulse',{
+  const [session]=useState(()=>{const created=new PublicShopSession((request,signal)=>api('/api/analysis/pulse',{
     method:'POST',body:JSON.stringify(request),signal,
-  }),render,owner,identityOnly));
+  }),render,owner,identityOnly);const preferences=webPulsePreferences(api);created.setConsent({
+    store:createAiConsentStore(preferences),
+    read:()=>preferences.read(),
+    revision:()=>openAiConfigurationRevision(api),
+    prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),
+    labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')},
+  });return created;});
   useLayoutEffect(()=>{
     if(approvalScope)session.edit({});
     return ()=>session.dispose();
   },[session,approvalScope]);
   const copy=shopCopy(useWebLanguage().language,session);
-  function collapse(){
+  function closeSheet(){
     session.stop();
-    setExpanded(false);
-    toggle.current?.focus();
+    setOpen(false);
   }
-  return <div ref={root} className="public-shop" onKeyDown={event=>{
-    if(event.key==='Escape'&&expanded){event.preventDefault();event.stopPropagation();collapse();}
-  }}>
-    <button type="button" className="public-toggle" aria-label={copy.launch} aria-expanded={expanded} ref={toggle}
-      onClick={()=>expanded?collapse():setExpanded(true)}>{copy.launch}</button>
-    {expanded&&<>
-      <PublicFields session={session} copy={copy}/>
-      <SearchAction session={session} copy={copy}/>
-      <div role="status">{copy.message}{session.result&&<Finding result={session.result} copy={copy}/>}</div>
-    </>}
+  return <div ref={root} className="public-shop">
+    <button type="button" className="public-toggle" aria-label={copy.launch} aria-haspopup="dialog" ref={toggle}
+      onClick={()=>setOpen(true)}>{copy.launch}<ChevronRight size={20} aria-hidden="true"/></button>
+    {open&&<PulseSheet label={copy.launch} onClose={closeSheet}>
+      <div className="public-shop-sheet">
+        <PublicFields session={session} copy={copy}/>
+        <SearchAction session={session} copy={copy}/>
+        <div role="status">{copy.message}{session.result&&<Finding result={session.result} copy={copy}/>}</div>
+      </div>
+    </PulseSheet>}
   </div>;
 }

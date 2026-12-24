@@ -3,7 +3,7 @@ import {canAuthorizeConnection,connectionIntent} from '../../../../contracts/lun
 import type {LunchFlowBinding} from './contracts';
 import type {AccountsData,Alert,Detail,DetailsPorts,LinkSnapshot,LunchFlowAccount,LunchFlowAccounts,LunchFlowSelection,ReviewPage} from './contracts';
 import type {Operation,Stream} from '../finance/contracts';
-import {Resource,MutationGate,errorState} from '../finance/model';
+import {Resource,MutationGate,errorState,reloading,usable} from '../finance/model';
 import type {LoadState} from '../finance/model';
 
 export type ReviewDecision='keep_separate'|'ignore'|'link'|'classify';
@@ -43,28 +43,27 @@ function isBankReversal(alert:Alert,action:NonNullable<Alert['linkAction']>){
   return action.relation==='cancels'||action.relation==='partially_reverses';
 }
 function needsAlertPage(state:LoadState<ReviewPage>,eventId:string){
-  if(state.phase!=='ready'||!state.data?.nextCursor)return false;
+  if(!usable(state)||!state.data?.nextCursor)return false;
   return !state.data.items.some(item=>item.eventId===eventId);
 }
 function remember<T>(known:Map<string,T>,rows:T[],id:(v:T)=>string,revision:(v:T)=>number):T[] {
   rows.forEach(row=>{const key=id(row),old=known.get(key);if(!old||revision(old)<=revision(row))known.set(key,row);});return rows.map(row=>known.get(id(row))!);
 }
 function merge<T>(old:T[],rows:T[],id:(v:T)=>string):T[]{const map=new Map(old.map(v=>[id(v),v]));rows.forEach(v=>map.set(id(v),v));return [...map.values()];}
-function shouldLoadMore<T extends {nextCursor:string|null}>(more:boolean,phase:DetailsPhase,data:T|null){return !more||phase!=='loading'&&!!data?.nextCursor;}
-function isReady(phase:DetailsPhase){return phase==='ready';}
-function canAnnotate(phase:DetailsPhase,alert:Alert,draft:AnnotationDraft){return isReady(phase)&&!!alert.annotation&&!alert.annotationDisabledReason&&!!draft.category.trim();}
+function shouldLoadMore<T extends {nextCursor:string|null}>(more:boolean,data:T|null){return !more||!!data?.nextCursor;}
+function canAnnotate(phase:DetailsPhase,alert:Alert,draft:AnnotationDraft){return usable({phase,data:alert})&&!!alert.annotation&&!alert.annotationDisabledReason&&!!draft.category.trim();}
 function annotationValue(alert:Alert,draft:AnnotationDraft){return {...alert.annotation!,category:draft.category===alert.annotation!.category?draft.category:draft.category.trim(),note:draft.note.trim()?draft.note.slice(0,1000):null};}
 function isClassification(value:string){return ['unclassified','subscription','bill','other','excluded'].includes(value);}
 function canConnect(state:DetailsPhase,link:LinkSnapshot,reconnect:string|null,data:AccountsData|null){
   const busy=['pending','loading','linking','reconciliation_required'].includes(link.state);
   const validReconnect=!reconnect||!!data?.connections.some(connection=>connection.connectionId===reconnect);
-  return isReady(state)&&!busy&&validReconnect;
+  return usable({phase:state,data})&&!busy&&validReconnect;
 }
-function canSelectAccounts(state:DetailsPhase,link:LinkSnapshot,selected:string[]){
-  return isReady(state)&&link.state==='pending'&&!!link.pendingConnectionId&&selected.length>0&&selected.every(id=>link.accounts.some(account=>account.providerAccountId===id));
+function canSelectAccounts(state:DetailsPhase,link:LinkSnapshot,selected:string[],data:AccountsData|null){
+  return usable({phase:state,data})&&link.state==='pending'&&!!link.pendingConnectionId&&selected.length>0&&selected.every(id=>link.accounts.some(account=>account.providerAccountId===id));
 }
-function canCancelPending(state:DetailsPhase,link:LinkSnapshot){return isReady(state)&&link.state==='pending'&&!!link.pendingConnectionId;}
-function canDisconnect(state:DetailsPhase,data:AccountsData|null,id:string,confirmed:boolean){return isReady(state)&&confirmed&&!!data?.connections.some(connection=>connection.connectionId===id);}
+function canCancelPending(state:DetailsPhase,link:LinkSnapshot,data:AccountsData|null){return usable({phase:state,data})&&link.state==='pending'&&!!link.pendingConnectionId;}
+function canDisconnect(state:DetailsPhase,data:AccountsData|null,id:string,confirmed:boolean){return usable({phase:state,data})&&confirmed&&!!data?.connections.some(connection=>connection.connectionId===id);}
 const lunchFlowKinds:readonly LunchFlowSelection['kind'][]=['chequing','savings','credit'];
 function isLunchFlowKind(value:string):value is LunchFlowSelection['kind']{return lunchFlowKinds.includes(value as LunchFlowSelection['kind']);}
 function validLunchFlowSelection(account:LunchFlowAccount|undefined,selection:LunchFlowSelection){
@@ -73,7 +72,7 @@ function validLunchFlowSelection(account:LunchFlowAccount|undefined,selection:Lu
   return isLunchFlowKind(selection.kind);
 }
 function canSelectLunchFlow(state:DetailsPhase,data:AccountsData|null,selections:LunchFlowSelection[]){
-  if(!isReady(state))return false;
+  if(!usable({phase:state,data}))return false;
   const lunchFlow=data?.lunchFlow;
   if(!lunchFlow)return false;
   if(selections.length>25)return false;
@@ -118,7 +117,7 @@ function waitForLunchFlowStatus(delay:number){return delay?new Promise<void>(res
 function cancelableOperation(available:boolean,link:LinkSnapshot){return available&&link.canCancel?link.operationId:null;}
 function classificationStream(current:Resource<Detail>,classification:Classification):Stream|null {
   const state=current.current();
-  if(!isReady(state.phase))return null;
+  if(!usable(state))return null;
   const stream=state.data?.stream;
   if(!stream||!isClassification(classification))return null;
   return stream;
@@ -145,7 +144,9 @@ export class DetailsController {
   async recover(){if(this.available())await this.mutation.recover((offset,limit)=>this.read(()=>this.ports.session.readOperations(offset,limit)));}
   async resume(){if(this.available())await Promise.all([this.recover(),this.loadReview(),this.loadAccounts(),this.selectedId?this.loadDetail():Promise.resolve()]);}
   async loadReview(more=false){
-    if(!this.available())return;const current=this.review.current();if(!shouldLoadMore(more,current.phase,current.data))return;
+    if(!this.available())return;
+    if(more)await this.review.whenSettled();
+    const current=this.review.current();if(!shouldLoadMore(more,current.data))return;
     const previous=more?current.data:null;
     await this.review.load(()=>this.readReviewPage(previous));
   }
@@ -170,6 +171,7 @@ export class DetailsController {
   async openRecurring(id:string){if(!this.available())return;this.selectedId=id;this.detail.reset();await this.loadDetail();}
   closeRecurring(){this.selectedId=null;this.detail.reset();}
   async loadDetail(more=false,options:{recoverConflict?:boolean}={}){
+    if(more)await this.detail.whenSettled();
     const request=this.detailRequest(more);if(!request)return;
     await this.detail.load(()=>this.readDetailPage(request.id,request.previous));
     // Only the explicit refresh action can recover a definitive conflict after
@@ -178,7 +180,7 @@ export class DetailsController {
   }
   private detailRequest(more:boolean):{id:string;previous:Detail|null}|null{
     if(!this.available()||!this.selectedId)return null;
-    const current=this.detail.current();if(!shouldLoadMore(more,current.phase,current.data))return null;
+    const current=this.detail.current();if(!shouldLoadMore(more,current.data))return null;
     return {id:this.selectedId,previous:more?current.data:null};
   }
   private async readDetailPage(id:string,previous:Detail|null):Promise<Detail>{
@@ -195,7 +197,9 @@ export class DetailsController {
     return this.mutation.current().status==='revision_conflict';
   }
   async loadAccounts(more=false){
-    if(!this.available())return;const current=this.accounts.current();if(more&&!shouldLoadMore(true,current.phase,current.data?.page??null))return;
+    if(!this.available())return;
+    if(more)await this.accounts.whenSettled();
+    const current=this.accounts.current();if(more&&!shouldLoadMore(true,current.data?.page??null))return;
     const previous=more?current.data:null,epoch=this.linkEpoch,request=++this.accountsRequest;
     await this.accounts.load(()=>this.readAccountsPage(previous,epoch,request));
   }
@@ -253,37 +257,57 @@ export class DetailsController {
     try{this.lunchFlowMessage=null;await this.write(command,call,()=>this.refreshLunchFlowStatus(poll));if(this.mutation.current().status==='rejected'){this.lunchFlowFailure();await this.loadAccounts();}}
     finally{this.setLunchFlowBusy(false);}
   }
+  // After waiting for a reload, a newer copy of the same alert from the server replaces the row the person pressed.
+  private currentAlert(shown:Alert){const known=this.alerts.get(shown.eventId);return known&&known.revision>shown.revision?known:shown;}
   async resolve(command:ResolveReviewCommand){
-    const {operationId,alert,decision}=command;
-    if(!isReady(this.review.current().phase)||reviewDisabledReason(alert,decision))return;
+    const {operationId,decision}=command;
+    await this.review.whenSettled();
+    const current=this.review.current();if(!usable(current))return;
+    const alert=this.currentAlert(command.alert);
+    if(reviewDisabledReason(alert,decision))return;
     const action=decision==='link'?alert.linkAction:null;
     await this.write(command,()=>this.ports.review.startReview(operationId,{eventId:alert.eventId,expectedRevision:alert.revision,decision,targetId:action?.targetId??null,candidateTransactionId:action?.candidateTransactionId??null,relation:action?.relation??null,allocatedMoney:action?.allocatedMoney??null}),()=>this.loadReview());
   }
   async annotate(command:AnnotateReviewCommand){
-    const {alert,draft}=command;
+    const {alert:shown,draft}=command;
+    await this.review.whenSettled();
+    if(!usable(this.review.current()))return;
+    const alert=this.currentAlert(shown);
     if(!canAnnotate(this.review.current().phase,alert,draft))return;
     await this.write(command,()=>this.ports.review.startAnnotate(command.operationId,annotationValue(alert,draft)),()=>this.loadReview());
   }
-  async classify(command:ClassifyRecurringCommand){const stream=classificationStream(this.detail,command.classification);if(!stream)return;
+  async classify(command:ClassifyRecurringCommand){
+    await this.detail.whenSettled();
+    const stream=classificationStream(this.detail,command.classification);if(!stream)return;
     await this.write(command,()=>this.ports.recurring.startClassify(command.operationId,stream.id,stream.revision,command.classification),()=>this.loadDetail());}
   async connect(command:ConnectAccountsCommand){
+    await this.accounts.whenSettled();
     const current=this.accounts.current();if(!canConnect(current.phase,this.link,command.reconnect,current.data))return;
     await this.write(command,()=>this.ports.accounts.startConnect(command.operationId,command.reconnect),()=>this.loadAccounts());
     // Read progress independently of the durable receipt; this never unlocks a write.
     if(this.available()&&['awaiting_result','reconciliation_required'].includes(this.mutation.current().status))await this.loadAccounts();
   }
   async cancelConnect(){
+    await this.accounts.whenSettled();
     const operationId=cancelableOperation(this.available(),this.link);
     if(!operationId)return;
     await this.read(()=>this.ports.accounts.cancelConnect(operationId));
     if(this.available())await Promise.all([this.recover(),this.loadAccounts()]);
   }
-  async selectAccounts(command:SelectAccountsCommand){const selected=[...new Set(command.ids)],pending=this.link.pendingConnectionId;if(!canSelectAccounts(this.accounts.current().phase,this.link,selected)||!pending)return;
+  async selectAccounts(command:SelectAccountsCommand){
+    await this.accounts.whenSettled();
+    const selected=[...new Set(command.ids)],pending=this.link.pendingConnectionId;
+    if(!canSelectAccounts(this.accounts.current().phase,this.link,selected,this.accounts.current().data)||!pending)return;
     await this.write(command,()=>this.ports.accounts.startSelectAccounts(command.operationId,pending,selected),()=>this.loadAccounts());}
-  async cancelPending(command:OperationCommand){const pending=this.link.pendingConnectionId;if(!canCancelPending(this.accounts.current().phase,this.link)||!pending)return;await this.write(command,()=>this.ports.accounts.startCancelPending(command.operationId,pending),()=>this.loadAccounts());}
-  async sync(command:OperationCommand){if(isReady(this.accounts.current().phase))await this.write(command,()=>this.ports.accounts.startSync(command.operationId),()=>this.loadAccounts());}
-  async disconnect(command:DisconnectAccountsCommand){const current=this.accounts.current();if(!canDisconnect(current.phase,current.data,command.connectionId,command.confirmed))return;await this.write(command,()=>this.ports.accounts.startDisconnect(command.operationId,command.connectionId),()=>this.loadAccounts());}
+  async cancelPending(command:OperationCommand){
+    await this.accounts.whenSettled();
+    const pending=this.link.pendingConnectionId;
+    if(!canCancelPending(this.accounts.current().phase,this.link,this.accounts.current().data)||!pending)return;
+    await this.write(command,()=>this.ports.accounts.startCancelPending(command.operationId,pending),()=>this.loadAccounts());}
+  async sync(command:OperationCommand){await this.accounts.whenSettled();if(usable(this.accounts.current()))await this.write(command,()=>this.ports.accounts.startSync(command.operationId),()=>this.loadAccounts());}
+  async disconnect(command:DisconnectAccountsCommand){await this.accounts.whenSettled();const current=this.accounts.current();if(!canDisconnect(current.phase,current.data,command.connectionId,command.confirmed))return;await this.write(command,()=>this.ports.accounts.startDisconnect(command.operationId,command.connectionId),()=>this.loadAccounts());}
   async selectLunchFlow(command:LunchFlowSelectionCommand){
+    await this.accounts.whenSettled();
     const current=this.accounts.current();
     if(!this.ports.accounts.startLunchFlowAccountSelection||!canSelectLunchFlow(current.phase,current.data,command.accounts))return;
     const connection=current.data?.lunchFlowConnection;if(!connection?.connected)return;
@@ -293,7 +317,7 @@ export class DetailsController {
   }
   async syncLunchFlow(command:OperationCommand){
     const current=this.accounts.current();
-    if(!this.ports.accounts.startLunchFlowSync||!isReady(current.phase))return;
+    if(!this.ports.accounts.startLunchFlowSync||!usable(current))return;
     const connection=current.data?.lunchFlowConnection;if(!connection?.connected)return;
     const binding=connectionIntent(connection);
     const targetIds=(current.data?.lunchFlow?.accounts??[]).filter(account=>account.selected).map(account=>account.providerAccountId);

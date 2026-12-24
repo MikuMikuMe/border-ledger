@@ -11,4 +11,8 @@ export const languageRows = {
   "Retry": ["Retry", "重试", "重試", "再試行", "Réessayer", "Reintentar"],
   "{count} transaction": ["{count} transaction", "{count} 笔交易", "{count} 筆交易", "取引 {count} 件", "{count} opération", "{count} transacción"],
   "{count} transactions": ["{count} transactions", "{count} 笔交易", "{count} 筆交易", "取引 {count} 件", "{count} opérations", "{count} transacciones"],
+  "{count} new payment": ["{count} new payment", "{count} 笔新付款", "{count} 筆新付款", "新着の支払い {count} 件", "{count} nouveau paiement", "{count} pago nuevo"],
+  "{count} new payments": ["{count} new payments", "{count} 笔新付款", "{count} 筆新付款", "新着の支払い {count} 件", "{count} nouveaux paiements", "{count} pagos nuevos"],
+  "{count} new alert": ["{count} new alert", "{count} 条新提醒", "{count} 則新提醒", "新着の通知 {count} 件", "{count} nouvelle alerte", "{count} aviso nuevo"],
+  "{count} new alerts": ["{count} new alerts", "{count} 条新提醒", "{count} 則新提醒", "新着の通知 {count} 件", "{count} nouvelles alertes", "{count} avisos nuevos"],
 } as const

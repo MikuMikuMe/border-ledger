@@ -1,7 +1,7 @@
 import {expect,it} from 'vitest';
 import {publicSearch} from '../worker/public-search';
 
-const personal=[
+const everyday=[
   'rent 900 a month','usual price 450','450 price normal','price of 45','is 45 a fair price','is 900 normal rent','salary around 5000','rent 2000',
   'spent 60 on shoes','85 a month phone plan','30 bucks haircut','900 dollar rent','loyer de 900 par mois','précio 45 euros','prix 450',
   'alquiler de 900 al mes','precio 45','房租900','房租是900','价格 450','每月900','1500块 手机','900元 晚餐','家賃 900','500円 ランチ','M5V 3L9','m5v3l9 coffee',
@@ -15,8 +15,15 @@ const harmless=[
   'average rent 2 bedroom toronto','rent for 2 bedroom apartment','price of 12 eggs','price 500 g coffee','24 hour street parking',
   'top 10 things to do','best 10 loan apps','Union Station opening hours',
 ];
-it('refuses a proposed search with an amount, a postal code or a street address, in every language of the app',()=>{
-  expect(personal.filter(words=>publicSearch(words)!==null)).toEqual([]);
+const refused=[
+  'card 12345678','card 4111 1111 1111 1111','4111-1111-1111-1111 bank','IBAN DE89 3704 0044 0532 0130 00','account 000123456789','https://example.org','www.example.org hours',
+  'example.org opening hours','me@example.org','ab','x'.repeat(121),'','a\u202eb hours','<b>hours</b>',
+];
+it('takes a place, a postal code, a price or an amount, in every language of the app',()=>{
+  expect([...everyday,'M5V 3L9 coffee','$40 lunch','normal rent 1,200 a month','cafés near me','St. Lawrence Market 9 a.m.'].filter(words=>publicSearch(words)===null)).toEqual([]);
+});
+it('refuses only a number of a card or an account, an address on the web, and what is no search',()=>{
+  expect(refused.filter(words=>publicSearch(words)!==null)).toEqual([]);
 });
 it('keeps product numbers, years, dates and counts',()=>{
   expect(harmless.filter(words=>publicSearch(words)!==words)).toEqual([]);

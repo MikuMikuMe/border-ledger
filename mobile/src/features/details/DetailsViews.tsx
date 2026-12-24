@@ -7,17 +7,20 @@ import {CandidateEvidence,DecisionActions} from './ReviewDecision';
 import {StyleSheet,Text,TextInput,View} from 'react-native';
 import {Action,confirmDiscardChanges,Copy,DetailModal,LedgerRow,MutationStatus,Status} from '../finance/FinanceViews';
 import {palette} from '../../components/ui/palette';
-import {dayLabel,type LoadState} from '../finance/model';
+import {dayLabel,usable,type LoadState} from '../finance/model';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import type {MutationState} from '../finance/contracts';
 import type {Alert,ReviewPage} from './contracts';
 import type {ReviewDecision} from './DetailsController';
 import {ReviewTechnicalDetails,money} from './ReviewTechnicalDetails';
+import {ReducedMotionContext} from '../auth/presentationPolicy';
+import {ArrivalAnnouncement,ArrivalRow,useArrivalRows} from '../finance/Arrivals';
+import {newAlertsAnnouncement} from '../../../../shared/arrivals';
 export {AccountsView} from './AccountsView';
 type Theme={dark:boolean};
 type Base=Theme&{mutation:MutationState;onRetry():void;onLoadMore():void};
 type Draft={category:string;note:string};
-const isMutationDisabled=(state:LoadState<unknown>,mutation:MutationState)=>state.phase!=='ready'||mutation.blocked||mutation.status==='revision_conflict';
+const isMutationDisabled=(state:LoadState<unknown>,mutation:MutationState)=>!usable(state)||mutation.blocked||mutation.status==='revision_conflict';
 const reviewReasons=new Map([
   ['possible_duplicate','Possible duplicate purchase'],
   ['unresolved_instrument','Account could not be identified'],
@@ -65,18 +68,40 @@ function ReviewItem({dark,alert,showHistory,focusRef,onPress}:{dark:boolean;aler
   </>;
 }
 
+function sameAlert(a:Alert,b:Alert){
+  return a.revision===b.revision&&a.state===b.state&&a.reportingDate===b.reportingDate;
+}
+
+function ReviewHead({dark,page,count,announcement,empty,focus}:{dark:boolean;page:ReviewPage|null|undefined;count:number;announcement:{text:string;sequence:number}|null;empty:boolean;focus:React.RefObject<React.ComponentRef<typeof View>|null>}){
+  const {t:translateUi}=useMobileLanguage();
+  return <>
+    <ReviewCount dark={dark} page={page??null} count={count}/>
+    <ArrivalAnnouncement announcement={announcement}/>
+    {page&&!page.items.length&&empty?<View ref={focus} accessible accessibilityLabel={translateUi("No alerts to review.")}><Copy dark={dark}>{translateUi("No alerts to review.")}</Copy></View>:null}
+  </>;
+}
+
 function ReviewList({dark,state,onOpen,onLoadMore,onActivate}:{dark:boolean;state:LoadState<ReviewPage>;onOpen(alert:Alert):void;onLoadMore():void;onActivate(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}){
   const {t:translateUi}=useMobileLanguage();
+  const reduced=React.useContext(ReducedMotionContext);
 
   const [origin,setOrigin]=React.useState({id:'',index:0});
   const focus=React.useRef<React.ComponentRef<typeof View>|null>(null);
   const {items,pending,returnIndex}=reviewOrder(state.data?.items??[],origin);
-  return <>
-    <ReviewCount dark={dark} page={state.data} count={pending.length}/>
-    {state.data&&!state.data.items.length?<View ref={focus} accessible accessibilityLabel={translateUi("No alerts to review.")}><Copy dark={dark}>{translateUi("No alerts to review.")}</Copy></View>:null}
-    {items.map((alert,index)=><ReviewItem key={alert.eventId} dark={dark} alert={alert} showHistory={index===pending.length} focusRef={index===returnIndex?focus:undefined} onPress={()=>{setOrigin({id:alert.eventId,index});onActivate(focus);onOpen(alert);}}/>)}
-    {state.data?.nextCursor?<Action dark={dark} label={translateUi("Load more Review")} onPress={onLoadMore} disabled={state.phase==='loading'}/>:null}
-  </>;
+  // Lets Arrivals match alerts by id while keeping the original alert on each row.
+  const rows=React.useMemo(()=>items.map(item=>({id:item.eventId,item})),[items]);
+  // New alerts after a refresh open their space like payments; the first load and alert history never animate.
+  const arrivals=useArrivalRows({rows,viewKey:'review',reason:'refresh',same:(a,b)=>sameAlert(a.item,b.item),announce:newAlertsAnnouncement});
+  const shown=arrivals.rows;
+  // Review is a list inside the page ScrollView, not its own scrolling list: a nested FlatList would warn
+  // and window nothing. Each alert row is wrapped for entering, exiting and gliding; the page scroll owns scrolling.
+  return <View {...arrivals.handlers}>
+    <ReviewHead dark={dark} page={state.data} count={pending.length} announcement={arrivals.announcement} empty={!state.data?.items.length} focus={focus}/>
+    {shown.map((item,index)=><ArrivalRow key={item.id} motion={arrivals.motion(item.id)} layout={arrivals.animateLayout} reduced={reduced} dark={dark}>
+      <ReviewItem dark={dark} alert={item.item} showHistory={index===pending.length} focusRef={index===returnIndex?focus:undefined} onPress={()=>{setOrigin({id:item.id,index});onActivate(focus);onOpen(item.item);}}/>
+    </ArrivalRow>)}
+    {state.data?.nextCursor?<Action dark={dark} label={translateUi("Load more Review")} onPress={onLoadMore} disabled={!usable(state)}/>:null}
+  </View>;
 }
 
 function AnnotationEditor({dark,selected,draft,input,mutation,disabled,onSave,onDraft}:{dark:boolean;selected:Alert;draft:Draft;input:object;mutation:MutationState;disabled:boolean;onSave(alert:Alert):void;onDraft(value:Draft):void}){

@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {AppState,Pressable,Text,useWindowDimensions,View} from 'react-native';
 import {settingsCopy} from '../../../../shared/i18n/pulse-settings';
-import {alternatives,defaultScreens,flags,providerChoice,providerNames,type SettingsEditor,type SettingsIdentity} from '../../../../shared/pulse-settings-editor';
+import {alternatives,consentChange,defaultScreens,providerNames,type SettingsEditor,type SettingsIdentity} from '../../../../shared/pulse-settings-editor';
 import type {PulseMemory,PulseSettings} from '../../../../shared/pulse-preferences';
 import {palette} from '../../components/ui/palette';
 import {PulseIcon} from '../../components/ui/PulseIcon';
@@ -10,7 +10,8 @@ import {pulseText} from '../../components/ui/typography';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import {Action,Copy,DetailModal} from '../finance/FinanceViews';
-import {Check,choices} from './ToolControls';
+import {choices} from './ToolControls';
+import {aiAllowed} from '../../../../shared/ai-consent';
 import {modeChange,puzzlesOn} from '../../../../shared/ask-discovery-session';
 import {ReminderSettings} from './ReminderSettings';
 
@@ -65,32 +66,30 @@ function Privacy({dark,editor,profile}:Props&{profile:PulseSettings}){
       <Action dark={dark} label={text('clear')} disabled={editor.busy} onPress={()=>void editor.change({clearAll:true})}/>
     </SettingsChoices>
     <Copy dark={dark} heading>{text('sharing')}</Copy>
-    <Copy dark={dark} muted>{text('help')}</Copy>
-    {configurations?.map(config=>{
-      const sharing=providerChoice(profile,config);
-      return <View key={config.provider} style={{gap:4}}>
-        <Copy dark={dark}>{providerNames[config.provider]} · {config.model}</Copy>
-        {flags.map(key=><Check dark={dark} key={key} label={text(key)} disabled={editor.busy} checked={sharing[key]}
-          onPress={()=>void editor.change({sharing:{...sharing,[key]:!sharing[key]}})}/>)}
-      </View>;
-    })}
+    {configurations?.map(config=><SwitchRow key={config.provider} dark={dark} title={providerNames[config.provider]} note={config.model} value={aiAllowed(profile,config)}
+      disabled={editor.busy} onChange={on=>void editor.change(consentChange(config,on))}/>)}
     <Copy dark={dark} muted>{text('setup')}</Copy>
     {!configurations&&<Action dark={dark} label={text('retry')} onPress={editor.reload}/>}
   </>;
 }
 
+function SwitchRow({dark,title,note,value,disabled,onChange}:{dark:boolean;title:string;note:string;value:boolean;disabled:boolean;onChange(on:boolean):void}){
+  const colors=palette(dark);
+  return <View style={{flexDirection:'row',alignItems:'center',gap:12,minHeight:64}}>
+    <View style={{flex:1}}>
+      <Text style={[pulseText.amount,{color:colors.ink}]}>{title}</Text>
+      <Text style={[pulseText.support,{color:colors.muted}]}>{note}</Text>
+    </View>
+    <PulseSwitch dark={dark} accessibilityLabel={title} accessibilityHint={note} value={value} disabled={disabled} onValueChange={onChange}/>
+  </View>;
+}
+
 function Puzzles({dark,editor,profile}:Props&{profile:PulseSettings}){
-  const {text}=useCopy(),colors=palette(dark),on=puzzlesOn(profile);
+  const {text}=useCopy();
   return <View style={{gap:4,marginTop:16}}>
     <Copy dark={dark} heading>{text('ask')}</Copy>
-    <View style={{flexDirection:'row',alignItems:'center',gap:12,minHeight:64}}>
-      <View style={{flex:1}}>
-        <Text style={[pulseText.amount,{color:colors.ink}]}>{text('puzzles')}</Text>
-        <Text style={[pulseText.support,{color:colors.muted}]}>{text('puzzlesHelp')}</Text>
-      </View>
-      <PulseSwitch dark={dark} accessibilityLabel={text('puzzles')} accessibilityHint={text('puzzlesHelp')} value={on} disabled={editor.busy}
-        onValueChange={value=>void editor.change(modeChange(profile,value?'question':'off'))}/>
-    </View>
+    <SwitchRow dark={dark} title={text('puzzles')} note={text('puzzlesHelp')} value={puzzlesOn(profile)} disabled={editor.busy}
+      onChange={on=>void editor.change(modeChange(profile,on?'question':'off'))}/>
   </View>;
 }
 

@@ -95,7 +95,7 @@ function SourceGroup({profile,disabled,...props}:Setup&{profile:CaptureSnapshot[
 
 function Sources(props:Setup){
  const {dark,controller,snapshot}=props,{t}=useMobileLanguage();
- const disabled=blocked(controller)||!ready(controller.capture.current().phase);
+ const disabled=blocked(controller)||!ready(controller.capture.current());
  return <>
   <Copy dark={dark} heading>{t("Approved source")}</Copy>
   {!snapshot.profiles.length&&<Copy dark={dark}>{t("You can still import statements from Files.")}</Copy>}
@@ -118,7 +118,7 @@ function Verification({dark,controller,snapshot,setConsent}:Setup & {setConsent:
   <Copy dark={dark} heading>{t("Verify the source")}</Copy>
   <Copy dark={dark}>{systemMessage(t,sourceTestCopy[snapshot.sourceTest]??sourceTestCopy.NotRun)}</Copy>
   <Action dark={dark} label={t("Test selected source")} variant={snapshot.sourceTest==='Passed'?'disclosure':'primary'}
-   disabled={blocked(controller)||!ready(controller.capture.current().phase)||!enabled||waiting}
+   disabled={blocked(controller)||!ready(controller.capture.current())||!enabled||waiting}
    onPress={()=>{setConsent(false);void controller.requestTest();}}/>
  </>;
 }
@@ -132,7 +132,7 @@ function Authorization(props:Setup){
  const {dark,controller,snapshot,operationId}=props;
  const {t,language}=useMobileLanguage(),copy=captureCopy(language);
  const [consent,setConsent]=useState(false);
- const enabled=controller.listenerAvailable()&&ready(controller.capture.current().phase)&&!blocked(controller)&&canAuthorize(snapshot,true);
+ const enabled=controller.listenerAvailable()&&ready(controller.capture.current())&&!blocked(controller)&&canAuthorize(snapshot,true);
  const source=snapshot.profiles.find(p=>p.sourceProfileId===snapshot.selectedSourceProfileId&&p.currencies.includes(snapshot.selectedCurrency??''));
  return <>
   <Verification {...props} setConsent={setConsent}/>

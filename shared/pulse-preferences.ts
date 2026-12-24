@@ -7,7 +7,7 @@ export type PulseValue =
   | {type:'note';text:string}
   | {type:'question';question:'leader'|'payment_count'|'coincidence';period:'week'|'month';watch?:string};
 export type PulseSharing = {
-  provider:'openai'|'anthropic'|'deepseek'; configurationRevision:string;
+  provider:'openai'|'anthropic'|'deepseek'|'azure'; configurationRevision:string;
   merchantSummary:boolean; transactionDetails:boolean;
 };
 export type PulseMemoryInput = {origin:'explicit'|'approved';value:PulseValue;expiresAt:number;itemId?:string};
@@ -87,7 +87,7 @@ export function pulseValue(input:unknown):PulseValue {
     default:return invalidPreference();
   }
 }
-export function pulseProvider(value:unknown){return choice(value,'openai','anthropic','deepseek');}
+export function pulseProvider(value:unknown){return choice(value,'openai','anthropic','deepseek','azure');}
 function sharing(input:unknown):PulseSharing{
   const value=fields(input,['provider','configurationRevision','merchantSummary','transactionDetails']);
   const provider=pulseProvider(value.provider);
@@ -141,7 +141,7 @@ export function memoryRecord(value:unknown):PulseMemory{
 }
 export function pulseSettings(value:unknown):PulseSettings{
   const data=fields(value,['userId','ledgerId','revision','forgetGeneration','defaultScreen','learningPaused','remindersDisabled','sharing','memory']);
-  if(!Array.isArray(data.sharing)||data.sharing.length>3) invalidPreference();
+  if(!Array.isArray(data.sharing)||data.sharing.length>4) invalidPreference();
   if(!Array.isArray(data.memory)||data.memory.length>64) invalidPreference();
   return {userId:scopeId(data.userId),ledgerId:scopeId(data.ledgerId),revision:integer(data.revision),forgetGeneration:integer(data.forgetGeneration,0),
     defaultScreen:screen(data.defaultScreen),learningPaused:flag(data.learningPaused),remindersDisabled:flag(data.remindersDisabled),

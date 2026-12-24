@@ -2,9 +2,12 @@ import { systemMessage } from '../../shared/i18n';
 import { useWebFormats } from '../i18n/web-formats';
 import { useWebLanguage } from '../i18n/web-language';
 import {CategoryPicker} from './CategoryPicker';
+import {lazyView} from '../lazy-view';
 import {useEffect,useRef,useState,type FormEvent,type MouseEvent,type ReactNode} from 'react';
 import type {LedgerApi} from '../domain/api';
 import {LedgerApiError} from '../domain/api';
+
+const ReceiptItemsSection=lazyView(async()=>(await import('./ReceiptItemsSection')).ReceiptItemsSection);
 
 import type {Account, Transaction, TransactionSourceTime} from '../domain/types';
 import {StateBadge, transactionKinds, transactionSourceLabel} from './TransactionTable';
@@ -129,6 +132,7 @@ export function TransactionDetail(props:Props){
       <button type="button" className="outline-button" onClick={()=>onCompareStatement(editor.close)} disabled={editor.busy}>{t("Compare with a statement")}</button>
       <p>{t("Review the statement preview before saving any rows.")}</p>
     </div>}
+    <ReceiptItemsSection api={props.api} transactionId={transaction.id}/>
     <TransactionAnnotationForm editor={editor} revision={transaction.annotationRevision} api={props.api} />
   </dialog>;
 }

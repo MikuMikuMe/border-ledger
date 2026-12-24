@@ -198,15 +198,17 @@ function chartPath(series:Point[],x:(index:number)=>number,y:(value:number)=>num
   }
   return d;
 }
+export function isPartial(series:Point[]){return series.some(point=>point.throughMinor===null)&&series.some(point=>point.throughMinor!==null);}
 
 export function plot(points:Point[],prior:Point[],width:number,height:number){
+  const partial=isPartial(points);
   const samples=[...points,...prior].map(p=>p.throughMinor).filter(value=>value!==null);
   const max=Math.max(0,...samples),min=Math.min(0,...samples);
   const y=(value:number)=>height-8-(height-24)*(value-min)/(max-min||1);
   const x=(i:number)=>points.length===1?width/2:chartInset+(width-2*chartInset)*i/(points.length-1);
-  const current=chartPath(points,x,y),last=points.filter(p=>p.throughMinor!==null).length-1;
+  const current=partial?'':chartPath(points,x,y),last=points.filter(p=>p.throughMinor!==null).length-1;
   const fill=current?current+'L'+x(last)+' '+y(0)+'L'+x(0)+' '+y(0)+'Z':'';
-  return {x,y,current,prior:chartPath(prior,x,y),fill,baseline:y(0)};
+  return {x,y,current,prior:partial?'':chartPath(prior,x,y),fill,baseline:y(0),partial};
 }
 
 function comparisonPoints(data:HomeData,points:Point[]){

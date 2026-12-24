@@ -1,5 +1,5 @@
 -- Operator-only provisioning for the app-level email allowlist.
--- Run ONLY after migration 0047-email-allowlist.sql has been applied.
+-- Run ONLY after migration 0051-email-allowlist.sql has been applied.
 -- Grants the operator-supplied email address a NEW SEPARATE empty ledger
 -- (not any existing ledger or its data). Idempotent: safe to re-run.
 -- Never run this as part of a schema migration deploy.

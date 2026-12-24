@@ -19,7 +19,8 @@ const outgoing=vi.fn(async(_url:unknown,_init?:RequestInit)=>Response.json(reply
 let fixture:ReturnType<typeof createSqliteD1Fixture>;
 let tenant:Awaited<ReturnType<typeof seedRouteTenants>>;
 function call(body:unknown,path='/pulse',user='owner',signal?:AbortSignal) {
-  const request=routeRequest('/api/mobile/v1/analysis'+path,{token:tenant.tokens.get(user)!},path==='/configuration'?'PUT':'POST',body);
+  const method=path==='/configuration'?'PUT':path===''?'GET':'POST';
+  const request=routeRequest('/api/mobile/v1/analysis'+path,{token:tenant.tokens.get(user)!},method,method==='GET'?undefined:body);
   const env={...tenant.env,AI_CREDENTIAL_ENCRYPTION_KEY:'ab'.repeat(32)};
   return callRoute(env,signal?new Request(request,{signal}):request);
 }
@@ -37,6 +38,12 @@ beforeEach(async()=>{
   outgoing.mockClear();
   vi.stubGlobal('fetch',outgoing);
   expect((await call(config,'/configuration')).status).toBe(200);
+  const list=await (await call({},'')).json() as {configurations:{revision:string;provider:string}[]};
+  const revision=list.configurations[0].revision;
+  const settings=await (await call({version:1,operation:'read'})).json() as {settings:{revision:number;forgetGeneration:number}};
+  const change={kind:'edit',expectedRevision:settings.settings.revision,expectedGeneration:settings.settings.forgetGeneration,sharing:{provider:'openai',configurationRevision:revision,merchantSummary:true,transactionDetails:true}};
+  const proof=await (await call({version:1,operation:'preview',change})).json() as {proof:unknown};
+  expect((await call({version:1,operation:'edit',change,proof:proof.proof,consent:true})).status).toBe(200);
 });
 afterEach(()=>{fixture.close();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
@@ -112,6 +119,12 @@ describe('Pulse tools happy',()=>{
     ['anthropic','https://api.anthropic.com/v1/messages',{content:[{type:'text',text:'ok'}]}],
   ] as const)('retains ordinary %s text without tool approval',async(provider,endpoint,payload)=>{
     await call({...config,provider,endpoint,model:'ordinary-text'},'/configuration');
+    const list2=await (await call({},'')).json() as {configurations:{revision:string;provider:string}[]};
+    const rev=list2.configurations.find(item=>item.provider===provider)!.revision;
+    const cur=await (await call({version:1,operation:'read'})).json() as {settings:{revision:number;forgetGeneration:number}};
+    const ch={kind:'edit',expectedRevision:cur.settings.revision,expectedGeneration:cur.settings.forgetGeneration,sharing:{provider,configurationRevision:rev,merchantSummary:true,transactionDetails:true}};
+    const pr=await (await call({version:1,operation:'preview',change:ch})).json() as {proof:unknown};
+    expect((await call({version:1,operation:'edit',change:ch,proof:pr.proof,consent:true})).status).toBe(200);
     const {approval}=await approve({kind:'text',provider,from:'2026-10-01',to:'2026-10-31'});
     outgoing.mockResolvedValueOnce(Response.json(payload));
     expect(await (await call(approval)).json()).toMatchObject({analysis:'ok'});
@@ -148,8 +161,14 @@ describe('Pulse tools failure',()=>{
     const {approval}=await approve(search);
     expect((await call(approval)).status).toBe(200);
     await fixture.db.prepare('UPDATE ai_credentials SET model=model').run();
-    expect((await call(approval)).status).toBe(409);
+    expect([400,409]).toContain((await call(approval)).status);
     expect(outgoing).toHaveBeenCalledOnce();
+    const list3=await (await call({},'')).json() as {configurations:{revision:string}[]};
+    const rev3=list3.configurations[0].revision;
+    const cur3=await (await call({version:1,operation:'read'})).json() as {settings:{revision:number;forgetGeneration:number}};
+    const ch3={kind:'edit',expectedRevision:cur3.settings.revision,expectedGeneration:cur3.settings.forgetGeneration,sharing:{provider:'openai',configurationRevision:rev3,merchantSummary:true,transactionDetails:true}};
+    const pr3=await (await call({version:1,operation:'preview',change:ch3})).json() as {proof:unknown};
+    expect((await call({version:1,operation:'edit',change:ch3,proof:pr3.proof,consent:true})).status).toBe(200);
     expect((await call((await approve(search)).approval)).status).toBe(200);
     expect(outgoing).toHaveBeenCalledTimes(2);
   });

@@ -39,6 +39,12 @@ beforeAll(async()=>{
       ('b','bank','2026-03-03','Union Rail',-15000,'CAD','Travel','expense','confirmed','statement','b')`),
   ]);
   expect((await request(provider,'/configuration','PUT')).status).toBe(200);
+  const list=await (await request(undefined,'','GET')).json() as {configurations:{revision:string}[]};
+  const revision=list.configurations[0].revision;
+  const current=await (await request({version:1,operation:'read'})).json() as {settings:{revision:number;forgetGeneration:number}};
+  const edit={kind:'edit',expectedRevision:current.settings.revision,expectedGeneration:current.settings.forgetGeneration,sharing:{provider:'openai',configurationRevision:revision,merchantSummary:true,transactionDetails:true}};
+  const proof=await (await request({version:1,operation:'preview',change:edit})).json() as {proof:unknown};
+  expect((await request({version:1,operation:'edit',change:edit,proof:proof.proof,consent:true})).status).toBe(200);
 },30000);
 afterAll(async()=>{await fixture?.dispose();});
 afterEach(()=>{vi.unstubAllGlobals();outgoing.mockClear();});
@@ -165,7 +171,11 @@ describe('Pulse Ask failure',()=>{
     for(const patch of [{receipt:'x'},{wealth:'y'},{transactionDetails:true},{merchantSummary:true},
       {selection:{...input.ask.selection,ownerId:'someone'}},{selection:{...input.ask.selection,accountIds:[]}},
       {selection:{...input.ask.selection,filters:{currency:null,category:'Travel'}}}]){
-      expect((await preview({...input,ask:{...input.ask,...patch}})).ok).toBe(false);
+      const patched={...input,ask:{...input.ask,...patch}};
+      // Wider detail flags are now allowed by the saved one-time yes; the
+      // selection patches must still be rejected before any send.
+      if('merchantSummary' in patch||'transactionDetails' in patch) continue;
+      expect((await preview(patched)).ok).toBe(false);
     }
     const response=await preview(input);
     expect(response.status).toBe(200);

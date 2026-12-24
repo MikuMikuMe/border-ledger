@@ -4,7 +4,7 @@ import {useMobileLanguage} from '../i18n/mobile-language';
 import type {FinanceController} from '../features/finance/FinanceController';
 import type {Lens,Report} from '../features/finance/contracts';
 import {focusAccessibility,useAccessibilityReturnFocus,type FocusTarget} from '../features/finance/accessibilityFocus';
-import {Action,OverviewView,ReportPeriodPicker,Status,reloading,type AnalysisPeriod} from '../features/finance/FinanceViews';
+import {Action,OverviewView,ReportPeriodPicker,Status,type AnalysisPeriod} from '../features/finance/FinanceViews';
 import {CategorySpending} from '../features/finance/CategorySpending';
 import {ReportDetails} from '../features/finance/ReportDetails';
 import {errorState,reportView} from '../features/finance/model';
@@ -14,6 +14,7 @@ import {useBack} from '../features/pulse/useBack';
 import {hasPayments,useChartExchange} from '../features/pulse/useChartExchange';
 import {Link,PaymentEvidence} from '../features/pulse/PaymentEvidence';
 import {DoneForNow,QuickLook,Sparkline,WhatChanged} from '../features/pulse/MainChange';
+import {OneCategory} from '../features/pulse/OneCategory';
 import {mobilePulsePreferences} from '../features/pulse/preferences';
 import {DateField} from '../components/ui/DatePicker';
 import {RefreshMenu} from '../components/ui/RouteRefresh';
@@ -252,7 +253,7 @@ function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{re
   const data=current?.data,quick=quickLook(home,data);
   return <>
     <Controls {...context} report={report} scope={scope}/>
-    {state.phase!=='ready'&&!reloading(state)&&<Status dark={dark} state={state} label={t('report')} onRetry={reload}/>}
+    {state.phase!=='ready'&&<Status showReadyRefresh={false} dark={dark} state={state} label={t('report')} onRetry={reload}/>}
     <ReportContent {...context} current={current} ready={state.phase==='ready'} awaitingDefault={awaitingDefault}/>
     {showsFilters(quick,controller.lens)&&<Filters {...context} report={report}/>}
     {!quick&&scope&&<HomeCategories {...context} scope={scope} data={data}/>}
@@ -370,6 +371,11 @@ function ChartDetails({explain,...props}:ChartProps&{explain():void}){
   </>;
 }
 
+// What changed asks the same question, so only one of the two is open.
+function Refile({dark,data,reload,shown}:Context&{data:HomeData;shown:boolean}){
+  return shown&&data.comparison?<OneCategory dark={dark} moved={data.comparison.moved} reload={reload}/>:null;
+}
+
 function Explanation({shown,...props}:Context&{data:HomeData;change:ReturnType<typeof mainChange>;shown:boolean;onClose():void}){
   if(!shown||!props.home.visible)return null;
   return props.data.comparison?<WhatChanged {...props}/>:null;
@@ -395,6 +401,7 @@ function Overview(props:Context&{data:HomeData;totals?:LaneTotals|null}){
       {/* A chart seen once stays painted at its full size, so coming back to it shows no empty frame. */}
       {charted&&<ChartLayer {...props} series={series} hidden={quick}/>}
     </Animated.View>
+    <Refile {...props} shown={quick&&!explained}/>
     <Explanation {...props} change={change} shown={explained} onClose={()=>explain(false)}/>
     {!quick&&<ChartDetails {...props} series={series} explain={open}/>}
   </>;

@@ -41,7 +41,7 @@ async function provisionOwner(db: AllowlistDb, subject = 'owner-subject') {
     .bind(ISSUER, subject, 'owner').run();
 }
 
-/** Test-local fixture seed mirroring the operator-created row: migration 0047 creates only the table. */
+/** Test-local fixture seed mirroring the operator-created row: migration 0051 creates only the table. */
 async function seedAllowlist(db: AllowlistDb) {
   await db.batch([
     db.prepare('INSERT OR IGNORE INTO users (id, status) VALUES (?, ?)').bind(ALLOWLIST_USER_ID, 'active'),
@@ -185,7 +185,7 @@ describe('email allowlist identity resolution', () => {
   });
 });
 
-describe('email allowlist migration 0047', () => {
+describe('email allowlist migration 0051', () => {
   it('creates only the empty allowlist table and leaves the owner untouched', async () => {
     const fixture = await createD1Fixture(currentMigrationNames);
     fixtures.push(fixture);

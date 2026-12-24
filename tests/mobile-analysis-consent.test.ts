@@ -2,9 +2,9 @@ import {createRequire} from 'node:module';
 import {beforeEach,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');const {create,act}=require('react-test-renderer');
-const {alert,nativeFocus}=vi.hoisted(()=>({alert:vi.fn(),nativeFocus:vi.fn()}));
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert},NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:{tag?:number})=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
-vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:{execute:async()=>'{"configurations":[],"detailedTransactions":false}'}}));
+const {alert,nativeFocus,pulse}=vi.hoisted(()=>({alert:vi.fn(),nativeFocus:vi.fn(),pulse:{sharing:[] as {provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean}[],executePulse:vi.fn(async(body:string)=>'')}}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert},NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',Image:'Image',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:{tag?:number})=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
+vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:{execute:async()=>'{"configurations":[],"detailedTransactions":false}',executePulse:(body:string)=>pulse.executePulse(body)}}));
 type AnalysisExecute=typeof import('../mobile/src/native/specs/NativeAnalysis').default.execute;
 const {AnalysisContent}=await import('../mobile/src/features/budget/AnalysisContent');
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
@@ -16,13 +16,24 @@ const initialSettings={configurations:[configuration],detailedTransactions:false
 const analysis={analysis:'Synthetic analysis result.'};
 
 const fold='Monthly analysis with AI';
-beforeEach(()=>{alert.mockClear();});
+function pulseSettings(revision=1){return {userId:'owner',ledgerId:'personal',revision,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:pulse.sharing,memory:[]};}
+beforeEach(()=>{
+  alert.mockClear();
+  pulse.sharing=[{provider:'openai',configurationRevision:'test-revision',merchantSummary:true,transactionDetails:true}];
+  pulse.executePulse.mockReset().mockImplementation(async(body:string)=>{
+    const sent=JSON.parse(body);
+    if(sent.operation==='read')return JSON.stringify({version:1,operation:'read',settings:pulseSettings(1)});
+    if(sent.operation==='preview')return JSON.stringify({version:1,operation:'preview',userId:'owner',ledgerId:'personal',disclosure:sent.change,proof:{previewHash:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+60,nonce:'b'.repeat(36)}});
+    pulse.sharing=[sent.change?.sharing??{provider:'openai',configurationRevision:'test-revision',merchantSummary:true,transactionDetails:true}];
+    return JSON.stringify({version:1,operation:'edit',settings:pulseSettings(2)});
+  });
+});
 
 async function renderAnalysis(execute?:AnalysisExecute,props:Record<string,unknown>={},unfold=true) {
   let tree:ReturnType<typeof create>;
   const element=(active:boolean)=>React.createElement(AnalysisContent,{dark:true,month:'2026-10',through:preview.to,execute,...props,active});
   await act(async()=>{tree=create(element(true),{
-    createNodeMock:(element:{props:{accessibilityLabel?:string}})=>({tag:['Set up an AI provider','Show provider and privacy settings'].includes(element.props.accessibilityLabel??'')?111:17}),
+    createNodeMock:(element:{props:{accessibilityLabel?:string}})=>({tag:['Set up an AI provider','Provider and privacy settings','Monthly analysis with AI'].includes(element.props.accessibilityLabel??'')?(element.props.accessibilityLabel==='Monthly analysis with AI'?112:111):17}),
   });});
   const control=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
   const enter=(label:string,value:string)=>act(()=>control(label).props.onChangeText(value));
@@ -62,7 +73,7 @@ it('keeps the monthly analysis folded under the conversation until it is opened'
   try{
     expect(screen.text()).toContain('Local Ask');
     for(const label of ['Run analysis','From (YYYY-MM-DD)','Share merchant summaries with AI','Group merchant names'])expect(screen.labels()).not.toContain(label);
-    expect(screen.control(fold).props.accessibilityState.expanded).toBe(false);
+    expect(screen.control(fold).props.accessibilityState.expanded).toBeUndefined();
     await screen.monthly();
     expect(screen.labels()).toEqual(expect.arrayContaining(['Run analysis','From (YYYY-MM-DD)','Share merchant summaries with AI','Group merchant names']));
     expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings']);
@@ -82,7 +93,7 @@ it('runs an approved provider once from one action and renders result context',a
     comparison:{from:'2026-09-01',to:'2026-09-10',currencies:[]}};
   const execute=vi.fn((action:string,_body:string)=>{
     if(action==='preview') return new Promise<string>(resolve=>{finishPreview=resolve;});
-    return Promise.resolve(JSON.stringify(action==='run'?analysis:{...initialSettings,detailedTransactions:true}));
+    return Promise.resolve(JSON.stringify(action==='run'?analysis:{configurations:[{...configuration,detailsAllowed:true}]}));
   });
   const screen=await renderAnalysis(execute);
   try {
@@ -187,7 +198,7 @@ it('requires permission on first key save and keeps a confirmed replacement prom
     screen.enter('Model','test-model');
     screen.enter('API key','draft-key');
     screen.press('Save or replace key');
-    expect(alert.mock.lastCall?.slice(0,2)).toEqual(['Allow AI analysis?',expect.stringMatching(/OpenAI.*account names and notes.*charges/)]);
+    expect(alert.mock.lastCall?.slice(0,2)).toEqual(['Allow AI?',expect.stringMatching(/OpenAI.*may charge.*Settings/)]);
     await answerConsent('Cancel');
     expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings']);
     expect(screen.control('API key').props.value).toBe('draft-key');
@@ -218,6 +229,10 @@ it.each([
     const labels=screen.labels();
     expect(labels).not.toContain('Set up an AI provider');
     expect(labels.indexOf('Run analysis')).toBeLessThan(labels.indexOf('Share merchant summaries with AI'));
+    // Provider settings opens a screen, so its row navigates (forward chevron,
+    // no disclosure/expanded state) instead of implying an inline expansion.
+    const providerRow=screen.control('Provider and privacy settings');
+    expect(providerRow.accessibilityState?.expanded).toBeUndefined();
     expect(screen.control('Run analysis').props.accessibilityState.disabled).toBe(false);
     await act(async()=>{screen.control('Run analysis').props.onPress();});
     expect(JSON.parse(execute.mock.calls[2][1])).toMatchObject({provider:expected,detail:false,merchantPatterns:'local'});
@@ -226,6 +241,7 @@ it.each([
 });
 
 it('asks once for a legacy key and records consent before analysis for its revision',async()=>{
+  pulse.sharing=[];
   const execute=vi.fn(async(action:string,_body:string)=>{
     if(action==='preview') return JSON.stringify(preview);
     if(action==='run') return JSON.stringify(analysis);
@@ -233,10 +249,10 @@ it('asks once for a legacy key and records consent before analysis for its revis
   });
   const screen=await renderAnalysis(execute);
   try {
-    screen.press('Run analysis');
+    await act(async()=>{screen.control('Run analysis').props.onPress();await new Promise(resolve=>setTimeout(resolve,0));});
     await answerConsent('Cancel');
     expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings']);
-    screen.press('Run analysis');
+    await act(async()=>{screen.control('Run analysis').props.onPress();await new Promise(resolve=>setTimeout(resolve,0));});
     await answerConsent('Allow');
     expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','consent','preview','run']);
     expect(JSON.parse(execute.mock.calls[1][1])).toEqual({provider:'openai',configurationRevision:configuration.revision});
@@ -256,7 +272,7 @@ it('keeps provider errors and the draft visible in the settings panel',async()=>
   });
   const screen=await renderAnalysis(execute);
   try {
-    screen.press('Show provider and privacy settings');
+    screen.press('Provider and privacy settings');
     screen.enter('Model','draft-model');
     screen.enter('API key','draft-key');
     await act(async()=>{screen.control('Save or replace key').props.onPress();});
@@ -264,7 +280,7 @@ it('keeps provider errors and the draft visible in the settings panel',async()=>
     expect(screen.control('Model').props.value).toBe('draft-model');
     expect(screen.control('API key').props.value).toBe('draft-key');
     screen.press('Dismiss Provider and privacy settings');
-    screen.press('Show provider and privacy settings');
+    screen.press('Provider and privacy settings');
     expect(screen.control('API key').props.value).toBe('draft-key');
   } finally {screen.unmount();}
 });
@@ -281,33 +297,51 @@ it('returns focus to provider settings after closing',async()=>{
   } finally {screen.unmount();vi.useRealTimers();}
 });
 
-it.each([false,true])('keeps detailed data opt-in when saved Android permission is %s',async(initiallyAllowed)=>{
-  let detailedTransactions=initiallyAllowed;
+it('returns focus to monthly analysis after closing its sheet',async()=>{
+  vi.useFakeTimers();
+  nativeFocus.mockClear();
+  const screen=await renderAnalysis(undefined,{},false);
+  try {
+    await screen.monthly();
+    screen.press('Dismiss Monthly analysis with AI');
+    act(()=>vi.runAllTimers());
+    expect(nativeFocus).toHaveBeenCalledWith(112);
+  } finally {screen.unmount();vi.useRealTimers();}
+});
+
+it('names the provider settings action with its visible text',async()=>{
+  const screen=await renderAnalysis(async()=>JSON.stringify(initialSettings));
+  try {
+    const action=screen.control('Provider and privacy settings');
+    expect(action.props.accessibilityLabel).toContain('Provider and privacy settings');
+    expect(action.findByType('Text').children.join('')).toBe('Provider and privacy settings');
+  } finally {screen.unmount();}
+});
+
+it('keeps payments opt-in for each Android analysis, and asks once when AI was not allowed to receive them',async()=>{
+  pulse.sharing=[];
   const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
-    if(action==='sharing') detailedTransactions=JSON.parse(body).enabled;
-    return JSON.stringify({...initialSettings,detailedTransactions});
+    if(action==='settings')return JSON.stringify(initialSettings);
+    return JSON.stringify(action==='preview'?{...preview,...JSON.parse(body),comparison:{from:'2026-09-01',to:'2026-09-10',currencies:[]}}:analysis);
   });
   const screen=await renderAnalysis(execute);
-  const permission=()=>screen.control('Allow transaction details').props;
-  const request=()=>screen.control('Include transaction details').props;
+  const run=()=>act(async()=>{screen.control('Run analysis').props.onPress();await new Promise(resolve=>setTimeout(resolve,0));});
+  const sent=()=>execute.mock.calls.filter(([action])=>action==='run').map(([,body])=>JSON.parse(body).detail);
   try {
-    screen.press('Show provider and privacy settings');
-    expect(permission().value).toBe(initiallyAllowed);
-    expect(permission().accessibilityHint).toContain('for each request');
-    expect(request().disabled).toBe(!initiallyAllowed);
-    if(!initiallyAllowed) await act(async()=>{permission().onValueChange(true);});
-    screen.press('Close provider and privacy settings');
-    expect(request().disabled).toBe(false);
-    expect(request().value).toBe(false);
-
-    act(()=>request().onValueChange(true));
-    screen.press('Show provider and privacy settings');
-    await act(async()=>{permission().onValueChange(false);});
-    expect(permission().value).toBe(false);
-    screen.press('Close provider and privacy settings');
-    expect(request().value).toBe(false);
-    expect(request().disabled).toBe(true);
-    expect(execute.mock.calls.filter(([action])=>action==='preview'||action==='run')).toEqual([]);
+    expect(screen.labels()).not.toContain('Allow transaction details');
+    expect(screen.control('Include transaction details').props.value).toBe(false);
+    act(()=>screen.control('Include transaction details').props.onValueChange(true));
+    await run();
+    await answerConsent('Cancel');
+    expect(sent()).toEqual([]);
+    await run();
+    await answerConsent('Allow');
+    expect(sent()).toEqual([true]);
+    const asked=alert.mock.calls.length;
+    screen.press('New analysis');
+    await screen.monthly();
+    await run();
+    expect([alert.mock.calls.length,sent()]).toEqual([asked,[true,true]]);
   } finally {screen.unmount();}
 });
 
@@ -496,22 +530,40 @@ it('keeps a newer preference choice when an earlier write fails',async()=>{
   } finally {screen.unmount();}
 });
 
-it('offers follow-ups through the reviewed Ask for the analyzed dates and sends nothing itself',async()=>{
+it('offers follow-ups through Ask for the analyzed dates and sends nothing itself',async()=>{
   const execute=vi.fn<AnalysisExecute>(async(action,body)=>{
     if(action==='settings')return JSON.stringify(initialSettings);
     return JSON.stringify(action==='preview'?{...preview,...JSON.parse(body),comparison:{from:'2026-09-01',to:'2026-09-10',currencies:[]}}:analysis);
   });
-  const ask=vi.fn((_config:unknown,_details:boolean,period?:{from:string;to:string})=>period?React.createElement('Text',null,'Reviewed Ask'):null);
+  const ask=vi.fn((_config:unknown,period?:{from:string;to:string})=>period?React.createElement('Text',null,'Ask again'):null);
   const screen=await renderAnalysis(execute,{ask});
   try {
     await act(async()=>screen.control('Run analysis').props.onPress());
-    expect(screen.text()).toContain('Reviewed Ask');
-    expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({revision:configuration.revision}),false,{from:preview.from,to:preview.to});
+    expect(screen.text()).toContain('Ask again');
+    expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({revision:configuration.revision}),{from:preview.from,to:preview.to});
     expect(screen.labels()).not.toContain('Ask about your spending');
     expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings','preview','run']);
   } finally {screen.unmount();}
 });
 
+it('sends no merchant grouping request when AI sharing was switched off and the dialog is declined',async()=>{
+  pulse.sharing=[{provider:'openai',configurationRevision:'test-revision',merchantSummary:false,transactionDetails:false}];
+  const execute=vi.fn<AnalysisExecute>(async(action)=>{
+    if(action==='settings')return JSON.stringify(initialSettings);
+    if(action==='merchant_suggest')return JSON.stringify({suggestions:[]});
+    return JSON.stringify({aliases:[]});
+  });
+  const screen=await renderAnalysis(execute);
+  try {
+    await act(async()=>{screen.control('Group merchant names').props.onPress();});
+    await act(async()=>{screen.control('Find matches with AI').props.onPress();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(alert).toHaveBeenCalled();
+    const cancel=alert.mock.lastCall?.[2].find((choice:{text:string})=>choice.text==='Cancel');
+    expect(cancel).toBeDefined();
+    await act(async()=>{cancel.onPress();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(execute.mock.calls.filter(([action])=>action==='merchant_suggest')).toHaveLength(0);
+  } finally {screen.unmount();}
+});
 it('keeps merchant grouping proposals separate from saved names until approval and supports undo',async()=>{
   const pair={alias:'Metro Inc',canonical:'Metro'};
   const execute=vi.fn<AnalysisExecute>(async(action,body)=>{

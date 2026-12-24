@@ -6,6 +6,8 @@ import type {PulseEdit,PulseForget,PulseSettings} from './pulse-preferences';
 export type {PulseEdit,PulseForget,PulseSettings} from './pulse-preferences';
 
 export type PulseTurn = {question:string;answer:string};
+/** The most requests that one question sends to the AI. A web search adds one. */
+export const askRequests=4;
 export const turnLimits={turns:3,question:500,answer:1500} as const;
 export type PulseQuestion = {
   selection:import('./chart-evidence').ChartSelection;
@@ -27,6 +29,7 @@ export type PulseText = {kind:'text'} & (
   | {provider:'openai'|'anthropic'|'deepseek';from:string;to:string;ask?:PulseQuestion;purchase?:never}
   | {provider:'openai';purchase:string;from?:never;to?:never;ask?:never}
 );
+export type PulseChatProvider=PulseText['provider'];
 export type PulseChange = PulseEdit | PulseForget | PulseText | PulseTool;
 export type PulseProof = {previewHash:string;expiresAt:number;nonce:string};
 export function parseProof(value:unknown):PulseProof {
