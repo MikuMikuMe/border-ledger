@@ -64,7 +64,8 @@ it('does not paint the chart before a fresh quick_look default settles',async()=
   expect(wait).toBeTruthy();
   expect(wait.getAttribute('role')).toBe('status');
   expect(wait.getAttribute('aria-busy')).toBe('true');
-  expect(wait.getAttribute('aria-label')).toBe('Loading spending…');
+  expect(wait.hasAttribute('aria-label')).toBe(false); // the sr-only span is the one announcement; an aria-label would speak it twice
+  expect(wait.querySelector('.shell-sr')?.textContent).toBe('Loading spending…');
   expect(wait.querySelector('.home-skeleton')).toBeTruthy();
   await act(async()=>{release({version:1,operation:'read',settings:{
     userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'quick_look',

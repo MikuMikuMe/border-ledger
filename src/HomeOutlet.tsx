@@ -245,7 +245,7 @@ function HomeBody(props:Props&{explanation:boolean;explain(open:boolean):void;cu
   const {home,report,window,retry}=props;
   const {text}=homeCopy(useWebLanguage().language);
   if(props.workspaceStatus==='error'||report===null)return <HomeError {...props} retry={retry}/>;
-  if(!report||props.awaitingDefault)return <div className="home-wait" role="status" aria-label={text('loading')} aria-busy="true">
+  if(!report||props.awaitingDefault)return <div className="home-wait" role="status" aria-busy="true">
     <span className="shell-sr">{text('loading')}</span>
     <HomeSkeleton/></div>;
   if(!report.data)return <SummaryOnly {...props} window={window} report={report}/>;
