@@ -194,13 +194,17 @@ function preset(content:Fields|undefined,calls:Fields[],{credential}:ReadContext
   return {tool:'icon_suggestion',key,reason} as const;
 }
 function isCompletedImageCall(call:Fields){return call.type==='image_generation_call' && call.status==='completed';}
+// An image reply's message is discarded when the image call completed; it never changes the result.
+function imageCallComplete(plan:PulseToolDisclosure,calls:Fields[]) {
+  if(plan.tool!=='image_generation') return false;
+  return calls.length===1 && isCompletedImageCall(calls[0]);
+}
 function splitOutput(value:unknown,plan:PulseToolDisclosure) {
   const output=list(value,{max:8}).filter(item=>item.type!=='reasoning');
   const messages=output.filter(item=>item.type==='message');
   // The provider can list a further call it never finished after the one we asked for.
   const calls=output.filter(item=>item.type!=='message'&&item.status!=='generating'&&item.status!=='in_progress');
-  // An image reply's message is discarded when the image call completed; it never changes the result.
-  if(plan.tool==='image_generation' && calls.length===1 && isCompletedImageCall(calls[0])) return {content:undefined,calls};
+  if(imageCallComplete(plan,calls)) return {content:undefined,calls};
   if(messages.length>1) invalid('output_items');
   const content=messages.length?assistantContent(messages[0]):undefined;
   return {content,calls};

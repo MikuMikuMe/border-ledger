@@ -22,6 +22,14 @@ export function withStage<T extends ToolFailure>(error:T,stage:string):T {
   Object.defineProperty(error,'stage',{value:stage,enumerable:false,configurable:true,writable:true});
   return error;
 }
+// Already-sanitized fields only: never the raw message, credential, prompt or body.
+export function logToolFailure(error:ToolFailure) {
+  const details=error.details;
+  const providerCode=details?.providerCode ?? '-';
+  const requestId=details?.requestId ?? '-';
+  const reason=details?.reason?'with_reason':'no_reason';
+  console.warn('pulse_tool_failure',error.code,providerCode,requestId,reason);
+}
 
 const codes=new Map<string,Code>([
   ['invalid_api_key','credentials'],['insufficient_quota','quota'],['billing_hard_limit_reached','quota'],
