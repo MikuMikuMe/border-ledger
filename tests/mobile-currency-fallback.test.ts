@@ -16,4 +16,14 @@ describe('currency name fallback',()=>{
   act(()=>tree.root.findByProps({accessibilityLabel:'Search currencies'}).props.onChangeText('euro'));
   expect(tree.root.findByProps({accessibilityLabel:'EUR'})).toBeTruthy();act(()=>tree.unmount());
  });
+ it('restricts the quick and search lists to the given codes',()=>{
+  let tree:any;act(()=>{tree=create(React.createElement(CurrencyPicker,{dark:false,accountCurrency:'CAD',codes:['cad',' usd '],value:'CAD',disabled:false,onChange:vi.fn()}));});
+  expect(tree.root.findByProps({accessibilityLabel:'USD'})).toBeTruthy();
+  expect(tree.root.findAllByProps({accessibilityLabel:'JPY'})).toHaveLength(0);
+  act(()=>tree.root.findByProps({accessibilityLabel:'More currencies'}).props.onPress());
+  act(()=>tree.root.findByProps({accessibilityLabel:'Search currencies'}).props.onChangeText('euro'));
+  expect(tree.root.findAllByProps({accessibilityLabel:'EUR'})).toHaveLength(0);
+  act(()=>tree.root.findByProps({accessibilityLabel:'Search currencies'}).props.onChangeText('dollar'));
+  expect(tree.root.findAllByProps({accessibilityLabel:'USD'}).length).toBeGreaterThan(0);act(()=>tree.unmount());
+ });
 });
