@@ -7,6 +7,7 @@ import {boundedText} from './ai-provider-response';
 import {ToolFailure,providerFailure} from './pulse-tool-error';
 
 type Fields=Record<string,unknown>;
+type BraceState={depth:number;inString:boolean;escaped:boolean;start:number;spans:{start:number;end:number}[]};
 type ReadContext={plan:PulseToolDisclosure;credential:string};
 type TextSpec={limit:number;credential:string};
 type EnvelopeSpec={limit:number;credential:string};
@@ -30,6 +31,12 @@ function plain(value:unknown,{limit,credential}:TextSpec) {
   if(typeof value!=='string' || value.length>limit) invalid();
   assertSafeText(value,credential);
   return value;
+}
+type PartSpan={offset:number;end:number};
+function spanInPart(entry:Fields,{offset,end}:PartSpan) {
+  if(typeof entry.start_index!=='number' || typeof entry.end_index!=='number') invalid();
+  if(entry.start_index<offset || entry.end_index>end) invalid();
+  return entry;
 }
 
 // OpenAI adds its own tracking tag to the addresses it cites.
@@ -89,6 +96,25 @@ function searchResult(call:Fields,content:Fields|undefined,{credential}:ReadCont
   return {tool:'web_search',...result} as const;
 }
 
+function remapped(item:Fields,offset:number) {
+  if(item.annotations===undefined) return [];
+  if(!Array.isArray(item.annotations)) invalid();
+  return item.annotations.map(entry=>{
+    const recordEntry=record(entry);
+    if(typeof recordEntry.start_index!=='number' || typeof recordEntry.end_index!=='number') invalid();
+    return {...recordEntry,start_index:recordEntry.start_index+offset,end_index:recordEntry.end_index+offset};
+  });
+}
+function joinedAnnotations(item:Fields,span:PartSpan) {
+  // A span must end inside the part that declared it.
+  return remapped(item,span.offset).map(entry=>spanInPart(entry,span));
+}
+function partText(item:Fields,offset:number,annotations:Fields[]) {
+  if(typeof item.text!=='string'||item.text.length>8192)invalid();
+  assertSafeText(item.text,'');
+  annotations.push(...joinedAnnotations(item,{offset,end:offset+item.text.length}));
+  return item.text;
+}
 function textParts(parts:Fields[]) {
   const texts=parts.filter(item=>item.type==='output_text');
   if(!texts.length){
@@ -96,34 +122,70 @@ function textParts(parts:Fields[]) {
     invalid();
   }
   if(texts.length===1) return texts[0];
-  const joined=texts.map(item=>{
-    if(typeof item.text!=='string'||item.text.length>8192)invalid();
-    assertSafeText(item.text,'');
-    return item.text;
-  }).join('');
-  return {type:'output_text',text:joined};
+  let joined='';
+  const annotations:Fields[]=[];
+  for(const item of texts) joined+=partText(item,joined.length,annotations);
+  return {type:'output_text',text:joined,annotations};
 }
 function assistantContent(message:Fields) {
   if(message.role!=='assistant' || message.status!=='completed') invalid();
   return textParts(list(message.content,{max:8}));
 }
+function quotedChar(ch:string,state:BraceState) {
+  if(state.escaped) state.escaped=false;
+  else if(ch==='\\') state.escaped=true;
+  else if(ch==='"') state.inString=false;
+}
+function openBrace(state:BraceState,index:number) {
+  if(state.depth===0) state.start=index;
+  state.depth+=1;
+}
+function closeBrace(state:BraceState,index:number) {
+  if(state.depth>0) state.depth-=1;
+  if(state.depth===0 && state.start>=0){ state.spans.push({start:state.start,end:index+1}); state.start=-1; }
+}
+function braceChar(ch:string,index:number,state:BraceState) {
+  if(state.inString) quotedChar(ch,state);
+  else if(ch==='"') state.inString=true;
+  else if(ch==='{') openBrace(state,index);
+  else if(ch==='}') closeBrace(state,index);
+}
+function objectBraces(text:string) {
+  const state:BraceState={depth:0,inString:false,escaped:false,start:-1,spans:[]};
+  for(let i=0;i<text.length;i++) braceChar(text[i],i,state);
+  return state.spans;
+}
+
 function presetText(content:Fields|undefined,credential:string) {
   if(content?.type!=='output_text') invalid();
   const text=plain(content.text,{limit:16384,credential});
-  const start=text.indexOf('{');
-  const end=text.lastIndexOf('}');
-  if(start<0 || end<start) invalid();
-  return text.slice(start,end+1);
+  const spans=objectBraces(text);
+  if(!spans.length) invalid();
+  const parsed:Fields[]=[];
+  for(const span of spans){
+    try { parsed.push(record(JSON.parse(text.slice(span.start,span.end)))); }
+    catch { /* a brace in prose is not the suggestion; keep scanning */ }
+  }
+  if(!parsed.length) invalid();
+  if(parsed.length!==1) invalid();
+  return parsed[0];
+}
+function reasonCut(value:string) {
+  const cut=value.slice(0,120);
+  return (/[\uD800-\uDBFF]$/.test(cut)?cut.slice(0,119):cut).trim();
+}
+function assertCleanReason(trimmed:string) {
+  if(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(trimmed))invalid();
+  if(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u.test(trimmed))invalid();
 }
 function preset(content:Fields|undefined,calls:Fields[],{credential}:ReadContext){
   if(calls.length)invalid();
-  const result=record(JSON.parse(presetText(content,credential)));
+  const result=presetText(content,credential);
   const key=plain(result.key,{limit:64,credential});
   if(!getSymbol(key))invalid();
   if(typeof result.reason!=='string')invalid();
-  if(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(result.reason))invalid();
-  const cut=result.reason.slice(0,120);
-  const trimmed=(/[\uD800-\uDBFF]$/.test(cut)?cut.slice(0,119):cut).trim();
+  const trimmed=reasonCut(result.reason);
+  assertCleanReason(trimmed);
   const reason=plain(trimmed,{limit:120,credential});
   if(!/\p{L}/u.test(reason))invalid();
   return {tool:'icon_suggestion',key,reason} as const;
