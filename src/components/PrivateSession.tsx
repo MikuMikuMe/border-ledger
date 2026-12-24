@@ -78,7 +78,9 @@ function SessionNotice({ notice }: { notice: string }) {
 }
 export function PrivateSession({ children }: { children: ReactNode }) {
   const session = useSyncExternalStore(ledgerSession.subscribe, ledgerSession.snapshot);
-  const api = useMemo(() => ledgerSession.bind(), [session.epoch]);
+  // `revision` changes after a successful retry so children depending on
+  // `ledgerApi` re-run their effects and reload the failed data.
+  const api = useMemo(() => ledgerSession.bind(), [session.epoch, session.revision]);
   const page = useRef<HTMLDivElement>(null);
   const held = useRef<Held | null>(null);
   useHeldFocusRestore(session.checking, session.epoch, held);
@@ -88,7 +90,7 @@ export function PrivateSession({ children }: { children: ReactNode }) {
     {session.checking && <CheckingNotice />}
     {!session.checking && session.notice && <SessionNotice notice={session.notice} />}
     <div ref={page} hidden={session.checking} inert={session.checking} aria-hidden={session.checking}>
-      <ApiContext.Provider key={session.epoch} value={api}>{children}</ApiContext.Provider>
+      <ApiContext.Provider key={`${session.epoch}:${session.revision}`} value={api}>{children}</ApiContext.Provider>
     </div>
   </>;
 }

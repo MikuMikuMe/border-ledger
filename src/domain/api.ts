@@ -13,13 +13,18 @@ export class LedgerApiError extends Error {
 }
 export type LedgerIdentity = Readonly<{ userId: string; ledgerId: string; session: string }>;
 export type LedgerApi = <T>(path: string, init?: RequestInit) => Promise<T>;
-export type SessionView = Readonly<{ epoch: number; identity: LedgerIdentity | null; error: string | null; checking: boolean; notice?: string | null }>;
+export type SessionView = Readonly<{ epoch: number; revision: number; identity: LedgerIdentity | null; error: string | null; checking: boolean; notice?: string | null }>;
 
 /** The database is briefly unavailable; the signed-in ledger and its data stay on screen. */
 export const LEDGER_UNAVAILABLE_MESSAGE = 'The ledger database is busy right now. Your data is safe. Try again shortly.';
 
 function isRetryableFailure(error: LedgerApiError): boolean {
   return error.retryable || error.code === 'ledger_unavailable' || error.status >= 500;
+}
+function isLedgerUnavailableResponse(response: Response, value: unknown): boolean {
+  if (response.status !== 503) return false;
+  const body = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return body.code === 'ledger_unavailable' || body.retryable === true || body.error === LEDGER_UNAVAILABLE_MESSAGE;
 }
 function isAccessDenied(error: LedgerApiError): boolean {
   if (error.status === 401) return true;
@@ -64,14 +69,14 @@ function setBodyContentType(headers: Headers, init: RequestInit): void {
 
 /** An API closure belongs to one mounted session, including work resumed after file IO. */
 export class LedgerSession {
-  private view: SessionView = { epoch: 0, identity: null, error: null, checking: false, notice: null };
+  private view: SessionView = { epoch: 0, revision: 0, identity: null, error: null, checking: false, notice: null };
   private verification: Promise<void> | null = null;
   private listeners = new Set<() => void>();
   snapshot = (): SessionView => this.view;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   invalidate(message: string | null = null): void {
     this.verification = null;
-    this.view = { epoch: this.view.epoch + 1, identity: null, error: message, checking: false, notice: null };
+    this.view = { epoch: this.view.epoch + 1, revision: this.view.revision + 1, identity: null, error: message, checking: false, notice: null };
     this.publish();
   }
   /** Keep the signed-in page and its data; only another owner or session clears it. */
@@ -99,7 +104,11 @@ export class LedgerSession {
   }
   private acceptIdentity(captured: SessionView, identity: LedgerIdentity): void {
     const epoch = sameIdentity(captured.identity, identity) ? captured.epoch : captured.epoch + 1;
-    this.view = { epoch, identity, error: null, checking: false, notice: epoch === captured.epoch ? this.view.notice : null };
+    // A successful revalidation clears a busy notice and bumps the revision so
+    // mounted pages re-run their effects against the fresh binding.
+    this.view = epoch === captured.epoch && this.view.notice !== null
+      ? { epoch, revision: this.view.revision + 1, identity, error: null, checking: false, notice: null }
+      : { epoch, revision: this.view.revision, identity, error: null, checking: false, notice: epoch === captured.epoch ? this.view.notice : null };
     this.publish();
   }
   private async revalidate(captured: SessionView): Promise<void> {
@@ -139,6 +148,12 @@ export class LedgerSession {
       const value = await payload(response);
       if (this.verification) await this.verification;
       this.assertCurrent(captured);
+      // A busy-database 503 may arrive without identity headers (the identity
+      // lookup itself failed). It must not read as a session change.
+      if (isLedgerUnavailableResponse(response, value)) {
+        this.assertSuccessful(response, value);
+        throw apiFailure(response, value);
+      }
       if (!sameIdentity(captured.identity, responseIdentity(response))) {
         this.invalidate('Your session changed. Sign in again.');
         throw new LedgerApiError(409, 'Your session changed. Sign in again.', 'session_changed');

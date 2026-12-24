@@ -100,6 +100,14 @@ export async function resolveLedgerContext(db: D1Database, identity: VerifiedIde
  * 3. Otherwise fail closed with LedgerAccessError ("Access is not enabled")
  *    and create nothing. Disabled allowlist users are fail-closed.
  *
+ * Trade-off: every request with an email claim pays one extra
+ * `ledger_email_allowlist` read even when the exact binding is already
+ * active. Skipping it would save that read but break the guarantee that an
+ * exact binding pointing at a different user than the allowlist row fails
+ * closed (case 1), so the read stays. Combining both lookups into one
+ * statement would also work but needs care with D1 statement shapes; the
+ * two-indexed-read cost is accepted here over weakening precedence.
+ *
  * Only callers that verified the JWT (see worker/index.ts accessIdentity and
  * the native approval path) may supply email; never use request headers.
  */
@@ -192,11 +200,16 @@ export class LedgerUnavailableError extends Error {
 // unavailable/busy..." message is deliberately NOT matched here: unrelated
 // route SQL failures must stay 500 temporarily_unavailable, not be
 // reclassified as a busy ledger (see tests/tenant-devices.test.ts).
+// D1_ERROR outage strings (network/connection lost, internal error,
+// timeout/overloaded) are included narrowly: they are D1 availability
+// failures on the identity lookup, not access denials. Arbitrary errors
+// still fall through to LedgerAccessError on identity reads.
 const LEDGER_UNAVAILABLE_PATTERNS = [
   /exceeded D1'?s (?:free tier )?daily (?:row (?:read|write)|reads?|writes?) limit/i,
   /exceeded D1 (?:free tier )?daily (?:row (?:read|write)|reads?|writes?) limit/i,
   /\bD1\b[^\n]{0,120}\b(?:quota|limit exceeded|overload|timed out|timeout|temporarily unavailable)\b/i,
   /\bD1_(?:ERROR|QUOTA)[^\n]{0,120}\b(?:quota|limit exceeded|overload|timed out|timeout|temporarily unavailable|daily (?:row )?(?:read|write) limit)\b/i,
+  /\bD1_ERROR\b[^\n]{0,120}\b(?:network|connection|timed out|timeout|overload|overloaded|internal error)\b/i,
   /SQLITE_(?:BUSY|FULL|IOERR|NOMEM|READONLY|CANTOPEN)\b/,
 ] as const;
 

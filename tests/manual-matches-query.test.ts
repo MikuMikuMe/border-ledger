@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSqliteD1Fixture } from './helpers/sqlite-d1';
-import { listManualMatches } from '../worker/manual-transactions';
+import { listManualMatches, manualMatchesStatement } from '../worker/manual-transactions';
 import { manualMatchPredicate } from '../worker/manual-match-predicate';
 import type { D1Database } from '../worker/db-types';
 
@@ -112,22 +112,10 @@ describe('manual matches query equivalence', () => {
       expect(indexes).toContain('manual_matches_bank_candidates');
       expect(indexes).toContain('manual_matches_manual_order');
       expect(indexes).toContain('annotation_latest_lookup');
-      const matchCondition = manualMatchPredicate();
-      const plan = (await fixture.db.prepare(`EXPLAIN QUERY PLAN WITH manual_rows AS MATERIALIZED (
-          SELECT * FROM effective_transactions WHERE ledger_id=? AND source='manual'
-        ), bank_rows AS MATERIALIZED (
-          SELECT * FROM effective_transactions WHERE ledger_id=? AND source IN ('statement','plaid','lunchflow') AND status='confirmed'
-        )
-        SELECT * FROM (
-          SELECT m.id AS manualId,b.id AS bankId FROM manual_rows m JOIN bank_rows b ON b.ledger_id=m.ledger_id AND b.account_id=m.account_id
-          LEFT JOIN manual_transaction_matches d ON d.ledger_id=m.ledger_id AND d.manual_id=m.id AND d.bank_id=b.id
-          WHERE (${matchCondition})
-          UNION
-          SELECT m.id AS manualId,b.id AS bankId FROM manual_transaction_matches d
-          JOIN manual_rows m ON m.ledger_id=d.ledger_id AND m.id=d.manual_id
-          JOIN bank_rows b ON b.ledger_id=d.ledger_id AND b.id=d.bank_id
-          WHERE d.ledger_id=?
-        ) ORDER BY manualId,bankId LIMIT 200 OFFSET ?`).bind('personal', 'personal', 'personal', 0).all<{ detail: string }>()).results.map((row) => row.detail).join('\n');
+      // Run the plan on the exact production statement/binds so this test
+      // tracks the real query instead of a hand-copied approximation.
+      const { sql, binds } = manualMatchesStatement('personal', 0);
+      const plan = (await fixture.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...binds).all<{ detail: string }>()).results.map((row) => row.detail).join('\n');
       expect(plan).toContain('manual_matches_bank_candidates');
       expect(plan).toContain('annotation_latest_lookup');
       expect(plan).not.toContain('SCAN t\n');

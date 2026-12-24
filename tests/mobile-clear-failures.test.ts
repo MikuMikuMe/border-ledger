@@ -88,16 +88,38 @@ describe('mobile manual matches clear failures',()=>{
     unmount();
   });
 
-  it('shares one in-flight matches load across concurrent triggers',async()=>{
+  it('shares one in-flight matches load across concurrent reads',async()=>{
     let release!:()=>void;
     native.matchesImpl.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(JSON.stringify({matches:[]}));native.matchesCalls++;}));
-    let tree:any;
-    await act(async()=>{tree=create(element(false));});
-    // A second mount trigger while the first load is still in flight must not
-    // issue a second native read.
-    await act(async()=>{for(const listener of native.changedListeners)listener({sequence:2});release();});
+    let first:any,second:any;
+    await act(async()=>{first=create(element(false));});
+    // A genuinely concurrent second read (a second surface mounting while the
+    // first load is still in flight) must share the same native call.
+    await act(async()=>{
+      second=create(element(false));
+      release();
+    });
     await settle();
     expect(native.matchesCalls).toBe(1);
+    act(()=>first.unmount());
+    act(()=>second.unmount());
+  });
+
+  it('refetches matches after a failed shared load so Retry recovers',async()=>{
+    const busyError=Object.assign(new Error('ledger_unavailable'),{code:'ledger_unavailable'});
+    native.matchesImpl.mockImplementationOnce(async()=>{native.matchesCalls++;throw busyError;});
+    let tree:any;
+    await act(async()=>{tree=create(element(false));});
+    await settle();
+    expect(native.matchesCalls).toBe(1);
+    expectBusyCopy(JSON.stringify(tree.toJSON()));
+    // Retry (the Refresh action) must issue a fresh native read, not replay
+    // the rejected shared promise.
+    const pressable=tree.root.findAllByType('Pressable').find((node:any)=>String(node.props.accessibilityLabel??'')==='Refresh manual transaction status');
+    expect(pressable).toBeTruthy();
+    await act(async()=>{ pressable.props.onPress(); });
+    await settle();
+    expect(native.matchesCalls).toBe(2);
     act(()=>tree.unmount());
   });
 

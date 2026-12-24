@@ -9,6 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,6 +42,32 @@ class ClearFailureApiTest {
     @Test fun other403KeepsSessionAsRequestRejected() = runTest {
         val api = apiReturning(403, """{"error":"A same-origin request is required.","code":"forbidden"}""")
         assertTrue(runCatching { api.matches(0) }.exceptionOrNull() is BudgetRequestRejected)
+    }
+
+    @Test fun nonLedgerTransportFailuresDoNotBecomeTheLedgerBusyMessage() {
+        assertNull(bridgeFailureMessageFor(TransportFailure.Unavailable))
+        assertNull(bridgeFailureMessageFor(TransportFailure.Retryable))
+        assertNull(bridgeFailureMessageFor(TransportFailure.Offline))
+        assertNull(bridgeFailureMessageFor(TransportFailure.Unauthorized))
+    }
+
+    @Test fun unrelated503DoesNotBecomeLedgerUnavailable() = runTest {
+        val api = apiReturning(503, """{"error":"configuration","code":"configuration"}""")
+        val failure = runCatching { api.matches(0) }.exceptionOrNull()
+        assertTrue(failure is TransportFailure.Retryable)
+        org.junit.Assert.assertNull(bridgeFailureMessageFor(failure as Exception))
+    }
+
+    @Test fun unrelated500DoesNotBecomeLedgerUnavailable() = runTest {
+        val api = apiReturning(500, """{"error":"Plaid rejected the request.","code":"PLAID_REQUEST_FAILED"}""")
+        val failure = runCatching { api.matches(0) }.exceptionOrNull()
+        assertTrue(failure is TransportFailure.Retryable)
+    }
+
+    @Test fun ledgerUnavailableByCodeOnlyStillMapsToBusy() = runTest {
+        val api = apiReturning(503, """{"error":"busy","code":"ledger_unavailable","retryable":true}""")
+        val failure = runCatching { api.matches(0) }.exceptionOrNull()
+        assertTrue(failure is LedgerUnavailable)
     }
 
     @Test fun concurrentIdenticalMatchesShareOneRequestAndSequentialCallsRefetch() = runTest {

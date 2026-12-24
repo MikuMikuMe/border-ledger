@@ -299,7 +299,7 @@ it('narrows ledger dates inclusively, preserves search and restores dates and pa
 
 it('keeps the report day and account scope through midnight, wider dates, clear and filtered export', async () => {
   const snapshot = vi.spyOn(ledgerSession, 'snapshot').mockReturnValue({
-    epoch: 1, checking: false, error: null, identity: {userId: march.ownerId, ledgerId: march.ledgerId, session: 'test'},
+    epoch: 1, revision: 0, checking: false, error: null, identity: {userId: march.ownerId, ledgerId: march.ledgerId, session: 'test'},
   });
   const rail: Transaction = {...transactions[0], id:'rail', merchant:'rail', accountId:march.accountIds[0],
     amountMinor:-18000, category:'Travel', editRevision:2, annotationRevision:1, date:'2026-03-08',
@@ -320,7 +320,7 @@ it('keeps the report day and account scope through midnight, wider dates, clear 
     act(() => button('Export filtered records')!.click());
     expect(onExport.mock.calls[0][0]!(items)).toEqual([rail]);
     chooseAccount(rail.accountId);
-    snapshot.mockReturnValue({epoch:2, checking:false, error:null, identity:{userId:'other',ledgerId:march.ledgerId,session:'other'}});
+    snapshot.mockReturnValue({epoch:2, revision:0, checking:false, error:null, identity:{userId:'other',ledgerId:march.ledgerId,session:'other'}});
     await show('owner-change');
     expect(records()).toHaveLength(0);
     expect(accountField()).toBeNull();

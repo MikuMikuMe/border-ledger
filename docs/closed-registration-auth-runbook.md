@@ -4,7 +4,7 @@ The closed-registration runtime now scopes financial routes, providers, queues a
 
 ## Identity enrollment
 
-The server resolves only the exact verified Access issuer and subject in `user_identities`. Email addresses and `MOBILE_APPROVED_ACCESS_SUBJECTS` are not enrollment credentials. Unknown or disabled identities receive `Access is not enabled`. There is no registration endpoint. `LEDGER_API_KEY` no longer grants web data access.
+The server resolves the exact verified Access issuer and subject in `user_identities`. An email address is never an enrollment credential by itself, and `MOBILE_APPROVED_ACCESS_SUBJECTS` is not one either: only a verified Access JWT email matching an operator-created `ledger_email_allowlist` row enrolls that subject, and only to the pre-provisioned user/ledger named by that row (see the email allowlist section below). Unknown or disabled identities receive `Access is not enabled`. There is no registration endpoint. `LEDGER_API_KEY` no longer grants web data access.
 
 The issuer and audience still must be configured and verified cryptographically. Operator provisioning must independently establish that a subject belongs to the intended owner. Never obtain identity claims from unverified client headers or a submitted email address.
 

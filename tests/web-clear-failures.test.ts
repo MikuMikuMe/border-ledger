@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react';
+import { act, createElement, useEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LedgerSession, type SessionView } from '../src/domain/api';
+import { useLedgerApi } from '../src/components/PrivateSession';
 import { PrivateSession } from '../src/components/PrivateSession';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,6 +19,10 @@ function identifiedError(status: number, body: unknown) {
 }
 function unavailableError() {
   return identifiedError(503, { error: BUSY, code: 'ledger_unavailable', retryable: true });
+}
+/** The real worker's 503 from identity resolution carries no identity headers. */
+function headerlessUnavailableError() {
+  return new Response(JSON.stringify({ error: BUSY, code: 'ledger_unavailable', retryable: true }), { status: 503 });
 }
 
 let root: Root | undefined;
@@ -43,24 +48,56 @@ async function signedIn() {
   return { fetcher, api: session.bind() };
 }
 
+function expectSessionKeptAfterBusy(invalidate: ReturnType<typeof vi.spyOn>, epoch: number) {
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(session!.snapshot().identity).toEqual({ userId: 'a', ledgerId: 'a-ledger', session: 'a-session' });
+  expect(session!.snapshot().epoch).toBe(epoch);
+  expect(session!.snapshot().notice).toContain(BUSY);
+  expect(session!.snapshot().notice).not.toContain('Access is not enabled');
+  expect(session!.snapshot().error).toBeNull();
+}
+
 describe('web clear failures', () => {
-  it('keeps the session on a retryable 503 from /api/accounts and records a visible notice', async () => {
+  it.each([
+    ['retryable 503 from /api/accounts', () => unavailableError()],
+    ['headerless real-worker 503 from a page request', () => headerlessUnavailableError()],
+  ])('keeps the session on a %s and records a visible notice', async (_label, makeError) => {
     const { fetcher, api } = await signedIn();
     const invalidate = vi.spyOn(session!, 'invalidate');
     const epoch = session!.snapshot().epoch;
-    fetcher.mockResolvedValueOnce(unavailableError());
+    fetcher.mockResolvedValueOnce(makeError());
     await expect(api('/api/accounts')).rejects.toMatchObject({
       status: 503,
       code: 'ledger_unavailable',
       retryable: true,
       message: BUSY,
     });
-    expect(invalidate).not.toHaveBeenCalled();
-    expect(session!.snapshot().identity).toEqual({ userId: 'a', ledgerId: 'a-ledger', session: 'a-session' });
-    expect(session!.snapshot().epoch).toBe(epoch);
-    expect(session!.snapshot().notice).toContain(BUSY);
-    expect(session!.snapshot().notice).not.toContain('Access is not enabled');
-    expect(session!.snapshot().error).toBeNull();
+    expectSessionKeptAfterBusy(invalidate, epoch);
+  });
+
+  it('keeps the session on a headerless real-worker 503 from bootstrap', async () => {
+    const { fetcher } = await signedIn();
+    const invalidate = vi.spyOn(session!, 'invalidate');
+    const epoch = session!.snapshot().epoch;
+    fetcher.mockResolvedValueOnce(headerlessUnavailableError());
+    await session!.bootstrap();
+    expectSessionKeptAfterBusy(invalidate, epoch);
+  });
+
+  it('clears the notice and bumps the revision after a successful retry', async () => {
+    const { fetcher, api } = await signedIn();
+    fetcher.mockResolvedValueOnce(headerlessUnavailableError());
+    await expect(api('/api/accounts')).rejects.toMatchObject({ status: 503 });
+    expect(session!.snapshot().notice).toBe(BUSY);
+    const revisionBeforeRetry = session!.snapshot().revision;
+    fetcher.mockResolvedValueOnce(identified());
+    await session!.bootstrap();
+    expect(session!.snapshot().identity).not.toBeNull();
+    expect(session!.snapshot().notice).toBeNull();
+    expect(session!.snapshot().revision).toBeGreaterThan(revisionBeforeRetry);
+    const freshApi = session!.bind();
+    fetcher.mockResolvedValueOnce(identified({ accounts: [] }));
+    await expect(freshApi('/api/accounts')).resolves.toEqual({ accounts: [] });
   });
 
   it('keeps the session on a plain 500 and records the busy message', async () => {
@@ -115,14 +152,12 @@ describe('web clear failures', () => {
 
   it('bootstrap on 503 shows the busy reason without invalidating an existing identity', async () => {
     const { fetcher } = await signedIn();
+    const invalidate = vi.spyOn(session!, 'invalidate');
     const epoch = session!.snapshot().epoch;
     fetcher.mockResolvedValueOnce(unavailableError());
     await session!.bootstrap();
-    expect(session!.snapshot().identity).toEqual({ userId: 'a', ledgerId: 'a-ledger', session: 'a-session' });
-    expect(session!.snapshot().epoch).toBe(epoch);
+    expectSessionKeptAfterBusy(invalidate, epoch);
     expect(session!.snapshot().checking).toBe(false);
-    expect(session!.snapshot().error).toBeNull();
-    expect(session!.snapshot().notice).toBe(BUSY);
   });
 
   it('bootstrap on 503 with no identity keeps the busy reason as the entry error', async () => {
@@ -163,5 +198,55 @@ describe('web clear failures', () => {
     expect(retry).toBeTruthy();
     expect(api).toBeTypeOf('function');
     void (undefined satisfies SessionView | undefined);
+  });
+
+  function PageData() {
+    const api = useLedgerApi();
+    const [data, setData] = useState<string | null>(null);
+    useEffect(() => {
+      let live = true;
+      void api<{ accounts: Array<{ id: string }> }>('/api/accounts')
+        .then((value) => { if (live) setData(value.accounts[0]?.id ?? null); })
+        .catch(() => { /* the session notice carries the busy reason */ });
+      return () => { live = false; };
+    }, [api]);
+    return createElement('div', { id: 'page-data' }, data ?? 'no data yet');
+  }
+
+  it('Retry reloads the failed page data and clears the notice', async () => {
+    const { ledgerSession } = await import('../src/domain/api');
+    session = ledgerSession;
+    const url = (input: unknown) => String(input);
+    let accountsCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
+      if (url(input).endsWith('/api/session')) return identified();
+      if (url(input).endsWith('/api/accounts')) {
+        accountsCalls += 1;
+        return accountsCalls === 1 ? headerlessUnavailableError() : identified({ accounts: [{ id: 'acct-1' }] });
+      }
+      return identified();
+    });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      ledgerSession.invalidate();
+      await ledgerSession.bootstrap();
+    });
+    await act(async () => {
+      root!.render(createElement(PrivateSession, null, createElement(PageData)));
+    });
+    expect(host.querySelector('#page-data')?.textContent).toBe('no data yet');
+    expect(host.textContent).toContain(BUSY);
+    expect(accountsCalls).toBe(1);
+    expect(ledgerSession.snapshot().identity).not.toBeNull();
+    const retry = [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry loading data');
+    expect(retry).toBeTruthy();
+    await act(async () => { retry!.click(); });
+    await act(async () => { await ledgerSession.bootstrap(); });
+    expect(ledgerSession.snapshot().notice).toBeNull();
+    expect(accountsCalls).toBe(2);
+    expect(host.querySelector('#page-data')?.textContent).toBe('acct-1');
+    expect(host.textContent).not.toContain(BUSY);
   });
 });

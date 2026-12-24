@@ -5,26 +5,26 @@ import { ClientRequest } from './helpers/client-request';
 import { handleMobileRequest } from '../worker/mobile';
 import { createSqliteD1Fixture } from './helpers/sqlite-d1';
 import { createOpaqueCredential, hashSecret, resolveMobileIdentity, activeMobileLedger } from '../worker/mobile-auth';
-import { resolveLedgerContext, LedgerAccessError, LedgerUnavailableError } from '../worker/tenant-context';
+import { resolveLedgerContext, isLedgerUnavailableError, LedgerAccessError, LedgerUnavailableError } from '../worker/tenant-context';
 import type { D1Database, D1Statement } from '../worker/db-types';
 
 const D1_QUOTA_MESSAGE = "Your account has exceeded D1's free tier daily row read limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue.";
 
 // Wraps the real SQLite-backed D1 fixture and rejects prepares whose SQL
-// contains `needle` with the live D1 quota error. All other queries run for real.
-function unavailableDb(real: D1Database, needle: string): D1Database {
+// contains `needle` with `message`. All other queries run for real.
+function unavailableDb(real: D1Database, needle: string, message = D1_QUOTA_MESSAGE): D1Database {
   const wrap = (statement: D1Statement, sql: string): D1Statement => ({
     bind(...values: unknown[]) { return wrap(statement.bind(...values), sql); },
     all<T = Record<string, unknown>>() {
-      if (sql.includes(needle)) return Promise.reject(new Error(D1_QUOTA_MESSAGE));
+      if (sql.includes(needle)) return Promise.reject(new Error(message));
       return statement.all<T>();
     },
     first<T = Record<string, unknown>>(column?: string) {
-      if (sql.includes(needle)) return Promise.reject(new Error(D1_QUOTA_MESSAGE));
+      if (sql.includes(needle)) return Promise.reject(new Error(message));
       return statement.first<T>(column);
     },
     run() {
-      if (sql.includes(needle)) return Promise.reject(new Error(D1_QUOTA_MESSAGE));
+      if (sql.includes(needle)) return Promise.reject(new Error(message));
       return statement.run();
     },
   });
@@ -86,13 +86,16 @@ describe('D1 quota failures surface as ledger_unavailable, not access denial', (
     } finally { fixture.close(); }
   });
 
-  it('maps a D1 quota rejection on GET /api/accounts to 503 ledger_unavailable', async () => {
+  it.each([
+    ['quota rejection on GET /api/accounts', '/api/accounts', undefined],
+    ['network outage on GET /api/session', '/api/session', 'D1_ERROR: network connection lost'],
+  ] as const)('maps a D1 %s to 503 ledger_unavailable', async (_label, path, message) => {
     const fixture = createSqliteD1Fixture();
     try {
       await provisionWebOwner(fixture.db);
-      const db = unavailableDb(fixture.db, 'user_identities');
+      const db = unavailableDb(fixture.db, 'user_identities', message);
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      const response = await worker.fetch(new Request('https://pf.example.com/api/accounts', { headers: VERIFIED_WEB_HEADERS }), webEnv(db));
+      const response = await worker.fetch(new Request(`https://pf.example.com${path}`, { headers: VERIFIED_WEB_HEADERS }), webEnv(db));
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ code: 'ledger_unavailable', retryable: true });
     } finally { fixture.close(); }
@@ -188,6 +191,21 @@ describe('D1 quota failures surface as ledger_unavailable, not access denial', (
       expect(body).toMatchObject({ code: 'ledger_unavailable', retryable: true });
       expect(body.error).toBe('The ledger database is busy right now. Your data is safe. Try again shortly.');
     } finally { fixture.close(); }
+  });
+
+  it('classifies D1_ERROR network/internal/timeout outage strings as ledger_unavailable', () => {
+    for (const message of [
+      'D1_ERROR: network connection lost',
+      'D1_ERROR: internal error',
+      'D1_ERROR: request timed out',
+      'D1_ERROR: database is overloaded',
+      'D1_ERROR: connection timeout',
+    ]) {
+      expect(isLedgerUnavailableError(new Error(message))).toBe(true);
+    }
+    // Unrelated errors must stay non-busy so they do not become a false 503.
+    expect(isLedgerUnavailableError(new Error('UNIQUE constraint failed: users.id'))).toBe(false);
+    expect(isLedgerUnavailableError(new Error('syntax error near "SELECT"'))).toBe(false);
   });
 
   it('maps a route-level D1 quota failure on a mobile route to 503 ledger_unavailable', async () => {

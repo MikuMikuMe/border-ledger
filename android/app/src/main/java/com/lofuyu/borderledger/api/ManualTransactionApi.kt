@@ -24,8 +24,6 @@ internal fun ledgerUnavailableFailureOrNull(error: Throwable): Boolean = error i
 
 internal fun bridgeFailureMessageFor(error: Exception): String? = when (error) {
     is LedgerUnavailable -> "ledger_unavailable|The ledger database is busy right now. Your data is safe. Try again shortly."
-    is TransportFailure.Retryable -> "ledger_unavailable|The ledger database is busy right now. Your data is safe. Try again shortly."
-    is TransportFailure.Unavailable -> "ledger_unavailable|The ledger database is busy right now. Your data is safe. Try again shortly."
     else -> null
 }
 
@@ -137,7 +135,10 @@ private class ErrorBody(body: JSONObject?) {
         ?: body?.optString("message")?.takeIf { it.isNotBlank() }
     private val retryable = body?.opt("retryable") as? Boolean
 
-    fun isBusy(status: HttpStatusCode): Boolean = status.code == 503 || code == "ledger_unavailable" || retryable == true
+    fun isBusy(status: HttpStatusCode): Boolean =
+        code == "ledger_unavailable" ||
+        message == "The ledger database is busy right now. Your data is safe. Try again shortly." ||
+        (status.code == 503 && (code == "ledger_unavailable" || retryable == true))
 
     fun forbiddenFailure(): Exception =
         if (code == "access_not_enabled" || message == "Access is not enabled") TransportFailure.Unauthorized
@@ -154,7 +155,7 @@ private fun failureFor(response: ApiResponse): Exception {
         status.code == 403 -> failure.forbiddenFailure()
         status.code == 400 || status.code == 404 -> com.lofuyu.borderledger.budget.BudgetRequestRejected()
         status.code == 409 -> com.lofuyu.borderledger.budget.BudgetRevisionConflict()
-        status.code >= 500 -> LedgerUnavailable()
+        status.code >= 500 -> TransportFailure.Retryable
         else -> TransportFailure.Retryable
     }
 }
