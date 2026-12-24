@@ -36,9 +36,9 @@ const year=/^(?:19|20)\d\d$/;
 // Words that say a number counts things, not money.
 const countable=/^(?:days?|weeks?|months?|years?|times?|hours?|minutes?|seconds?|items?|things?|purchases?|payments?|transactions?|bills?|coffees?|cups?|people|persons?|children|kids?|adults?|jours?|semaines?|mois|ans|ann[ée]es?|heures?|minutes?|secondes?|articles?|achats?|paiements?|transactions?|ca[ff]és?|tasses?|personnes?|enfants?|adultes?|fois|factures?|d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?|veces|horas?|minutos?|segundos?|art[íi]culos?|compras?|pagos?|transaccion(?:e?s)?|transacci[oó]n(?:es)?|facturas?|caf[eé]s?|tazas?|personas?|ni[ñn]os?|adultos?|小時|小时|分鐘|分钟|星期|個月|个月|週間|ヶ月|ヵ月|ケ月|カ月|か月|個|次|天|年|月|張|张|份|台|件|人|日|週|周|杯|本|回|時間|分|秒|枚|瓶|条|條|碗|冊|册|岁|歳|歲|页|頁|个)(?=$|[^\p{L}])/iu;
 // A counter may be followed by the counted thing, as in 个面包, 3 张票, 3 台电脑 or 3 時間前にコーヒーを買った.
-const attachedCount=/^(?:个|個|次|份|杯|本|回|件|瓶|条|條|碗|冊|册|页|頁|張|张|枚|台|天|年|日|週|周|月|個月|个月|時間|週間|ヶ月|ヵ月|ケ月|カ月|か月|小時|小时|分鐘|分钟|分間|秒間|分|秒|歲|岁|歳|人|名|位)/u;
+const attachedCount=/^(?:个|個|次|份|杯|本|回|件|瓶|条|條|碗|冊|册|页|頁|張|张|枚|台|天|年|日(?:間|间|前|後|后)|週|周|星期|月|個月|个月|時間|週間|ヶ月|ヵ月|ケ月|カ月|か月|小時|小时|(?:分|秒)(?:鐘|钟|間|间|前|後|后)|歲|岁|歳|人|名|位)/u;
 // Currency names that start with a counter letter (台币, 人民币, 日圆): never a count.
-const currencyWord=/^(?:台币|台幣|台元|人民币|人民幣|人民元|日元|日圆|日圓|円|元|块|塊|刀|币|幣)/u;
+const currencyWord=/^(?:台币|台幣|台元|人民币|人民幣|人民元|日币|日幣|人币|人幣|日元|日圆|日圓|円|元|块|塊|刀|币|幣)/u;
 // Nouns that start with a counter letter (日本, 本人, 月給, 年収, 月底, 台北): never a count.
 const counterNoun=/^(?:日本|本人|月給|月给|年収|年收|月薪|年度|年底|年薪|月內|月内|月底|名古屋|台北|台股|台風|台风|人數|人数|日記|日记)/u;
 function countLabel(word:string){
