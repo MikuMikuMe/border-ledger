@@ -171,7 +171,7 @@ function housekeepingCopy(locale:Locale){
 
 type Option={label:string;run():unknown;primary?:boolean;disabled?:boolean;checked?:boolean;key?:string};
 
-type BrowseRow=Option&{meta?:string;checked?:boolean;note?:string;proposalId?:string;operationId?:string;longPress?:()=>void};
+type BrowseRow=Option&{meta?:string;metaValue?:string;checked?:boolean;note?:string;proposalId?:string;operationId?:string;longPress?:()=>void};
 
 function proposalMeta(session:HousekeepingSession,copy:Copy,proposal:HousekeepingProposal){
   const first=proposal.rows[0];
@@ -202,20 +202,27 @@ function listBrowseRows(session:HousekeepingSession,copy:ReturnType<typeof house
 function historyEntryRun(session:HousekeepingSession,item:ReviewHistory){
   return ()=>{ if(session.selecting)session.toggleHistory(item); else session.select(item.disclosure.proposal,item); };
 }
+function historyRowMeta(session:HousekeepingSession,copy:Copy,item:ReviewHistory,undoable:boolean){
+  const meta=proposalMeta(session,copy,item.disclosure.proposal);
+  return {meta:undoable?meta:undefined,metaValue:undoable&&item.undoneAt===null?meta:undefined};
+}
+function historyRowChecked(session:HousekeepingSession,item:ReviewHistory){
+  return session.selecting&&item.undoneAt===null?session.undoChosen.has(item.operationId):undefined;
+}
+function historyRow(session:HousekeepingSession,copy:ReturnType<typeof housekeepingCopy>,item:ReviewHistory,undoable:boolean):BrowseRow{
+  return {
+    key:item.operationId,label:copy.entry(item),
+    ...historyRowMeta(session,copy,item,undoable),
+    checked:historyRowChecked(session,item),
+    note:session.selecting&&session.isHistoryBlocked(item)?copy.t('alreadySelected'):'',
+    operationId:item.operationId,
+    run:historyEntryRun(session,item),
+    longPress:item.undoneAt===null?()=>session.startUndoSelecting(item):undefined,
+  };
+}
 function historyRows(session:HousekeepingSession,copy:ReturnType<typeof housekeepingCopy>):BrowseRow[]{
   const undoable=session.undoableHistory.length>=2;
-  const records:BrowseRow[]=session.history.map(item=>{
-    const blocked=session.isHistoryBlocked(item);
-    return {
-      key:item.operationId,label:copy.entry(item),
-      meta:undoable?proposalMeta(session,copy,item.disclosure.proposal):undefined,
-      checked:session.selecting&&item.undoneAt===null?session.undoChosen.has(item.operationId):undefined,
-      note:session.selecting&&blocked?copy.t('alreadySelected'):'',
-      operationId:item.operationId,
-      run:historyEntryRun(session,item),
-      longPress:item.undoneAt===null?()=>session.startUndoSelecting(item):undefined,
-    };
-  });
+  const records:BrowseRow[]=session.history.map(item=>historyRow(session,copy,item,undoable));
   if(session.more)records.push({label:copy.t('more'),meta:undefined,run:()=>session.load('history',true)});
   return records;
 }
