@@ -17,7 +17,7 @@ import type {PlanDraft} from '../../native/specs/NativeRecurring';
 
 export type PlanAccount={id:string;displayName:string;currencies:string[]};
 export type PlanEditorDraft=Omit<PlanDraft,'amountMinor'>&{amount:string};
-export type PlanEditorProps={dark:boolean;draft:PlanEditorDraft;accounts:PlanAccount[];editing:boolean;busy:boolean;saving?:boolean;onChange(value:PlanEditorDraft):void;onSave():void;onClose():void;feedback?:React.ReactNode};
+export type PlanEditorProps={dark:boolean;draft:PlanEditorDraft;accounts:PlanAccount[];editing:boolean;busy:boolean;saving?:boolean;amountError?:boolean;onChange(value:PlanEditorDraft):void;onSave():void;onClose():void;feedback?:React.ReactNode};
 
 type Step='draft'|'account'|'currency';
 
@@ -45,9 +45,9 @@ function PlanDateChip({dark,draft,disabled,onChange}:{dark:boolean;draft:PlanEdi
   </>;
 }
 
-function usePlanAmountFocus(editing:boolean){
+type FocusRef=React.RefObject<boolean>;
+function usePlanAmountFocus(pending:FocusRef){
   const input=useRef<React.ComponentRef<typeof TextInput>>(null);
-  const pending=useRef(!editing);
   const [focused,setFocused]=useState(false);
   const onLayout=(event?:LayoutChangeEvent)=>{
     if(!pending.current)return;
@@ -57,9 +57,9 @@ function usePlanAmountFocus(editing:boolean){
   return {input,onLayout,focused,setFocused};
 }
 
-function PlanAmount({dark,draft,editing,disabled,amountError,onChange,onStep}:{dark:boolean;draft:PlanEditorDraft;editing:boolean;disabled:boolean;amountError:boolean;onChange(value:Partial<PlanEditorDraft>):void;onStep(step:Step):void}){
+function PlanAmount({dark,draft,disabled,amountError,pendingFocus,onChange,onStep}:{dark:boolean;draft:PlanEditorDraft;disabled:boolean;amountError:boolean;pendingFocus:FocusRef;onChange(value:Partial<PlanEditorDraft>):void;onStep(step:Step):void}){
   const {t}=useMobileLanguage(),colors=palette(dark);
-  const amount=usePlanAmountFocus(editing);
+  const amount=usePlanAmountFocus(pendingFocus);
   return <View style={{gap:8,paddingBottom:12}}>
     <PlanDateChip dark={dark} draft={draft} disabled={disabled} onChange={onChange}/>
     <TextInput ref={amount.input} onLayout={amount.onLayout} accessibilityLabel={t('Amount')} value={draft.amount} editable={!disabled} onChangeText={value=>onChange({amount:typedAmount(value,draft.currency)})}
@@ -109,11 +109,10 @@ function PlanDirectionDetails({dark,draft,disabled,onChange}:{dark:boolean;draft
   </View>;
 }
 
-function PlanDirectionLine({dark,draft,disabled,onChange}:{dark:boolean;draft:PlanEditorDraft;disabled:boolean;onChange(value:Partial<PlanEditorDraft>):void}){
+function PlanDirectionLine({dark,draft,disabled,expanded,toggle,onChange}:{dark:boolean;draft:PlanEditorDraft;disabled:boolean;expanded:boolean;toggle():void;onChange(value:Partial<PlanEditorDraft>):void}){
   const {t}=useMobileLanguage();
-  const [expanded,setExpanded]=useState(draft.endDate!==null);
   const directionName=draft.direction==='income'?t('Income'):t('Expense');
-  return <><EntryLine dark={dark} label={t('Direction')}><LineValue dark={dark} label={t('Direction')} value={directionName} text={directionName} icon="down" expanded={expanded} disabled={disabled} onPress={()=>setExpanded(!expanded)}/></EntryLine>
+  return <><EntryLine dark={dark} label={t('Direction')}><LineValue dark={dark} label={t('Direction')} value={directionName} text={directionName} icon="down" expanded={expanded} disabled={disabled} onPress={toggle}/></EntryLine>
     {expanded?<PlanDirectionDetails dark={dark} draft={draft} disabled={disabled} onChange={onChange}/>:null}</>;
 }
 
@@ -142,24 +141,27 @@ function PlanSaveAction({dark,draft,editing,busy,saving,onSave}:{dark:boolean;dr
   return editing?<SafeAreaView edges={['bottom']}>{action}</SafeAreaView>:action;
 }
 
-function PlanDraftFields({dark,draft,accounts,editing,busy,saving,feedback,onChange,onStep}:{dark:boolean;draft:PlanEditorDraft;accounts:PlanAccount[];editing:boolean;busy:boolean;saving:boolean;feedback?:React.ReactNode;onChange(value:Partial<PlanEditorDraft>):void;onStep(step:Step):void}){
+type DraftFieldsArgs={dark:boolean;draft:PlanEditorDraft;accounts:PlanAccount[];busy:boolean;saving:boolean;amountError:boolean;expanded:boolean;toggle():void;pendingFocus:FocusRef;feedback?:React.ReactNode;onChange(value:Partial<PlanEditorDraft>):void;onStep(step:Step):void};
+function PlanDraftFields({dark,draft,accounts,busy,saving,amountError,expanded,toggle,pendingFocus,feedback,onChange,onStep}:DraftFieldsArgs){
   const {t}=useMobileLanguage();
   const disabled=busy||saving;
-  return <><PlanAmount dark={dark} draft={draft} editing={editing} disabled={disabled} amountError={false} onChange={onChange} onStep={onStep}/>
+  return <><PlanAmount dark={dark} draft={draft} disabled={disabled} amountError={amountError} pendingFocus={pendingFocus} onChange={onChange} onStep={onStep}/>
     {feedback}
     <PlanPayeeLine dark={dark} draft={draft} disabled={disabled} onChange={onChange}/>
     <PlanAccountLine dark={dark} accounts={accounts} draft={draft} disabled={disabled} onStep={onStep}/>
-    <PlanDirectionLine dark={dark} draft={draft} disabled={disabled} onChange={onChange}/>
+    <PlanDirectionLine dark={dark} draft={draft} disabled={disabled} expanded={expanded} toggle={toggle} onChange={onChange}/>
     <Copy dark={dark}>{t('Dates are estimates. Matching checks the account, currency, payee and amount within seven days.')}</Copy></>;
 }
 
 type PlanEditorController={
-  step:Step;close():void;back():void;next(step:Step):void;update(values:Partial<PlanEditorDraft>):void;
+  step:Step;expanded:boolean;toggle():void;pendingFocus:FocusRef;close():void;back():void;next(step:Step):void;update(values:Partial<PlanEditorDraft>):void;
 };
 
 function usePlanEditor(props:PlanEditorProps):PlanEditorController{
-  const {t:translateUi}=useMobileLanguage(),{draft,saving,onChange,onClose}=props;
+  const {t:translateUi}=useMobileLanguage(),{draft,editing,saving,onChange,onClose}=props;
   const [step,setStep]=useState<Step>('draft');
+  const [expanded,setExpanded]=useState(draft.endDate!==null);
+  const pendingFocus=useRef(!editing);
   const initial=useRef({...draft});
   const close=()=>{
     if(saving)return;
@@ -168,14 +170,14 @@ function usePlanEditor(props:PlanEditorProps):PlanEditorController{
     onClose();
   };
   const back=()=>setStep('draft');
-  return {step,close,back,next:setStep,update:values=>onChange({...draft,...values})};
+  return {step,expanded,toggle:()=>setExpanded(!expanded),pendingFocus,close,back,next:setStep,update:values=>onChange({...draft,...values})};
 }
 
 function PlanEditorStep({props,form}:{props:PlanEditorProps;form:PlanEditorController}){
-  const {dark,draft,accounts,editing,busy,saving=false,feedback}=props;
+  const {dark,draft,accounts,busy,saving=false,amountError=false,feedback}=props;
   if(form.step==='account')return <PlanAccountChoices dark={dark} accounts={accounts} draft={draft} disabled={busy||saving} onChange={form.update} onDone={form.back}/>;
   if(form.step==='currency')return <PlanCurrencyStep dark={dark} accounts={accounts} draft={draft} disabled={busy||saving} onChange={form.update} onDone={form.back}/>;
-  return <PlanDraftFields dark={dark} draft={draft} accounts={accounts} editing={editing} busy={busy} saving={saving} feedback={feedback} onChange={form.update} onStep={form.next}/>;
+  return <PlanDraftFields dark={dark} draft={draft} accounts={accounts} busy={busy} saving={saving} amountError={amountError} expanded={form.expanded} toggle={form.toggle} pendingFocus={form.pendingFocus} feedback={feedback} onChange={form.update} onStep={form.next}/>;
 }
 
 function PlanEditorFooter({props,step}:{props:PlanEditorProps;step:Step}){

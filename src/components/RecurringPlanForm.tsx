@@ -71,9 +71,6 @@ function PlanSheet({ heading, onClose, children }: { heading: string; onClose():
     onClose={event => {
       // A second Escape closes a dialog without asking. Follow it, or show the sheet again.
       if (event.target === event.currentTarget && !requestClose()) dialog.current?.showModal?.();
-    }}
-    onClick={event => {
-      if (event.target === event.currentTarget) requestClose();
     }}>
     <header className="draft-heading">
       <button type="button" aria-label={t('Close')} onClick={requestClose}><ArrowLeft size={22} aria-hidden="true" /></button>

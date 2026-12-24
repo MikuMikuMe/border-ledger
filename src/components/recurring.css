@@ -98,6 +98,7 @@
 .plan-segments label:has(input:focus-visible) { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
 .plan-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 dialog.pulse-sheet .manual-form { padding-block-start: var(--space-related); }
+dialog.pulse-sheet .recurring-plan-form { padding: 0; background: none; border-radius: 0; }
 .pulse-recurring .recurring-stream-row { transition: background-color 120ms ease; }
 @media (hover: hover) { .pulse-recurring .recurring-stream-row:hover { padding-left: 0; } }
 .pulse-recurring :is(.recurring-stream-main strong, .recurring-stream-row b, .recurring-history-row strong,
