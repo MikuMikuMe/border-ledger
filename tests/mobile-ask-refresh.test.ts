@@ -14,7 +14,7 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   TurboModuleRegistry:{getEnforcing:()=>ports},findNodeHandle:()=>null,AppState:{currentState:'active',addEventListener:()=>({remove(){}})},
   Keyboard:{addListener:()=>({remove(){}}),metrics:()=>null,dismiss},Dimensions:{get:()=>({height:768})},
   NativeModules:{},Platform:{OS:'android'},Image:'Image',Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',
-  ScrollView:'ScrollView',KeyboardAvoidingView:'KeyboardAvoidingView',Linking:{openURL:vi.fn()},RefreshControl:'RefreshControl',StyleSheet:{create:(v:unknown)=>v},useWindowDimensions:()=>({width:390,fontScale:1}),
+  ScrollView:'ScrollView',KeyboardAvoidingView:'KeyboardAvoidingView',Linking:{openURL:vi.fn()},RefreshControl:'RefreshControl',Modal:'Modal',StyleSheet:{create:(v:unknown)=>v},useWindowDimensions:()=>({width:390,fontScale:1}),
 }));
 vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 const path='../mobile/qa/public-pulse.js';

@@ -6,7 +6,7 @@ const {create,act}=require('react-test-renderer');
 const backHandlers=new Set<()=>boolean>();
 const back=()=>act(()=>[...backHandlers].reverse().some(handler=>handler()));
 const keyboard={isVisible:vi.fn(()=>false),dismiss:vi.fn()};
-vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   useWindowDimensions:()=>({width:360,fontScale:2}),Keyboard:keyboard,Alert:{alert:(...args:unknown[])=>native.alert(...args)},
   BackHandler:{addEventListener:(_:string,handler:()=>boolean)=>{backHandlers.add(handler);return {remove:()=>backHandlers.delete(handler)};}},

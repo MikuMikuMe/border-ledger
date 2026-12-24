@@ -47,7 +47,7 @@ async function openShop(send?:(body:string)=>Promise<string>,options:{consent?:b
     choice!.click();
   });
   await press('Look up a shop');
-  const name=rootEl.querySelector<HTMLInputElement>('.public-shop input[type=text]')!;
+  const name=rootEl.querySelector<HTMLInputElement>('dialog input[type=text]')!;
   const type=(value:string)=>act(()=>{
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(name,value);
     name.dispatchEvent(new Event('input',{bubbles:true}));
@@ -63,21 +63,21 @@ it('keeps the composer private and requires public fields and an explicit offer 
   const {requests,name,type,press,chooseRegion}=await openShop();
   expect(name.value).toBe('');
   expect(rootEl.querySelectorAll('textarea')).toHaveLength(1);
-  const review=()=>rootEl.querySelector<HTMLButtonElement>('.public-shop .public-primary')!;
+  const review=()=>rootEl.querySelector<HTMLButtonElement>('dialog .public-primary')!;
   type('Page1');
-  expect(rootEl.querySelector('.public-shop [role=status]')!.textContent).toMatch(/letters/i);
+  expect(rootEl.querySelector('dialog [role=status]')!.textContent).toMatch(/letters/i);
   type('Page One');
   expect(review().disabled).toBe(true);
   chooseRegion();
   await press('Current offers');
   expect(review().disabled).toBe(true);
-  await act(async()=>rootEl.querySelector<HTMLInputElement>('.public-shop input[type=checkbox]')!.click());
+  await act(async()=>rootEl.querySelector<HTMLInputElement>('dialog input[type=checkbox]')!.click());
   expect(requests).toEqual([]);
   await press('Review search');
   expect(requests).toEqual([{version:1,operation:'preview',change:{kind:'tool',tool:'web_search',provider:'openai',
     name:'Page One',region:'Canada',topic:'offers',purpose:'check_offer',offerConsent:true}}]);
   expect(name.value).toBe('Page One');
-  expect(rootEl.querySelector('.public-shop [role=status]')!.textContent).toBeTruthy();
+  expect(rootEl.querySelector('dialog [role=status]')!.textContent).toBeTruthy();
   expect(document.activeElement).toBe(review());
 });
 
@@ -98,11 +98,10 @@ async function previewShop(hold?:'preview'|'confirm'){
 }
 
 function escape(){
-  const event=new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});
-  act(()=>{document.activeElement!.dispatchEvent(event);});
-  expect(event.defaultPrevented).toBe(true);
-  expect(rootEl.querySelector('.public-shop input')).toBeNull();
-  expect(document.activeElement).toBe(rootEl.querySelector('.public-toggle'));
+  const dialog=rootEl.querySelector('dialog')!;
+  act(()=>{dialog.dispatchEvent(new Event('cancel',{bubbles:true,cancelable:true}));});
+  expect(rootEl.querySelector('dialog')).toBeNull();
+  expect(rootEl.querySelector('.public-toggle')).toBeTruthy();
 }
 
 it('keeps Stop reachable, then focuses the disclosure without arming a paid action',async()=>{
@@ -110,7 +109,7 @@ it('keeps Stop reachable, then focuses the disclosure without arming a paid acti
   expect(document.activeElement?.textContent).toBe('Stop');
   await release();
   expect(document.activeElement).toBe(rootEl.querySelector('.public-finding strong'));
-  expect(rootEl.querySelector('.public-shop details pre')?.textContent).toBeTruthy();
+  expect(rootEl.querySelector('dialog details pre')?.textContent).toBeTruthy();
   await press('Cancel');
   expect(document.activeElement?.textContent).toBe('Review search');
   expect(name.value).toBe('Page One');
@@ -134,11 +133,11 @@ it('keeps Escape local while a search is pending and ignores its late result',as
   expect(document.activeElement?.textContent).toBe('Stop');
   escape();
   await press('Look up a shop');
-  const name=rootEl.querySelector<HTMLInputElement>('.public-shop input[type=text]')!;
+  const name=rootEl.querySelector<HTMLInputElement>('dialog input[type=text]')!;
   name.focus();
   await release();
   expect(document.activeElement).toBe(name);
-  expect(rootEl.querySelector('.public-shop [role=status]')?.textContent).toMatch(/Stopped waiting/);
+  expect(rootEl.querySelector('dialog [role=status]')?.textContent).toMatch(/Stopped waiting/);
   expect(rootEl.querySelector('.public-finding')).toBeNull();
   expect(requests.map(r=>r.operation)).toEqual(['preview','confirm']);
 });

@@ -4,7 +4,7 @@ import React,{useContext,useEffect,useRef} from 'react';
 import * as Native from 'react-native';
 import {AccessibilityInfo,findNodeHandle,KeyboardAvoidingView,Modal,Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
 import {ReducedMotionContext} from '../../features/auth/presentationPolicy';
-import {SafeAreaView} from 'react-native-safe-area-context';
+import {SafeAreaView,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {focus,shape,space} from '../../../../shared/ui/pulse';
 import {pulseText} from './typography';
 import {palette} from './palette';
@@ -143,6 +143,7 @@ function SheetBody({hidden,primaryHeading,...props}:ModalProps&{hidden?:boolean;
   const heading=primaryHeading??childHeading;
   const previousTitle=useRef(primaryHeading?title:undefined);
   const p=palette(dark);
+  const bottomInset=useSafeAreaInsets().bottom;
   useEffect(()=>{
     if(!fullScreen&&previousTitle.current!==title)focusHeading(heading);
     previousTitle.current=title;
@@ -152,7 +153,7 @@ function SheetBody({hidden,primaryHeading,...props}:ModalProps&{hidden?:boolean;
       <layout.Surface edges={['left','right','bottom']} accessibilityViewIsModal={!hidden} importantForAccessibility={hidden?'no-hide-descendants':'auto'} style={[layout.body,{backgroundColor:sheetColor(dark,fullScreen)},hidden&&styles.hidden]}>
         <SheetHeading {...props} heading={heading}/>
         <ModalContent layout={layout} padding={contentPadding} childStep={childStep} keepVisible={keepVisible}>{children}</ModalContent>
-        {footer?<View style={[styles.footer,{borderColor:p.border}]}>{footer}</View>:null}
+        {footer?<View style={[styles.footer,{borderColor:p.border,paddingBottom:Math.max(8,bottomInset)}]}>{footer}</View>:null}
       </layout.Surface>
   </>;
 }

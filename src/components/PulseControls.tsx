@@ -34,7 +34,8 @@ export function PulseSheet({label,onClose,children,customHeader}:{customHeader?:
     };
   },[]);
   return <dialog ref={sheet} className="pulse-sheet" aria-labelledby={customHeader?undefined:title} aria-label={customHeader?label:undefined}
-    onCancel={event=>{event.preventDefault();onClose();}}>
+    onCancel={event=>{event.preventDefault();onClose();}}
+    onClick={event=>{if(event.target===event.currentTarget)onClose();}}>
     {!customHeader&&<h2 id={title} className="pulse-section">{label}</h2>}
     {children}
   </dialog>;

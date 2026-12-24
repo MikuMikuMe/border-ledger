@@ -8,6 +8,8 @@ import {palette} from '../../components/ui/palette';
 import {pulseText} from '../../components/ui/typography';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {Action,Copy} from '../finance/FinanceViews';
+import {DetailModal} from '../../components/ui/DetailModal';
+import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
 import {mobilePulsePreferences} from '../pulse/preferences';
 import NativeAnalysis from '../../native/specs/NativeAnalysis';
@@ -163,9 +165,13 @@ export function PublicShop(options:Props){
   const session=useShopSession(options);
   const copy=shopCopy(useMobileLanguage().language,session);
   const props={dark,copy,session};
-  const {inset,reveal,input}=useNameFocus(open&&!identityOnly);
-  return <View onLayout={()=>{if(inset)reveal();}} style={{gap:8,borderTopWidth:1,borderColor:palette(dark).rule,paddingTop:8,paddingBottom:inset}}>
-    <Action dark={dark} variant="disclosure" label={copy.launch} expanded={open} onPress={()=>{if(open)session.stop();setOpen(!open);}}/>
-    {open&&<ShopPanel {...props} focus={input}/>}
+  const {remember}=useAccessibilityReturnFocus(open);
+  const {input}=useNameFocus(false);
+  const close=()=>{session.stop();setOpen(false);};
+  return <View style={{gap:8,borderTopWidth:1,borderColor:palette(dark).rule,paddingTop:8}}>
+    <Action dark={dark} variant="navigate" label={copy.launch} onActivate={remember} onPress={()=>setOpen(true)}/>
+    {open&&<DetailModal dark={dark} sheet dismissOutside compactClose title={copy.launch} onClose={close}>
+      <ShopPanel {...props} focus={input}/>
+    </DetailModal>}
   </View>;
 }

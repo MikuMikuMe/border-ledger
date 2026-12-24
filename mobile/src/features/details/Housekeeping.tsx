@@ -199,7 +199,7 @@ function HomeSaved({dark,panel,sessionPage}:{dark:boolean;panel:Panel;sessionPag
 }
 function HomeSheet({dark,panel,send,sessionPage,closeSheet}:{dark:boolean;panel:Panel;send:Props['send'];sessionPage:SessionPage;closeSheet():void}){
   if(!sessionPage)return null;
-  return <DetailModal dark={dark} sheet title={panel.t(sessionPage)} compactClose onClose={closeSheet}>
+  return <DetailModal dark={dark} sheet dismissOutside title={panel.t(sessionPage)} compactClose onClose={closeSheet}>
     {panel.detail&&<Copy dark={dark} heading>{panel.label}</Copy>}
     <ReviewBody dark={dark} panel={panel} send={send}/>
   </DetailModal>;

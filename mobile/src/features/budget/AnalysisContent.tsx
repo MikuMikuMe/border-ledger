@@ -211,7 +211,7 @@ function ProviderSettingsAction({dark,needsProvider,busy,rememberSettings,onOpen
   return <Action dark={dark}
     label={needsProvider?translateUi("Set up an AI provider"):translateUi("Show provider and privacy settings")}
     text={needsProvider?translateUi("Set up an AI provider"):translateUi("Provider and privacy settings")}
-    variant="disclosure" onActivate={rememberSettings} disabled={busy} onPress={onOpen}/>;
+    variant="navigate" onActivate={rememberSettings} disabled={busy} onPress={onOpen}/>;
 }
 
 function AnalysisProgress({dark,busy,expanded}:{dark:boolean;busy:boolean;expanded:boolean}){
@@ -248,21 +248,26 @@ function RunAnalysisAction({dark,show,busy,valid,onPress}:{dark:boolean;show:boo
   return <Action dark={dark} label={translateUi("Run analysis")} variant="primary" disabled={busy||!valid} onPress={()=>valid&&onPress()}/>;
 }
 
-function MonthlyAnalysis({dark,open,onToggle,children}:{dark:boolean;open:boolean;onToggle():void;children:React.ReactNode}){
+function MonthlyAnalysis({dark,remember,children}:{dark:boolean;remember:ReturnType<typeof useAccessibilityReturnFocus>['remember'];children:React.ReactNode}){
   const {language}=useMobileLanguage();
+  const label=askCopy(language).t('monthly');
+  const [open,setOpen]=useState(false);
   return <>
-    <Action dark={dark} variant="disclosure" label={askCopy(language).t('monthly')} expanded={open} onPress={onToggle}/>
-    {open&&<View style={{gap:12,paddingBottom:12}}>{children}</View>}
+    <Action dark={dark} variant="navigate" label={label} onActivate={remember} onPress={()=>setOpen(true)}/>
+    {open&&<DetailModal dark={dark} sheet dismissOutside compactClose title={label} onClose={()=>setOpen(false)}>
+      <View style={{gap:12,paddingBottom:12}}>{children}</View>
+    </DetailModal>}
   </>;
 }
 
 function AnalysisSetupBody({dark,resolved,ask,scoped,scope,valid,selection,configuration,needsProvider,busy,error,expanded,rememberSettings,call,categoryLink,mode,setMode,from,setFrom,to,setTo,detail,shareMerchants,updatePreferences,reset,onRun,onOpenSettings,settingsModal}:{dark:boolean;resolved:AnalysisSettings|null|undefined;ask:ContextProps['ask'];scoped?:boolean;scope:ContextProps['scope'];valid:boolean;selection:Selection;configuration?:AnalysisConfiguration;needsProvider:boolean;busy:boolean;error:string;expanded:boolean;rememberSettings:ReturnType<typeof useAccessibilityReturnFocus>['remember'];call:AnalysisCall;categoryLink?:(category:string)=>void;mode:'budget'|'ledger';setMode:(mode:'budget'|'ledger')=>void;from:string;setFrom:(value:string)=>void;to:string;setTo:(value:string)=>void;detail:boolean;shareMerchants:boolean;updatePreferences:(next:Partial<AnalysisPreferences>)=>void;reset:()=>void;onRun:(configuration:AnalysisConfiguration)=>void;onOpenSettings:()=>void;settingsModal:React.ReactNode}){
   const showOptions=!scoped&&Boolean(configuration);
-  const [open,setOpen]=useState(false);
+  const [monthlyOpen,setMonthlyOpen]=useState(false);
+  const {remember:rememberMonthly}=useAccessibilityReturnFocus(monthlyOpen);
   return <View style={{gap:8}}>
     <AnalysisSetupHeader dark={dark} resolved={resolved} ask={ask} configuration={configuration}/>
     <AnalysisError dark={dark} message={error}/>
-    {!scoped&&<MonthlyAnalysis dark={dark} open={open} onToggle={()=>setOpen(!open)}>
+    {!scoped&&<MonthlyAnalysis dark={dark} remember={rememberMonthly}>
     <AnalysisSummary dark={dark} scope={scope} valid={valid} selection={selection} configuration={configuration} call={call} categoryLink={categoryLink}/>
     <RunAnalysisAction dark={dark} show={showOptions} busy={busy} valid={valid} onPress={()=>configuration&&onRun(configuration)}/>
     {showOptions&&configuration&&<AnalysisControls dark={dark} configuration={configuration} call={call} mode={mode} setMode={setMode}

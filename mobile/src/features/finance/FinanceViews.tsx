@@ -13,6 +13,7 @@ import {useAccessibilityReturnFocus,type FocusTarget} from './accessibilityFocus
 import React,{useEffect,useRef,useState} from 'react';
 import {validDateRange} from '../../../../src/domain/reporting';
 import {ActivityIndicator,Alert,FlatList,Pressable,StyleSheet,Text,TextInput,View} from 'react-native';
+import {PulseIcon} from '../../components/ui/PulseIcon';
 import {palette} from '../../components/ui/palette';
 import {DateField} from '../../components/ui/DatePicker';
 import {DetailModal,hideKeyboard} from '../../components/ui/DetailModal';
@@ -32,16 +33,18 @@ import type {ReportEvidenceRow} from '../../../../shared/report-evidence';
 export {Copy,DetailModal};
 
 type Theme={dark:boolean};
-type ActionVariant='primary'|'danger'|'disclosure'|'selector'|'row';
+type ActionVariant='primary'|'danger'|'disclosure'|'selector'|'row'|'navigate';
 export function Card({dark,children}:Theme&{children:React.ReactNode}) {const p=palette(dark);return <View style={[styles.card,{backgroundColor:p.surface,borderColor:p.border}]}>{children}</View>;}
 function actionVariants(p:ReturnType<typeof palette>) {
   return {
-    standard:{style:{},textColor:p.accent,discloses:false},
-    primary:{style:{backgroundColor:p.accent,borderColor:p.accent,minHeight:56,justifyContent:'center' as const},textColor:p.onAccent,discloses:false},
-    danger:{style:{backgroundColor:p.dangerSurface,borderColor:p.error},textColor:p.error,discloses:false},
-    disclosure:{style:{backgroundColor:'transparent',borderWidth:0,paddingHorizontal:0},textColor:p.accent,discloses:true},
-    row:{style:{borderWidth:0},textColor:p.text,discloses:false},
-    selector:{style:{backgroundColor:p.surface,borderColor:p.inputBorder,justifyContent:'space-between' as const},textColor:p.accent,discloses:true},
+    standard:{style:{},textColor:p.accent,discloses:false,navigates:false},
+    primary:{style:{backgroundColor:p.accent,borderColor:p.accent,minHeight:56,justifyContent:'center' as const},textColor:p.onAccent,discloses:false,navigates:false},
+    danger:{style:{backgroundColor:p.dangerSurface,borderColor:p.error},textColor:p.error,discloses:false,navigates:false},
+    disclosure:{style:{backgroundColor:'transparent',borderWidth:0,paddingHorizontal:0},textColor:p.accent,discloses:true,navigates:false},
+    row:{style:{borderWidth:0},textColor:p.text,discloses:false,navigates:false},
+    selector:{style:{backgroundColor:p.surface,borderColor:p.inputBorder,justifyContent:'space-between' as const},textColor:p.accent,discloses:true,navigates:false},
+    // Opens a sheet/screen, so a static forward chevron (never rotates, no expanded state).
+    navigate:{style:{backgroundColor:'transparent',borderWidth:0,paddingHorizontal:0},textColor:p.accent,discloses:false,navigates:true},
   };
 }
 const lightActionVariants=actionVariants(palette(false));
@@ -86,6 +89,7 @@ export function Action({dark,label,text,value,onPress,onActivate,actionRef,disab
     {radio?<SelectionIndicator color={p.accent} selected={selected}/>:null}
     <Text style={[styles.copy,{color:appearance.textColor,flexShrink:1}]}>{text??label}</Text>
     {appearance.discloses?<DisclosureIndicator color={p.accent} expanded={expanded}/>:null}
+    {appearance.navigates?<PulseIcon name="next" size={18} color={p.accent}/>:null}
   </Pressable>;
 }
 export function LedgerRow({dark,label,title,amount,details,accessibilityDetails=details,onPress,onActivate,focusRef}:Theme&{label:string;title:string;amount?:string;details:string[];accessibilityDetails?:string[];focusRef?:React.RefObject<React.ComponentRef<typeof View>|null>;onPress():void;onActivate?(ref:React.RefObject<React.ComponentRef<typeof View>|null>):void}) {

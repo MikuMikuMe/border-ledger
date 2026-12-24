@@ -43,6 +43,10 @@ describe('mobile category picker',()=>{
   expect(tree.root.findByProps({accessibilityLabel:'Back'})).toBeTruthy();
   const modal=tree.root.findByType('Modal');
   expect(modal.findByProps({accessibilityLabel:'Done'})).toBeTruthy();
+  // Done is a full-width 56dp primary in the sticky footer, not a corner text link.
+  const doneStyle=modal.findByProps({accessibilityLabel:'Done'}).props.style;
+  expect(doneStyle.width).toBe('100%');
+  expect(doneStyle.minHeight).toBe(56);
   expect(modal.findAllByType('ScrollView')).toHaveLength(1);
   const catalog=modal.findByType('ScrollView');
   expect(catalog.findByProps({accessibilityLabel:'Search icons'})).toBeTruthy();

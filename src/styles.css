@@ -465,6 +465,7 @@ section[aria-label='Analysis results'] > .analysis-result { margin-bottom: 10px;
 .budget-actions .budget-suggestion { grid-column:1/-1; justify-self:start; }
 @media (max-width:760px) { .budget-actions { width:100%; min-width:0; } }
 
+.analysis-settings-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; min-height:var(--shape-target); padding-block:12px; color:var(--accent); font:var(--type-amount); cursor:pointer; text-align:start; }
 .budget-form label.analysis-check { display:flex; flex-direction:row; align-items:center; gap:10px; min-height:44px; }
 .budget-form .analysis-check input { width:20px; height:20px; min-height:0; flex:none; }
 

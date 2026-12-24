@@ -34,7 +34,12 @@ async function mount(api:LedgerApi,scopeEvidence:import('../shared/pulse-navigat
   }))));
   await render();
   const find=(label:string)=>[...host.querySelectorAll('button')].find(item=>item.textContent===label||item.getAttribute('aria-label')===label);
-  const click=async(label:string)=>act(async()=>{expect(find(label),label).toBeTruthy();find(label)!.click();});
+  const click=async(label:string)=>{
+    if(label==='Remove key'&&!find(label)){
+      await act(async()=>{[...host.querySelectorAll('button')].find(item=>item.getAttribute('aria-label')==='Show provider and privacy settings')!.click();});
+    }
+    await act(async()=>{expect(find(label),label).toBeTruthy();find(label)!.click();});
+  };
   const type=(value:string)=>act(()=>{
     const input=host.querySelector('textarea')!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,value);

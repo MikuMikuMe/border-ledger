@@ -69,7 +69,8 @@
 .budget-page .pulse-ask .ask-composer button { flex:none; display:grid; place-items:center; inline-size:var(--shape-target); block-size:var(--shape-target); padding:0; border-radius:50%; background:var(--accent); color:var(--onAccent); }
 .budget-page .pulse-ask .ask-composer button:disabled { background:var(--rule); color:var(--muted); }
 .budget-page .ask-thinking { color:var(--accent); font:var(--type-support); }
-.budget-page .analysis-monthly { border-block-start:1px solid var(--rule); }
+.budget-page .analysis-monthly-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; min-height:var(--shape-target); padding-block:12px; border-block-start:1px solid var(--rule); color:var(--accent); font:var(--type-amount); cursor:pointer; text-align:start; }
+.budget-page .analysis-monthly-trigger svg { flex:none; margin-inline-start:auto; }
 .budget-page .analysis-setup > details > summary { min-height:var(--shape-target); padding-block:12px; color:var(--accent); font:var(--type-amount); cursor:pointer; }
 
 .budget-page .ask-discovery:focus-visible { outline:0; }

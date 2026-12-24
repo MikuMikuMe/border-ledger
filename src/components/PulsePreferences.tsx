@@ -1,6 +1,6 @@
 import {modeChange,puzzlesOn} from '../../shared/ask-discovery-session';
 import {useEffect,useMemo,useState,useSyncExternalStore} from 'react';
-import {ChevronDown,ShieldCheck} from 'lucide-react';
+import {ChevronDown,ChevronRight,ShieldCheck} from 'lucide-react';
 import {settingsCopy} from '../../shared/i18n/pulse-settings';
 import {alternatives,consentChange,defaultScreens,providerNames,SettingsEditor,type SettingsIdentity} from '../../shared/pulse-settings-editor';
 import type {PulseMemory,PulseSettings} from '../../shared/pulse-preferences';
@@ -115,6 +115,7 @@ function useReloadOnReturn(editor:SettingsEditor){
 type Props={api:LedgerApi;identity:SettingsIdentity;onAnalysis():void};
 export function PulsePreferences({api,identity,onAnalysis}:Props){
   const {text,review}=useCopy();
+  const {t}=useWebLanguage();
   const [expanded,setExpanded]=useState(false),[choosing,choose]=useState(false);
   const editor=useMemo(()=>new SettingsEditor(identity,()=>webPulsePreferences(api),()=>api('/api/analysis')),
     [api,identity.userId,identity.ledgerId]);
@@ -137,10 +138,12 @@ export function PulsePreferences({api,identity,onAnalysis}:Props){
       </div>}
     </div>
     <PreferenceStatus editor={editor} phase={phase}/>
-    {profile&&<button type="button" className="privacy-trigger" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
-      <ShieldCheck size={22} aria-hidden/>{text('privacy')}<ChevronDown size={20} aria-hidden/>
+    {profile&&<button type="button" className="privacy-trigger" aria-haspopup="dialog" aria-label={t('Show provider and privacy settings')} onClick={()=>setExpanded(true)}>
+      <ShieldCheck size={22} aria-hidden/>{text('privacy')}<ChevronRight size={20} aria-hidden/>
     </button>}
-    {profile&&expanded&&<Privacy editor={editor} profile={profile} onAnalysis={onAnalysis}/>}
+    {profile&&expanded&&<PulseSheet label={text('privacy')} onClose={()=>setExpanded(false)}>
+      <Privacy editor={editor} profile={profile} onAnalysis={onAnalysis}/>
+    </PulseSheet>}
     {profile&&<PuzzleSwitch editor={editor} profile={profile}/>}
     <ReviewSheet editor={editor} prompt={prompt}/>
   </section>;

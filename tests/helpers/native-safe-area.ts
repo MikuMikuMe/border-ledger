@@ -11,3 +11,10 @@ vi.mock('../../mobile/src/components/ui/pulseIconAssets',()=>({pulseIconAssets:{
 // Node cannot load the native safe-area bridge. Retain its children and edge
 // props in renderer tests. Device probes measure the actual window insets.
 vi.mock('../../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
+
+// jsdom has no native dialog implementation; the modal tests stub the same
+// two methods locally, but sheets opened by other surfaces need them too.
+if(typeof HTMLDialogElement!=='undefined'&&!HTMLDialogElement.prototype.showModal){
+  HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+  HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
+}

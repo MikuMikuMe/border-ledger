@@ -2,6 +2,8 @@ import {askCopy} from '../../shared/i18n/ask';
 import {askPeriods,scopeKeeper,withPeriod,type AskPeriod,type AskVisit,type ChosenPeriod} from '../../shared/ask-periods';
 import {defaultAsk} from '../../shared/pulse-ask';
 import {askContext} from '../../shared/ask-thread';
+import {ChevronRight} from 'lucide-react';
+import {PulseSheet} from './PulseControls';
 import {AskLedger} from './AskLedger';
 import type {HomeNavigation,EvidenceScope} from '../../shared/pulse-navigation';
 import { useWebLanguage } from '../i18n/web-language';
@@ -212,7 +214,7 @@ export function AnalysisPanel(props:PanelProps) {
   const [provider,setProvider]=useState<Provider>('openai');
   const [from,setFrom]=useState(start),[to,setTo]=useState(end);
   const [shareMerchants,setShareMerchants]=useState(false);
-  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger');
+  const [detail,setDetail]=useState(false),[mode,setMode]=useState<'budget'|'ledger'>('ledger'),[monthlyOpen,setMonthlyOpen]=useState(false);
   const {scope,setChosen,open}=useAskScope(props,{start,end},pending);
   const busy=operation!==null;
   const {configurations,configuration,canRun}=providerControls(settings,provider,busy);
@@ -233,14 +235,19 @@ export function AnalysisPanel(props:PanelProps) {
         clear();invalidate();await refresh();
       })}
       onRemove={name=>void action(async()=>{await send(api,'/configuration/'+name,'DELETE');invalidate();await refresh();})}/>
-    {!hasSelection&&<details className="analysis-monthly"><summary>{askCopy(language).t('monthly')}</summary><AnalysisIntro/><div className="budget-form">
-      <label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label>
-      <DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/>
-      <DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/>
-      <label className="analysis-check"><input type="checkbox" checked={detail} disabled={busy} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label>
-      <MerchantSharing checked={shareMerchants} busy={busy} onChange={value=>{setShareMerchants(value);invalidate();}}/>
-      <button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button>
-    </div></details>}
+    {!hasSelection&&<button type="button" className="analysis-monthly-trigger" aria-haspopup="dialog" onClick={()=>setMonthlyOpen(true)}>
+      {askCopy(language).t('monthly')}<ChevronRight size={20} aria-hidden="true"/>
+    </button>}
+    {monthlyOpen&&!hasSelection&&<PulseSheet label={askCopy(language).t('monthly')} onClose={()=>setMonthlyOpen(false)}>
+      <AnalysisIntro/><div className="budget-form">
+        <label>{t("Analysis")}<select value={mode} onChange={e=>{setMode(e.target.value as 'budget'|'ledger');invalidate();}}><option value="budget">{t("Budget")}</option><option value="ledger">{t("Full ledger")}</option></select></label>
+        <DateField label={t("From")} value={from} onValueChange={value=>{setFrom(value);invalidate();}}/>
+        <DateField label={t("To")} value={to} onValueChange={value=>{setTo(value);invalidate();}}/>
+        <label className="analysis-check"><input type="checkbox" checked={detail} disabled={busy} onChange={e=>{setDetail(e.target.checked);invalidate();}}/> {t("Include transaction details")}</label>
+        <MerchantSharing checked={shareMerchants} busy={busy} onChange={value=>{setShareMerchants(value);invalidate();}}/>
+        <button type="button" disabled={!canRun} onClick={()=>void action(()=>run(selection,configuration,rememberConsent),'analysis')}>{t("Run analysis")}</button>
+      </div>
+    </PulseSheet>}
     {operation==='analysis'&&<p role="status">{t("Running analysis…")}</p>}
   </section>;
 }
