@@ -594,6 +594,113 @@ it('opens any payment of a category, with the report scope only when the report 
   }finally{act(()=>tree.unmount());}
 });
 
+describe('fresh Overview load that re-renders mid-read',()=>{
+  const total=(tree:any)=>()=>tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'});
+  const loading=(tree:any)=>tree.root.findAllByType('Text').some((node:any)=>[node.props.children].flat().join('').includes('Loading spending'));
+  // The fresh mount read must survive a same-selection revision bump: the
+  // FinanceController notifies (and bumps report.revision) for snapshot and
+  // background revalidations while the chart read is in flight. The stuck
+  // effect keys on revision, so the bump cancels the only read in flight;
+  // its result is dropped and no new read is started for the bumped revision
+  // because the effect cleanup already ran. The screen then stays on
+  // "Loading spending…" with ready=true and current=undefined forever;
+  // only a pull-to-refresh (controller.reload, a new revision) recovers it.
+  it('shows the chart when a same-selection revision bump lands during the first read',async()=>{
+    // Fresh Overview on a real phone: the FinanceController notifies (and
+    // bumps report.revision) more than once while the first chart read is
+    // in flight — snapshot load, then report load. Each bump re-runs the
+    // useReport effect; the cleanup marks the in-flight read cancelled and
+    // the next effect starts a new read. If the last superseding read is
+    // slow (cold native bridge / auth refresh holding the shared mutex),
+    // the already-settled first result must still reach the screen: today
+    // it is dropped by the cancelled flag, leaving ready=true,
+    // current=undefined and "Loading spending…" forever until the user
+    // pulls to refresh (controller.reload bumps revision again).
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      services.readReportEvidence.mockClear();
+      let release!:()=>void;
+      const held=new Promise<void>(resolve=>{release=resolve;});
+      let first=true;
+      services.readReportEvidence.mockImplementation(async query=>{
+        if(first){first=false;await held;return JSON.stringify({report:report(march,today)});}
+        // The superseding read has not settled yet when we assert.
+        return new Promise<string>(()=>{});
+      });
+      controller.report.revision++;
+      await render();
+      controller.report.revision++;
+      await render();
+      release();
+      await act(async()=>{await held;});
+      await act(async()=>{await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(total(tree)()).toHaveLength(1);
+      expect(loading(tree)).toBe(false);
+    }finally{act(()=>tree.unmount());}
+  });
+  // The chart read must settle even when only an optional branch hangs:
+  // the unconverted-lane totals read (currency:null) or the original-lane
+  // re-read must not hold the main converted chart hostage.
+  it('shows the converted chart when the optional original-lane re-read never settles',async()=>{
+    // Unconverted amounts (no reporting currency) with more than one lane go
+    // through readOriginalLane, which re-reads the chosen currency. If that
+    // optional trip fails (offline / cold bridge), readHome must still show
+    // the first chart instead of blanking Home on "Loading spending…".
+    // (A trip that merely hangs forever cannot be raced without a timer;
+    // the phone hang is the cancelled-effect drop above, not this branch.)
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      services.readReportEvidence.mockClear();
+      let laneRead=false;
+      const settled=controller.report.current();
+      controller.report.current=()=>({...settled,data:{...settled.data,reportingCurrency:null} as never});
+      services.readReportEvidence.mockImplementation(async query=>{
+        // The original-lane re-read asks for one currency; that trip fails.
+        if(query.currency&&!laneRead){laneRead=true;throw Error('offline');}
+        if(query.startDate===march.from){
+          const period={...unconverted,from:march.from,to:march.to,accountIds:[...march.accountIds],filters:{category:null,currency:null}};
+          return JSON.stringify({report:report(period as never,mixed)});
+        }
+        const period={...unconverted,from:february.from,to:february.to,accountIds:[...march.accountIds],filters:{category:null,currency:null}};
+        return JSON.stringify({report:report(period as never,[])});
+      });
+      controller.report.revision++;
+      await act(async()=>{await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'}).length).toBeGreaterThan(0);
+    }finally{act(()=>tree.unmount());}
+  });
+  // The saved-default gate must settle when Home is hidden mid-read and shown
+  // again: hiding must not cancel the only settle, leaving "Loading spending…"
+  // painted over an otherwise ready chart forever. The phone shows the saved
+  // mode only after this gate settles; a cold preference read that finishes
+  // while the tab is being covered (deferred visibility) must still settle.
+  it('settles the default gate when Home hides and returns during the preference read',async()=>{
+    let release!: (value:string)=>void;
+    const pending=new Promise<string>(resolve=>{release=resolve;});
+    const {tree,home,render}=await mountRefresh({executePulse:()=>pending,applyUpdates:true});
+    try{
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+      // Cover Home while the preference read is in flight (deferred value lags
+      // the tab switch), then show it again before the read settles.
+      home.visible=false;
+      await render();
+      home.visible=true;
+      await render();
+      await act(async()=>{await new Promise(r=>setImmediate(r));});
+      // Still gated on the pending preference read.
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+      await act(async()=>{release(JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}}));});
+      await act(async()=>{await new Promise(r=>setImmediate(r));});
+      await render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
+      expect(loading(tree)).toBe(false);
+      expect(home.state.defaultApplied).toBe(true);
+    }finally{act(()=>tree.unmount());}
+  });
+});
+
 it('holds one pull through evidence delivery and keeps authorized spending on disconnect',async()=>{
   const {tree,controller,render}=await mountRefresh();
   try{

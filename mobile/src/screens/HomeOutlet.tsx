@@ -39,12 +39,21 @@ async function readOriginalLane(current:Awaited<ReturnType<typeof readMobileChar
   if(!current)throw Error();
   const currency=originalLane(current);
   if(!currency||current.lanes.length<=1)return current;
-  const next=await read({...selection,filters:{...selection.filters,currency}});
-  if(!next)throw Error();
-  return next;
+  // The original lane is a refinement of an already usable chart: if that
+  // trip fails, keep the first chart instead of blanking Home.
+  try{
+    const next=await read({...selection,filters:{...selection.filters,currency}});
+    return next??current;
+  }catch{return current;}
 }
 
 type HomeRead={data:HomeData;totals:LaneTotals|null};
+// Totals and the previous-period comparison refine the chart; neither may
+// hold it hostage. A failed (or hung) optional branch falls back to what is
+// already known: the first chart, with no comparison.
+async function optional<T>(read:Promise<T>,fallback:T):Promise<T>{
+  try{return await read;}catch{return fallback;}
+}
 async function readHome(controller:FinanceController,selection:ChartSelection,preset:HomeNavigation['state']['preset'],cached?:HomeData|null):Promise<HomeRead>{
   const read=(scope:ChartSelection)=>readMobileChart(NativeLedger,scope).catch(error=>{
     if(errorState(error).phase==='locked')controller.lock();
@@ -52,9 +61,17 @@ async function readHome(controller:FinanceController,selection:ChartSelection,pr
   });
   const first=read(selection);
   const next=readAhead(selection,preset,read);
-  const totals=laneTotals(selection,first,read);
-  const current=await readOriginalLane(await first,selection,next);
-  return {data:await comparisonFor(current,preset,next,cached),totals:await totals};
+  const totals=optional(laneTotals(selection,first,read),null);
+  // The current chart is the read that must settle: if even it fails (or
+  // returns nothing usable), let the failure reach the caller, which keeps
+  // the shown chart or offers retry. The original-lane refinement is
+  // optional: readOriginalLane already falls back to the first chart, and
+  // readHome never waits on totals or the comparison to show it.
+  const firstChart=await first;
+  if(!firstChart)throw Error();
+  const current=await readOriginalLane(firstChart,selection,next);
+  const data=await optional(comparisonFor(current,preset,next,cached),{current,previous:null,comparison:null,missed:true} as HomeData);
+  return {data,totals:await totals};
 }
 
 function currentSelection(home:HomeNavigation,controller:FinanceController){
@@ -64,22 +81,39 @@ function currentSelection(home:HomeNavigation,controller:FinanceController){
   return homeSelection(home,snapshot.accounts,report.from,report.to,report.timeZone,report.reportingCurrency);
 }
 
+function defaultSettled(settledKey:string|null,stateKey:string|null,identityKey:string|null){
+  if(!identityKey)return false;
+  const byRef=settledKey===identityKey;
+  const byState=stateKey===identityKey;
+  return byRef||byState;
+}
+function defaultPending(fresh:boolean,identityKey:string|null,settledKey:string|null){
+  if(!fresh)return false;
+  if(!identityKey)return false;
+  return settledKey!==identityKey;
+}
 function useAwaitingDefault(home:HomeNavigation){
   const [settledFor,setSettledFor]=useState<string|null>(null);
   const identityKey=homeIdentityKey(home);
   const fresh=home.visible&&!home.state.defaultApplied;
+  // Hiding Home mid-read (deferred visibility lags a tab switch) must not
+  // cancel the only settle: the read is allowed to finish and settle the
+  // gate, and showing Home again must not be stuck on "Loading spending…".
+  const settled=useRef<string|null>(null);
   useEffect(()=>{
-    if(!fresh||!identityKey)return;
+    if(!defaultPending(fresh,identityKey,settled.current))return;
     let active=true;
     const session=mobilePulsePreferences(NativeAnalysis);
     const read=session.read.bind(session);
     // readDefault swallows failures without setting defaultApplied, so settle
     // here on any outcome (success, owner mismatch, or offline failure).
-    session.read=async()=>{try{return await read();}finally{if(active)setSettledFor(identityKey);}};
+    // Settle even if this effect was cleaned up by a hide: the value is for
+    // this identity and a later show must not wait forever.
+    session.read=async()=>{try{return await read();}finally{settled.current=identityKey;if(active)setSettledFor(identityKey);}};
     const cleanup=readDefault(home,session);
     return ()=>{active=false;cleanup();};
   },[fresh,identityKey]);
-  return fresh&&settledFor!==identityKey;
+  return fresh&&!defaultSettled(settled.current,settledFor,identityKey);
 }
 
 type ChartRead={controller:FinanceController;key:string;revision:number;data:HomeData|null;totals?:LaneTotals|null;failed?:boolean;summaryOnly?:boolean};
@@ -132,6 +166,53 @@ function failedRead(error:unknown,current?:ChartRead){
   return {data:summaryOnly?null:current?.data??null,totals:current?.totals,failed:!summaryOnly,summaryOnly};
 }
 
+type ReportInputs={controller:FinanceController;key:string;revision:number;ready:boolean;visible:boolean;hasSelection:boolean};
+type InFlight={key:string;revision:number}|null;
+// Whether a chart read should start for these inputs now. Extracted so the
+// effect below stays a thin start/apply/cancel shell.
+function sameFlight(flight:InFlight,inputs:ReportInputs){
+  if(!flight)return false;
+  const sameKey=flight.key===inputs.key;
+  const sameRevision=flight.revision===inputs.revision;
+  return sameKey&&sameRevision;
+}
+function inputsBlocked(inputs:ReportInputs){
+  const hidden=!inputs.visible;
+  const missing=!inputs.hasSelection;
+  const waiting=!inputs.ready;
+  return hidden||missing||waiting;
+}
+function shouldRead(inputs:ReportInputs,inFlight:InFlight){
+  if(inputsBlocked(inputs))return false;
+  return !sameFlight(inFlight,inputs);
+}
+// What a settled read becomes on screen. A read superseded by a same-selection
+// revision bump still applies when nothing newer has settled: dropping it is
+// what strands a fresh Overview on "Loading spending…" forever (the
+// superseding read may hang on a cold native bridge). A failure always
+// settles the screen (kept chart or retry) instead of vanishing.
+function failedChart(inputs:ReportInputs,error:unknown,current?:ChartRead){
+  return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,...failedRead(error,current)};
+}
+function cachedChart(inputs:ReportInputs,current:ChartRead|undefined,cached:HomeData|null){
+  return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,data:cached,totals:current?.totals};
+}
+function supersededChart(inputs:ReportInputs,current:ChartRead|undefined,read:HomeRead){
+  const shown=current?.data;
+  if(shown)return null;
+  const key=current?.key??inputs.key;
+  const revision=current?.revision??inputs.revision;
+  return {controller:inputs.controller,key,revision,...read};
+}
+function settledChart(args:{inputs:ReportInputs;read?:HomeRead;error?:unknown;cancelled:boolean;current?:ChartRead;cached:HomeData|null}){
+  const {inputs,read,error,cancelled,current,cached}=args;
+  if(error)return failedChart(inputs,error,current);
+  if(!read)return null;
+  if(sameRead(read,cached,current?.totals))return cachedChart(inputs,current,cached);
+  if(cancelled)return supersededChart(inputs,current,read);
+  return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,...read};
+}
+
 function useReport({home,controller}:Props){
   const state=controller.report.current();
   const selection=currentSelection(home,controller);
@@ -143,15 +224,24 @@ function useReport({home,controller}:Props){
   const ready=state.phase==='ready'&&!!selection;
   const awaitingDefault=useAwaitingDefault(home);
   const takeEarly=useEarlyRead({home,controller},current,selection,preset);
+  // The read this effect last started. A same-selection revision bump must
+  // not abandon it: the bump's own read may hang on a cold native bridge,
+  // and dropping the settled first result leaves ready=true with
+  // current=undefined ("Loading spending…" forever). So a superseded read
+  // still applies when nothing newer has settled, and every failure settles
+  // the screen (kept chart or retry) instead of vanishing.
+  const inFlight=useRef<{key:string;revision:number}|null>(null);
   useEffect(()=>{
-    if(!home.visible||!selection)return;
-    if(!ready)return;
+    const inputs:ReportInputs={controller,key,revision,ready,visible:home.visible,hasSelection:!!selection};
+    if(!shouldRead(inputs,inFlight.current))return;
     let cancelled=false;
-    void (takeEarly()??readHome(controller,selection,preset,cached)).then(read=>{
-      if(!cancelled&&!sameRead(read,cached,current?.totals))set({controller,key,revision,...read});
-    },error=>{
-      if(!cancelled)set({controller,key,revision,...failedRead(error,current)});
-    });
+    inFlight.current={key,revision};
+    const pending=takeEarly()??readHome(controller,selection!,preset,cached);
+    const settle=(value:ChartRead|null)=>{if(inFlight.current?.key===key&&inFlight.current.revision===revision)inFlight.current=null;if(value)set(value);};
+    void pending.then(
+      read=>settle(settledChart({inputs,read,cancelled,current,cached})),
+      error=>settle(settledChart({inputs,error,cancelled,current,cached})),
+    );
     return ()=>{cancelled=true;};
   },[home.visible,key,controller,revision,ready]);
   return {...useChartRefresh(controller,ready,current),awaitingDefault};
