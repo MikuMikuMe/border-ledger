@@ -16,6 +16,14 @@ import {iconSections,iconSelection,saveChoice,type IconEditorProps} from '../../
 import {dark as night,light,icon,shape,space,focus} from '../../../../shared/ui/pulse';
 import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
 import {mobilePulsePreferences} from '../pulse/preferences';
+import {openAiRevision} from '../../../../shared/ai-consent-ui';
+
+/** The current OpenAI configuration revision for the one-time consent. */
+async function openAiConfigurationRevision(){
+  const {default:analysis}=await import('../../native/specs/NativeAnalysis');
+  const settings=JSON.parse(await analysis.execute('settings','{}')) as {configurations:{provider:string;revision:string}[]};
+  return openAiRevision(settings.configurations);
+}
 
 type Theme={dark:boolean};
 const heading={...pulseText.section,lineHeight:undefined};
@@ -112,7 +120,13 @@ function Chooser(props:Props&{close():void}){
   const {dark,parent,close,category}=props;
   const [query,setQuery]=useState(''),[choice,setChoice]=useState<string|null>();
   const [,notify]=useReducer(n=>n+1,0);
-  const [editor]=useState(()=>new IconGeneration({...props,notify,setChoice,send:nativeTool,consent:{store:createAiConsentStore(mobilePulsePreferences({executePulse:async(body:string)=>{const sent=JSON.parse(body);return JSON.stringify(await nativeTool(sent,new AbortController().signal));}})),prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')}}}));
+  const [editor]=useState(()=>{const preferences=mobilePulsePreferences({executePulse:async(body:string)=>{const sent=JSON.parse(body);return JSON.stringify(await nativeTool(sent,new AbortController().signal));}});return new IconGeneration({...props,notify,setChoice,send:nativeTool,consent:{
+    store:createAiConsentStore(preferences),
+    read:()=>preferences.read(),
+    revision:openAiConfigurationRevision,
+    prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),
+    labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')},
+  }});});
   useLayoutEffect(()=>()=>editor.dispose(),[editor]);
   const selection=iconSelection(category,parent,choice);
   const {busy,error,confirm}=useChooserSave({props,choice,close});

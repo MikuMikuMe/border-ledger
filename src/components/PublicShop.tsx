@@ -7,6 +7,7 @@ import type {LedgerApi} from '../domain/api';
 import {useWebLanguage} from '../i18n/web-language';
 import {webPulsePreferences} from '../pulse-preferences';
 import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
+import {openAiConfigurationRevision} from './PurchaseDescription';
 import {PulseSheet} from './PulseControls';
 import './public-shop.css';
 
@@ -89,7 +90,13 @@ export function PublicShop({api,owner,identityOnly,approvalScope}:Props){
   const toggle=useRef<HTMLButtonElement>(null);
   const [session]=useState(()=>{const created=new PublicShopSession((request,signal)=>api('/api/analysis/pulse',{
     method:'POST',body:JSON.stringify(request),signal,
-  }),render,owner,identityOnly);created.setConsent({store:createAiConsentStore(webPulsePreferences(api)),prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')}});return created;});
+  }),render,owner,identityOnly);const preferences=webPulsePreferences(api);created.setConsent({
+    store:createAiConsentStore(preferences),
+    read:()=>preferences.read(),
+    revision:()=>openAiConfigurationRevision(api),
+    prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),
+    labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')},
+  });return created;});
   useLayoutEffect(()=>{
     if(approvalScope)session.edit({});
     return ()=>session.dispose();

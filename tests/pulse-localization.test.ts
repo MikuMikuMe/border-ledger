@@ -19,7 +19,7 @@ const renderer=require('react-test-renderer');
 const permission=vi.hoisted(()=>vi.fn());
 vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Keyboard:{addListener:()=>({remove(){}})},NativeModules:{NativeReminders:{read:async()=>false,begin:async()=>'test',permitted:permission}},Platform:{OS:'android'},
-  TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>body,execute:async()=>'{}'})},
+  TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>body==='{"version":1,"operation":"read"}'?JSON.stringify({version:1,operation:'read',settings:{userId:'ux-user',ledgerId:'ux-ledger',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[{provider:'openai',configurationRevision:'synthetic-revision',merchantSummary:true,transactionDetails:true}],memory:[]}}):body,execute:async()=>'{"configurations":[{"provider":"openai","revision":"synthetic-revision","model":"gpt-6-luna"}]}'})},
   Alert:{alert:(_t:string,_m:string,buttons:{text?:string;onPress?:()=>void}[])=>{buttons?.find(b=>b.text==='Allow')?.onPress?.();}},
   Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',Image:'Image',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v},
 }));
@@ -63,7 +63,7 @@ const locales=localeTags.map((locale,i)=>({
 it.each(locales)('shows the verified shop model in $locale on both clients without sending a search',async({locale,model})=>{
   const {host,sync,render}=web();
   const send=vi.fn<(body:string)=>Promise<string>>(createPublicProbe({id:'comparison-reach'}));
-  await render(createElement(PublicShop,{api:async(_path,init)=>JSON.parse(await send(String(init?.body)))}));
+  await render(createElement(PublicShop,{api:async(path,init)=>path==='/api/analysis'?{configurations:[{provider:'openai',revision:'synthetic-revision',model:'gpt-6-luna'}]}:path==='/api/analysis/pulse'&&JSON.parse(String(init?.body)).operation==='read'?{version:1,operation:'read',settings:{userId:'owner',ledgerId:'personal',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[{provider:'openai',configurationRevision:'synthetic-revision',merchantSummary:true,transactionDetails:true}],memory:[]}}:JSON.parse(await send(String(init?.body)))}));
   await act(async()=>host.querySelector<HTMLButtonElement>('.public-toggle')?.click());
   await previewShop(host);
   act(()=>sync.select(locale));

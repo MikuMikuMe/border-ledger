@@ -12,6 +12,7 @@ import {dark,light,icon} from '../../shared/ui/pulse';
 import {Search} from 'lucide-react';
 import {webPulsePreferences} from '../pulse-preferences';
 import {createAiConsentStore,aiConsentMessage} from '../../shared/ai-consent';
+import {openAiConfigurationRevision} from './PurchaseDescription';
 import {PulseSheet} from './PulseControls';
 import './category-icon.css';
 
@@ -80,10 +81,13 @@ function ChooserConfirm({editor,busy,changed,error,confirm}:{editor:IconGenerati
 }
 
 function createIconEditor(props:IconEditorProps&{close():void},setChoice:(key:string|null)=>void,notify:()=>void,labels:{title:string;message:string;allow:string;cancel:string}){
-  const api=ledgerSession.bind();
+  const api=ledgerSession.bind(),preferences=webPulsePreferences(api);
   return new IconGeneration({...props,setChoice,notify,
     send:(body,signal)=>api('/api/analysis/pulse',{method:'POST',body:JSON.stringify(body),signal}),
-    consent:{store:createAiConsentStore(webPulsePreferences(api)),prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),labels}});
+    consent:{store:createAiConsentStore(preferences),
+      read:()=>preferences.read(),
+      revision:()=>openAiConfigurationRevision(api),
+      prompt:async question=>window.confirm(`${question.title}\n\n${question.message}`),labels}});
 }
 
 function ChooserBody({props,editor,busy,error,selection,setChoice,query,setQuery}:{

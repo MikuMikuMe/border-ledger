@@ -57,6 +57,40 @@ describe('Icon generation state',()=>{
     expect(editor.stage).toBe('idle');
     expect(save).not.toHaveBeenCalled();expect(setChoice).not.toHaveBeenCalled();
   });
+  it('asks before the first preview when no yes is saved',async()=>{
+    const events:string[]=[];
+    const save=vi.fn(),close=vi.fn(),setChoice=vi.fn(),notify=vi.fn();
+    const send=vi.fn(async({change}:any)=>{events.push('preview');return {version:1,operation:'preview',userId:'u',ledgerId:'l',
+      disclosure:{...change,endpoint:'https://api.openai.com/v1/responses',model:'gpt-6-luna',prompt:'Outline. Concept: House',configurationRevision:'qa',
+        options:{type:'image_generation',model:'gpt-image-2.5-flare',action:'generate',size:'1024x1024',background:'transparent',quality:'low',output_format:'png'},
+        maxOutputTokens:1024,deadlineMs:90000,maxToolCalls:1,mayCharge:true,accountAccess:'unverified'},
+      proof:{nonce:'a'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300,previewHash:'a'.repeat(64)}};});
+    const store={async allowed(){return false;},async save(){events.push('saved');return {} as never;}};
+    const settings={userId:'u',ledgerId:'l',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]};
+    const editor=new IconGeneration({category:{name:'Rent',categoryId:'rent'},save,close,setChoice,notify,send:send as never,
+      consent:{store:store as never,read:async()=>settings as never,revision:async()=>'qa',
+        prompt:async()=>{events.push('question');return true;},
+        labels:{title:'Allow AI?',message:'OpenAI will receive.',allow:'Allow',cancel:'Cancel'}}});
+    editor.start('image_generation');
+    await editor.preview();
+    expect(editor.stage).toBe('review');
+    expect(events).toEqual(['question','saved','preview']);
+  });
+  it('sends nothing when the person declines before the preview',async()=>{
+    const save=vi.fn(),close=vi.fn(),setChoice=vi.fn(),notify=vi.fn();
+    const send=vi.fn(async()=>{throw new Error('must not send');});
+    const store={async allowed(){return false;},async save(){throw new Error('must not save');}};
+    const settings={userId:'u',ledgerId:'l',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]};
+    const editor=new IconGeneration({category:{name:'Rent',categoryId:'rent'},save,close,setChoice,notify,send:send as never,
+      consent:{store:store as never,read:async()=>settings as never,revision:async()=>'qa',
+        prompt:async()=>false,
+        labels:{title:'Allow AI?',message:'OpenAI will receive.',allow:'Allow',cancel:'Cancel'}}});
+    editor.start('image_generation');
+    await editor.preview();
+    expect(send).not.toHaveBeenCalled();
+    expect(editor.stage).toBe('concept');
+    expect(editor.error).toBeUndefined();
+  });
   it('builds local grayscale PNGs from bounded alpha bytes only',()=>{
     const mask=Uint8Array.from({length:2304},(_,i)=>i%256);
     const uri=maskUri(encodeAlpha(mask));

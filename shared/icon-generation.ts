@@ -4,7 +4,7 @@ import type {CustomIcon,PulseToolDisclosure,PulseToolResult} from './pulse-tools
 import type {IconEditorProps} from './icon-chooser';
 import {validAlpha} from './icon-png';
 import type {AiConsentStore} from './ai-consent';
-import {mayUseAi,type AiConsentQuestion} from './ai-consent-ui';
+import {mayUseAi,mayUseAiForProviderGate,type AiProviderGate} from './ai-consent-ui';
 
 type Tool='image_generation'|'icon_suggestion';
 type Change={kind:'tool';provider:'openai';tool:Tool;concept:string;target:{categoryId:string;revision:number}};
@@ -12,7 +12,7 @@ type Review={change:Change;proof:PulseProof;disclosure:PulseToolDisclosure};
 type Services=Pick<IconEditorProps,'category'|'parent'|'save'>&{
   send(body:PulseRequest,signal:AbortSignal):Promise<PulseBridgeResponse>;
   close():void;setChoice(key:string|null):void;notify():void;
-  consent?:{store:AiConsentStore;prompt:AiConsentQuestion['prompt'];labels:AiConsentQuestion['labels']};
+  consent?:AiProviderGate&{store:AiConsentStore};
 };
 type Stage='idle'|'concept'|'previewing'|'review'|'waiting'|'result'|'saving'|'error'|'delete';
 
@@ -131,10 +131,24 @@ export class IconGeneration {
   }
   async preview(){
     if(this.stage!=='concept'||!this.concept.trim())return;
+    if(this.services.consent&&!await this.askBeforePreview())return;
+    if(this.stage!=='concept')return;
     const change:Change={kind:'tool',provider:'openai',tool:this.tool,concept:this.concept.trim(),target:this.target};
     await this.request({version:1,operation:'preview',change},reply=>{
       this.review=checkedReview(reply,change);this.show('review');
     });
+  }
+  // The server refuses the preview until the yes is saved, so ask first.
+  // Declining stays on the concept screen with nothing sent.
+  private async askBeforePreview(){
+    const consent=this.services.consent!;
+    try{
+      return await mayUseAiForProviderGate(consent.store,consent,'openai');
+    }catch{
+      this.error={code:'unavailable',mayHaveBeenCharged:false,source:'local'};
+      this.services.notify();
+      return false;
+    }
   }
   private confirming=false;
   private confirmable(){

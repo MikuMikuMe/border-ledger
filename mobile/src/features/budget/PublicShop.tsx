@@ -12,7 +12,14 @@ import {DetailModal} from '../../components/ui/DetailModal';
 import {useAccessibilityReturnFocus} from '../finance/accessibilityFocus';
 import {createAiConsentStore,aiConsentMessage} from '../../../../shared/ai-consent';
 import {mobilePulsePreferences} from '../pulse/preferences';
+import {openAiRevision} from '../../../../shared/ai-consent-ui';
 import NativeAnalysis from '../../native/specs/NativeAnalysis';
+
+/** The current OpenAI configuration revision for the one-time consent. */
+async function openAiConfigurationRevision(){
+  const settings=JSON.parse(await NativeAnalysis.execute('settings','{}')) as {configurations:{provider:string;revision:string}[]};
+  return openAiRevision(settings.configurations);
+}
 
 type Props={dark:boolean;owner?:{userId:string;ledgerId:string};send(body:string):Promise<string>;identityOnly?:boolean;approvalScope?:string};
 type Content={dark:boolean;copy:ReturnType<typeof shopCopy>;session:PublicShopSession};
@@ -151,7 +158,13 @@ function ShopPanel(props:ShopFields){
 function useShopSession({owner,send,identityOnly,approvalScope}:Props){
   const [,render]=useReducer(n=>n+1,0);
   const {t,language}=useMobileLanguage();
-  const [session]=useState(()=>{const created=new PublicShopSession(async body=>JSON.parse(await send(JSON.stringify(body))),render,owner,identityOnly);created.setConsent({store:createAiConsentStore(mobilePulsePreferences(NativeAnalysis)),prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')}});return created;});
+  const [session]=useState(()=>{const created=new PublicShopSession(async body=>JSON.parse(await send(JSON.stringify(body))),render,owner,identityOnly);const preferences=mobilePulsePreferences(NativeAnalysis);created.setConsent({
+    store:createAiConsentStore(preferences),
+    read:()=>preferences.read(),
+    revision:openAiConfigurationRevision,
+    prompt:question=>new Promise<boolean>(resolve=>Alert.alert(question.title,question.message,[{text:question.cancel,style:'cancel',onPress:()=>resolve(false)},{text:question.allow,onPress:()=>resolve(true)}],{cancelable:true,onDismiss:()=>resolve(false)})),
+    labels:{title:t('Allow AI?'),message:aiConsentMessage('openai',language),allow:t('Allow'),cancel:t('Cancel')},
+  });return created;});
   useLayoutEffect(()=>{
     if(approvalScope)session.edit({});
     return ()=>session.dispose();
