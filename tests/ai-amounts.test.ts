@@ -100,6 +100,13 @@ it('labels a Japanese time count even when kanji follows it',()=>{
   expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 カ月前に買った')).toEqual(['3']);
   expect(unknownAmounts('You spent 3.00 CAD.',prompt,'3 時間')).toEqual(['3']);
 });
+it('labels a counter attached to its counted noun in Chinese and Japanese',()=>{
+  const prompt='{"total":"999.00"}';
+  for(const typed of ['我买了 3 张票','我買了 3 張票','我买了 3 台电脑','我買了 3 台電腦','3 天前','3 年前','3 小時前','3 分鐘前','3 个人','3 個人','3 本書','3 個月前']){
+    expect(unknownAmounts('You spent 3.00 CAD.',prompt,typed),typed).toEqual(['3']);
+  }
+  expect(unknownAmounts('You spent 5.00 CAD.',prompt,'5 枚硬币')).toEqual(['5']);
+});
 it('does not label a currency name as a count',()=>{
   const prompt='{"total":"999.00"}';
   expect(unknownAmounts('You spent 45.00 CAD.',prompt,'45 台币')).toEqual([]);
