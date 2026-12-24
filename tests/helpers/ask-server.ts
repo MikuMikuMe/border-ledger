@@ -43,29 +43,45 @@ function disclosureFor(body:{change:object},settings:PulseSettings){
   if(!('kind' in change)||change.kind!=='text')return {...change};
   return withTextFields(change,settings);
 }
-/** The server's side of Ask for one person: it keeps their settings, signs what it is shown, and counts each question that reaches the AI. */
-export function askServer(person:Person,{allowed=true,answer=()=>spoken('Rail rose.')}:ServerOptions={}){
-  const settings=initialSettings(person,allowed);
-  const fails:Partial<Record<string,unknown>>={},asked:PulseText[]=[];
-  const seen:PulseRequest[]=[];
-  function save(change:object){
-    if('sharing' in change)settings.sharing=[change.sharing as PulseSharing];
-    settings.revision++;
+type Store={settings:PulseSettings;asked:PulseText[]};
+type Session={person:Person;store:Store;answer:(change:PulseText)=>Reply|Promise<Reply>};
+
+function saveSharing(store:Store,change:object){
+  if('sharing' in change)store.settings.sharing=[change.sharing as PulseSharing];
+  store.settings.revision++;
+}
+
+function previewReply(session:Session,body:PulseRequest){
+  return {version:1,operation:'preview' as const,...session.person,proof:freshProof(),disclosure:disclosureFor(body as {change:object},session.store.settings)};
+}
+
+async function answerRequest(session:Session,body:PulseRequest):Promise<unknown>{
+  if(body.operation==='edit')saveSharing(session.store,body.change);
+  if(isReadOrEdit(body))return {version:1,operation:body.operation,settings:structuredClone(session.store.settings)};
+  if(!('change' in body))throw Error('Unexpected request');
+  if(body.operation==='confirm'){
+    session.store.asked.push(body.change as PulseText);
+    return session.answer(body.change as PulseText);
   }
-  async function handle(body:PulseRequest):Promise<unknown>{
-    if(body.operation==='edit')save(body.change);
-    if(isReadOrEdit(body))return {version:1,operation:body.operation,settings:structuredClone(settings)};
-    if(!('change' in body))throw Error('Unexpected request');
-    if(body.operation==='confirm'){asked.push(body.change as PulseText);return answer(body.change as PulseText);}
-    return {version:1,operation:'preview',...person,proof:freshProof(),disclosure:disclosureFor(body,settings)};
-  }
-  const send=vi.fn(async(body:PulseRequest)=>{
+  return previewReply(session,body);
+}
+
+function makeSend(session:Session,seen:PulseRequest[],fails:Partial<Record<string,unknown>>){
+  return vi.fn(async(body:PulseRequest)=>{
     seen.push(structuredClone(body));
     const name=stepName(body);
     if(fails[name]){const error=fails[name];delete fails[name];throw error;}
-    return await handle(body) as Reply;
+    return await answerRequest(session,body) as Reply;
   });
-  return {send,settings,asked,
+}
+
+/** The server's side of Ask for one person: it keeps their settings, signs what it is shown, and counts each question that reaches the AI. */
+export function askServer(person:Person,{allowed=true,answer=()=>spoken('Rail rose.')}:ServerOptions={}){
+  const store:Store={settings:initialSettings(person,allowed),asked:[]};
+  const session:Session={person,store,answer};
+  const fails:Partial<Record<string,unknown>>={},seen:PulseRequest[]=[];
+  const send=makeSend(session,seen,fails);
+  return {send,settings:store.settings,asked:store.asked,
     /** The steps so far, such as "read", "preview text" or "confirm". */
     steps:()=>seen.map(stepName),
     /** The next step with this name fails once. */
