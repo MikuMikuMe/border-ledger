@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LedgerSession, type SessionView } from '../src/domain/api';
 import { useLedgerApi } from '../src/components/PrivateSession';
+import { ManualTransactions } from '../src/components/ManualTransactions';
 import { PrivateSession } from '../src/components/PrivateSession';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -300,5 +301,91 @@ describe('web clear failures', () => {
     expect(host!.querySelector('#page-loaded')?.textContent).toBe('acct-2');
     expect(host!.querySelector('#draft-state')?.textContent).toBe('focus draft');
     expect(host!.querySelector<HTMLInputElement>('#draft-field')?.value).toBe('focus draft');
+  });
+
+  function PageWithManual() {
+    const api = useLedgerApi();
+    return createElement(ManualTransactions, {
+      accounts: [{ id: 'acct-1', name: 'Chequing', institution: 'Bank', currency: 'CAD' }],
+      api, onChanged: async () => {},
+    });
+  }
+
+  const matchRow = {
+    manualId: 'manual-1', bankId: 'bank-1', accountId: 'acct-1', manualDate: '2026-11-07',
+    bankDate: '2026-11-08', manualMerchant: 'Coffee Manual', bankMerchant: 'Coffee Bank',
+    amountMinor: -1234, currency: 'CAD', bankAmountMinor: -1234, bankCurrency: 'CAD',
+    category: 'Food', note: null, decision: 'open', revision: 0,
+  };
+
+  async function mountBusyManual() {
+    const { ledgerSession } = await import('../src/domain/api');
+    session = ledgerSession;
+    const url = (input: unknown) => String(input);
+    let matchesCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
+      const target = url(input);
+      if (target.endsWith('/api/session')) return identified();
+      if (target.includes('/api/transactions/manual-matches')) {
+        matchesCalls += 1;
+        return matchesCalls === 1 ? headerlessUnavailableError() : identified({ matches: [matchRow] });
+      }
+      if (target.includes('/api/categories')) return identified({ categories: [] });
+      if (target.includes('/api/transactions')) return identified({ transactions: [] });
+      return identified({});
+    });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      ledgerSession.invalidate();
+      await ledgerSession.bootstrap();
+    });
+    await act(async () => {
+      root!.render(createElement(PrivateSession, null, createElement(PageWithManual)));
+    });
+    expect(host!.textContent).toContain('Could not load possible duplicates. Refresh and try again.');
+    expect(host!.textContent).toContain(BUSY);
+    const callsAfterBusy = matchesCalls;
+    expect(callsAfterBusy).toBeGreaterThanOrEqual(1);
+    expect(ledgerSession.snapshot().notice).not.toBeNull();
+    expect(ledgerSession.snapshot().identity).not.toBeNull();
+    return { ledgerSession, callsAfterBusy, matches: () => matchesCalls };
+  }
+
+  async function typeMerchantDraft(text: string) {
+    await act(async () => {
+      [...host!.querySelectorAll('button')].find(button => button.textContent === 'Add transaction')!.click();
+    });
+    const merchant = [...host!.querySelectorAll('input')].find(field => field.closest('label')?.textContent?.startsWith('Merchant'));
+    expect(merchant).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(merchant, text);
+      merchant!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(merchant!.value).toBe(text);
+  }
+
+  it('real ManualTransactions refetches matches after Retry without losing the entry draft', async () => {
+    const { ledgerSession, callsAfterBusy, matches } = await mountBusyManual();
+    // Open the entry form and type a merchant: this draft must survive Retry.
+    await typeMerchantDraft('Draft merchant');
+    // Retry: session bootstrap (the busy-notice Retry button) bumped the
+    // binding; the matches effect keyed on it must refetch while the entry
+    // draft stays open in the same tree.
+    await act(async () => { ledgerSession.showNotice(BUSY); });
+    await act(async () => { await ledgerSession.bootstrap(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // The refetch effect runs after the new binding renders.
+    await act(async () => {});
+    expect(ledgerSession.snapshot().notice).toBeNull();
+    expect(matches()).toBe(callsAfterBusy + 1);
+    expect(host!.textContent).not.toContain('Could not load possible duplicates. Refresh and try again.');
+    expect(host!.textContent).toContain('Coffee Manual');
+    expect(host!.textContent).toContain('Coffee Bank');
+    // The entry form/draft was not remounted away by the retry/bootstrap.
+    const merchantAfter = [...host!.querySelectorAll('input')].find(field => field.closest('label')?.textContent?.startsWith('Merchant'));
+    expect(merchantAfter?.value).toBe('Draft merchant');
+    expect(host!.querySelector('dialog') ?? host!.querySelector('.manual-form')).toBeTruthy();
   });
 });

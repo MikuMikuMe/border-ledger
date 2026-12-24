@@ -12,6 +12,7 @@ it('requires review and currency confirmation after a scan',async()=>{
   try {
     await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
     act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Add transaction')!.click());
+    await act(async()=>{});
     act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Test scan')!.click());
     const input=(name:string)=>[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith(name))!.querySelector('input')!;
     expect(input('Date').value).toBe('');expect(input('Merchant').value).toBe('Shop');expect(input('Amount').value).toBe('12.50');
@@ -26,6 +27,7 @@ it('preserves edits after local OCR while applying untouched AI suggestions',asy
  try {
   await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
   act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Add transaction')!.click());
+  await act(async()=>{});
   act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent==='Test scan')!.click());
   const field=(name:string)=>[...host.querySelectorAll('label')].find(x=>x.textContent?.startsWith(name))!.querySelector('input')!;
   act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field('Merchant'),'My edit');field('Merchant').dispatchEvent(new Event('input',{bubbles:true}));});
@@ -46,7 +48,9 @@ async function openDraft(api:LedgerApi){
   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
   await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api,onChanged:async()=>{}})));
   const click=(name:string)=>act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent===name)!.click());
-  click('Add transaction');click('Test scan');
+  click('Add transaction');
+  await act(async()=>{});
+  click('Test scan');
   return {host,root,click};
 }
 it.each([false,true])('replacing a receipt clears only an unedited scan amount (edited: %s)',async(edited)=>{
@@ -83,7 +87,9 @@ it('saves the typed amount and currency, not the disputed reading total, after a
  try{
   await act(async()=>root.render(createElement(ManualTransactions,{accounts:[{id:'acct',name:'Checking',institution:'Bank',currency:'CAD'}],api:conflictApi(writes),onChanged:async()=>{}})));
   const click=(name:string)=>act(()=>[...host.querySelectorAll('button')].find(x=>x.textContent===name)!.click());
-  click('Add transaction');click('Test conflicted AI');
+  click('Add transaction');
+  await act(async()=>{});
+  click('Test conflicted AI');
   editField(host,'Amount','42.00');editField(host,'Merchant','Shop');
   const confirm=host.querySelector<HTMLInputElement>('.receipt-currency input[type="checkbox"]');
   expect(confirm).toBeTruthy();

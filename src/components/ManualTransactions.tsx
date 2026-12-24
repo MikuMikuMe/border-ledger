@@ -1,4 +1,5 @@
 import {PurchaseDescription} from './PurchaseDescription';
+import {lazyView} from '../lazy-view';
 import {duplicateReview,type Purchase} from '../../shared/purchase-description';
 import {purchaseCopy} from '../../shared/i18n/purchase';
 import {createPortal} from 'react-dom';
@@ -16,7 +17,7 @@ import {CategoryPicker} from './CategoryPicker';
 import { DateField } from './DateField';
 import {ReceiptScan} from './ReceiptScan';
 import {markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSuggestion} from '../domain/receipt';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode } from 'react';
 // Reuse the established pulse-sheet dialog styles; the sheet container itself
 // is rendered locally below (mirroring PulseControls.PulseSheet) so jsdom,
 // which lacks showModal, still renders the form instead of throwing.
@@ -32,6 +33,9 @@ import {accountOptions} from '../../shared/activity-accounts';
 
 import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
 import {focusElement} from '../workspace-navigation';
+
+// Dialog-only panels: load on demand so they stay out of first paint.
+const ReceiptScanLazy=lazyView(async()=>(await import('./ReceiptScan')).ReceiptScan);
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
@@ -480,8 +484,10 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
   const [matches,setMatches]=useState<Match[]>([]);
   const identity=ledgerSession.snapshot().identity;
   const pendingKey=identity?'manual-pending:'+JSON.stringify([identity.userId,identity.ledgerId]):null;
-  const loadMatches=async()=>{try {setMatches(await readMatches(api));setMessage(current=>current===matchesError?'':current);}catch {setMessage(matchesError);}};
-  useEffect(()=>{if(activity!==false)void loadMatches();},[activity]);
+  // Stable per api binding: a successful busy-retry issues a fresh binding, so
+  // this effect re-runs and refetches instead of leaving the matches error.
+  const loadMatches=useCallback(async()=>{try {setMatches(await readMatches(api));setMessage(current=>current===matchesError?'':current);}catch {setMessage(matchesError);}},[api]);
+  useEffect(()=>{if(activity!==false)void loadMatches();},[activity,loadMatches]);
   useEffect(()=>{
     if(message!==matchesError)return;
     const retry=()=>void loadMatches();
@@ -579,7 +585,7 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     </div>}
     {open&&<EntrySheet onClose={dismiss}>
       <EntryForm key={entry.requestId} timeZone={timeZone} history={history} api={api} accounts={accounts} entry={entry} setEntry={editEntry} busy={busy} scanBusy={scanBusy} uncertain={uncertain} message={message} onSubmit={submit} onCancel={dismiss} onCategoryCleanup={cleanup} needsCurrencyConfirmation={currencyNeedsConfirmation(confirmedCurrency,entry.currency)} onConfirmCurrency={()=>setConfirmedCurrency(entry.currency)}>
-        <ReceiptScan api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>setMessage('')} onResult={receipt} onItems={reading=>setScanReading(reading)}/>
+        <ReceiptScanLazy api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>setMessage('')} onResult={receipt} onItems={reading=>setScanReading(reading)}/>
       </EntryForm>
     </EntrySheet>}
     {activity!==false && <MatchList accounts={accounts} matches={matches} busy={busy} onDecide={(match,decision)=>{void decide(match,decision);}}/>}
