@@ -15,10 +15,10 @@ export function EntryLine({dark,label,first,children}:{dark:boolean;label:string
   </View>;
 }
 
-export function LineValue({dark,label,value,text,icon,disabled,expanded,actionRef,onPress}:{dark:boolean;label:string;value:string;text:string;icon:'next'|'down';disabled?:boolean;expanded?:boolean;actionRef?:FocusTarget;onPress():void}){
+export function LineValue({dark,label,value,text,icon,disabled,expanded,actionRef,onPress,fullRow}:{dark:boolean;label:string;value:string;text:string;icon:'next'|'down';disabled?:boolean;expanded?:boolean;actionRef?:FocusTarget;onPress():void;fullRow?:boolean}){
   const colors=palette(dark);
   return <Pressable ref={actionRef} accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{text:value}} accessibilityState={{disabled,expanded}} disabled={disabled} onPress={onPress}
-    android_ripple={{color:colors.ripple}} style={{minHeight:shape.target,flexShrink:1,flexDirection:'row',alignItems:'center',justifyContent:'flex-end',gap:8,opacity:disabled?.6:1}}>
+    android_ripple={{color:colors.ripple}} style={{minHeight:Math.max(shape.target,64),flexGrow:fullRow?1:undefined,flexShrink:1,flexDirection:'row',alignItems:'center',justifyContent:'flex-end',gap:8,opacity:disabled?.6:1}}>
     <Text style={[pulseText.amount,{color:colors.text,flexShrink:1,textAlign:'right'}]}>{text}</Text>
     <PulseIcon name={icon} size={18} color={colors.muted}/>
   </Pressable>;

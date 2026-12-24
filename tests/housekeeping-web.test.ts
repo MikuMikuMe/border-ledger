@@ -12,13 +12,17 @@ afterEach(()=>document.body.replaceChildren());
 const probePath='../mobile/qa/housekeeping-pulse.js';
 const {housekeepingProbe}=await import(probePath);
 
+const seedHist:string[]=[];
 async function setup(){
+  seedHist.length=0;
   const seed={};
   const calls:unknown[]=[];
   const api=vi.fn(async(_path:string,init?:RequestInit)=>{
     const body=init?.body?JSON.parse(String(init.body)):null;
     if(body)calls.push(body);
-    return JSON.parse(await housekeepingProbe(body,seed));
+    const parsed=JSON.parse(await housekeepingProbe(body,seed));
+    if(parsed.action==='history')seedHist.push(...parsed.history.map((h:any)=>h.operationId));
+    return parsed;
   });
   const onChanged=vi.fn(async()=>{});
   const el=document.createElement('div');
@@ -98,6 +102,44 @@ it('web: clicking the backdrop dismisses the sheet, clicking inside does not',as
   const inside=again.querySelector('button')!;
   await act(async()=>{inside.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));});
   expect(ui.el.querySelector('dialog')).toBeTruthy();
+  ui.close();
+});
+
+it('web: Decision history selects many, previews once and undoes the batch in one step',async()=>{
+  const ui=await setup();
+  await ui.press('Find suggestions');
+  await ui.press('Select');
+  const listRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  await act(async()=>{listRows[0].click();});
+  await act(async()=>{listRows[1].click();});
+  await act(async()=>{listRows[2].click();});
+  expect(ui.el.textContent).toContain('3 selected');
+  await ui.press('Review 3 changes');
+  await ui.press('Review 3 changes');
+  await ui.press('Apply 3 changes');
+  expect(ui.el.textContent).toContain('3 changes saved.');
+  await ui.press('Decision history');
+  const historyRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  expect(historyRows).toHaveLength(3);
+  expect(historyRows[0].getAttribute('aria-label')).toBeTruthy();
+  expect(ui.button('Select')).toBeDefined();
+  await ui.press('Select');
+  const selectingRows=Array.from(ui.el.querySelectorAll<HTMLButtonElement>('.review-suggestion'));
+  expect(selectingRows[0].querySelector('input[type="checkbox"]')).toBeTruthy();
+  await act(async()=>{selectingRows[0].click();});
+  await act(async()=>{selectingRows[1].click();});
+  await act(async()=>{selectingRows[2].click();});
+  expect(ui.el.textContent).toContain('3 selected');
+  await ui.press('Review 3 changes');
+  expect(ui.el.querySelectorAll('.review-many-line')).toHaveLength(3);
+  await ui.press('Review 3 changes');
+  const appliesBefore=ui.calls.filter((c:any)=>c.action==='apply').length;
+  await ui.press('Apply 3 changes');
+  expect(ui.calls.filter((c:any)=>c.action==='apply').length).toBe(appliesBefore+1);
+  const undoApply=ui.calls.filter((c:any)=>c.action==='apply').at(-1) as any;
+  expect(undoApply.choice.decision).toBe('undo_many');
+  expect(undoApply.choice.operationIds).toHaveLength(3);
+  expect(ui.el.textContent).toContain('Changes undone.');
   ui.close();
 });
 

@@ -57,7 +57,7 @@ function SelectedCategory({icon,dark,value,label,archived,disabled,history,merch
  const suggestions=useMemo(()=>value?[]:suggestedCategories(history??[],merchant,new Set(rows.map(row=>row.category.name))),[history,merchant,rows,value]);
  const {t}=useMobileLanguage();
  return <><EntryLine dark={dark} label={t('Category')}>{icon}
-   <LineValue dark={dark} label={t('Choose category')} value={label||t('No category selected')} text={label||t('Uncategorized')} icon="next" expanded={false} disabled={disabled} actionRef={triggerRef} onPress={open}/></EntryLine>
+   <LineValue fullRow dark={dark} label={t('Choose category')} value={label||t('No category selected')} text={label||t('Uncategorized')} icon="next" expanded={false} disabled={disabled} actionRef={triggerRef} onPress={open}/></EntryLine>
   {archived?<Copy dark={dark}>{t('This removed category is retained on the transaction. Choose an active category to change it.')}</Copy>:null}
   {!value&&suggestions.length>0?<View style={{flexDirection:'row',flexWrap:'wrap',gap:8,paddingVertical:12}}>{suggestions.map(category=><Action key={category} dark={dark} disabled={disabled} label={rows.find(row=>row.category.name===category)!.path.join(' / ')} onPress={()=>pick(category)}/>)}</View>:null}
  </>;

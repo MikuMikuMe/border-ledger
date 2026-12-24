@@ -160,6 +160,24 @@ describe('manual transaction account states',()=>{
       expect(native.write).not.toHaveBeenCalled();
     }finally{act(()=>tree.unmount());}
   });
+  it('keeps letters out of Amount and opens the picker from the whole category row',async()=>{
+    const {tree}=await render({phase:'ready',data:snapshot([account]),message:null});
+    const field=(label:string)=>tree.root.findByProps({accessibilityLabel:label});
+    try{
+      act(()=>field('Amount').props.onChangeText('30Skin Care.00'));
+      expect(field('Amount').props.value).toBe('30.00');
+      act(()=>field('Amount').props.onChangeText('1,234.56'));
+      expect(field('Amount').props.value).toBe('1234.56');
+      const category=tree.root.findAllByType('Pressable').find((node:any)=>node.props.accessibilityLabel==='Choose category');
+      expect(category.props.accessibilityRole).toBe('button');
+      expect(category.props.style.minHeight).toBeGreaterThanOrEqual(48);
+      expect(category.props.style.flexGrow).toBe(1);
+      act(()=>category.props.onPress());
+      expect(field('Search or add a category')).toBeTruthy();
+      expect(tree.root.findAllByProps({accessibilityLabel:'Amount'})).toHaveLength(0);
+      expect(native.write).not.toHaveBeenCalled();
+    }finally{act(()=>tree.unmount());}
+  });
   it('reuses the loaded category tree and search keys across typing, selection and reopen',async()=>{
     const categories=['Food','Groceries','Rent',...Array.from({length:97},(_,i)=>'Category '+i)]
       .map((name,position)=>({name,position,archived:false,parent:name==='Groceries'?'Food':null}));
