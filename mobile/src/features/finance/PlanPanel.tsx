@@ -54,6 +54,6 @@ export function PlanPanel({dark,accounts,timeZone,gate,operationId}:{dark:boolea
   return <>
     {draft?null:feedback}
     <PlanView today={today} onActivate={remember} dark={dark} plans={plans} occurrences={occurrences} busy={loading||gate.current().blocked} onAdd={()=>{setEditing(null);setDraft(newDraft(accounts,today));}} onEdit={plan=>{setEditing(plan);setDraft(fromPlan(plan));}} onToggle={toggle} onRefresh={load} refreshError={Boolean(error)}/>
-    {draft?<PlanEditor feedback={feedback} dark={dark} draft={draft} accounts={accounts} editing={Boolean(editing)} busy={gate.current().blocked} saving={gate.current().status==='saving'} onChange={value=>{setError(null);setDraft(value);}} onSave={()=>void save(draft,editing)} onClose={()=>{setError(null);setDraft(null);}}/>:null}
+    {draft?<PlanEditor feedback={feedback} amountError={error==='Enter a valid amount greater than zero.'} dark={dark} draft={draft} accounts={accounts} editing={Boolean(editing)} busy={gate.current().blocked} saving={gate.current().status==='saving'} onChange={value=>{setError(null);setDraft(value);}} onSave={()=>void save(draft,editing)} onClose={()=>{setError(null);setDraft(null);}}/>:null}
   </>;
 }

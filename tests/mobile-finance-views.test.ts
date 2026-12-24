@@ -176,12 +176,101 @@ describe('native financial view fixtures and accessibility',()=>{
     const draft={accountId:'account',merchant:'Coffee',amount:'1.00',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
     const onChange=vi.fn(),onSave=vi.fn();
     const tree=render(PlanEditor,{dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:true,busy:false,onChange,onSave,onClose:()=>{}});
+    press(tree,'Direction');
     press(tree,'Choose end date');
     expect(tree.root.findByProps({accessibilityLabel:'Previous month'}).props.disabled).toBe(true);
     expect(tree.root.findByProps({accessibilityLabel:'May 9, 2035'}).props.disabled).toBe(true);
     press(tree,'May 10, 2035');
     expect(onChange).toHaveBeenCalledExactlyOnceWith({...draft,endDate:'2035-05-10'});
     expect(onSave).not.toHaveBeenCalled();
+    act(()=>tree.unmount());
+  });
+  it('shows the recurring amount as the centred hero input and strips typed letters',()=>{
+    const draft={accountId:'account',merchant:'Coffee',amount:'',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const onChange=vi.fn();
+    const tree=render(PlanEditor,{dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:true,busy:false,onChange,onSave:()=>{},onClose:()=>{}});
+    const amount=tree.root.findByProps({accessibilityLabel:'Amount'});
+    expect(amount.props.keyboardType).toBe('decimal-pad');
+    act(()=>amount.props.onChangeText('a1b2'));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({...draft,amount:'12'});
+    act(()=>tree.unmount());
+  });
+  it('opens the currency pill to account currencies only and returns on choice',()=>{
+    let draft:any={accountId:'account',merchant:'Coffee',amount:'1.00',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const onChange=vi.fn((value:any)=>{draft=value;});
+    const props=()=>({dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD','USD']}],editing:true,busy:false,onChange,onSave:()=>{},onClose:()=>{}});
+    const tree=render(PlanEditor,props());
+    const pill=tree.root.findAll((node:any)=>node.type==='Pressable'&&typeof node.props.accessibilityLabel==='string'&&node.props.accessibilityLabel.startsWith('CAD, Currency'))[0];
+    expect(pill).toBeTruthy();
+    act(()=>pill.props.onPress());
+    expect(tree.root.findByProps({accessibilityLabel:'USD'})).toBeTruthy();
+    expect(tree.root.findAllByProps({accessibilityLabel:'JPY'})).toHaveLength(0);
+    press(tree,'USD');
+    expect(draft.currency).toBe('USD');
+    act(()=>tree.update(React.createElement(PlanEditor,props())));
+    expect(tree.root.findAll((node:any)=>node.type==='Pressable'&&node.props.accessibilityLabel==='USD, Currency')).toHaveLength(1);
+    act(()=>tree.unmount());
+  });
+  it('expands the Direction disclosure to choose direction and repeats',()=>{
+    let draft:any={accountId:'account',merchant:'Coffee',amount:'1.00',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const onChange=vi.fn((value:any)=>{draft=value;});
+    const props=()=>({dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:true,busy:false,onChange,onSave:()=>{},onClose:()=>{}});
+    const tree=render(PlanEditor,props());
+    press(tree,'Direction');
+    expect(tree.root.findByProps({accessibilityLabel:'Income'}).props.accessibilityState.checked).toBe(false);
+    press(tree,'Income');
+    expect(draft.direction).toBe('income');
+    act(()=>tree.update(React.createElement(PlanEditor,props())));
+    press(tree,'Weekly');
+    expect(draft.frequency).toBe('weekly');
+    act(()=>tree.unmount());
+  });
+  it('labels the Payee line and enables Save recurring plan only with an account and payee',()=>{
+    const draft={accountId:'',merchant:'',amount:'1.00',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const onChange=vi.fn(),onSave=vi.fn();
+    const tree=render(PlanEditor,{dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:false,busy:false,onChange,onSave,onClose:()=>{}});
+    expect(tree.root.findByProps({accessibilityLabel:'Payee'}).props.placeholder).toBe('Shop or person');
+    const save=()=>tree.root.findByProps({accessibilityLabel:'Save recurring plan'});
+    expect(save().props.disabled).toBe(true);
+    act(()=>tree.update(React.createElement(PlanEditor,{dark:false,draft:{...draft,accountId:'account',merchant:'Coffee'},accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:false,busy:false,onChange,onSave,onClose:()=>{}})));
+    expect(save().props.disabled).toBe(false);
+    act(()=>save().props.onPress());
+    expect(onSave).toHaveBeenCalledOnce();
+    act(()=>tree.unmount());
+  });
+  it('keeps Direction expanded and does not refocus the amount after an account round-trip, and hides the footer on sub-steps',()=>{
+    let draft:any={accountId:'account',merchant:'Coffee',amount:'1.00',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const onChange=vi.fn((value:any)=>{draft={...draft,...value};});
+    const props=()=>({dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']},{id:'other',displayName:'Savings',currencies:['USD']}],editing:false,busy:false,onChange,onSave:()=>{},onClose:()=>{}});
+    const tree=render(PlanEditor,props());
+    press(tree,'Direction');
+    expect(tree.root.findByProps({accessibilityLabel:'Income'})).toBeTruthy();
+    press(tree,'Account');
+    expect(tree.root.findAllByProps({accessibilityLabel:'Save recurring plan'})).toHaveLength(0);
+    press(tree,'Savings · USD');
+    expect(tree.root.findByProps({accessibilityLabel:'Income'})).toBeTruthy();
+    expect(draft.accountId).toBe('other');
+    act(()=>tree.unmount());
+  });
+  it('marks the amount field invalid when the save is rejected for the amount',()=>{
+    const draft={accountId:'account',merchant:'Coffee',amount:'0',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2035-05-10',endDate:null};
+    const border=(amountError:boolean)=>{
+      const tree=render(PlanEditor,{dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:true,busy:false,amountError,onChange:()=>{},onSave:()=>{},onClose:()=>{}});
+      const amount=tree.root.findByProps({accessibilityLabel:'Amount'});
+      const color=[amount.props.style].flat(2).filter(Boolean).map((entry:any)=>entry?.borderColor).filter(Boolean).pop();
+      act(()=>tree.unmount());
+      return color;
+    };
+    expect(border(true)).toBeDefined();
+    expect(border(true)).not.toBe(border(false));
+  });
+  it('prefills the edited plan and renders feedback once above the fields',()=>{
+    const draft={accountId:'account',merchant:'Transit',amount:'0',currency:'CAD',direction:'expense',frequency:'monthly',startDate:'2026-10-10',endDate:null};
+    const feedback=React.createElement('Text',{accessibilityRole:'alert'},'Enter a valid amount greater than zero.');
+    const tree=render(PlanEditor,{dark:false,draft,accounts:[{id:'account',displayName:'Account',currencies:['CAD']}],editing:true,busy:false,onChange:()=>{},onSave:()=>{},onClose:()=>{},feedback});
+    expect(tree.root.findByProps({accessibilityLabel:'Amount',value:'0'})).toBeTruthy();
+    expect(tree.root.findByProps({accessibilityLabel:'Payee'}).props.value).toBe('Transit');
+    expect(tree.root.findAll((node:any)=>node.props.accessibilityRole==='alert')).toHaveLength(1);
     act(()=>tree.unmount());
   });
   it('visually distinguishes actions from selection controls in both themes',()=>{

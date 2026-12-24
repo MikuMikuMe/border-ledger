@@ -30,6 +30,7 @@ export default {
   "Occurrences and matching": ["Occurrences and matching","发生日期与匹配","發生日期與配對","発生日と照合","Échéances et rapprochements","Fechas y coincidencias"],
   "Your recurring plans": ["Your recurring plans","你的定期计划","你的定期計畫","定期プラン","Vos plans récurrents","Tus planes periódicos"],
   "Add plan": ["Add plan","添加计划","新增計畫","プランを追加","Ajouter un plan","Añadir plan"],
+  "Plan details": ["Plan details","计划详情","計劃詳情","プランの詳細","Détails du plan","Detalles del plan"],
   "Refresh plans": ["Refresh plans","刷新计划","重新整理計畫","プランを更新","Actualiser les plans","Actualizar planes"],
   "Monthly run-rate": ["Monthly run-rate","月度折算额","每月換算額","月額換算","Montant mensuel estimé","Importe mensual estimado"],
   "Partial history": ["Partial history","部分记录","部分記錄","一部の履歴のみ","Historique partiel","Historial parcial"],
