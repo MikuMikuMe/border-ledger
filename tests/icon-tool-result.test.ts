@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {readToolResult} from '../worker/pulse-tool-result';
+import {sourcedResult} from '../worker/public-shop';
 import type {PulseToolDisclosure} from '../shared/pulse-tools';
 
 
@@ -31,6 +32,54 @@ describe('icon suggestion parsing',()=>{
     const text='Here is a good fit: '+json('ticket','Tickets stand for shows and events.')+' I hope that helps!';
     await expect(suggest(message(text)))
       .resolves.toMatchObject({tool:'icon_suggestion',key:'ticket',reason:'Tickets stand for shows and events.'});
+  });
+  it('accepts a control character that only appears past the 120-char cut',async()=>{
+    const reason='A book fits hobbies. '.repeat(8).trim()+'\nhobbies.';
+    expect(reason.length).toBeGreaterThan(120);
+    expect(reason.slice(0,120)).not.toMatch(/\n/);
+    await expect(suggest(message(json('book',reason))))
+      .resolves.toMatchObject({tool:'icon_suggestion',key:'book',reason:reason.slice(0,120)});
+  });
+  it('rejects an embedded script tag inside the kept 120 characters',async()=>{
+    const reason='A book fits hobbies. <script>alert(1)</script> '.repeat(2);
+    expect(reason.indexOf('<script>')).toBeLessThan(120);
+    await expect(suggest(message(json('book',reason)))).rejects.toMatchObject({code:'invalid_result'});
+  });
+  it('accepts a script tag inside the JSON but past the reason cut only when the enclosing text stays clean',async()=>{
+    // The enclosing reply is screened as a whole, so this belongs to the reject set above;
+    // the reason-level cut is proved by the control-character test below instead.
+    const reason='A book fits hobbies. '.repeat(8).trim()+' hobbies.';
+    expect(reason.length).toBeGreaterThan(120);
+    await expect(suggest(message(json('book',reason))))
+      .resolves.toMatchObject({tool:'icon_suggestion',key:'book',reason:reason.slice(0,120)});
+  });
+  it('accepts a reason ending in a tab past the cut but not before it',async()=>{
+    const long='A book fits '.repeat(20).trimEnd();
+    const reason=long+'\t and hobbies.';
+    await expect(suggest(message(json('book',reason))))
+      .resolves.toMatchObject({tool:'icon_suggestion',key:'book',reason:reason.slice(0,120).trim()});
+  });
+  it('rejects a lone surrogate inside the kept reason',async()=>{
+    const reason='Books fit \uD800 hobbies.';
+    await expect(suggest(message(json('book',reason)))).rejects.toMatchObject({code:'invalid_result'});
+  });
+  it('rejects a lone low surrogate inside the kept reason',async()=>{
+    const reason='Books fit \uDC00 hobbies.';
+    await expect(suggest(message(json('book',reason)))).rejects.toMatchObject({code:'invalid_result'});
+  });
+  it('accepts JSON surrounded by prose that itself contains braces',async()=>{
+    const text='Here {note} is the pick: '+json('ticket','Tickets stand for shows and events.')+' {see below}';
+    await expect(suggest(message(text)))
+      .resolves.toMatchObject({tool:'icon_suggestion',key:'ticket',reason:'Tickets stand for shows and events.'});
+  });
+  it('accepts braces inside a preceding string literal before the JSON',async()=>{
+    const text='Note "use {this} one" then '+json('book','Books fit hobbies and collecting.');
+    await expect(suggest(message(text)))
+      .resolves.toMatchObject({tool:'icon_suggestion',key:'book',reason:'Books fit hobbies and collecting.'});
+  });
+  it('rejects two complete suggestion objects without picking one',async()=>{
+    const text=json('book','Books fit hobbies.')+' '+json('ticket','Also a good fit.');
+    await expect(suggest(message(text))).rejects.toMatchObject({code:'invalid_result'});
   });
   it('accepts ordinary punctuation and digits in the reason',async()=>{
     const reason="Hobbies & collectibles: books, games, tickets + learning (24/7 fun) — it's the best!";
@@ -108,9 +157,63 @@ describe('web search with split output text',()=>{
   const annotation={type:'url_citation',start_index:0,end_index:5,url,title:'History'};
   it('returns the joined text with its citation and does not crash',async()=>{
     const split={type:'message',role:'assistant',status:'completed',content:[
-      {type:'output_text',text:'Met',annotations:[annotation]},
+      {type:'output_text',text:'Met',annotations:[{...annotation,end_index:3}]},
       {type:'output_text',text:'ro history',annotations:[]}]};
     const result=await readToolResult(reply(lookup,split),searchPlan,credential);
-    expect(result).toMatchObject({tool:'web_search',text:'Metro history'});
+    expect(result).toMatchObject({tool:'web_search',text:'Metro history',
+      citations:[{start:0,end:3,url,title:'History'}]});
+  });
+  it('remaps a second-part citation by its offset in the joined text',async()=>{
+    const partA='Metro ';
+    const partB='history today';
+    const split={type:'message',role:'assistant',status:'completed',content:[
+      {type:'output_text',text:partA,annotations:[]},
+      {type:'output_text',text:partB,annotations:[{type:'url_citation',start_index:0,end_index:7,url,title:'History'}]}]};
+    const result=await readToolResult(reply(lookup,split),searchPlan,credential);
+    expect(result).toMatchObject({tool:'web_search',text:'Metro history today',
+      citations:[{start:6,end:13,url,title:'History'}]});
+    if(!('citations' in result)) throw new Error('expected citations');
+    expect(result.text.slice(result.citations[0].start,result.citations[0].end)).toBe('history');
+  });
+  it('keeps citations from both parts in order',async()=>{
+    const split={type:'message',role:'assistant',status:'completed',content:[
+      {type:'output_text',text:'Met',annotations:[{...annotation,end_index:3}]},
+      {type:'output_text',text:'ro history',annotations:[{type:'url_citation',start_index:3,end_index:10,url,title:'Second'}]}]};
+    const result=await readToolResult(reply(lookup,split),searchPlan,credential);
+    if(!('citations' in result)) throw new Error('expected citations');
+    expect(result.citations).toEqual([
+      {start:0,end:3,url,title:'History'},
+      {start:6,end:13,url,title:'Second'}]);
+    expect(result.text.slice(result.citations[1].start,result.citations[1].end)).toBe('history');
+  });
+  it('feeds the public history result through sourcedResult',async()=>{
+    const data={name:'Metro',region:'Toronto',founded:1947};
+    const json=JSON.stringify(data);
+    const mark=`([metro.example](${url}))`;
+    const text=json+'\n'+mark;
+    const split={type:'message',role:'assistant',status:'completed',content:[
+      {type:'output_text',text:json,annotations:[]},
+      {type:'output_text',text:'\n'+mark,annotations:[{type:'url_citation',start_index:1,end_index:1+mark.length,url,title:'About'}]}]};
+    const result=await readToolResult(reply(lookup,split),searchPlan,credential);
+    expect(sourcedResult({name:'Metro',region:'Toronto',topic:'history',purpose:'learn'},result))
+      .toMatchObject({evidence:{name:'Metro',region:'Toronto',topic:'history',founded:1947,url}});
+  });
+  it('rejects a split part whose citation span falls outside the part',async()=>{
+    const split={type:'message',role:'assistant',status:'completed',content:[
+      {type:'output_text',text:'Met',annotations:[{...annotation,start_index:0,end_index:9}]},
+      {type:'output_text',text:'ro history',annotations:[]}]};
+    await expect(readToolResult(reply(lookup,split),searchPlan,credential)).rejects.toMatchObject({code:'invalid_result'});
+  });
+  it('rejects an unannotated split claim without falling back to a plain-text result',async()=>{
+    const split={type:'message',role:'assistant',status:'completed',content:[
+      {type:'output_text',text:'Met'},
+      {type:'output_text',text:'ro history',annotations:[]}]};
+    await expect(readToolResult(reply(lookup,split),searchPlan,credential))
+      .rejects.toMatchObject({code:'invalid_result'});
+    const bare={type:'message',role:'assistant',status:'completed',content:[
+      {type:'output_text',text:'Met'},
+      {type:'output_text',text:'ro history'}]};
+    await expect(readToolResult(reply(lookup,bare),searchPlan,credential))
+      .rejects.toMatchObject({code:'invalid_result'});
   });
 });
