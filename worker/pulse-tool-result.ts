@@ -4,14 +4,17 @@ import {imageResult} from './pulse-tool-image';
 import {validateHost} from './ai-endpoint-host';
 import {redactCredential} from './ai-secret-scrub';
 import {boundedText} from './ai-provider-response';
-import {ToolFailure,providerFailure} from './pulse-tool-error';
+import {ToolFailure,providerFailure,withStage} from './pulse-tool-error';
 
 type Fields=Record<string,unknown>;
 type BraceState={depth:number;inString:boolean;escaped:boolean;start:number;spans:{start:number;end:number}[]};
 type ReadContext={plan:PulseToolDisclosure;credential:string};
 type TextSpec={limit:number;credential:string};
 type EnvelopeSpec={limit:number;credential:string};
-function invalid():never {throw new ToolFailure('invalid_result');}
+function invalid(stage?:string):never {
+  const error=new ToolFailure('invalid_result');
+  throw stage?withStage(error,stage):error;
+}
 function record(value:unknown):Fields {
   if(!value || typeof value!=='object') invalid();
   if(Array.isArray(value)) invalid();
@@ -190,51 +193,74 @@ function preset(content:Fields|undefined,calls:Fields[],{credential}:ReadContext
   if(!/\p{L}/u.test(reason))invalid();
   return {tool:'icon_suggestion',key,reason} as const;
 }
-function splitOutput(value:unknown) {
+function isCompletedImageCall(call:Fields){return call.type==='image_generation_call' && call.status==='completed';}
+// An image reply's message is discarded when the image call completed; it never changes the result.
+function imageCallComplete(plan:PulseToolDisclosure,calls:Fields[]) {
+  if(plan.tool!=='image_generation') return false;
+  return calls.length===1 && isCompletedImageCall(calls[0]);
+}
+function splitOutput(value:unknown,plan:PulseToolDisclosure) {
   const output=list(value,{max:8}).filter(item=>item.type!=='reasoning');
   const messages=output.filter(item=>item.type==='message');
-  if(messages.length>1) invalid();
-  const content=messages.length?assistantContent(messages[0]):undefined;
   // The provider can list a further call it never finished after the one we asked for.
   const calls=output.filter(item=>item.type!=='message'&&item.status!=='generating'&&item.status!=='in_progress');
+  if(imageCallComplete(plan,calls)) return {content:undefined,calls};
+  if(messages.length>1) invalid('output_items');
+  const content=messages.length?assistantContent(messages[0]):undefined;
   return {content,calls};
 }
 function assertCompletedCall(calls:Fields[],plan:PulseToolDisclosure) {
-  if(calls.length!==1) invalid();
-  if(calls[0].type!==plan.tool+'_call' || calls[0].status!=='completed') invalid();
+  if(calls.length!==1) invalid('call_count');
+  if(calls[0].type!==plan.tool+'_call' || calls[0].status!=='completed') invalid('call_shape');
   return calls[0];
 }
 function parseOutput(value:unknown,ctx:ReadContext) {
-  const {content,calls}=splitOutput(value);
+  const {content,calls}=splitOutput(value,ctx.plan);
   if(ctx.plan.tool==='icon_suggestion') return preset(content,calls,ctx);
   const call=assertCompletedCall(calls,ctx.plan);
   return ctx.plan.tool==='web_search'?searchResult(call,content,ctx):imageResult(call.result,!!ctx.plan.target);
+
 }
 
 async function envelope(response:Response,{limit,credential}:EnvelopeSpec) {
   let data:Fields;
   try {data=record(JSON.parse(await boundedText(response,limit)));}
-  catch {if(!response.ok) throw providerFailure(response,null,credential);invalid();}
+  catch {if(!response.ok) throw providerFailure(response,null,credential);invalid('envelope_json');}
   if(!response.ok || data.error) throw providerFailure(response,data.error,credential);
   return data;
 }
 
+// A dated snapshot echo (`gpt-6-luna-2026-01-01` / `-20260101`) names the same model.
+function echoedModel(value:unknown,plan:string) {
+  if(value===plan) return true;
+  if(typeof value!=='string' || !value.startsWith(plan+'-')) return false;
+  return /^\d{4}-?\d{2}-?\d{2}$/.test(value.slice(plan.length+1));
+}
 function completedOutput(data:Fields,plan:PulseToolDisclosure) {
-  if(data.object!=='response' || data.model!==plan.model) invalid();
+  if(data.object!=='response' || !echoedModel(data.model,plan.model)) invalid('envelope_model');
   if(data.status==='incomplete') throw new ToolFailure('incomplete',{reason:null});
-  if(data.status!=='completed' || data.incomplete_details) invalid();
+  if(data.status!=='completed' || data.incomplete_details) invalid('envelope_status');
   return data.output;
+}
+function logInvalidResult(error:ToolFailure,plan:PulseToolDisclosure) {
+  if(error.code!=='invalid_result') return;
+  const targeted='target' in plan && !!plan.target;
+  console.warn('pulse_tool_result_invalid',error.stage ?? error.code,plan.tool,'targeted='+targeted);
+}
+async function readData(response:Response,plan:PulseToolDisclosure,credential:string) {
+  const limit=plan.tool==='image_generation' && response.ok?8*1024*1024:262144;
+  const data=await envelope(response,{limit,credential});
+  return completedOutput(data,plan);
 }
 
 export async function readToolResult(response:Response,plan:PulseToolDisclosure,credential:string):Promise<PulseToolResult> {
-  const limit=plan.tool==='image_generation' && response.ok?5*1024*1024:262144;
-  const data=await envelope(response,{limit,credential});
-  const output=completedOutput(data,plan);
   try {
-    const result=await parseOutput(output,{plan,credential});
+    const result=await parseOutput(await readData(response,plan,credential),{plan,credential});
     return {...result,model:plan.model,configurationRevision:plan.configurationRevision,accountAccess:'verified'};
   } catch(error) {
-    if(error instanceof ToolFailure) throw error;
-    invalid();
+    if(error instanceof ToolFailure){logInvalidResult(error,plan);throw error;}
+    const parsed=withStage(new ToolFailure('invalid_result'),'parse');
+    logInvalidResult(parsed,plan);
+    throw parsed;
   }
 }

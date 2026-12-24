@@ -11,7 +11,7 @@ function fixture(){
   const send=vi.fn(async({change}:any)=>({version:1,operation:'preview',userId:'u',ledgerId:'l',
     disclosure:{...change,endpoint:'https://api.openai.com/v1/responses',model:'gpt-6-luna',prompt:'Outline. Concept: House',configurationRevision:'qa',
       options:{type:'image_generation',model:'gpt-image-2.5-flare',action:'generate',size:'1024x1024',background:'transparent',quality:'low',output_format:'png'},
-      maxOutputTokens:1024,deadlineMs:90000,maxToolCalls:1,mayCharge:true,accountAccess:'unverified'},
+      maxOutputTokens:4096,deadlineMs:90000,maxToolCalls:1,mayCharge:true,accountAccess:'unverified'},
     proof:{nonce:'a'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300,previewHash:'a'.repeat(64)}}));
   const editor=new IconGeneration({category,save,close,setChoice,notify,send:send as never});
   return {editor,send,save,close,setChoice};
@@ -44,7 +44,7 @@ describe('Icon generation state',()=>{
       expect(summary).toContain(label);
     }
     expect(summary).not.toMatch(/max_output_tokens|1024x1024|90 s/);
-    expect(technicalLines(editor,copy)).toEqual(['Generate image · 1024x1024 PNG','Background · Transparent','Quality · Low','Time limit · 90 s','Output limit · 1024 tokens']);
+    expect(technicalLines(editor,copy)).toEqual(['Generate image · 1024x1024 PNG','Background · Transparent','Quality · Low','Time limit · 90 s','Output limit · 4096 tokens']);
     expect(send).toHaveBeenCalledOnce();
     expect(save).not.toHaveBeenCalled();
   });
@@ -63,7 +63,7 @@ describe('Icon generation state',()=>{
     const send=vi.fn(async({change}:any)=>{events.push('preview');return {version:1,operation:'preview',userId:'u',ledgerId:'l',
       disclosure:{...change,endpoint:'https://api.openai.com/v1/responses',model:'gpt-6-luna',prompt:'Outline. Concept: House',configurationRevision:'qa',
         options:{type:'image_generation',model:'gpt-image-2.5-flare',action:'generate',size:'1024x1024',background:'transparent',quality:'low',output_format:'png'},
-        maxOutputTokens:1024,deadlineMs:90000,maxToolCalls:1,mayCharge:true,accountAccess:'unverified'},
+        maxOutputTokens:4096,deadlineMs:90000,maxToolCalls:1,mayCharge:true,accountAccess:'unverified'},
       proof:{nonce:'a'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+300,previewHash:'a'.repeat(64)}};});
     const store={async allowed(){return false;},async save(){events.push('saved');return {} as never;}};
     const settings={userId:'u',ledgerId:'l',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]};

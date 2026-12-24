@@ -1,6 +1,7 @@
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
 import {readToolResult} from '../worker/pulse-tool-result';
 import {sourcedResult} from '../worker/public-shop';
+import {drawing} from './helpers/icon-drawing';
 import type {PulseToolDisclosure} from '../shared/pulse-tools';
 
 
@@ -146,6 +147,87 @@ describe('icon suggestion parsing',()=>{
   });
 });
 
+describe('image generation reply parsing',()=>{
+  const imagePlan:PulseToolDisclosure={...plan,tool:'image_generation',concept:'pump bottle',target:{categoryId:'rent',revision:0},
+    prompt:'Draw one centered monochrome outline icon. Concept: pump bottle',deadlineMs:90000,maxOutputTokens:4096,
+    options:{type:'image_generation',model:'gpt-image-2.5-flare',action:'generate',output_format:'png',size:'1024x1024',quality:'low',background:'transparent'}};
+  const call=(result:string,status='completed')=>({type:'image_generation_call',status,result});
+  const imageReply=(...output:unknown[])=>Response.json({object:'response',model:'gpt-6-luna',status:'completed',output});
+  const image=(result:string='default')=>readToolResult(imageReply(call(result==='default'?drawing():result)),imagePlan,credential);
+  it('returns a completed image with a companion refusal message',async()=>{
+    const refusal={type:'message',role:'assistant',status:'completed',content:[{type:'refusal',refusal:'I cannot help.'}]};
+    await expect(readToolResult(imageReply(call(drawing()),refusal),imagePlan,credential))
+      .resolves.toMatchObject({tool:'image_generation',format:'alpha48',draft:expect.stringMatching(/^[A-Za-z0-9+/]{3072}$/),model:'gpt-6-luna'});
+  });
+  it('returns a completed image with a companion message still in progress',async()=>{
+    const pending={type:'message',role:'assistant',status:'in_progress',content:[{type:'output_text',text:'Here is your icon'}]};
+    await expect(readToolResult(imageReply(call(drawing()),pending),imagePlan,credential))
+      .resolves.toMatchObject({tool:'image_generation',format:'alpha48'});
+  });
+  it('returns a replay-shaped image reply: reasoning, generating call and empty caption',async()=>{
+    const replay={type:'response',output:[
+      {type:'reasoning',summary:[]},call(drawing()),
+      {type:'image_generation_call',status:'generating'},
+      {type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'',annotations:[]}]}]};
+    const reply=Response.json({...replay,object:'response',model:'gpt-6-luna',status:'completed',usage:{output_tokens:204}});
+    await expect(readToolResult(reply,imagePlan,credential))
+      .resolves.toMatchObject({tool:'image_generation',format:'alpha48'});
+  });
+  it('still refuses a second completed image call or a missing image call',async()=>{
+    await expect(readToolResult(imageReply(call(drawing()),call(drawing())),imagePlan,credential)).rejects.toMatchObject({code:'invalid_result'});
+    await expect(readToolResult(imageReply(call(drawing(),'generating')),imagePlan,credential)).rejects.toMatchObject({code:'invalid_result'});
+  });
+  it('accepts a dated snapshot of the plan model and rejects a different model',async()=>{
+    const dated=Response.json({object:'response',model:'gpt-6-luna-2026-01-01',status:'completed',output:[call(drawing())]});
+    await expect(readToolResult(dated,imagePlan,credential)).resolves.toMatchObject({tool:'image_generation',model:'gpt-6-luna'});
+    for(const variant of ['gpt-6-luna-mini','gpt-6-luna-extra-model','gpt-6-luna-2026','gpt-6']){
+      const other=Response.json({object:'response',model:variant,status:'completed',output:[call(drawing())]});
+      await expect(readToolResult(other,imagePlan,credential)).rejects.toMatchObject({code:'invalid_result',stage:'envelope_model'});
+    }
+  });
+  it('logs envelope and parse stages before rethrowing',async()=>{
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      const bad=Response.json({object:'response',model:'gpt-6-luna-mini',status:'completed',output:[call(drawing())]});
+      await expect(readToolResult(bad,imagePlan,credential)).rejects.toMatchObject({stage:'envelope_model'});
+      expect(warn).toHaveBeenCalledWith('pulse_tool_result_invalid','envelope_model','image_generation','targeted=true');
+      const broken=new Response('not json',{status:200,headers:{'content-type':'application/json'}});
+      await expect(readToolResult(broken,imagePlan,credential)).rejects.toMatchObject({stage:'envelope_json'});
+    } finally {warn.mockRestore();}
+  });
+  it('accepts whitespace-wrapped base64 for the image',async()=>{
+    const wrapped=drawing().replace(/.{76}/g,'$&\n');
+    await expect(image(wrapped)).resolves.toMatchObject({tool:'image_generation',format:'alpha48'});
+  });
+  it('keeps a non-canonical or empty base64 payload invalid',async()=>{
+    const value=drawing();
+    await expect(image(value.slice(0,-4))).rejects.toMatchObject({code:'invalid_result'});
+    await expect(image(value.slice(0,-1)+'!')).rejects.toMatchObject({code:'invalid_result'});
+    await expect(image('    ')).rejects.toMatchObject({code:'invalid_result'});
+  });
+  it('still rejects a PNG whose header differs from the requested 1024 square RGBA draft',async()=>{
+    const bytes=Buffer.from(drawing(),'base64');
+    const wrong=Buffer.from(bytes);wrong[20]=0x02;
+    const error=await image(wrong.toString('base64')).then(()=>null,reason=>reason);
+    expect(error).toMatchObject({code:'invalid_result'});
+    expect((error as {stage?:string}).stage).toBe('png_size');
+  });
+  it('marks an iconMask rejection with the png_mask stage without changing its body',async()=>{
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      const error=await image(drawing('clipped')).then(()=>null,reason=>reason);
+      expect(error).toMatchObject({code:'invalid_result'});
+      expect((error as {stage?:string}).stage).toBe('png_mask');
+      expect(Object.keys(error).sort()).toEqual(['code','details']);
+      expect(error.body).toEqual({code:'invalid_result',message:expect.any(String),source:'local',mayHaveBeenCharged:true});
+      expect(warn).toHaveBeenCalledWith('pulse_tool_result_invalid','png_mask','image_generation','targeted=true');
+    } finally {warn.mockRestore();}
+  });
+  it('still rejects an image larger than six MiB of base64',async()=>{
+    await expect(image('A'.repeat(6*1024*1024+4))).rejects.toMatchObject({code:'invalid_result'});
+  });
+});
+
 describe('web search with split output text',()=>{
   const url='https://www.metro.ca/about';
   const searchPlan:PulseToolDisclosure={...plan,tool:'web_search',name:'Metro',region:'Toronto',topic:'history',
@@ -160,6 +242,16 @@ describe('web search with split output text',()=>{
     const result=await readToolResult(reply(lookup,split),searchPlan,credential);
     expect(result).toMatchObject({tool:'web_search',text:'Metro history',
       citations:[{start:0,end:3,url,title:'History'}]});
+  });
+  it('logs parse-stage failures from the shared URL check',async()=>{
+    const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      const bad='https://1.2.3.4/x';
+      const replyBad=reply({...lookup,action:{type:'search',sources:[{type:'url',url:bad}]}},{type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'Metro history',annotations:[{type:'url_citation',start_index:0,end_index:5,url:bad,title:'History'}]}]});
+      const error=await readToolResult(replyBad,searchPlan,credential).then(()=>null,reason=>reason);
+      expect(error).toMatchObject({code:'invalid_result',stage:'parse'});
+      expect(warn).toHaveBeenCalledWith('pulse_tool_result_invalid','parse','web_search','targeted=' + ('target' in searchPlan && !!searchPlan.target));
+    } finally {warn.mockRestore();}
   });
   it('remaps a second-part citation by its offset in the joined text',async()=>{
     const partA='Metro ';

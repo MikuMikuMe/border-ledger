@@ -1,4 +1,4 @@
-import {ToolFailure} from './pulse-tool-error';
+import {ToolFailure,logToolFailure} from './pulse-tool-error';
 import {pulseOperation} from './pulse-operations';
 import {AiProviderError} from './ai-provider';
 import {ManualTransactionConflict} from './manual-transactions';
@@ -42,7 +42,7 @@ function isKnownError(error:unknown):boolean {
   return knownErrors.some(kind=>error instanceof kind);
 }
 function errorReply(error:unknown):Response {
-  if(error instanceof ToolFailure) return json(error.body,error.status);
+  if(error instanceof ToolFailure){logToolFailure(error);return json(error.body,error.status);}
   if(error instanceof ManualTransactionConflict) return json({code:'revision_conflict',error:error.message},409);
   if(error instanceof AiProviderError) return json({code:'provider_error',message:error.message,error:error.message},error.status);
   return json({code:'invalid_request',message:(error as Error).message,error:(error as Error).message},400);

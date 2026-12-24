@@ -22,12 +22,13 @@ const imagePreview={
     prefix:'Draw one centered monochrome outline icon with round joins and wide gaps on transparent background. No words, brands, gradients or shadows. Concept: ',
 };
 const defaultPreviewConfig={options:{},deadlineMs:30000,prefix:'Choose a catalog key for '};
+const outputLimit=tool=>tool==='image_generation'?4096:1024;
 
 function preview(change){
   const config=change.tool==='image_generation'?imagePreview:defaultPreviewConfig;
   const options={type:change.tool,...config.options};
   return {...change,model:'gpt-6-luna',endpoint:'https://api.openai.com/v1/responses',configurationRevision:'qa',
-    options,mayCharge:true,maxToolCalls:1,maxOutputTokens:1024,deadlineMs:config.deadlineMs,accountAccess:'unverified',
+    options,mayCharge:true,maxToolCalls:1,maxOutputTokens:outputLimit(change.tool),deadlineMs:config.deadlineMs,accountAccess:'unverified',
     prompt:config.prefix+change.concept};
 }
 

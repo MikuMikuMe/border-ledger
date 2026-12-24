@@ -2,7 +2,7 @@ import {ToolFailure} from './pulse-tool-error';
 
 const size=48;
 // Work on 4-pixel cells. The preset icons use a 1.85 line on a 24 grid, which is 3.7 of these 48.
-const cells=256,live=42,line=3.7,margin=32;
+const cells=256,live=42,line=3.7,margin=32,clip=12,subjectAlpha=128;
 function invalid():never{throw new ToolFailure('invalid_result');}
 
 type Neighbors={left:number;up:number;corner:number};
@@ -36,15 +36,27 @@ function scanRow(bytes:Uint8Array,{y,previous,sums}:ScanState){
   for(let x=0;x<1024;x++){
     const up=previous[x];
     left=(bytes[offset+x*4+4]+predictor({filter:bytes[offset],left,up,corner}))&255;
-    if(left>64&&Math.min(x,y,1023-x,1023-y)<margin)invalid();
+    // The model draws close to the canvas edge sometimes (a bulb's glow, a long
+    // receipt). Subject ink near the frame (alpha at least the `inked` threshold
+    // of 128) is part of the measured drawing, so a stroke sitting 13-31 px in
+    // keeps its shape and centre; a soft glow below that stays out of the fit so
+    // it cannot pull or shrink the subject. Only ink actually cut off by the
+    // frame (within `clip` px) rejects the result; a full-bleed drawing is
+    // refused by design.
+    const edge=Math.min(x,y,1023-x,1023-y);
+    if(left>64&&edge<clip)invalid();
     previous[x]=left;corner=up;
-    sums[row+(x>>>2)]+=left;
+    if(edge>=margin||left>=subjectAlpha)sums[row+(x>>>2)]+=left;
   }
 }
 
-function validateInk({ink,edges}:InkStats){
-  if(ink<160||ink>930)invalid();
-  if(edges>220||edges<40)invalid();
+// Wide enough for real renders (busy icons reach ~240 edges) while a solid
+// block still fills ~1760 cells and is refused.
+const inkRange=[100,1700] as const,edgeRange=[30,420] as const;
+function inRange(value:number,[min,max]:readonly [number,number]){return value>=min&&value<=max;}
+function validateInk(stats:InkStats){
+  if(!inRange(stats.ink,inkRange))invalid();
+  if(!inRange(stats.edges,edgeRange))invalid();
 }
 function inked(mask:Uint8Array,i:number){return mask[i]>=128;}
 function longerSide({left,top,right,bottom}:Box){return Math.max(right-left,bottom-top)+1;}

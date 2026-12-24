@@ -113,5 +113,5 @@ test('a closed generation review shows the exact request before approval',async(
   check(words);
   assert.throws(()=>check(words.slice(1)));
   assert.throws(()=>check(words.slice(0,-1)));
-  assert.throws(()=>check([...words,'Output limit · 1024 tokens']));
+  assert.throws(()=>check([...words,'Output limit · 4096 tokens']));
 });
