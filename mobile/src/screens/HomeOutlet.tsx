@@ -6,6 +6,7 @@ import type {Lens,Report} from '../features/finance/contracts';
 import {focusAccessibility,useAccessibilityReturnFocus,type FocusTarget} from '../features/finance/accessibilityFocus';
 import {Action,OverviewView,ReportPeriodPicker,Status,type AnalysisPeriod} from '../features/finance/FinanceViews';
 import {CategorySpending} from '../features/finance/CategorySpending';
+import {PulseHomeSkeleton} from '../features/pulse/PulseHomeSkeleton';
 import {ReportDetails} from '../features/finance/ReportDetails';
 import {errorState,reportView} from '../features/finance/model';
 import {isEvidenceUnsupported,readMobileChart} from '../features/finance/spendingGroups';
@@ -261,8 +262,8 @@ function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{re
   </>;
 }
 
-function LoadingText({dark,copy}:{dark:boolean;copy:HomeCopy}){
-  return <Text style={[pulseText.body,{color:palette(dark).muted}]}>{copy.text('loading')}</Text>;
+function LoadingSkeleton({dark,copy}:{dark:boolean;copy:HomeCopy}){
+  return <PulseHomeSkeleton dark={dark} copy={copy}/>;
 }
 
 function ReportContent(props:Context&{current?:ChartRead;ready:boolean;awaitingDefault:boolean}){
@@ -273,9 +274,9 @@ function ReportContent(props:Context&{current?:ChartRead;ready:boolean;awaitingD
     [data,current?.totals,dark,copy,controller,home,home.state.day,home.state.dayOnly,home.state.mode,home.state.grouping,currencies.join(),awaitingDefault]);
   if(current)return <>
     {current.failed&&<Link dark={dark} label={copy.text('error')+' · '+copy.text('retry')} onPress={reload}/>}
-    {awaitingDefault?<LoadingText dark={dark} copy={copy}/>:overview}
+    {awaitingDefault?<LoadingSkeleton dark={dark} copy={copy}/>:overview}
   </>;
-  return ready?<LoadingText dark={dark} copy={copy}/>:null;
+  return ready?<LoadingSkeleton dark={dark} copy={copy}/>:null;
 }
 
 function changeLens({controller,home,copy}:Context,lens:Lens){

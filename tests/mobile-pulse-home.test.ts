@@ -204,10 +204,17 @@ describe('Saved mode and scroll restore',()=>{
       const total=()=>tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'});
       expect(total()).toHaveLength(0);
       expect(tree.root.findAllByType('Canvas')).toHaveLength(0); // the chart canvas is gated and the icons are images
+      const skeleton=tree.root.findByProps({testID:'pulse-home-skeleton'});
+      expect(skeleton.props.accessibilityRole).toBe('progressbar');
+      expect(skeleton.props.accessibilityLabel).toBe('Loading spending…');
+      expect(skeleton.props.accessibilityState).toEqual({busy:true});
+      expect(skeleton.props.accessibilityLiveRegion).toBe('polite');
+      expect(skeleton.findAllByType('Text').map((node:any)=>[node.props.children].flat().join(''))).not.toContain('Loading spending…');
       await act(async()=>{release(JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'quick_look',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}}));});
       await render();
       expect(home.state.mode).toBe('quick_look');
       expect(home.state.defaultApplied).toBe(true);
+      expect(tree.root.findAllByProps({testID:'pulse-home-skeleton'})).toHaveLength(0);
       expect(tree.root.findByProps({accessibilityLabel:'Chart · Quick look'})).toBeTruthy();
       expect(total()).toHaveLength(1);
     }finally{act(()=>tree.unmount());}
@@ -218,6 +225,20 @@ describe('Saved mode and scroll restore',()=>{
     try{
       expect(home.state.defaultApplied).toBeFalsy();
       expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+
+  it('keeps the shown spending while a refresh loads, without the skeleton',async()=>{
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      expect(tree.root.findAllByProps({testID:'pulse-home-skeleton'})).toHaveLength(0);
+      const settled=controller.report.current();
+      controller.report.current=()=>({...settled,phase:'loading'});
+      controller.report.revision++;
+      await render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
+      expect(tree.root.findAllByProps({testID:'pulse-home-skeleton'})).toHaveLength(0);
+      expect(tree.root.findAllByProps({accessibilityRole:'progressbar'})).toHaveLength(0);
     }finally{act(()=>tree.unmount());}
   });
 

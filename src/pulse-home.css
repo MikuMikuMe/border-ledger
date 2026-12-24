@@ -88,7 +88,7 @@
 @keyframes home-sk-pulse { from { opacity:.5 } }
 .home-sk-hero { height:clamp(2.9rem,5.8vw,4.35rem); width:min(22rem,72%); margin-bottom:var(--space-related); }
 .home-sk-delta { height:1.35rem; width:min(15rem,55%); margin-bottom:var(--space-inset); }
-.home-sk-chart { height:clamp(9rem,22vw,17rem); }
+.home-sk-chart { height:clamp(9rem,22vw,17rem); margin-bottom:var(--space-related); }
 .home-sk-axis { height:2.5rem; margin-bottom:var(--space-related); }
 .home-sk-reason { height:calc(var(--space-inset) * 2 + 3rem); border-radius:var(--shape-sheet); }
 .home-sk-subhead { height:1.625rem; width:55%; margin-bottom:var(--space-related); }
