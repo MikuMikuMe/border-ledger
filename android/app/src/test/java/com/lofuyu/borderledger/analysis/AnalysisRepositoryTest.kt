@@ -186,6 +186,18 @@ class AnalysisRepositoryTest {
         }
     }
 
+    @Test fun mapsProviderError422ToCredentialsForToolRequests() = runTest {
+        val body = """{"code":"provider_error","message":"Provider authentication failed","error":"Provider authentication failed"}"""
+        val confirmError = JSONObject(reply(422, body).execute("pulse", toolRequest())).getJSONObject("error")
+        assertEquals("credentials", confirmError.getString("code"))
+        assertEquals("provider", confirmError.getString("source"))
+        assertTrue(confirmError.getBoolean("mayHaveBeenCharged"))
+        val previewError = JSONObject(reply(422, body).execute("pulse", toolRequest(operation = "preview"))).getJSONObject("error")
+        assertEquals("credentials", previewError.getString("code"))
+        assertEquals("provider", previewError.getString("source"))
+        assertFalse(previewError.getBoolean("mayHaveBeenCharged"))
+    }
+
     @Test fun keepsOnlySafeProviderDetailsWithoutReflectingMessages() = runTest {
         val body = """{"source":"provider","code":"quota","mayHaveBeenCharged":true,"message":"sensitive",
             "requestId":"req_1234abcd","providerCode":"insufficient_quota","reason":"Insufficient quota.","retryAfterSeconds":120}"""
