@@ -32,13 +32,34 @@ function plainNumber(value:Written){
   const cents=tail.replace(/0+$/,'');
   return digits(value.slice(0,last))+(cents?'.'+cents:'');
 }
-function numbers(text:string){
-  return [...text.matchAll(amounts)].map(([,before,number,after])=>{
-    const value=plainNumber(number);
-    // “1.234” is 1234 to some people. In a currency with three decimals it is a little more than 1. Either may be meant.
-    const small=/^\d{1,3}[.,]\d{3}$/.test(number)?number.replace(',','.'):value;
-    return {value,small,money:Boolean(before||after)||/[.,]\d{2,3}$/.test(number)||Number(value)>=1000&&!/^20\d\d$/.test(value)};
-  });
+const year=/^(?:19|20)\d\d$/;
+// Words that say a number counts things, not money.
+const countable=/^(?:days?|weeks?|months?|years?|times?|hours?|minutes?|seconds?|items?|things?|purchases?|payments?|transactions?|bills?|coffees?|cups?|people|persons?|children|kids?|adults?|jours?|semaines?|mois|ans|ann[ée]es?|heures?|minutes?|secondes?|articles?|achats?|paiements?|transactions?|ca[ff]és?|tasses?|personnes?|enfants?|adultes?|d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?|veces|horas?|minutos?|segundos?|art[íi]culos?|compras?|pagos?|transaccion(?:e?s)?|transacci[oó]n(?:es)?|facturas?|caf[eé]s?|tazas?|personas?|ni[ñn]os?|adultos?|回|件|人|日|週間|週|ヶ月|カ月|時間|分|秒|個|杯|本|枚)/i;
+function followingWord(text:string,match:RegExpMatchArray){
+  const at=match.index??0;
+  return text.slice(at+match[0].length).match(/^[ \u00a0\u202f]*([\p{L}\p{M}]+)/u)?.[1]??'';
+}
+type Found={value:Written;small:Written;money:boolean;labelled:boolean};
+type WrittenNumber={before:string|undefined;number:Written;after:string|undefined};
+function readsMoney({before,number,after}:WrittenNumber,value:Written){
+  return Boolean(before||after)||/[.,]\d{2,3}$/.test(number)||Number(value)>=1000&&!year.test(value);
+}
+function numberLabel(text:string,match:RegExpMatchArray,value:Written){
+  const at=match.index??0,tagged=text.slice(Math.max(0,at-2),at).includes('#');
+  const following=followingWord(text,match);
+  return {tagged,labelled:tagged||year.test(value)||countable.test(following)};
+}
+function oneNumber(text:string,match:RegExpMatchArray):Found{
+  const [,before,number,after]=match;
+  const value=plainNumber(number);
+  // “1.234” is 1234 to some people. In a currency with three decimals it is a little more than 1. Either may be meant.
+  const small=/^\d{1,3}[.,]\d{3}$/.test(number)?number.replace(',','.'):value;
+  const {tagged,labelled}=numberLabel(text,match,value);
+  const money=!tagged&&readsMoney({before,number,after},value);
+  return {value,small,money,labelled};
+}
+function numbers(text:string):Found[]{
+  return [...text.matchAll(amounts)].map(match=>oneNumber(text,match));
 }
 const thousandths=(value:Written)=>Math.round(Math.abs(Number(value))*1000);
 // An amount counts as known when it was sent or typed, or is the sum or difference of two such amounts.
@@ -49,7 +70,8 @@ export function unknownAmounts(answer:string,prompt:string,typed=''){
   if(!said.length)return [];
   const given=[...prompt.matchAll(/"-?\d+(?:\.\d+)?"/g)].map(match=>match[0].slice(1,-1));
   const sent=[...new Set([...given,...amountsIn(typed).map(({value})=>value)].map(thousandths))];
-  const near=new Set([...sent,...numbers(typed).map(({value})=>thousandths(value))]);
+  // A bare typed number may still be the amount the person meant. A year, a shop number or a count is not.
+  const near=new Set([...sent,...numbers(typed).filter(({labelled})=>!labelled).map(({value})=>thousandths(value))]);
   for(const a of sent)for(const b of sent){near.add(a+b);near.add(Math.abs(a-b));}
   return [...new Set(said.filter(({value,small})=>!near.has(thousandths(value))&&!near.has(thousandths(small))).map(({value})=>value))];
 }

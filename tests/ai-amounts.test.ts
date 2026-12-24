@@ -30,3 +30,18 @@ it('reads grouped thousands and three-decimal amounts alike',()=>{
   expect(unknownAmounts('It was 12.345 KWD.','{"total":"12.345"}')).toEqual([]);
   expect(unknownAmounts('It was 1,234 CAD.','{"total":"1234"}')).toEqual([]);
 });
+it('does not let a typed year, shop number or count license an invented amount',()=>{
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('You paid 2026.00 CAD in rent.',prompt,'How much did I spend in 2026?')).toEqual(['2026']);
+  expect(unknownAmounts('Metro was 12.00 CAD.',prompt,'How much at Metro #12?')).toEqual(['12']);
+  expect(unknownAmounts('You spent 4.00 CAD on coffee.',prompt,'I buy 4 coffees a week')).toEqual(['4']);
+  expect(unknownAmounts('Food was 45.00 CAD.',prompt,'How much did I spend in 2026?')).toEqual([]);
+});
+it('still recognizes a typed amount written without decimals or currency',()=>{
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('You spent $45.00.',prompt,'Is $45 too much?')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'Can I spend 45 CAD?')).toEqual([]);
+  expect(unknownAmounts('You have 45.00 CAD left.',prompt,'Can I spend 45 CAD on shoes in 3 days?')).toEqual([]);
+  expect(unknownAmounts('You paid 2026.00 CAD.',prompt,'Can I spend 2026 CAD?')).toEqual([]);
+  expect(unknownAmounts('Metro was 12.00 CAD.',prompt,'What cost 12 CAD at Metro?')).toEqual([]);
+});
