@@ -34,9 +34,10 @@ import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
 import {focusElement} from '../workspace-navigation';
 
 // Dialog-only panels: load on demand so they stay out of first paint.
-function ReceiptScanPlaceholder(){
+function ReceiptScanPlaceholder({state,retry}:{state:'loading'|'failed';retry():void}){
   const {t}=useWebLanguage();
-  return <p className="receipt-picker">{t('Scan receipt image')}</p>;
+  if(state==='loading')return <button type="button" className="receipt-picker" disabled aria-disabled="true">{t('Scan receipt image')}</button>;
+  return <button type="button" className="receipt-picker" onClick={retry}>{t('Scan receipt image')} ({t('Retry')})</button>;
 }
 const ReceiptScanLazy=lazyPanel(async()=>(await import('./ReceiptScan')).ReceiptScan,ReceiptScanPlaceholder);
 
