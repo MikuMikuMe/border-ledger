@@ -206,6 +206,43 @@ function failedChart(inputs:ReportInputs,error:unknown,current?:ChartRead){
 function cachedChart(inputs:ReportInputs,current:ChartRead|undefined,cached:HomeData|null){
   return {controller:inputs.controller,key:inputs.key,revision:inputs.revision,data:cached,totals:current?.totals};
 }
+type ChartRefs={
+  inFlight:React.RefObject<InFlight>;
+  settledByKey:React.RefObject<Map<string,number>>;
+  written:React.RefObject<{key:string|null;revision:number}>;
+};
+function isNewerSettled(inputs:ReportInputs,settledByKey:Map<string,number>){
+  const settled=settledByKey.get(inputs.key);
+  return settled!==undefined&&settled>inputs.revision;
+}
+function mayWrite(value:ChartRead,inputs:ReportInputs,inFlightNow:InFlight,last:{key:string|null;revision:number}){
+  if(last.key===null)return true;
+  const sameWrittenKey=value.key===last.key;
+  const newerForWritten=sameWrittenKey&&value.revision>=last.revision;
+  if(newerForWritten)return true;
+  const ownKey=value.key===inputs.key&&value.revision===inputs.revision;
+  const startedLast=inFlightNow?.key===inputs.key;
+  return ownKey&&startedLast;
+}
+function recordWritten(value:ChartRead,written:{key:string|null;revision:number}){
+  const revision=Math.max(value.revision,written.key===value.key?written.revision:-Infinity);
+  written.key=value.key;
+  written.revision=revision;
+}
+// Settles one finished read: drops it when a newer revision for the same key
+// already settled, records the per-key revision, and writes to the screen only
+// when this result may replace the shown one. See useReport.
+function settleChart(value:ChartRead|null,inputs:ReportInputs,refs:ChartRefs,set:(next:ChartRead)=>void){
+  const clearSelf=()=>{
+    const flight=refs.inFlight.current;
+    if(flight?.key===inputs.key&&flight.revision===inputs.revision)refs.inFlight.current=null;
+  };
+  if(!value||isNewerSettled(inputs,refs.settledByKey.current)){clearSelf();return;}
+  const settled=refs.settledByKey.current.get(value.key);
+  if(settled===undefined||value.revision>settled)refs.settledByKey.current.set(value.key,value.revision);
+  if(mayWrite(value,inputs,refs.inFlight.current,refs.written.current)){recordWritten(value,refs.written.current);set(value);}
+  clearSelf();
+}
 function isStale(inputs:ReportInputs,settledRevisionForKey:number|undefined){
   if(settledRevisionForKey===undefined)return false;
   return settledRevisionForKey>inputs.revision;
@@ -255,50 +292,14 @@ function useReport({home,controller}:Props){
   // shown chart until the current key's read lands): settle compares
   // value.key against this written key at settle time.
   const written=useRef<{key:string|null;revision:number}>({key:null,revision:-Infinity});
-  // Whether settling `value` (for this read's inputs) may touch the screen:
-  // only when no newer revision for inputs.key has already settled. Checked
-  // again at settle time (not just in settledChart) so a value computed
-  // before a newer settle cannot slip through.
-  const isNewerSettled=(inputs:ReportInputs)=>{
-    const settled=settledByKey.current.get(inputs.key);
-    return settled!==undefined&&settled>inputs.revision;
-  };
-  // Whether a settled value may replace result state. Extracted from the
-  // effect so useReport stays a thin start/settle/cancel shell.
-  const mayWrite=(value:ChartRead,inputs:ReportInputs,inFlightNow:InFlight)=>{
-    const last=written.current;
-    if(last.key===null)return true;
-    const sameWrittenKey=value.key===last.key;
-    const newerForWritten=sameWrittenKey&&value.revision>=last.revision;
-    if(newerForWritten)return true;
-    const ownKey=value.key===inputs.key&&value.revision===inputs.revision;
-    const startedLast=inFlightNow?.key===inputs.key;
-    return ownKey&&startedLast;
-  };
-  const recordWritten=(value:ChartRead)=>{
-    const last=written.current;
-    const revision=Math.max(value.revision,last.key===value.key?last.revision:-Infinity);
-    written.current={key:value.key,revision};
-  };
+  const refs:ChartRefs={inFlight,settledByKey,written};
   useEffect(()=>{
     const inputs:ReportInputs={controller,key,revision,ready,visible:home.visible,hasSelection:!!selection};
     if(!shouldRead(inputs,inFlight.current))return;
     let cancelled=false;
     inFlight.current={key,revision};
     const pending=takeEarly()??readHome(controller,selection!,preset,cached);
-    const settle=(value:ChartRead|null)=>{
-      // Dropped completely: no set, no settledByKey update for this key,
-      // and inFlight is cleared only if it still names this read.
-      const clearSelf=()=>{if(inFlight.current?.key===key&&inFlight.current.revision===revision)inFlight.current=null;};
-      if(!value){clearSelf();return;}
-      if(isNewerSettled(inputs)){clearSelf();return;}
-      // Record per value.key (max wins): a late settle for another key
-      // updates only its own entry, never the shown key's guard.
-      const settled=settledByKey.current.get(value.key);
-      if(settled===undefined||value.revision>settled)settledByKey.current.set(value.key,value.revision);
-      if(mayWrite(value,inputs,inFlight.current)){recordWritten(value);set(value);}
-      clearSelf();
-    };
+    const settle=(value:ChartRead|null)=>settleChart(value,inputs,{inFlight,settledByKey,written},set);
     void pending.then(
       read=>settle(settledChart({inputs,read,cancelled,current,cached,settledRevisionForKey:settledByKey.current.get(inputs.key)})),
       error=>settle(settledChart({inputs,error,cancelled,current,cached,settledRevisionForKey:settledByKey.current.get(inputs.key)})),
