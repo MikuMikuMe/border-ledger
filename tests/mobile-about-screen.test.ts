@@ -11,7 +11,7 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   StyleSheet:{create:(styles:unknown)=>styles},
   View:'View',
 }));
-vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 vi.mock('@/components/ui/text',()=>({Text:'Text'}));
 vi.mock('../mobile/src/native/specs/NativePreferences',()=>({
   default:{getConstants:()=>({versionName:'9.41-qa',versionCode:'420137'})},

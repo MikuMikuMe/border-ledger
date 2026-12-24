@@ -29,7 +29,6 @@
 .privacy-trigger { width: 100%; text-align: start; }
 .privacy-trigger svg { flex: none; }
 .privacy-trigger svg:last-child { margin-left: auto; }
-.privacy-trigger[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 @media (hover: hover) { .preference-actions button:hover, .privacy-trigger:hover { text-decoration: underline; text-underline-offset: 4px; } }
 .preference-privacy { display: grid; gap: var(--space-related); padding-block: var(--space-inset); }
 .preference-privacy ul { list-style: none; margin: 0; padding: 0; }

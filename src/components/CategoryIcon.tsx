@@ -61,16 +61,21 @@ function preventDraftSubmit(event:KeyboardEvent){
   if(event.key==='Enter'&&event.target instanceof HTMLInputElement)event.preventDefault();
 }
 
-function ChooserActions({editor,busy,changed,error,back,confirm}:{
-  editor:IconGeneration;busy:boolean;changed:boolean;error:boolean;back():void;confirm():void;
-}){
+function ChooserActions({editor,busy,back}:{editor:IconGeneration;busy:boolean;back():void}){
   const text=iconCopy(useWebLanguage().language);
   return <div className="category-icon-header">
     <button type="button" className="category-icon-back" aria-label={text('Back')} disabled={busy||editor.saving} onClick={back}>
       <span aria-hidden="true">{'←'}</span><span className="category-icon-back-label">{text('Back')}</span>
     </button>
     <h2 className="pulse-section">{text('Category icon')}</h2>
-    {!editor.active&&<button type="button" className="category-icon-done" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>}
+  </div>;
+}
+
+function ChooserConfirm({editor,busy,changed,error,confirm}:{editor:IconGeneration;busy:boolean;changed:boolean;error:boolean;confirm():void}){
+  const text=iconCopy(useWebLanguage().language);
+  if(editor.active)return null;
+  return <div className="category-icon-footer">
+    <button type="button" className="category-icon-done primary-button" disabled={!changed||busy||error} onClick={confirm}>{text(busy?'Saving…':'Done')}</button>
   </div>;
 }
 
@@ -113,8 +118,9 @@ function Chooser(props:IconEditorProps&{close():void}){
   const back=()=>{if(!busy&&!editor.saving)editor.active?editor.keep():close();};
   return <PulseSheet customHeader label={text('Category icon')} onClose={back}>
     <div className="category-chooser" onKeyDown={preventDraftSubmit}>
-      <ChooserActions editor={editor} busy={busy} changed={selection.changed} error={error} back={back} confirm={confirm}/>
+      <ChooserActions editor={editor} busy={busy} back={back}/>
       <ChooserBody props={props} editor={editor} busy={busy} error={error} selection={selection} setChoice={setChoice} query={query} setQuery={setQuery}/>
+      <ChooserConfirm editor={editor} busy={busy} changed={selection.changed} error={error} confirm={confirm}/>
     </div>
   </PulseSheet>;
 }

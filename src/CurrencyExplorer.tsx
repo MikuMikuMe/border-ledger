@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import { getCurrencyMeta, listCurrencyMeta, type CurrencyCode } from './domain/currencies';
-import { classifyConversion, fetchPublicRates, parseAmountText, unitRateText, type AmountParse, type PublicRates } from './public-fx';
+import { classifyConversion, fetchPublicRates, parseAmountText, unitRateText, type AmountParse, type LandingRatesWarm, type PublicRates } from './public-fx';
 import { useWebLanguage } from './i18n/web-language';
 import { useWebFormats } from './i18n/web-formats';
 
@@ -217,18 +217,22 @@ export function LandingCurrencyExplorer({
   sampleTotals,
   sampleFrom,
   sampleTo,
+  warm,
 }: {
   sampleTotals: Record<string, number>;
   sampleFrom: CurrencyCode;
   sampleTo: CurrencyCode;
+  warm?: LandingRatesWarm;
 }) {
   const { t } = useWebLanguage();
   const { locale } = useWebFormats();
   const [amountText, setAmountText] = useState('100');
   const [from, setFrom] = useState<CurrencyCode>('CAD');
   const [to, setTo] = useState<CurrencyCode>('USD');
-  const [rates, setRates] = useState<PublicRates | null>(null);
-  const [status, setStatus] = useState<FxStatus>('idle');
+  const [rates, setRates] = useState<PublicRates | null>(() => warm?.peek() ?? null);
+  const [status, setStatus] = useState<FxStatus>(
+    warm?.peek() ? 'ready' : warm ? 'loading' : 'idle',
+  );
   const [attempt, setAttempt] = useState(0);
   const amount = parseAmountText(amountText, from);
   const amountInvalid = !amount.ok;
@@ -248,13 +252,34 @@ export function LandingCurrencyExplorer({
   const swap = useCallback(() => { setFrom(to); setTo(from); }, [from, to]);
   const retry = useCallback(() => { setRates(null); setStatus('idle'); setAttempt((value) => value + 1); }, []);
   useEffect(() => {
+    // First mount takes the request the landing page warmed for this mount
+    // (it runs in parallel with this chunk); a retry always fetches directly
+    // so a failed attempt never replays the warm. The warm promise is owned
+    // by the landing page, so an unmount here just stops the state update
+    // (the cancelled flag also covers StrictMode effect replay, which
+    // re-takes the same promise). If the warm already settled before this
+    // chunk landed, the initial state already carries peek() and attaching
+    // to the settled promise below is a no-op repeat. Child effects run
+    // before LandingPage's, so take() can still be empty on the first commit
+    // when the chunk was cached; start() is idempotent, so whichever effect
+    // runs first issues the one request.
+    if (attempt === 0 && warm) {
+      let cancelled = false;
+      setStatus(warm.peek() ? 'ready' : 'loading');
+      const request = warm.take() ?? warm.start();
+      void request.then(
+        (parsed) => { if (!cancelled) { setRates(parsed); setStatus('ready'); } },
+        () => { if (!cancelled) setStatus('error'); },
+      );
+      return () => { cancelled = true; };
+    }
     const controller = new AbortController();
     setStatus('loading');
     fetchPublicRates(fetch, controller.signal)
       .then((parsed) => { if (!controller.signal.aborted) { setRates(parsed); setStatus('ready'); } })
       .catch(() => { if (!controller.signal.aborted) setStatus('error'); });
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, warm]);
   return (
     <section className="landing-fx" aria-labelledby="landing-fx-title">
       <h2 id="landing-fx-title">{t('Currency explorer')}</h2>

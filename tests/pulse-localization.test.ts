@@ -21,7 +21,7 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Keyboard:{addListener:()=>({remove(){}})},NativeModules:{NativeReminders:{read:async()=>false,begin:async()=>'test',permitted:permission}},Platform:{OS:'android'},
   TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>body,execute:async()=>'{}'})},
   Alert:{alert:(_t:string,_m:string,buttons:{text?:string;onPress?:()=>void}[])=>{buttons?.find(b=>b.text==='Allow')?.onPress?.();}},
-  Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',StyleSheet:{create:(v:unknown)=>v},
+  Text:'Text',View:'View',Pressable:'Pressable',TextInput:'TextInput',Image:'Image',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,StyleSheet:{create:(v:unknown)=>v},
 }));
 const probePath='../mobile/qa/public-pulse.js';
 const {createPublicProbe}=await import(probePath);
@@ -41,8 +41,8 @@ function web(){
 }
 
 async function previewShop(host:HTMLElement){
-  const input=host.querySelector('input');
-  const region=host.querySelector('select');
+  const input=host.querySelector<HTMLInputElement>('dialog input');
+  const region=host.querySelector<HTMLSelectElement>('dialog select');
   if(!input||!region)throw Error('Missing public name or region');
   act(()=>{
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set?.call(input,'Page One');
@@ -50,7 +50,7 @@ async function previewShop(host:HTMLElement){
     region.value='Canada';
     region.dispatchEvent(new Event('change',{bubbles:true}));
   });
-  await act(async()=>host.querySelector<HTMLButtonElement>('.public-primary')?.click());
+  await act(async()=>host.querySelector<HTMLButtonElement>('dialog .public-primary')?.click());
 }
 
 const locales=localeTags.map((locale,i)=>({
@@ -85,7 +85,7 @@ it.each(locales)('shows the verified shop model in $locale on both clients witho
   renderer.act(()=>tree.update(shop()));
   const heading=model+' · gpt-6-luna';
   expect(send.mock.calls.map(([body])=>JSON.parse(String(body)).operation)).toEqual(['preview','preview']);
-  expect(host.querySelector('.public-finding strong')?.textContent).toBe(heading);
+  expect(host.querySelector('dialog .public-finding strong')?.textContent).toBe(heading);
   expect(tree.root.findAllByType('Text').map((n:{children:string[]})=>n.children.join(''))).toContain(heading);
 });
 

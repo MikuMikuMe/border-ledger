@@ -21,7 +21,7 @@ vi.mock('../shared/pulse-home',async original=>{
 });
 vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:services}));
 vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:services}));
-vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView'}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 vi.mock('../mobile/node_modules/@shopify/react-native-skia/lib/module/index.js',()=>({
   Canvas:'Canvas',Group:'Group',Path:'Path',Circle:'Circle',Line:'Line',LinearGradient:'LinearGradient',DashPathEffect:'DashPathEffect',
   vec:(x:number,y:number)=>({x,y}),

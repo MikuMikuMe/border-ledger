@@ -3,7 +3,7 @@ import {beforeEach,expect,it,vi} from 'vitest';
 const require=createRequire(new URL('../mobile/package.json',import.meta.url));
 const React=require('react');const {create,act}=require('react-test-renderer');
 const {alert,nativeFocus,pulse}=vi.hoisted(()=>({alert:vi.fn(),nativeFocus:vi.fn(),pulse:{sharing:[] as {provider:string;configurationRevision:string;merchantSummary:boolean;transactionDetails:boolean}[],executePulse:vi.fn(async(body:string)=>'')}}));
-vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert},NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:{tag?:number})=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({Alert:{alert},NativeModules:{NativeAccessibilityFocus:{focus:nativeFocus}},Platform:{OS:'android'},Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',ActivityIndicator:'ActivityIndicator',Modal:'Modal',Image:'Image',KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:(node:{tag?:number})=>node?.tag??null,StyleSheet:{create:(v:unknown)=>v}}));
 vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:{execute:async()=>'{"configurations":[],"detailedTransactions":false}',executePulse:(body:string)=>pulse.executePulse(body)}}));
 type AnalysisExecute=typeof import('../mobile/src/native/specs/NativeAnalysis').default.execute;
 const {AnalysisContent}=await import('../mobile/src/features/budget/AnalysisContent');
@@ -73,7 +73,7 @@ it('keeps the monthly analysis folded under the conversation until it is opened'
   try{
     expect(screen.text()).toContain('Local Ask');
     for(const label of ['Run analysis','From (YYYY-MM-DD)','Share merchant summaries with AI','Group merchant names'])expect(screen.labels()).not.toContain(label);
-    expect(screen.control(fold).props.accessibilityState.expanded).toBe(false);
+    expect(screen.control(fold).props.accessibilityState.expanded).toBeUndefined();
     await screen.monthly();
     expect(screen.labels()).toEqual(expect.arrayContaining(['Run analysis','From (YYYY-MM-DD)','Share merchant summaries with AI','Group merchant names']));
     expect(execute.mock.calls.map(([action])=>action)).toEqual(['settings']);
@@ -229,6 +229,10 @@ it.each([
     const labels=screen.labels();
     expect(labels).not.toContain('Set up an AI provider');
     expect(labels.indexOf('Run analysis')).toBeLessThan(labels.indexOf('Share merchant summaries with AI'));
+    // Provider settings opens a screen, so its row navigates (forward chevron,
+    // no disclosure/expanded state) instead of implying an inline expansion.
+    const providerRow=screen.control('Show provider and privacy settings');
+    expect(providerRow.accessibilityState?.expanded).toBeUndefined();
     expect(screen.control('Run analysis').props.accessibilityState.disabled).toBe(false);
     await act(async()=>{screen.control('Run analysis').props.onPress();});
     expect(JSON.parse(execute.mock.calls[2][1])).toMatchObject({provider:expected,detail:false,merchantPatterns:'local'});

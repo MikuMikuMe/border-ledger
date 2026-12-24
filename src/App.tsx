@@ -58,6 +58,7 @@ import {focusPage, RouteRefresh, usePullToRefresh, useWorkspaceData} from './wor
 import type {CurrencyTotals} from './workspace-report-chart';
 import type {PendingPlaidConnection,ReportingField} from './AccountsView';
 import {lazyView} from './lazy-view';
+import {createLandingRatesWarm} from './public-fx';
 import {HomeOutlet} from './HomeOutlet';
 import {ActivityOutlet} from './ActivityOutlet';
 import {restoreWorkspace,useWorkspaceNavigation,type View} from './workspace-navigation';
@@ -640,7 +641,19 @@ function landingTransactionsForWindow(window: ReportWindow) {
 }
 
 function LandingPage() {
-  useEffect(() => { void LandingCurrencyExplorer.preload(); }, []);
+  // Per-mount warm handle: created once for this mount, disposed on unmount.
+  // The mount effect starts the single rates request from first-load code so
+  // it runs in parallel with the lazy explorer chunk instead of behind it.
+  // The explorer takes this same handle instead of fetching again, so the
+  // landing mount issues exactly one request and a retry always fetches
+  // directly; both loads are fire-and-forget, so the landing paint never
+  // waits on either. Nothing survives this mount.
+  const [warm] = useState(createLandingRatesWarm);
+  useEffect(() => {
+    void warm.start();
+    void LandingCurrencyExplorer.preload();
+    return () => warm.dispose();
+  }, [warm]);
   const { t } = useWebLanguage();
   const [selectedWindow, setSelectedWindow] = useState<ReportWindow>(landingWindows[2]);
   const [includeProvisional, setIncludeProvisional] = useState(false);
@@ -690,7 +703,7 @@ function LandingPage() {
         </section>
 
         <div id="currency-explorer" className="landing-fx-anchor">
-          <LandingCurrencyExplorer sampleTotals={summary} sampleFrom="CAD" sampleTo="CNY" />
+          <LandingCurrencyExplorer sampleTotals={summary} sampleFrom="CAD" sampleTo="CNY" warm={warm} />
         </div>
 
         <section id="how-it-works" className="landing-story" aria-labelledby="story-title">

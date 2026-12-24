@@ -118,7 +118,7 @@ function Chooser(props:Props&{close():void}){
   const {busy,error,confirm}=useChooserSave({props,choice,close});
   const back=()=>editor.active?editor.keep():backFromChooser(busy||editor.saving,close);
   const title=text('Category icon');
-  const footer=!editor.active&&<IconAction label={text(busy?'Saving…':'Done')} onPress={confirm} dark={dark} disabled={!selection.changed||error||busy}/>;
+  const footer=!editor.active&&<DoneAction label={text(busy?'Saving…':'Done')} onPress={confirm} dark={dark} disabled={!selection.changed||error||busy}/>;
   return <DetailModal dark={dark} title={title} compactClose closeLabel={text('Back')} onClose={back} fullScreen contentPadding={space.gutter} footer={footer}>
     <ChooserBody props={props} editor={editor} selection={selection} busy={busy} error={error} setChoice={setChoice} query={query} setQuery={setQuery}/>
   </DetailModal>;
@@ -306,5 +306,18 @@ function IconAction({label,onPress,dark,disabled,primary,subtitle}:Theme&{label:
       ...(primary?{backgroundColor:colors.selection,padding:space.inset,borderRadius:shape.tile,...(showSubtitle?{flexDirection:'row' as const,alignItems:'center' as const,gap:space.related}:{})}:{})}}>
     {showSubtitle?<GenerateLabel {...{label,subtitle,dark,disabled}}/>:
       <Text style={{...pulseText.amount,color:disabled?colors.muted:colors.accent}}>{label}</Text>}
+  </Pressable>;
+}
+
+// The chooser footer carries the one confirmation; make it impossible to miss or to
+// reach past: a full-width primary button instead of a corner text link.
+function DoneAction({label,onPress,dark,disabled}:Theme&{label:string;onPress():void;disabled:boolean}){
+  const colors=dark?night:light;
+  const ring=useRing(dark);
+  return <Pressable {...ring} accessibilityRole="button" accessibilityLabel={label}
+    disabled={disabled} accessibilityState={{disabled}} onPress={onPress}
+    style={{...ring.style,minHeight:56,width:'100%',alignItems:'center',justifyContent:'center',
+      backgroundColor:disabled?colors.selection:colors.accent,borderRadius:shape.tile}}>
+    <Text style={{...pulseText.amount,color:disabled?colors.muted:colors.onAccent}}>{label}</Text>
   </Pressable>;
 }

@@ -85,6 +85,22 @@ it('web: review page removes a line, apply writes once and shows saved with Undo
   ui.close();
 });
 
+it('web: clicking the backdrop dismisses the sheet, clicking inside does not',async()=>{
+  const ui=await setup();
+  await ui.press('Find suggestions');
+  const dialog=ui.el.querySelector('dialog')!;
+  expect(dialog).toBeTruthy();
+  await act(async()=>{dialog.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));});
+  expect(ui.el.querySelector('dialog')).toBeNull();
+  expect(ui.button('Find suggestions')).toBeDefined();
+  await ui.press('Find suggestions');
+  const again=ui.el.querySelector('dialog')!;
+  const inside=again.querySelector('button')!;
+  await act(async()=>{inside.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));});
+  expect(ui.el.querySelector('dialog')).toBeTruthy();
+  ui.close();
+});
+
 it('web: back (Escape/close) leaves selection first and keeps the sheet open',async()=>{
   const ui=await setup();
   await ui.press('Find suggestions');

@@ -93,6 +93,17 @@ describe('plate category icon chooser (web)',()=>{
     expect(dialog.querySelector('.category-generate-chevron')?.getAttribute('aria-hidden')).toBe('true');
     expect(dialog.querySelector('.category-generate-sparkle')?.getAttribute('aria-hidden')).toBe('true');
   });
+  it('puts Done in a sticky footer after the picker, not the header',async()=>{
+    const {dialog,done}=await openChooser(vi.fn());
+    const footer=dialog.querySelector('.category-icon-footer')!;
+    expect(footer).toBeTruthy();
+    expect(footer.contains(done)).toBe(true);
+    expect(dialog.querySelector('.category-icon-header')?.contains(done)).toBe(false);
+    // The footer follows the catalog in reading order so it stays reachable
+    // while scrolling the icon sections.
+    const catalog=dialog.querySelector('.category-icon-options');
+    expect(Boolean(catalog && footer.compareDocumentPosition(catalog) & Node.DOCUMENT_POSITION_PRECEDING)).toBe(true);
+  });
   it('discards a local preview on Escape without saving',async()=>{
     const save=vi.fn();
     const {dialog,done}=await openChooser(save);
