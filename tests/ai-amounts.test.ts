@@ -57,6 +57,39 @@ it('does not treat monthly or yearly as a count of months or years',()=>{
   expect(unknownAmounts('You spent 4.00 CAD.',prompt,'I buy 4 个')).toEqual(['4']);
   expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 か月')).toEqual(['3']);
 });
+it('does not treat words that merely start with a count word as counts',()=>{
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('You have 45.00 CAD left.',prompt,'Can I spend 45 monthly?')).toEqual([]);
+  expect(unknownAmounts('You have 30.00 CAD left.',prompt,'If I save 30 weekly')).toEqual([]);
+  expect(unknownAmounts('You have 500.00 CAD left.',prompt,'Is a 500 personal loan okay?')).toEqual([]);
+  expect(unknownAmounts('You have 3.00 CAD left.',prompt,'I got 3 answers')).toEqual([]);
+  expect(unknownAmounts('You have 45.00 CAD left.',prompt,'Can I spend 45 hourly?')).toEqual([]);
+  expect(unknownAmounts('You spent 45.00 CAD.',prompt,'I pay 45 yearly')).toEqual([]);
+  expect(unknownAmounts('You spent 4.00 CAD on coffee.',prompt,'I buy 4 coffees a week')).toEqual(['4']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 days')).toEqual(['3']);
+  expect(unknownAmounts('You spent 2.00 CAD.',prompt,'I pay 2 bills')).toEqual(['2']);
+});
+it('recognizes clear French and Chinese counts',()=>{
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('Tu as payé 3,00 CAD.',prompt,'Je suis allé 3 fois')).toEqual(['3']);
+  expect(unknownAmounts('Tu as payé 2,00 CAD.',prompt,'Je paie 2 factures')).toEqual(['2']);
+  expect(unknownAmounts('你买了 4.00 CAD 的东西。',prompt,'我买了 4 个面包')).toEqual(['4']);
+  expect(unknownAmounts('你买了 3.00 CAD 的东西。',prompt,'我买了 3 次')).toEqual(['3']);
+  expect(unknownAmounts('你买了 3.00 CAD 的东西。',prompt,'我等了 3 天')).toEqual(['3']);
+});
+it('does not label a CJK noun that merely starts with a counter character',()=>{
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'made in 3 日本')).toEqual([]);
+  expect(unknownAmounts('You have 500.00 CAD left.',prompt,'My 年収 is 500')).toEqual([]);
+  expect(unknownAmounts('You spent 4.00 CAD.',prompt,'I buy 4 个面包 a week')).toEqual(['4']);
+  expect(unknownAmounts('You spent 3.00 CAD.',prompt,'I wait 3 天')).toEqual(['3']);
+});
+it('treats a bare year-like amount as a year even when the person meant money',()=>{
+  // A typed 2000 may be rent money, but it may also be a year. A year never licenses an amount.
+  const prompt='{"total":"45.00"}';
+  expect(unknownAmounts('You can spend 2,000.00 CAD.',prompt,'Can I spend 2000 on rent?')).toEqual(['2000']);
+  expect(unknownAmounts('You paid 2026.00 CAD.',prompt,'Can I spend 2026 CAD?')).toEqual([]);
+});
 it('still recognizes a typed amount written without decimals or currency',()=>{
   const prompt='{"total":"45.00"}';
   expect(unknownAmounts('You spent $45.00.',prompt,'Is $45 too much?')).toEqual([]);

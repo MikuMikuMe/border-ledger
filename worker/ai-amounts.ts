@@ -34,13 +34,15 @@ function plainNumber(value:Written){
 }
 const year=/^(?:19|20)\d\d$/;
 // Words that say a number counts things, not money.
-const countable=/^(?:days?|weeks?|months?|years?|times?|hours?|minutes?|seconds?|items?|things?|purchases?|payments?|transactions?|bills?|coffees?|cups?|people|persons?|children|kids?|adults?|jours?|semaines?|mois|ans|ann[ée]es?|heures?|minutes?|secondes?|articles?|achats?|paiements?|transactions?|ca[ff]és?|tasses?|personnes?|enfants?|adultes?|d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?|veces|horas?|minutos?|segundos?|art[íi]culos?|compras?|pagos?|transaccion(?:e?s)?|transacci[oó]n(?:es)?|facturas?|caf[eé]s?|tazas?|personas?|ni[ñn]os?|adultos?|小時|小时|分鐘|分钟|星期|個月|个月|週間|ヶ月|ヵ月|ケ月|カ月|か月|個|次|天|年|月|張|张|份|台|件|人|日|週|周|杯|本|回|時間|分|秒|枚|个)(?=$|[^\p{L}])/iu;
+const countable=/^(?:days?|weeks?|months?|years?|times?|hours?|minutes?|seconds?|items?|things?|purchases?|payments?|transactions?|bills?|coffees?|cups?|people|persons?|children|kids?|adults?|jours?|semaines?|mois|ans|ann[ée]es?|heures?|minutes?|secondes?|articles?|achats?|paiements?|transactions?|ca[ff]és?|tasses?|personnes?|enfants?|adultes?|fois|factures?|d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?|veces|horas?|minutos?|segundos?|art[íi]culos?|compras?|pagos?|transaccion(?:e?s)?|transacci[oó]n(?:es)?|facturas?|caf[eé]s?|tazas?|personas?|ni[ñn]os?|adultos?|小時|小时|分鐘|分钟|星期|個月|个月|週間|ヶ月|ヵ月|ケ月|カ月|か月|個|次|天|年|月|張|张|份|台|件|人|日|週|周|杯|本|回|時間|分|秒|枚|个)(?=$|[^\p{L}])/iu;
+// In Chinese a counter is followed by the counted thing, as in 个面包. A noun such as 日本 is not a count.
+const attachedCount=/^(?:个|個|次|份|杯|本|回|件)(?![本人書])/u;
 function countLabel(word:string){
-  // A count word may be written with the thing it counts attached, as in English "coffees" or Chinese "个面包".
   const scripts=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
   if(scripts.test(word)){
-    const first=[...word][0]??'';
-    return countable.test(first)||countable.test(word);
+    // 日本, 本人 and 本书 start with a counter letter but are nouns, not counts.
+    if(/^(?:日本|本人|本书|本書|月給|月给|年収|年收)/u.test(word))return false;
+    return attachedCount.test(word)||countable.test(word);
   }
   return countable.test(word);
 }
