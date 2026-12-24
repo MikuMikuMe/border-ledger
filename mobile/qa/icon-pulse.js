@@ -27,7 +27,7 @@ function preview(change){
   const config=change.tool==='image_generation'?imagePreview:defaultPreviewConfig;
   const options={type:change.tool,...config.options};
   return {...change,model:'gpt-6-luna',endpoint:'https://api.openai.com/v1/responses',configurationRevision:'qa',
-    options,mayCharge:true,maxToolCalls:1,maxOutputTokens:1024,deadlineMs:config.deadlineMs,accountAccess:'unverified',
+    options,mayCharge:true,maxToolCalls:1,maxOutputTokens:change.tool==='image_generation'?4096:1024,deadlineMs:config.deadlineMs,accountAccess:'unverified',
     prompt:config.prefix+change.concept};
 }
 

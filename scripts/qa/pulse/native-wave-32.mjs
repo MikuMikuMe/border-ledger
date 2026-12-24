@@ -7,7 +7,7 @@ const checked=/^No logos or text$/;
 const remove=/^Delete custom icon$/;
 const generate=/^Generate an icon$/;
 const technical=/^Technical details$/;
-const limit=/^Output limit · 1024 tokens$/;
+const limit=/^Output limit · 4096 tokens$/;
 const fee=/^OpenAI may charge for this request\. Access is unverified\.$/;
 const models=/^gpt-6-luna · gpt-image-2\.5-flare$/;
 

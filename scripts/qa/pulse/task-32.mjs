@@ -105,7 +105,7 @@ async function expandReview({page,ctx},concept){
   await details.press('Enter');
   ctx.check('details keyboard expansion',await details.getAttribute('aria-expanded'),'true');
   const lines=await page.locator('.category-icon-settings').innerText();
-  ctx.check('all request settings',lines.split('\n'),['Generate image · 1024x1024 PNG','Background · Transparent','Quality · Low','Time limit · 90 s','Output limit · 1024 tokens']);
+  ctx.check('all request settings',lines.split('\n'),['Generate image · 1024x1024 PNG','Background · Transparent','Quality · Low','Time limit · 90 s','Output limit · 4096 tokens']);
   await capture({page,ctx},'details-'+concept);
   await details.press('Space');
   ctx.check('details close',await details.getAttribute('aria-expanded'),'false');
