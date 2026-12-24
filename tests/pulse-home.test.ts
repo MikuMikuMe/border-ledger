@@ -325,6 +325,19 @@ it('says why the ledger did not load when the reason is known',async()=>{
   expect(div.querySelector('[role=alert]')?.textContent).toContain('needs Cloudflare Access');
 });
 
+it.each([
+  ['empty',false,'No earlier period to compare','The comparison could not be loaded'],
+  ['failed',true,'The comparison could not be loaded. Refresh to try again.','No earlier period to compare'],
+] as const)('shows the %s previous copy (%s)',async(kind,shouldFail,shown,hidden)=>{
+  await render(url=>{
+    if(url.searchParams.get('from')===february.from&&shouldFail)throw new TypeError('offline');
+    return url.searchParams.get('from')===march.from?current:report(february,[]);
+  });
+  expect(div.querySelector('.home-delta')?.textContent).toContain(shown);
+  expect(div.textContent).not.toContain(hidden);
+  void kind;
+});
+
 it('selects the highlighted last day and exposes zero, refund and grouping data separately',async()=>{
   await render();
   await act(async()=>{slider().dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));});
