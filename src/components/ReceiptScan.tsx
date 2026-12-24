@@ -193,16 +193,32 @@ export function ReceiptScan({api,disabled,onBegin,onBusy,onResult,onItems}:Props
   }
   return <div className="receipt-scan" data-conflict={conflict||undefined} ref={form}>
     <ScanPicker disabled={disabled||busy} again={!!preview} onSelect={file=>{void scan(file);}} onCancel={enterManually}/>
-    {preview?<p className="receipt-preview"><strong>{receiptLabel(language,'review')}</strong> {previewText(preview)}</p>:null}
-    {reading&&reading.items.length?<ReceiptItemsList items={reading.items} language={language}/>:null}
+    <ScanPreview preview={preview} reading={reading} language={language}/>
     <ScanStatus busy={busy} message={message}/>
-    {busy||message?<button type="button" className="receipt-manual" disabled={disabled} onClick={enterManually}>
-      {conflict?receiptLabel(language,'verify'):t('Enter manually')}
-    </button>:<p>{t('For a clearer scan, keep the receipt flat, in focus, and evenly lit.')}</p>}
+    <ScanManualAction disabled={disabled} conflict={conflict} busy={busy} message={message} language={language} onManual={enterManually}/>
     <ReceiptOcrSettings api={api} disabled={disabled||busy} onConfiguration={updateOcrConfiguration}/>
     {image.current && ocrConfiguration?<button type="button" disabled={disabled||busy} onClick={()=>{void analyzeImage();}}>{t("Analyze receipt image")}</button>:null}
     {hasAiOptions(text,configurations)?<AiControls configurations={configurations} provider={provider} disabled={disabled||busy} onProvider={setProvider} onImprove={()=>{void improve();}}/>:null}
   </div>;
+}
+function previewItems(reading:ReceiptReading|null):ReadItem[] {
+  if(!reading)return [];
+  return reading.items;
+}
+function ScanPreview({preview,reading,language}:{preview:ReceiptSuggestion|null;reading:ReceiptReading|null;language:Language}) {
+  const items=previewItems(reading);
+  if(!preview && items.length===0)return null;
+  return <>
+    {preview?<p className="receipt-preview"><strong>{receiptLabel(language,'review')}</strong> {previewText(preview)}</p>:null}
+    {items.length>0?<ReceiptItemsList items={items} language={language}/>:null}
+  </>;
+}
+function ScanManualAction({disabled,conflict,busy,message,language,onManual}:{disabled:boolean;conflict:boolean;busy:boolean;message:ScanMessage;language:Language;onManual():void}) {
+  const { t } = useWebLanguage();
+  if(busy || Boolean(message))return <button type="button" className="receipt-manual" disabled={disabled} onClick={onManual}>
+    {conflict?receiptLabel(language,'verify'):t('Enter manually')}
+  </button>;
+  return <p>{t('For a clearer scan, keep the receipt flat, in focus, and evenly lit.')}</p>;
 }
 function ReceiptItemsList({items,language}:{items:ReadItem[];language:ReturnType<typeof useWebLanguage>['language']}) {
   return <div className="receipt-items-list">
