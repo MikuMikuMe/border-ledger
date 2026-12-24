@@ -3,7 +3,7 @@ import {lazyPanel} from './lazy-panel';
 import {duplicateReview,type Purchase} from '../../shared/purchase-description';
 import {purchaseCopy} from '../../shared/i18n/purchase';
 import {createPortal} from 'react-dom';
-import {ArrowLeft,CalendarDays,ChevronDown,Plus} from 'lucide-react';
+import {ArrowLeft,CalendarDays,ChevronDown,Plus,ScanLine} from 'lucide-react';
 import {draftCopy,draftToday,merchantMatches,merchantCategory,newManualDraft,noticeTime,typedAmount,type EntryHistory,type PostingChoice} from '../../shared/manual-draft';
 import './manual-entry.css';
 import { isMessageKey, systemMessage, type MessageKey } from '../../shared/i18n';
@@ -36,7 +36,7 @@ import {focusElement} from '../workspace-navigation';
 // Dialog-only panels: load on demand so they stay out of first paint.
 function ReceiptScanPlaceholder({state,retry}:{state:'loading'|'failed';retry():void}){
   const {t}=useWebLanguage();
-  return <div className="receipt-scan"><button type="button" className="receipt-picker" disabled={state==='loading'} aria-disabled={state==='loading'} onClick={state==='failed'?retry:undefined}>{t('Scan receipt image')}{state==='failed'&&<> ({t('Retry')})</>}</button></div>;
+  return <div className="receipt-scan"><button type="button" className="receipt-picker" disabled={state==='loading'} aria-disabled={state==='loading'} onClick={state==='failed'?retry:undefined}><ScanLine size={22} aria-hidden="true"/>{t('Scan receipt image')}{state==='failed'&&<> ({t('Retry')})</>}</button></div>;
 }
 const ReceiptScanLazy=lazyPanel(async()=>(await import('./ReceiptScan')).ReceiptScan,ReceiptScanPlaceholder);
 
