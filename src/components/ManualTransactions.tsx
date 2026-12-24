@@ -36,8 +36,7 @@ import {focusElement} from '../workspace-navigation';
 // Dialog-only panels: load on demand so they stay out of first paint.
 function ReceiptScanPlaceholder({state,retry}:{state:'loading'|'failed';retry():void}){
   const {t}=useWebLanguage();
-  if(state==='loading')return <button type="button" className="receipt-picker" disabled aria-disabled="true">{t('Scan receipt image')}</button>;
-  return <button type="button" className="receipt-picker" onClick={retry}>{t('Scan receipt image')} ({t('Retry')})</button>;
+  return <div className="receipt-scan"><button type="button" className="receipt-picker" disabled={state==='loading'} aria-disabled={state==='loading'} onClick={state==='failed'?retry:undefined}>{t('Scan receipt image')}{state==='failed'&&<> ({t('Retry')})</>}</button></div>;
 }
 const ReceiptScanLazy=lazyPanel(async()=>(await import('./ReceiptScan')).ReceiptScan,ReceiptScanPlaceholder);
 
