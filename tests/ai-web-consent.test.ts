@@ -84,7 +84,7 @@ async function mountPanel(api:ApiMock,period?:{from:string;to:string}) {
   return {
     node,button,
     click:async(label:string)=>await act(async()=>{button(label).click();}),
-    openSettings:async()=>{await act(async()=>{[...node.querySelectorAll('button')].find(item=>item.getAttribute('aria-label')==='Show provider and privacy settings')!.click();});},
+    openSettings:async()=>{await act(async()=>{[...node.querySelectorAll('button')].find(item=>item.textContent?.trim()==='Provider setup and privacy')!.click();});},
     openMonthly:async()=>{await act(async()=>{[...node.querySelectorAll('button')].find(item=>item.textContent?.includes('Monthly analysis with AI'))!.click();});},
     close:()=>{act(()=>root.unmount());node.remove();},
   };

@@ -36,7 +36,7 @@ async function mount(api:LedgerApi,scopeEvidence:import('../shared/pulse-navigat
   const find=(label:string)=>[...host.querySelectorAll('button')].find(item=>item.textContent===label||item.getAttribute('aria-label')===label);
   const click=async(label:string)=>{
     if(label==='Remove key'&&!find(label)){
-      await act(async()=>{[...host.querySelectorAll('button')].find(item=>item.getAttribute('aria-label')==='Show provider and privacy settings')!.click();});
+      await act(async()=>{[...host.querySelectorAll('button')].find(item=>item.textContent?.trim()==='Provider setup and privacy')!.click();});
     }
     await act(async()=>{expect(find(label),label).toBeTruthy();find(label)!.click();});
   };
