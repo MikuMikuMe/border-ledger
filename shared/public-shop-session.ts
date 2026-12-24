@@ -154,11 +154,6 @@ export class PublicShopSession {
     return this.allowed(review);
   }
   private canSubmit(){ return !this.busy&&this.ready; }
-  private async consentGranted(review:Review|undefined){
-    if(!this.consent)return true;
-    if(!review)return true;
-    return this.granted(review);
-  }
   private beginSubmit(review:Review|undefined){
     this.dispose();
     const change=review?.change??this.change();
@@ -181,7 +176,7 @@ export class PublicShopSession {
     if(!this.canSubmit())return;
     const review=this.review;
     // Gate first (sync when no consent is wired), then preview-or-confirm.
-    if(!await this.consentGranted(review))return;
+    if(this.consent&&review&&!await this.granted(review))return;
     const {change,controller}=this.beginSubmit(review);
     try{
       const reply=await this.send(request(change,review),controller.signal);
