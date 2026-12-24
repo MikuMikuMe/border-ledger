@@ -27,6 +27,7 @@ import NativeLedger from '../native/specs/NativeLedger';
 import type {HomeNavigation} from '../../../shared/pulse-navigation';
 import type {ChartSelection} from '../../../shared/chart-evidence';
 import {amountForPayment,chartPresentation,comparisonFor,chartAsk,highestDay,mainChange,homeIdentityKey,homeSelection,laneTotals,originalLane,readAhead,readDefault,type HomeData,type LaneTotals} from '../../../shared/pulse-home';
+import {modeToggleLabel} from '../features/pulse/modeToggleLabel';
 import {homeCopy,type HomeCopy} from '../../../shared/i18n/pulse-home';
 
 type Props={dark:boolean;controller:FinanceController;currencies:string[];home:HomeNavigation;
@@ -287,7 +288,7 @@ function ModeToggle({dark,copy,chart,onToggle}:{dark:boolean;copy:HomeCopy;chart
   const {text}=copy,p=palette(dark);
   const mode=text(chart?'quick':'chart');
   // Same pairing as web: the spoken label starts with the visible target, then names the view being left.
-  const spoken=mode+' · '+text(chart?'chart':'quick');
+  const spoken=modeToggleLabel(chart,text);
   const modeStyle={...pulseText.support,fontFamily:pulseText.section.fontFamily,color:p.accent,textAlign:'center' as const};
   return <Link dark={dark} label={spoken} onPress={onToggle}>
     <View style={{backgroundColor:p.selection,paddingVertical:8,paddingHorizontal:12,borderRadius:32,maxWidth:'100%'}}>
