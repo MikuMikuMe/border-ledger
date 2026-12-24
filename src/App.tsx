@@ -41,7 +41,7 @@ import { LedgerApiError } from './domain/api';
 import { fileCopy } from '../shared/i18n/pulse-files';
 import { useLedgerExport } from './ledger-export';
 import { useStatementDraft,type StatementPreview } from './components/useStatementDraft';
-import { openPlaidLink, type PlaidInstitutionMetadata } from './plaid-link';
+import type { PlaidInstitutionMetadata } from './plaid-link';
 import { getReportWindows, type ReportingTimezone, type WeekStartsOn } from './domain/reporting';
 import type { ReportWindow, Transaction } from './domain/types';
 import { type CurrencyCode } from './domain/currencies';
@@ -361,6 +361,7 @@ function WorkspaceApp() {
     setPlaidNoticeError(false);
     try {
       const { link_token: linkToken } = await ledgerApi<{ link_token: string }>('/api/plaid/link-token', { method: 'POST' });
+      const { openPlaidLink } = await import('./plaid-link');
       await openPlaidLink({
         token: linkToken, signal:handoff.signal,
         onSuccess: (publicToken, metadata: PlaidInstitutionMetadata) => {
