@@ -28,20 +28,21 @@ const analysisRead=(path:string,init?:RequestInit,activeSettings=settings)=>{
   if(path==='/api/analysis/pulse'&&!init?.body)return {version:1,operation:'read',settings:activeSettings};
   return undefined;
 };
-const shopApi=async(path:string,init:RequestInit|undefined,ctx:{activeSettings:typeof settings;requests:{operation:string}[];send?:(body:string)=>Promise<string>},pulseReply:(req:PulseRequest,init?:RequestInit,activeSettings?:typeof settings,force?:boolean)=>Promise<unknown>)=>{
-  if(path.startsWith('/api/reports/'))return reportFor(path);
-  const direct=analysisRead(path,init,ctx.activeSettings);
-  if(direct)return direct;
+type ShopCtx={activeSettings:typeof settings;requests:{operation:string}[];send?:(body:string)=>Promise<string>};
+function saveSharedEdit(req:PulseRequest,ctx:ShopCtx){
+  const saved=[req.change?.sharing] as typeof sharing;
+  (ctx.activeSettings as {sharing:typeof sharing}).sharing=saved;
+  ctx.activeSettings.revision=2;
+  return editRequestReply(req,ctx.activeSettings);
+}
+async function shopApi(path:string,init:RequestInit|undefined,ctx:ShopCtx,pulseReply:(req:PulseRequest,init?:RequestInit,activeSettings?:typeof settings)=>Promise<unknown>){
+  const report=path.startsWith('/api/reports/')?reportFor(path):undefined;
+  const direct=report??analysisRead(path,init,ctx.activeSettings);
+  if(direct!==undefined)return direct;
   const req=JSON.parse(String(init?.body)) as PulseRequest & {change?:{sharing:unknown}};
-  if(req.operation==='preview'&&req.change?.kind==='edit')return previewEdit(req);
-  if(req.operation==='edit'){
-    const saved=[req.change?.sharing] as typeof sharing;
-    (ctx.activeSettings as {sharing:typeof sharing}).sharing=saved;
-    ctx.activeSettings.revision=2;
-    return {version:1,operation:'edit',settings:{...ctx.activeSettings,revision:2,sharing:[req.change?.sharing]}};
-  }
-  return pulseReply(req,init,ctx.activeSettings);
-};
+  if(req.operation==='edit')return saveSharedEdit(req,ctx);
+  return editRequestReply(req,ctx.activeSettings)??pulseReply(req,init,ctx.activeSettings);
+}
 async function openShop(send?:(body:string)=>Promise<string>,options:{consent?:boolean;answer?:boolean}={}){
   const requests:{operation:string}[]=[];
   const consented=options.consent??true;
