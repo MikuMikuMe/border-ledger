@@ -1,0 +1,199 @@
+import {createRequire} from 'node:module';
+import {describe,expect,it,vi} from 'vitest';
+import {ReducedMotionContext} from '../mobile/src/features/auth/presentationPolicy';
+import {march,february,today,prior,report,mixed,unconverted} from './fixtures/pulse-chart';
+import {freshHome} from '../shared/pulse-navigation';
+import {report as nativeReport} from './fixtures/mobile-finance';
+
+const require=createRequire(new URL('../mobile/package.json',import.meta.url));
+const React=require('react');
+const {act,create}=require('react-test-renderer');
+const dimensions=vi.hoisted(()=>({width:390,height:844,fontScale:1}));
+const services=vi.hoisted(()=>({readReportEvidence:vi.fn(),executePulse:vi.fn()}));
+const backs=vi.hoisted(()=>[] as (()=>boolean)[]);
+const timing=vi.hoisted(()=>vi.fn((_opacity:unknown,_options:unknown)=>({start:vi.fn(),stop:vi.fn()})));
+vi.mock('../shared/pulse-home',async original=>{
+  const home=await original<typeof import('../shared/pulse-home')>();
+  return {...home,chartPresentation:vi.fn(home.chartPresentation)};
+});
+vi.mock('../mobile/src/native/specs/NativeLedger',()=>({default:services}));
+vi.mock('../mobile/src/native/specs/NativeAnalysis',()=>({default:services}));
+vi.mock('../mobile/node_modules/react-native-safe-area-context/lib/commonjs/index.js',()=>({SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
+vi.mock('../mobile/node_modules/@shopify/react-native-skia/lib/module/index.js',()=>({
+  Canvas:'Canvas',Group:'Group',Path:'Path',Circle:'Circle',Line:'Line',LinearGradient:'LinearGradient',DashPathEffect:'DashPathEffect',
+  vec:(x:number,y:number)=>({x,y}),
+}));
+vi.mock('../mobile/node_modules/react-native/index.js',()=>({
+  TurboModuleRegistry:{getEnforcing:()=>services},StyleSheet:{create:(v:unknown)=>v},RefreshControl:'RefreshControl',ScrollView:'ScrollView',View:'View',Text:'Text',TextInput:'TextInput',Image:'Image',
+  Pressable:'Pressable',FlatList:'FlatList',Platform:{OS:'android'},ActivityIndicator:'ActivityIndicator',Modal:'Modal',KeyboardAvoidingView:'KeyboardAvoidingView',AccessibilityInfo:{setAccessibilityFocus:()=>{}},findNodeHandle:()=>null,
+  useWindowDimensions:()=>dimensions,BackHandler:{addEventListener:(_:string,handler:()=>boolean)=>{backs.push(handler);return {remove(){backs.splice(backs.indexOf(handler),1);}};}},
+  Animated:{Value:class{constructor(public value:number){} setValue(value:number){this.value=value;}},View:'AnimatedView',timing},
+}));
+const path='../mobile/src/screens/HomeOutlet';
+const {HomeOutlet}=await import(path);
+Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
+
+async function mountRefresh(options:{state?:object;executePulse?:()=>Promise<string>;applyUpdates?:boolean}={}){
+  services.readReportEvidence.mockReset().mockImplementation(async query=>JSON.stringify({report:query.startDate===march.from?report(march,today):report(february,prior)}));
+  services.executePulse.mockReset().mockImplementation(options.executePulse??(async()=>JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}})));
+  const home:any={identity:{userId:march.ownerId,ledgerId:march.ledgerId},visible:true,state:{...freshHome(),...options.state},update:vi.fn()};
+  if(options.applyUpdates)home.update.mockImplementation((change:any)=>Object.assign(home.state,change));
+  const scrollTo=vi.fn();
+  const controller={snapshot:{current:()=>({data:{accounts:[{id:march.accountIds[0]}]}})},
+    report:{current:()=>({phase:'ready',data:{...nativeReport,...march}}),revision:1},
+    refreshing:false,reload:vi.fn(),reloadNow:vi.fn(),lock:vi.fn(),lens:{window:'Month',include:false,source:null}};
+  let tree:any;
+  const render=(reduced=false)=>act(async()=>{
+    const element=React.createElement(ReducedMotionContext.Provider,{value:reduced},
+      React.createElement(HomeOutlet,{controller,home,dark:true,currencies:['CAD']}));
+    if(tree)tree.update(element);else tree=create(element,{createNodeMock:(node:any)=>node.type==='ScrollView'?{scrollTo}:undefined});
+  });
+  await render();
+  return {tree,controller,render,home,scrollTo};
+}
+
+// Overview hang: an optional refinement or the saved-default read that never
+// settles must not strand the skeleton. Each test hangs one branch forever and
+// expects the chart (or the loading Status) within the production deadline.
+describe('Overview hang deadlines',()=>{
+  const totalOf=(tree:any)=>tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'});
+  const totalOf190=(tree:any)=>tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'});
+  const skeletonOf=(tree:any)=>tree.root.findAllByProps({testID:'pulse-home-skeleton'});
+  const advance=async(ms:number)=>{await act(async()=>{await vi.advanceTimersByTimeAsync(ms);});};
+  const marchEvidence=async(query:any)=>JSON.stringify({report:query.startDate===march.from?report(march,today):report(february,prior)});
+
+  it('T1 shows the chart when the currency:null totals read never settles',async()=>{
+    const {tree,controller,home,render}=await mountRefresh({state:{defaultApplied:true}});
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    try{
+      home.state.currency='CAD';
+      const settled=controller.report.current();
+      controller.report.current=()=>({...settled,data:{...settled.data,reportingCurrency:null}} as never);
+      services.readReportEvidence.mockClear();
+      services.readReportEvidence.mockImplementation(async query=>{
+        if(query.startDate===march.from&&!query.currency)return new Promise<string>(()=>{});
+        const rows=query.startDate===march.from?mixed.filter(row=>!query.currency||row.currency===query.currency):[];
+        return JSON.stringify({report:report({...unconverted,from:query.startDate,to:query.endDate,filters:{category:null,currency:query.currency}} as never,rows)});
+      });
+      controller.report.revision++;
+      await render();
+      await advance(3000);
+      await render();
+      expect(totalOf(tree)).toHaveLength(1);
+    }finally{act(()=>tree.unmount());vi.useRealTimers();}
+  });
+
+  it('T2 shows the chart when the previous-period read never settles',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      expect(totalOf(tree)).toHaveLength(1);
+      services.readReportEvidence.mockClear();
+      services.readReportEvidence.mockImplementation(async query=>{
+        if(query.startDate===february.from)return new Promise<string>(()=>{});
+        return JSON.stringify({report:report(march,today.filter(row=>row.id!=='bar'))});
+      });
+      controller.report.revision++;
+      await render();
+      expect(totalOf190(tree)).toHaveLength(0);
+      await advance(3000);
+      await render();
+      expect(totalOf190(tree)).toHaveLength(1);
+      expect(totalOf(tree)).toHaveLength(0);
+    }finally{act(()=>tree.unmount());vi.useRealTimers();}
+  });
+
+  it('T3 shows the first chart when the original-lane re-read never settles',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      const settled=controller.report.current();
+      controller.report.current=()=>({...settled,data:{...settled.data,reportingCurrency:null} as never});
+      services.readReportEvidence.mockClear();
+      services.readReportEvidence.mockImplementation(async query=>{
+        if(query.startDate===march.from&&query.currency==='CAD')return new Promise<string>(()=>{});
+        const period={...unconverted,from:query.startDate,to:query.endDate,filters:{category:null,currency:query.currency}};
+        return JSON.stringify({report:report(period as never,query.startDate===march.from?mixed:[])});
+      });
+      controller.report.revision++;
+      await render();
+      expect(totalOf(tree)).toHaveLength(0);
+      await advance(3000);
+      await render();
+      expect(totalOf(tree).length).toBeGreaterThan(0);
+    }finally{act(()=>tree.unmount());vi.useRealTimers();}
+  });
+
+  it('T4 lets pull-to-refresh escape a hung first read when no chart is shown',async()=>{
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      expect(totalOf(tree)).toHaveLength(1);
+      expect(controller.reload).not.toHaveBeenCalled();
+      expect(controller.reloadNow).not.toHaveBeenCalled();
+      services.readReportEvidence.mockClear();
+      services.readReportEvidence.mockImplementation(()=>new Promise<string>(()=>{}));
+      controller.lens={...controller.lens,window:'Week'};
+      await render();
+      expect(totalOf(tree)).toHaveLength(0);
+      const pull=()=>tree.root.findByType('ScrollView').props.refreshControl.props;
+      act(()=>pull().onRefresh());
+      expect(controller.reloadNow).toHaveBeenCalledTimes(1);
+      expect(controller.reload).not.toHaveBeenCalled();
+      services.readReportEvidence.mockImplementation(marchEvidence);
+      controller.report.revision++;
+      await render();
+      expect(totalOf(tree)).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+
+  it('T5 settles the default gate when the preference read never settles',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    const {tree,home,render}=await mountRefresh({executePulse:()=>new Promise<string>(()=>{})});
+    try{
+      expect(totalOf(tree)).toHaveLength(0);
+      expect(skeletonOf(tree)).toHaveLength(1);
+      await advance(5000);
+      await render();
+      expect(home.state.defaultApplied).toBeFalsy();
+      expect(totalOf(tree)).toHaveLength(1);
+      expect(skeletonOf(tree)).toHaveLength(0);
+    }finally{act(()=>tree.unmount());vi.useRealTimers();}
+  });
+
+  it('T6 shows the loading Status instead of the skeleton when the snapshot is missing',async()=>{
+    const {tree,controller,render}=await mountRefresh();
+    try{
+      expect(controller.reload).not.toHaveBeenCalled();
+      const settled=controller.report.current();
+      controller.report.current=()=>({...settled,data:null} as never);
+      await render();
+      expect(skeletonOf(tree)).toHaveLength(0);
+      const spinner=tree.root.findAllByType('ActivityIndicator');
+      expect(spinner).toHaveLength(1);
+      expect(spinner[0].props.accessibilityLabel).toBe('Loading report');
+      const pull=()=>tree.root.findByType('ScrollView').props.refreshControl.props;
+      act(()=>pull().onRefresh());
+      expect(controller.reload).toHaveBeenCalledTimes(1);
+    }finally{act(()=>tree.unmount());}
+  });
+
+  it('T7 retries the first chart read after a hide while it hung',async()=>{
+    const {tree,controller,home,render}=await mountRefresh({state:{defaultApplied:true}});
+    try{
+      expect(totalOf(tree)).toHaveLength(1);
+      services.readReportEvidence.mockClear();
+      services.readReportEvidence.mockImplementation(()=>new Promise<string>(()=>{}));
+      controller.lens={...controller.lens,window:'Week'};
+      await render();
+      expect(totalOf(tree)).toHaveLength(0);
+      expect(skeletonOf(tree)).toHaveLength(1);
+      services.readReportEvidence.mockImplementation(marchEvidence);
+      home.visible=false;
+      await render();
+      home.visible=true;
+      await render();
+      await act(async()=>{await new Promise(r=>setImmediate(r));});
+      expect(totalOf(tree)).toHaveLength(1);
+    }finally{act(()=>tree.unmount());}
+  });
+});

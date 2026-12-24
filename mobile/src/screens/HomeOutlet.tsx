@@ -165,7 +165,8 @@ function useChartRefresh(controller:FinanceController,ready:boolean,current?:Cha
     // a hung read must not strand the skeleton. While a shown chart is
     // merely refreshing (data present), one pull stays gated.
     const shown=!!current?.data;
-    if(!reading.current||!shown)void controller.reload();
+    if(!reading.current)void controller.reload();
+    else if(!shown)void controller.reloadNow();
   },[controller,current]);
   return {current,reload,refreshing:pending||controller.refreshing};
 }
@@ -326,6 +327,9 @@ function useReport({home,controller}:Props){
   const refs:ChartRefs={inFlight,settledByKey,written};
   useEffect(()=>{
     const inputs:ReportInputs={controller,key,revision,ready,visible:home.visible,hasSelection:!!selection};
+    // Hidden with nothing shown: a read that hung while hidden must not block
+    // the first read on show (sameFlight would repeat the frozen key/revision).
+    if(!home.visible&&!current?.data)inFlight.current=null;
     if(!shouldRead(inputs,inFlight.current))return;
     let cancelled=false;
     inFlight.current={key,revision};
