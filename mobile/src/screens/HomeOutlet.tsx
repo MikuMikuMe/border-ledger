@@ -337,6 +337,14 @@ function HomeCategories({dark,controller,home,scope,data}:Context&{scope:ChartSe
     onOpen={item=>home.openActivity({selection:counted(item.id)?scope:undefined,paymentId:item.id})}/>;
 }
 
+// While the skeleton shows (no chart read yet, or the saved default settling),
+// it is the one loading signal. Status would add a second spinner and a second
+// polite announcement ("Loading report") for the same wait, so it stays out of
+// that branch; a reload with data on screen keeps the quiet Status path.
+function skeletonWaits(phase:string,current?:ChartRead,awaitingDefault?:boolean){
+  return phase==='ready'&&(!current||awaitingDefault);
+}
+
 function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{report:Report|null;scope?:ChartSelection;current?:ChartRead;awaitingDefault:boolean}){
   const {dark,controller,home,reload}=context;
   const {t}=useMobileLanguage();
@@ -345,7 +353,7 @@ function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{re
   const data=current?.data,quick=quickLook(home,data);
   return <>
     <Controls {...context} report={report} scope={scope}/>
-    {state.phase!=='ready'&&<Status showReadyRefresh={false} dark={dark} state={state} label={t('report')} onRetry={reload}/>}
+    {state.phase!=='ready'&&!skeletonWaits(state.phase,current,awaitingDefault)&&<Status showReadyRefresh={false} dark={dark} state={state} label={t('report')} onRetry={reload}/>}
     <ReportContent {...context} current={current} ready={state.phase==='ready'} awaitingDefault={awaitingDefault}/>
     {showsFilters(quick,controller.lens)&&<Filters {...context} report={report}/>}
     {!quick&&scope&&<HomeCategories {...context} scope={scope} data={data}/>}

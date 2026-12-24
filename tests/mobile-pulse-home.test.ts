@@ -205,10 +205,11 @@ describe('Saved mode and scroll restore',()=>{
       expect(total()).toHaveLength(0);
       expect(tree.root.findAllByType('Canvas')).toHaveLength(0); // the chart canvas is gated and the icons are images
       const skeleton=tree.root.findByProps({testID:'pulse-home-skeleton'});
-      expect(skeleton.props.accessibilityRole).toBe('progressbar');
+      expect(skeleton.props.accessibilityRole).toBe('text');
+      expect(skeleton.props.accessible).toBe(true);
       expect(skeleton.props.accessibilityLabel).toBe('Loading spending…');
-      expect(skeleton.props.accessibilityState).toEqual({busy:true});
       expect(skeleton.props.accessibilityLiveRegion).toBe('polite');
+      expect(skeleton.props.accessibilityState?.busy).toBeFalsy(); // no busy/progressbar trio: TalkBack would expect a percentage
       expect(skeleton.findAllByType('Text').map((node:any)=>[node.props.children].flat().join(''))).not.toContain('Loading spending…');
       await act(async()=>{release(JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'quick_look',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}}));});
       await render();
@@ -228,6 +229,29 @@ describe('Saved mode and scroll restore',()=>{
     }finally{act(()=>tree.unmount());}
   });
 
+  it('shows no phantom filters row, no second loading announcement and keeps the blocks hidden while the skeleton reserves the page',async()=>{
+    let release!: (value:string)=>void;
+    const pending=new Promise<string>(resolve=>{release=resolve;});
+    const {tree}=await mountRefresh({executePulse:()=>pending,applyUpdates:true});
+    try{
+      const skeleton=tree.root.findByProps({testID:'pulse-home-skeleton'});
+      const filters=tree.root.findAllByProps({accessibilityLabel:'Filters',accessibilityRole:'button'});
+      expect(filters).toHaveLength(1);
+      const announcements=tree.root.findAll((node:any)=>node.props.accessibilityLiveRegion==='polite'&&node.props.accessibilityLabel==='Loading spending…');
+      expect(announcements).toHaveLength(1);
+      expect(tree.root.findAllByProps({accessibilityLabel:'Loading report'})).toHaveLength(0);
+      expect(tree.root.findAllByType('ActivityIndicator')).toHaveLength(0);
+      const hidden=skeleton.findAllByType('View').filter((node:any)=>node.props.importantForAccessibility==='no-hide-descendants');
+      expect(hidden).toHaveLength(1);
+      const styled=skeleton.findAllByType('View').flatMap((node:any)=>Array.isArray(node.props.style)?node.props.style:[node.props.style]).filter(Boolean);
+      const heights=styled.map((style:any)=>style.height).filter((h:any)=>typeof h==='number');
+      expect(Math.max(...heights)).toBeGreaterThanOrEqual(40); // hero/chart-scale blocks reserve real heights at this font scale
+    }finally{
+      await act(async()=>{release(JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}}));});
+      act(()=>tree.unmount());
+    }
+  });
+
   it('keeps the shown spending while a refresh loads, without the skeleton',async()=>{
     const {tree,controller,render}=await mountRefresh();
     try{
@@ -239,6 +263,7 @@ describe('Saved mode and scroll restore',()=>{
       expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
       expect(tree.root.findAllByProps({testID:'pulse-home-skeleton'})).toHaveLength(0);
       expect(tree.root.findAllByProps({accessibilityRole:'progressbar'})).toHaveLength(0);
+      expect(tree.root.findAllByProps({accessibilityRole:'text'})).toHaveLength(0);
     }finally{act(()=>tree.unmount());}
   });
 
