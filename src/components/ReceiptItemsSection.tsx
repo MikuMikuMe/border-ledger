@@ -98,20 +98,26 @@ function SavedItemRows({state,session}:{state:ReceiptItemsState;session:ReceiptI
     {remembered?<p role="status">{receiptItemsLabel(language,'Name copied from this shop')}</p>:null}
   </>;
 }
-function SavedItems({state,session,api,transactionId,scanReading,onRemember,onRemoved}:{state:ReceiptItemsState;session:ReceiptItemsSession;api:LedgerApi;transactionId:string;scanReading:ReceiptReading|null;onRemember(reading:ReceiptReading):void;onRemoved():void}) {
+function removeConfirmText(language:Parameters<typeof receiptItemsLabel>[0]){
+  return receiptItemsLabel(language,'Remove this receipt from the payment?')+'\n\n'+receiptItemsLabel(language,'The payment stays as it was.');
+}
+function removedReadingOf(state:ReceiptItemsState,scanReading:ReceiptReading|null){
+  return state.receipt?readingFromReceipt(state.receipt):scanReading;
+}
+function removalSucceeded(session:ReceiptItemsSession){
+  return session.state.receipt===null&&session.state.status==='saved_without_items';
+}
+type SavedActions={onRemember(reading:ReceiptReading):void;onRemoved():void};
+function SavedItems({state,session,api,transactionId,scanReading,onRemember,onRemoved}:{state:ReceiptItemsState;session:ReceiptItemsSession;api:LedgerApi;transactionId:string;scanReading:ReceiptReading|null}&SavedActions) {
   const {language}=useWebLanguage();
-  const [removed,setRemoved]=useState(false);
   async function removeReceipt(){
-    if(!window.confirm(receiptItemsLabel(language,'Remove this receipt from the payment?')+'\n\n'+receiptItemsLabel(language,'The payment stays as it was.')))return;
+    if(!window.confirm(removeConfirmText(language)))return;
     const wasSaved=session.state.receipt!==null&&session.state.status==='saved';
-    const removedBefore=state.receipt?readingFromReceipt(state.receipt):scanReading;
-    setRemoved(false);
+    const removedBefore=removedReadingOf(state,scanReading);
     await session.remove();
-    if(session.state.receipt===null&&session.state.status==='saved_without_items'){
-      if(wasSaved)onRemoved();
-      if(removedBefore)onRemember(removedBefore);
-      if(removedBefore)setRemoved(true);
-    }
+    if(!removalSucceeded(session))return;
+    if(wasSaved)onRemoved();
+    if(removedBefore)onRemember(removedBefore);
   }
   return <><SavedItemRows state={state} session={session}/>
     {canRemove(state)?<button type="button" className="text-button" disabled={session.busy} onClick={()=>void removeReceipt()}>{receiptItemsLabel(language,'Remove receipt')}</button>:null}
@@ -140,26 +146,37 @@ function RemovedNotice({language,removedReading,transactionId,onUndo,onClear}:{l
   const reading=removedReading.reading;
   return <p role="status">{receiptItemsLabel(language,'Receipt removed')} <button type="button" className="text-button" onClick={()=>{onClear();onUndo(reading);}}>{receiptItemsLabel(language,'Undo')}</button></p>;
 }
+function sameReading(current:RememberedReading|null,transactionId:string,reading:ReceiptReading):boolean{
+  return current?.reading===reading&&current.key===transactionId;
+}
+function useReceiptMemory(transactionId:string){
+  const [scanReading,setScanReading]=useState<RememberedReading|null>(null);
+  const [removedReading,setRemovedReading]=useState<RememberedReading|null>(null);
+  const rememberReading=(next:ReceiptReading)=>setScanReading(current=>sameReading(current,transactionId,next)?current:{key:transactionId,reading:next});
+  const clearScanReading=()=>setScanReading(current=>current?.key===transactionId?null:current);
+  const rememberRemoved=(next:ReceiptReading)=>{rememberReading(next);setRemovedReading(current=>current?.reading===next?current:{key:transactionId,reading:next});};
+  return {scanReading:rememberedFor(scanReading,transactionId),removedReading,rememberReading,clearScanReading,rememberRemoved,clearRemoved:()=>setRemovedReading(null)};
+}
+type Memory=ReturnType<typeof useReceiptMemory>;
+function ReceiptSectionBody({api,session,state,transactionId,memory}:{api:LedgerApi;session:ReceiptItemsSession;state:ReceiptItemsState;transactionId:string;memory:Memory}) {
+  const {language}=useWebLanguage();
+  return <section className="receipt-items-section" aria-label={receiptItemsLabel(language,'Items')}>
+    <h3>{receiptItemsLabel(language,'Items')}</h3>
+    <FailedSection state={state} session={session} language={language}/>
+    {itemViews(state).length?<SavedItems state={state} session={session} api={api} transactionId={transactionId} scanReading={memory.scanReading} onRemember={memory.rememberRemoved} onRemoved={memory.clearScanReading}/>:null}
+    <RemovedNotice language={language} removedReading={memory.removedReading} transactionId={transactionId} onUndo={reading=>void session.save(transactionId,reading)} onClear={memory.clearRemoved}/>
+    {canAdd(state)?<AddReceipt api={api} session={session} transactionId={transactionId} onRemember={memory.rememberReading} transactionChangedKey={transactionId}/>:null}
+  </section>;
+}
 /** The items of one saved payment: shown, corrected at once, removable with undo, addable when absent. */
 export function ReceiptItemsSection({api,transactionId}:{api:LedgerApi;transactionId:string}) {
   const {language}=useWebLanguage();
   const {session,state}=useReceiptSession(api);
-  const [scanReading,setScanReading]=useState<RememberedReading|null>(null);
-  const [removedReading,setRemovedReading]=useState<RememberedReading|null>(null);
-  const rememberReading=(next:ReceiptReading)=>setScanReading(current=>current?.reading===next&&current.key===transactionId?current:{key:transactionId,reading:next});
-  const clearScanReading=()=>setScanReading(current=>current?.key===transactionId?null:current);
-  const rememberRemoved=(next:ReceiptReading)=>{rememberReading(next);setRemovedReading(current=>current?.reading===next?current:{key:transactionId,reading:next});};
+  const memory=useReceiptMemory(transactionId);
   useEffect(()=>{
     // A failed load leaves the section empty; the payment itself is unaffected.
     void session.load(transactionId).catch(()=>{});
   },[session,transactionId]);
   if(state.status==='idle')return <section className="receipt-items-section" aria-label={receiptItemsLabel(language,'Items')}><p role="status">{receiptItemsLabel(language,'Reading the items…')}</p></section>;
-  const views=itemViews(state);
-  return <section className="receipt-items-section" aria-label={receiptItemsLabel(language,'Items')}>
-    <h3>{receiptItemsLabel(language,'Items')}</h3>
-    <FailedSection state={state} session={session} language={language}/>
-    {views.length?<SavedItems state={state} session={session} api={api} transactionId={transactionId} scanReading={rememberedFor(scanReading,transactionId)} onRemember={rememberRemoved} onRemoved={clearScanReading}/>:null}
-    <RemovedNotice language={language} removedReading={removedReading} transactionId={transactionId} onUndo={reading=>void session.save(transactionId,reading)} onClear={()=>setRemovedReading(null)}/>
-    {canAdd(state)?<AddReceipt api={api} session={session} transactionId={transactionId} onRemember={rememberReading} transactionChangedKey={transactionId}/>:null}
-  </section>;
+  return <ReceiptSectionBody api={api} session={session} state={state} transactionId={transactionId} memory={memory}/>;
 }
