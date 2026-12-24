@@ -4,7 +4,7 @@ The closed-registration runtime now scopes financial routes, providers, queues a
 
 ## Identity enrollment
 
-The server resolves only the exact verified Access issuer and subject in `user_identities`. Email addresses and `MOBILE_APPROVED_ACCESS_SUBJECTS` are not enrollment credentials. Unknown or disabled identities receive `Access is not enabled`. There is no registration endpoint. `LEDGER_API_KEY` no longer grants web data access.
+The server resolves the exact verified Access issuer and subject in `user_identities`. An email address is never an enrollment credential by itself, and `MOBILE_APPROVED_ACCESS_SUBJECTS` is not one either: only a verified Access JWT email matching an operator-created `ledger_email_allowlist` row enrolls that subject, and only to the pre-provisioned user/ledger named by that row (see the email allowlist section below). Unknown or disabled identities receive `Access is not enabled`. There is no registration endpoint. `LEDGER_API_KEY` no longer grants web data access.
 
 The issuer and audience still must be configured and verified cryptographically. Operator provisioning must independently establish that a subject belongs to the intended owner. Never obtain identity claims from unverified client headers or a submitted email address.
 
@@ -32,6 +32,14 @@ npx wrangler d1 execute DB --local --file "D:\Private\owner-binding.sql"
 ```
 
 `provisionOwnerIdentityBindings(db, bindings)` exposes the same operator-only batched semantics for local tooling. It is not referenced from authentication routes. Never call it from login. Production provisioning requires the separately reviewed rollout, backups, and explicit production authorization; the local commands above do not authorize it. Additional users and ledgers must be explicitly provisioned by an operator as part of that rollout, not on first login.
+
+### Email allowlist
+
+Migration `0051-email-allowlist.sql` creates only the `ledger_email_allowlist` table (`email` primary key, `user_id`, `ledger_id`). It seeds no users, ledgers or identities. At login the server resolves the *verified* Cloudflare Access JWT `email` claim (never a request header) against this table: an exact `(issuer, subject)` binding wins when active, otherwise a matching allowlisted email enrolls that subject once in `user_identities` and resolves the allowlisted user's ledger. The same email arriving through a different Access identity provider (GitHub, Cloudflare one-time PIN) therefore reaches the same ledger, while an unknown email still gets `Access is not enabled` and creates nothing.
+
+Allowlist rows are created only by an operator, after migration 0051 is applied, using `scripts/provision-email-allowlist.sql`. The operator fills the template locally — replacing `<EMAIL>`, `<USER_ID>` and `<LEDGER_ID>` with the intended `<email>` address and freshly generated random ids — keeps the filled copy private and out of git, then runs that local copy. That idempotent script creates a new user, a new separate empty ledger and its preferences row for the operator-supplied email address; it does not copy or grant access to any existing ledger, accounts, transactions, categories, preferences, connections or devices. Applying the SQL has no effect until a code deploy containing the email resolver is live, and the resolver has no effect until the operator SQL has been applied.
+
+To revoke access, delete the allowlist row (`DELETE FROM ledger_email_allowlist WHERE email = '<email>'` with the operator-supplied address). Existing `user_identities` bindings remain immutable, so also disable the user (`UPDATE users SET status = 'disabled' WHERE id = '<user_id>'`) by operator action if the person must lose access immediately; never delete the user or ledger row, which would destroy auditability. Re-adding the allowlist row re-enables login for that email's verified subjects.
 
 ## Session behavior
 

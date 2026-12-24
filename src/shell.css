@@ -64,6 +64,9 @@
 .private-entry .brand-lockup { display: flex; align-items: center; gap: var(--space-related); padding: 0; }
 .private-entry h1 { margin: var(--space-group) 0 var(--space-related); font: var(--type-title); }
 .private-entry p { margin: 0 0 var(--space-section); color: var(--muted); }
+.ledger-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-related); margin: var(--space-group) auto 0; max-width: 64rem; padding: var(--space-related) var(--space-gutter); border: 1px solid var(--rule); border-radius: var(--shape-control); background: var(--surface); color: var(--muted); overflow-wrap: anywhere; }
+.ledger-notice p { margin: 0; flex: 1 1 16rem; }
+.ledger-notice .outline-button { min-height: var(--shape-target); }
 .app-shell .chart-column[aria-current] .bar-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .app-shell .chart-panel .pulse-selector > span { color: var(--muted); font: var(--type-support); }
 .app-shell .chart-panel [data-focus="day-activity"] { min-height: var(--shape-target); }

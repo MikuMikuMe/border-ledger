@@ -21,7 +21,8 @@
   cursor: pointer;
   transition: background-color var(--motion-select);
 }
-.receipt-scan label.receipt-picker {
+.receipt-scan label.receipt-picker,
+.receipt-scan button.receipt-picker {
   display: flex;
   align-items: center;
   gap: var(--space-related);

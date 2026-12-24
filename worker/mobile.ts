@@ -9,7 +9,7 @@ import { handlePlanApi } from './recurring-plans-http';
 import { nativeCompatibilityResponse } from './client-identity';
 import { handleLunchFlowHttp } from './lunchflow-http';
 import { PlaidOwnershipConflictError } from './plaid-connection-store';
-import { LedgerAccessError } from './tenant-context';
+import { LedgerAccessError, LedgerUnavailableError, isLedgerUnavailableError } from './tenant-context';
 import type { D1Database } from './db-types';
 import {
   OWNER_SCOPES,
@@ -223,6 +223,10 @@ function requestId() {
 }
 
 function typedServiceErrorResponse(error: unknown, id: string) {
+  if (error instanceof LedgerUnavailableError || isLedgerUnavailableError(error)) {
+    console.error('ledger_unavailable', error instanceof Error ? error.name : 'unknown');
+    return json({ code: 'ledger_unavailable', message: 'The ledger database is busy right now. Your data is safe. Try again shortly.', requestId: id, retryable: true }, { status: 503 });
+  }
   const supported = [ConnectionServiceError, LunchFlowError, LedgerAccessError, PlaidOwnershipConflictError, ManualTransactionConflict].some(type => error instanceof type);
   if (!supported) return null;
   const serviceError = error as ConnectionServiceError | LunchFlowError | LedgerAccessError | PlaidOwnershipConflictError | ManualTransactionConflict;

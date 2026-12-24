@@ -1,8 +1,9 @@
 import {PurchaseDescription} from './PurchaseDescription';
+import {lazyPanel} from './lazy-panel';
 import {duplicateReview,type Purchase} from '../../shared/purchase-description';
 import {purchaseCopy} from '../../shared/i18n/purchase';
 import {createPortal} from 'react-dom';
-import {ArrowLeft,CalendarDays,ChevronDown,Plus} from 'lucide-react';
+import {ArrowLeft,CalendarDays,ChevronDown,Plus,ScanLine} from 'lucide-react';
 import {draftCopy,draftToday,merchantMatches,merchantCategory,newManualDraft,noticeTime,typedAmount,type EntryHistory,type PostingChoice} from '../../shared/manual-draft';
 import './manual-entry.css';
 import { isMessageKey, systemMessage, type MessageKey } from '../../shared/i18n';
@@ -14,9 +15,8 @@ import {useCategoryPicker} from './useCategoryPicker';
 import {DraftCategory} from './DraftCategory';
 import {CategoryPicker} from './CategoryPicker';
 import { DateField } from './DateField';
-import {ReceiptScan} from './ReceiptScan';
 import {markReceiptEdits,mergeReceiptScan,type ReceiptEditField,type ReceiptSuggestion} from '../domain/receipt';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction, type FormEvent, type ReactNode, type RefObject } from 'react';
 // Reuse the established pulse-sheet dialog styles; the sheet container itself
 // is rendered locally below (mirroring PulseControls.PulseSheet) so jsdom,
 // which lacks showModal, still renders the form instead of throwing.
@@ -32,6 +32,13 @@ import {accountOptions} from '../../shared/activity-accounts';
 
 import { getCurrencyMeta, parseMoneyMinor } from '../domain/currencies';
 import {focusElement} from '../workspace-navigation';
+
+// Dialog-only panels: load on demand so they stay out of first paint.
+function ReceiptScanPlaceholder({state,retry}:{state:'loading'|'failed';retry():void}){
+  const {t}=useWebLanguage();
+  return <div className="receipt-scan"><button type="button" className="receipt-picker" disabled={state==='loading'} aria-disabled={state==='loading'} onClick={state==='failed'?retry:undefined}><ScanLine size={22} aria-hidden="true"/>{t('Scan receipt image')}{state==='failed'&&<> ({t('Retry')})</>}</button></div>;
+}
+const ReceiptScanLazy=lazyPanel(async()=>(await import('./ReceiptScan')).ReceiptScan,ReceiptScanPlaceholder);
 
 type Account = {id:string;name:string;institution:string;currency:string;currencies?:string[]};
 type Match = {manualId:string;bankId:string;accountId:string;manualDate:string;bankDate:string;manualMerchant:string;bankMerchant:string;amountMinor:number;currency:string;bankAmountMinor?:number;bankCurrency?:string;category:string;note:string|null;decision:'open'|'confirmed'|'dismissed'|'stale';revision:number};
@@ -432,6 +439,88 @@ function Unresolved({entry,message,busy,onRetry}:{entry:Entry;message:string;bus
     <button type="button" className="text-button draft-undo" disabled={busy} onClick={onRetry}>{busy?t('Saving…'):t('Retry same entry')}</button>
   </div>;
 }
+function useManualMatches(api:LedgerApi,activity:boolean|undefined,message:string,setMessage:Dispatch<SetStateAction<string>>) {
+  const [matches,setMatches]=useState<Match[]>([]);
+  // Stable per api binding: a successful busy-retry issues a fresh binding, so
+  // this effect re-runs and refetches instead of leaving the matches error.
+  const loadMatches=useCallback(async()=>{try {setMatches(await readMatches(api));setMessage(current=>current===matchesError?'':current);}catch {setMessage(matchesError);}},[api,setMessage]);
+  useEffect(()=>{if(activity!==false)void loadMatches();},[activity,loadMatches]);
+  useEffect(()=>{
+    if(message!==matchesError)return;
+    const retry=()=>void loadMatches();
+    window.addEventListener('online',retry);
+    return ()=>window.removeEventListener('online',retry);
+  },[message,loadMatches]);
+  return {matches,loadMatches};
+}
+type UndoState={transactionId:string;requestId:string};
+function undoStillPresent(api:LedgerApi,transactionId:string,isActive:()=>boolean,retire:()=>void){
+  void api<{transactions:{override_revision?:number}[]}>('/api/transactions?id='+encodeURIComponent(transactionId))
+    .then(({transactions})=>{
+      const row=transactions[0];
+      const present=Boolean(row)&&!row.override_revision;
+      if(isActive()&&!present)retire();
+    }).catch(()=>{}); // An inconclusive read cannot invalidate a revision-zero write.
+}
+function useUndoRetirement({undo,history,api,setUndo,setMessage}:{undo:UndoState|undefined;history:NonNullable<HistoryProps['history']>;api:LedgerApi;setUndo:Dispatch<SetStateAction<UndoState|undefined>>;setMessage:Dispatch<SetStateAction<string>>}) {
+  const savedAgainst=useRef<HistoryProps['history']>(undefined);
+  useEffect(()=>{
+    if(!undo || history===savedAgainst.current)return;
+    savedAgainst.current=undefined;
+    const retire=()=>{setUndo(undefined);setMessage(current=>current==='Transaction saved.'?'':current);};
+    const row=history.find(payment=>payment.id===undo.transactionId);
+    if(row){
+      if(row.editRevision)retire();
+      return;
+    }
+    // A backdated payment can be absent from every page the workspace has shown.
+    let active=true;
+    undoStillPresent(api,undo.transactionId,()=>active,retire);
+    return ()=>{active=false;};
+  },[history,undo,api,setUndo,setMessage]);
+  return savedAgainst;
+}
+function useUndoRemoval({undo,api,onChanged,loadMatches,writing,setFailedRemoval,setBusy,setUndo,setMessage,language}:{
+  undo:UndoState|undefined;api:LedgerApi;onChanged:()=>Promise<void>;loadMatches:()=>Promise<void>;writing:RefObject<boolean>;
+  setFailedRemoval:Dispatch<SetStateAction<{requestId:string;conflict:boolean}|undefined>>;setBusy:Dispatch<SetStateAction<boolean>>;
+  setUndo:Dispatch<SetStateAction<UndoState|undefined>>;setMessage:Dispatch<SetStateAction<string>>;language:ReturnType<typeof useWebLanguage>['language'];
+}) {
+  return async()=>{
+    if(!undo||writing.current)return;
+    writing.current=true;setBusy(true);
+    try{
+      await api('/api/transactions/by-id/delete',{method:'POST',body:JSON.stringify({...undo,expectedRevision:0})});
+      setUndo(undefined);setMessage(draftCopy(language,'undone'));
+      await Promise.all([onChanged(),loadMatches()]);
+    }catch(error){
+      setFailedRemoval({requestId:undo.requestId,conflict:error instanceof LedgerApiError && error.code==='revision_conflict'});
+    }
+    finally{writing.current=false;setBusy(false);}
+  };
+}
+function useUndoNotice(message:string,language:ReturnType<typeof useWebLanguage>['language'],setMessage:Dispatch<SetStateAction<string>>) {
+  useEffect(()=>{
+    const removed=draftCopy(language,'undone');
+    if(message!==removed)return;
+    const timer=setTimeout(()=>setMessage(current=>current===removed?'':current),noticeTime);
+    return ()=>clearTimeout(timer);
+  },[message,language,setMessage]);
+}
+function useDismissEntry({busy,uncertain,entry,blank,setMessage,setOpen,t}:{
+  busy:boolean;uncertain:boolean;entry:Entry;blank:RefObject<Entry>;setMessage:Dispatch<SetStateAction<string>>;setOpen:Dispatch<SetStateAction<boolean>>;
+  t:ReturnType<typeof useWebLanguage>['t'];
+}) {
+  return()=>{
+    if(busy)return false;
+    if(!uncertain){
+      const typed=JSON.stringify(entry)!==JSON.stringify(blank.current);
+      if(typed&&!window.confirm(t('Discard transaction?')+'\n\n'+t('Your unsaved changes will be discarded.')))return false;
+      setMessage('');
+    }
+    setOpen(false);
+    return true;
+  };
+}
 function useEntryTrigger(open:boolean,disabled:boolean) {
   const addButton=useRef<HTMLButtonElement>(null),wasOpen=useRef(false);
   useEffect(()=>{
@@ -477,39 +566,13 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
   const scanEdits=useRef(new Set<ReceiptEditField>());
   const [scanReading,setScanReading]=useState<ReceiptReading|null>(null);
   const itemsSessionRef=useRef<ReceiptItemsSession|null>(null);
-  const [matches,setMatches]=useState<Match[]>([]);
   const identity=ledgerSession.snapshot().identity;
   const pendingKey=identity?'manual-pending:'+JSON.stringify([identity.userId,identity.ledgerId]):null;
-  const loadMatches=async()=>{try {setMatches(await readMatches(api));setMessage(current=>current===matchesError?'':current);}catch {setMessage(matchesError);}};
-  useEffect(()=>{if(activity!==false)void loadMatches();},[activity]);
-  useEffect(()=>{
-    if(message!==matchesError)return;
-    const retry=()=>void loadMatches();
-    window.addEventListener('online',retry);
-    return ()=>window.removeEventListener('online',retry);
-  },[message]);
+  const {matches,loadMatches}=useManualMatches(api,activity,message,setMessage);
+  // Start fetching the dialog-only receipt panel as soon as the entry sheet opens.
+  useEffect(()=>{if(open)void ReceiptScanLazy.preload().catch(()=>{});},[open]);
   useEffect(()=>{restorePendingEntry(pendingKey,{setEntry,setUncertain,setMessage});},[pendingKey]);
-  const savedAgainst=useRef<HistoryProps['history']>(undefined);
-  useEffect(()=>{
-    if(!undo || history===savedAgainst.current)return;
-    savedAgainst.current=undefined;
-    const row=history.find(payment=>payment.id===undo.transactionId);
-    function retire(){
-      setUndo(undefined);
-      setMessage(current=>current==='Transaction saved.'?'':current);
-    }
-    if(row){
-      if(row.editRevision)retire();
-      return;
-    }
-    // A backdated payment can be absent from every page the workspace has shown.
-    let active=true;
-    void api<{transactions:{override_revision?:number}[]}>('/api/transactions?id='+encodeURIComponent(undo.transactionId))
-      .then(({transactions})=>{
-        if(active && (!transactions.length || transactions[0].override_revision))retire();
-      }).catch(()=>{}); // An inconclusive read cannot invalidate a revision-zero write.
-    return ()=>{active=false;};
-  },[history,undo,api]);
+  const savedAgainst=useUndoRetirement({undo,history,api,setUndo,setMessage});
   const start=()=>{
     // The unresolved entry comes first. A new one would replace it.
     if(uncertain){setOpen(true);return;}
@@ -531,18 +594,7 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     try{await submitReceiptEntry(actions,{scanBusy,confirmedCurrency,reading:scanReading,session:itemsSessionRef.current??undefined});}finally{writing.current=false;}
   };
   const submit=(event:FormEvent)=>{event.preventDefault();return send();};
-  const remove=async()=>{
-    if(!undo||writing.current)return;
-    writing.current=true;setBusy(true);
-    try{
-      await api('/api/transactions/by-id/delete',{method:'POST',body:JSON.stringify({...undo,expectedRevision:0})});
-      setUndo(undefined);setMessage(draftCopy(language,'undone'));
-      await Promise.all([onChanged(),loadMatches()]);
-    }catch(error){
-      setFailedRemoval({requestId:undo.requestId,conflict:error instanceof LedgerApiError && error.code==='revision_conflict'});
-    }
-    finally{writing.current=false;setBusy(false);}
-  };
+  const remove=useUndoRemoval({undo,api,onChanged,loadMatches,writing,setFailedRemoval,setBusy,setUndo,setMessage,language});
   const editEntry:Dispatch<SetStateAction<Entry>>=update=>setEntry(current=>trackEntryEdit(current,update,scanEdits.current));
   const receipt=(suggestion:ReceiptSuggestion,clearMissingDate=true,clearMissingAmount=true,reading?:ReceiptReading)=>{
     setEntry(current=>mergeEntryScan(current,suggestion,scanEdits.current,{accounts,clearMissingDate,clearMissingAmount}));setConfirmedCurrency(null);
@@ -552,22 +604,8 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     }
   };
   const decide=(match:Match,decision:'confirmed'|'dismissed')=>decideMatch(match,decision,actions);
-  const dismiss=()=>{
-    if(busy)return false;
-    if(!uncertain){
-      const typed=JSON.stringify(entry)!==JSON.stringify(blank.current);
-      if(typed&&!window.confirm(t('Discard transaction?')+'\n\n'+t('Your unsaved changes will be discarded.')))return false;
-      setMessage('');
-    }
-    setOpen(false);
-    return true;
-  };
-  useEffect(()=>{
-    const removed=draftCopy(language,'undone');
-    if(message!==removed)return;
-    const timer=setTimeout(()=>setMessage(current=>current===removed?'':current),noticeTime);
-    return ()=>clearTimeout(timer);
-  },[message,language]);
+  const dismiss=useDismissEntry({busy,uncertain,entry,blank,setMessage,setOpen,t});
+  useUndoNotice(message,language,setMessage);
   const cleanup=()=>refreshAfterCategoryCleanup(onChanged,setMessage);
   if(header===null)return null;
   return <section aria-label={t('Manual transactions')} className={header || toolbar ? 'transaction-entry' : 'panel manual-transactions'}>
@@ -579,7 +617,7 @@ export function ManualTransactions({accounts,loaded=true,history=emptyHistory,ti
     </div>}
     {open&&<EntrySheet onClose={dismiss}>
       <EntryForm key={entry.requestId} timeZone={timeZone} history={history} api={api} accounts={accounts} entry={entry} setEntry={editEntry} busy={busy} scanBusy={scanBusy} uncertain={uncertain} message={message} onSubmit={submit} onCancel={dismiss} onCategoryCleanup={cleanup} needsCurrencyConfirmation={currencyNeedsConfirmation(confirmedCurrency,entry.currency)} onConfirmCurrency={()=>setConfirmedCurrency(entry.currency)}>
-        <ReceiptScan api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>setMessage('')} onResult={receipt} onItems={reading=>setScanReading(reading)}/>
+        <ReceiptScanLazy api={api} disabled={busy||uncertain} onBusy={setScanBusy} onBegin={()=>setMessage('')} onResult={receipt} onItems={reading=>setScanReading(reading)}/>
       </EntryForm>
     </EntrySheet>}
     {activity!==false && <MatchList accounts={accounts} matches={matches} busy={busy} onDecide={(match,decision)=>{void decide(match,decision);}}/>}

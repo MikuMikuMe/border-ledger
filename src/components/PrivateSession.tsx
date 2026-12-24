@@ -1,7 +1,7 @@
 import {PulseMark} from '../PulseMark';
 import { useWebLanguage } from '../i18n/web-language';
 import { systemMessage } from '../../shared/i18n';
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { ledgerSession, type LedgerApi } from '../domain/api';
 
 const ApiContext = createContext<LedgerApi | null>(null);
@@ -27,19 +27,16 @@ function restoreFocus({ field, range }: Held) {
   field.focus({ preventScroll: true });
   if (range) (field as HTMLInputElement).setSelectionRange(...range);
 }
-export function PrivateSession({ children }: { children: ReactNode }) {
-  const { t } = useWebLanguage();
-  const session = useSyncExternalStore(ledgerSession.subscribe, ledgerSession.snapshot);
-  const api = useMemo(() => ledgerSession.bind(), [session.epoch]);
-  const page = useRef<HTMLDivElement>(null);
-  const held = useRef<Held | null>(null);
+function useHeldFocusRestore(checking: boolean, epoch: number, held: RefObject<Held | null>) {
   useLayoutEffect(() => {
-    if (session.checking) return;
+    if (checking) return;
     const saved = held.current;
     held.current = null;
     // A new epoch is another owner or session: nothing of the old one is kept.
-    if (saved?.epoch === session.epoch) restoreFocus(saved);
-  }, [session.checking, session.epoch]);
+    if (saved?.epoch === epoch) restoreFocus(saved);
+  }, [checking, epoch, held]);
+}
+function useResumeBootstrap(page: RefObject<HTMLDivElement | null>, held: RefObject<Held | null>) {
   useEffect(() => {
     const resume = () => {
       if (document.visibilityState === 'hidden') return;
@@ -56,16 +53,45 @@ export function PrivateSession({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('pageshow', resume);
     };
-  }, []);
-  if (!session.identity) return <main role="status" className="private-entry">
+  }, [page, held]);
+}
+function EntryScreen({ error }: { error: string | null }) {
+  const { t } = useWebLanguage();
+  return <main role="status" className="private-entry">
     <div className="brand-lockup"><PulseMark/><strong>{t('Border Ledger')}</strong></div>
-    <h1>{session.error ? t("Could not load your private ledger") : t("Loading your private ledger")}</h1>
-    {session.error && <><p>{systemMessage(t,session.error)}</p><button type="button" className="primary-button"
+    <h1>{error ? t("Could not load your private ledger") : t("Loading your private ledger")}</h1>
+    {error && <><p>{systemMessage(t,error)}</p><button type="button" className="primary-button"
       onClick={() => { void ledgerSession.bootstrap(); }}>{t("Retry loading data")}</button></>}
   </main>;
+}
+function CheckingNotice() {
+  const { t } = useWebLanguage();
+  return <p role="status">{t("Verifying your private session…")}</p>;
+}
+function SessionNotice({ notice }: { notice: string }) {
+  const { t } = useWebLanguage();
+  return <div className="ledger-notice" role="status">
+    <p>{systemMessage(t, notice)}</p>
+    <button type="button" className="outline-button"
+      onClick={() => { void ledgerSession.bootstrap(); }}>{t("Retry loading data")}</button>
+  </div>;
+}
+export function PrivateSession({ children }: { children: ReactNode }) {
+  const session = useSyncExternalStore(ledgerSession.subscribe, ledgerSession.snapshot);
+  // `revision` changes after a successful retry so children depending on
+  // `ledgerApi` re-run their effects and reload the failed data.
+  const api = useMemo(() => ledgerSession.bind(), [session.epoch, session.revision]);
+  const page = useRef<HTMLDivElement>(null);
+  const held = useRef<Held | null>(null);
+  useHeldFocusRestore(session.checking, session.epoch, held);
+  useResumeBootstrap(page, held);
+  if (!session.identity) return <EntryScreen error={session.error} />;
   return <>
-    {session.checking && <p role="status">{t("Verifying your private session…")}</p>}
+    {session.checking && <CheckingNotice />}
+    {!session.checking && session.notice && <SessionNotice notice={session.notice} />}
     <div ref={page} hidden={session.checking} inert={session.checking} aria-hidden={session.checking}>
+      {/* Key stays the epoch only: a busy-retry must reload data via the new
+          api binding, never remount (which would wipe drafts/dialog state). */}
       <ApiContext.Provider key={session.epoch} value={api}>{children}</ApiContext.Provider>
     </div>
   </>;

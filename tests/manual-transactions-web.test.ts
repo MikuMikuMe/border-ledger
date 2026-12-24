@@ -595,7 +595,7 @@ describe('Pulse Add',()=>{
 it('shows an unresolved entry after a reload without covering the page, and retries it with its request ID',async()=>{
   const key='manual-pending:'+JSON.stringify(['current','personal']);
   const saved={requestId:'first-try',accountId:'acct',date:'2026-01-01',merchant:'Coffee',amount:'12.34',currency:'CAD',kind:'expense',direction:'out',category:'Food',note:''};
-  const snapshot=vi.spyOn(ledgerSession,'snapshot').mockReturnValue({epoch:1,checking:false,error:null,identity:{userId:'current',ledgerId:'personal',session:'local'}});
+  const snapshot=vi.spyOn(ledgerSession,'snapshot').mockReturnValue({epoch:1,revision:0,checking:false,error:null,identity:{userId:'current',ledgerId:'personal',session:'local'}});
   const host=document.createElement('div'),header=document.createElement('div'),root=createRoot(host),bodies:string[]=[];
   const api:LedgerApi=async<T>(path:string,init?:RequestInit)=>{
     if(path==='/api/transactions'){bodies.push(String(init?.body));return {id:'saved'} as T;}
@@ -620,7 +620,7 @@ it('keeps malformed and foreign pending data out of the form and never submits i
   const key='manual-pending:'+JSON.stringify(['current','personal']);
   const foreign='manual-pending:'+JSON.stringify(['other','personal']);
   const snapshot=vi.spyOn(ledgerSession,'snapshot').mockReturnValue({
-    epoch:1,checking:false,error:null,identity:{userId:'current',ledgerId:'personal',session:'local'},
+    epoch:1,revision:0,checking:false,error:null,identity:{userId:'current',ledgerId:'personal',session:'local'},
   });
   const host=document.createElement('div'),root=createRoot(host);
   const writes:string[]=[];
