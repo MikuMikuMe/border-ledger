@@ -640,6 +640,54 @@ it('opens any payment of a category, with the report scope only when the report 
   }finally{act(()=>tree.unmount());}
 });
 
+async function mountKeySwitch(){
+  const mounted=await mountRefresh();
+  const {tree,controller,render}=mounted;
+  services.readReportEvidence.mockClear();
+  let releaseB!:()=>void;
+  const heldB=new Promise<void>(resolve=>{releaseB=resolve;});
+  let releaseA!:()=>void;
+  const heldA=new Promise<void>(resolve=>{releaseA=resolve;});
+  const april={from:'2026-04-01',to:'2026-04-09'};
+  let bCalls=0,aCalls=0;
+  // B = march period, A = april period (different from/to = different key).
+  const aprilRows=[purchase('apr',10000,{date:'2026-04-08'})];
+  const aprilEvidence=async()=>{
+    aCalls++;
+    if(aCalls===1)await heldA;
+    return JSON.stringify({report:report({...march,...april},aprilRows)});
+  };
+  const marchEvidence=async()=>{
+    bCalls++;
+    if(bCalls===1){await heldB;return JSON.stringify({report:report(march,today)});}
+    return JSON.stringify({report:report(march,today.filter(row=>row.id!=='bar'))});
+  };
+  const evidence=async(query:any)=>{
+    if(query.startDate===april.from)return aprilEvidence();
+    if(query.startDate===march.from)return marchEvidence();
+    return JSON.stringify({report:report(february,prior)});
+  };
+  services.readReportEvidence.mockImplementation(evidence);
+  const settledReport=controller.report.current();
+  const showPeriod=(period:{from:string;to:string})=>{
+    controller.report.current=()=>({...settledReport,data:{...settledReport.data,from:period.from as never,to:period.to as never}});
+  };
+  const tick=async()=>{await act(async()=>{await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));});};
+  const pullNow=()=>tree.root.findByType('ScrollView').props.refreshControl.props;
+  const toBRev2=async()=>{
+    controller.report.revision++;
+    await render();
+    showPeriod(april);
+    await render();
+    showPeriod(march);
+    controller.report.revision++;
+    await render();
+    await tick();
+    await render();
+  };
+  return {...mounted,releaseA,releaseB,tick,pullNow,toBRev2};
+}
+
 describe('fresh Overview load that re-renders mid-read',()=>{
   const total=(tree:any)=>()=>tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'});
   const loading=(tree:any)=>tree.root.findAllByType('Text').some((node:any)=>[node.props.children].flat().join('').includes('Loading spending'));
@@ -791,6 +839,33 @@ describe('fresh Overview load that re-renders mid-read',()=>{
       // No error/retry link over the good chart from the stale failure.
       const texts=tree.root.findAllByType('Text').map((n:any)=>[n.props.children].flat().join(''));
       expect(texts.some((t:string)=>t.includes('Could not load spending'))).toBe(false);
+    }finally{act(()=>tree.unmount());}
+  });
+  // PR #157 review 2: settled tracking must be key-aware. Sequence: key B
+  // rev 1 read slow (held); user switches to key A (read held); back to B
+  // with a revision bump and B rev 2 settles (190.00 shown); then A's late
+  // read settles; then B rev 1 settles with old 195.00. With a single
+  // {key,revision} slot A's settle overwrites B's entry, so B rev 1 is no
+  // longer stale and writes 195.00 at revision 1 over the rev-2 chart,
+  // stranding the refresh spinner pending forever.
+  it('keeps the newer key chart when an older key read settles in between',async()=>{
+    const mounted=await mountKeySwitch();
+    const {tree,releaseA,releaseB,tick,pullNow}=mounted;
+    try{
+      await mounted.toBRev2();
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      expect(pullNow().refreshing).toBe(false);
+      releaseA();
+      await tick();
+      await mounted.render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      expect(pullNow().refreshing).toBe(false);
+      releaseB();
+      await tick();
+      await mounted.render();
+      expect(tree.root.findAllByProps({accessibilityLabel:'190.00 CAD'})).toHaveLength(1);
+      expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(0);
+      expect(pullNow().refreshing).toBe(false);
     }finally{act(()=>tree.unmount());}
   });
   // PR #157 review: a preference read that finishes while Home is hidden
