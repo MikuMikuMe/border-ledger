@@ -298,6 +298,11 @@ describe('Pulse Add',()=>{
     };
     return {writes,api,lookup};
   }
+  async function waitForPanel(host:HTMLElement){
+    const deadline=Date.now()+2000;
+    while(!host.querySelector('.purchase-description input')&&Date.now()<deadline)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+    expect(host.querySelector('.purchase-description input'),'describing panel loads').toBeTruthy();
+  }
   async function draft(undoError?:Error|Promise<never>){
     const {writes,api,lookup}=mockLedger(undoError);
     const host=document.createElement('div'),root=createRoot(host);
@@ -323,13 +328,13 @@ describe('Pulse Add',()=>{
       change(field('Amount'),'9');
       expect(button('Describe purchase')).toBeTruthy();
       act(()=>button('Describe purchase').click());
-      await act(async()=>{for(let tick=0;tick<6&&!host.querySelector('.purchase-description input');tick++)await new Promise(resolve=>setTimeout(resolve));});
+      await waitForPanel(host);
       change(field('Purchase description'),'Lunch at Metro yesterday CAD 23.50');
       act(()=>button('Cancel').click());
       expect(field('Amount').value).toBe('9');
       change(field('Amount'),'');
       act(()=>button('Describe purchase').click());
-      await act(async()=>{for(let tick=0;tick<6&&!host.querySelector('.purchase-description input');tick++)await new Promise(resolve=>setTimeout(resolve));});
+      await waitForPanel(host);
       change(field('Purchase description'),'Lunch at Metro yesterday CAD 23.50');
       act(()=>button('Use details').click());
       expect([field('Amount').value,field('Merchant').value,host.querySelector<HTMLInputElement>('.draft-category input')?.value]).toEqual(['23.50','Metro','Food']);
