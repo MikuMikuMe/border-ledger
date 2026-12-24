@@ -35,7 +35,17 @@ async function openShop(send?:(body:string)=>Promise<string>,options:{consent?:b
   };
   const api=async(path:string,init?:RequestInit)=>{
     if(path.startsWith('/api/reports/'))return reportFor(path);
-    return pulseReply(JSON.parse(String(init?.body)),init);
+    if(path==='/api/analysis')return {configurations:[{provider:'openai',revision:'synthetic-revision',model:'gpt-6-luna'}]};
+    if(path==='/api/analysis/pulse'&&!init?.body)return {version:1,operation:'read',settings:activeSettings};
+    const req=JSON.parse(String(init?.body)) as PulseRequest & {change?:{sharing:unknown}};
+    if(req.operation==='preview'&&req.change?.kind==='edit')return previewEdit(req);
+    if(req.operation==='edit'){
+      const saved=[req.change?.sharing] as typeof sharing;
+      (activeSettings as {sharing:typeof sharing}).sharing=saved;
+      activeSettings.revision=2;
+      return savedSettings(req);
+    }
+    return pulseReply(req,init);
   };
   root=createRoot(rootEl);
   await act(async()=>root.render(createElement(AskLedger,{api:api as LedgerApi,context})));
@@ -162,7 +172,7 @@ it('returns to the result title after explicit confirmation and on a cache hit',
   expect(requests.map(r=>r.operation)).toEqual(['preview','confirm','preview']);
 });
 
-it('asks once before a paid request when provider consent is not saved, and sends nothing on no',async()=>{
+it('asks once before the first preview when provider consent is not saved, and sends nothing on no',async()=>{
   vi.spyOn(window,'confirm').mockImplementation(()=>false);
   const probePath='../mobile/qa/public-pulse.js';
   const {createPublicProbe}=await import(probePath);
@@ -171,13 +181,11 @@ it('asks once before a paid request when provider consent is not saved, and send
   shop.type('Page One');
   shop.chooseRegion();
   await shop.press('Review search');
-  expect(shop.requests.map(r=>r.operation)).toEqual(['preview']);
-  await shop.press('Search once');
-  expect(shop.requests.map(r=>r.operation)).toEqual(['preview']);
+  expect(shop.requests.map(r=>r.operation)).toEqual([]);
   expect(window.confirm).toHaveBeenCalledTimes(1);
 });
 
-it('asks once, saves the yes, then sends; a second search asks no question',async()=>{
+it('asks once before the preview, saves the yes, then previews and sends; a second search asks no question',async()=>{
   vi.spyOn(window,'confirm').mockImplementation(()=>true);
   const probePath='../mobile/qa/public-pulse.js';
   const {createPublicProbe}=await import(probePath);

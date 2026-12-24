@@ -28,9 +28,10 @@ function replyNaming(body:PulseRequest,officialUrl:string){
 function consentStore(allowed:boolean,answer=true,fail=false){
   const store={saved:0,
     async allowed(){if(fail)throw new Error('offline');return allowed;},
-    async save(){if(fail)throw new Error('offline');store.saved++;return {userId:'owner',ledgerId:'personal',revision:2,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]} as never;}};
+    async save(){if(fail)throw new Error('offline');store.saved++;allowed=true;return {userId:'owner',ledgerId:'personal',revision:2,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[{provider:'openai',configurationRevision:'abc',merchantSummary:true,transactionDetails:true}],memory:[]} as never;}};
   let prompts=0;
-  const consent={store:store as never,prompt:async()=>{prompts++;return answer;},labels:{title:'Allow AI?',message:'OpenAI will receive what you choose to use here.',allow:'Allow',cancel:'Cancel'}};
+  const settings={userId:'owner',ledgerId:'personal',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:allowed?[{provider:'openai',configurationRevision:'abc',merchantSummary:true,transactionDetails:true}]:[],memory:[]};
+  const consent={store:store as never,read:async()=>{if(fail)throw new Error('offline');return {...settings,sharing:allowed?settings.sharing:[]} as never;},revision:async()=>'abc',prompt:async()=>{prompts++;return answer;},labels:{title:'Allow AI?',message:'OpenAI will receive what you choose to use here.',allow:'Allow',cancel:'Cancel'}};
   return {consent,store,get prompts(){return prompts;}};
 }
 function setup(officialUrl?:string,consent?:Parameters<PublicShopSession['setConsent']>[0]){
@@ -137,17 +138,30 @@ it('accepts a preview whose text names the shop’s own page',async()=>{
 it('asks once before the first public shop search and then searches without asking',async()=>{
   const {consent,store}=consentStore(false);
   const {session,send}=setup(undefined,consent);
-  await session.submit();await session.submit();
+  await session.submit();
+  expect(session.review).toBeDefined();
+  expect(store.saved).toBeGreaterThanOrEqual(1);
+  await session.submit();
   expect(session.result?.url).toBe(origin);
   expect(send.mock.calls.map(([body])=>body.operation)).toEqual(['preview','confirm']);
-  expect(store.saved).toBeGreaterThanOrEqual(1);
 });
 it('sends no public shop search when the person says no',async()=>{
   const {consent}=consentStore(false,false);
   const {session,send}=setup(undefined,consent);
   await session.submit();await session.submit();
   expect(send.mock.calls.filter(([body])=>body.operation==='confirm')).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
+  expect(session.review).toBeUndefined();
   expect(session.result).toBeUndefined();
+});
+it('asks before the first preview when no yes is saved, and does not ask after a yes',async()=>{
+  const events:string[]=[];
+  const {consent}=consentStore(false);
+  const {session,send}=setup(undefined,{...consent,prompt:async()=>{events.push('question');return true;}});
+  send.mockImplementation(async body=>{events.push(body.operation);return reply(body);});
+  await session.submit();await session.submit();
+  expect(events).toEqual(['question','preview','confirm']);
+  expect(session.result?.url).toBe(origin);
 });
 it('searches without asking when AI is already allowed',async()=>{
   const {consent}=consentStore(true);
@@ -161,5 +175,6 @@ it('shows a message and sends nothing when saving the yes fails',async()=>{
   const {session,send}=setup(undefined,consent);
   await session.submit();await session.submit();
   expect(send.mock.calls.filter(([body])=>body.operation==='confirm')).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
   expect(session.status).toBe('unavailable');
 });

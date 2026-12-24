@@ -10,7 +10,7 @@ vi.mock('../mobile/node_modules/react-native/index.js',()=>({
   Linking:{openURL},Keyboard:keyboard,Dimensions:{get:()=>({height:768})},
   NativeModules:{},Platform:{OS:'android'},Text:'Text',View:'View',Switch:'Switch',Pressable:'Pressable',TextInput:'TextInput',Image:'Image',Modal:'Modal',
   ScrollView:'ScrollView',KeyboardAvoidingView:'KeyboardAvoidingView',RefreshControl:'RefreshControl',StyleSheet:{create:(v:unknown)=>v},
-  TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>JSON.stringify({version:1,operation:'read',settings:{userId:'ux-user',ledgerId:'ux-ledger',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[{provider:'openai',configurationRevision:'synthetic-revision',merchantSummary:true,transactionDetails:true}],memory:[]}}),execute:async()=>'{}'})},
+  TurboModuleRegistry:{getEnforcing:()=>({executePulse:async(body:string)=>JSON.stringify({version:1,operation:'read',settings:{userId:'ux-user',ledgerId:'ux-ledger',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[{provider:'openai',configurationRevision:'synthetic-revision',merchantSummary:true,transactionDetails:true}],memory:[]}}),execute:async()=>'{"configurations":[{"provider":"openai","revision":"synthetic-revision","model":"gpt-6-luna"}]}'})},
   Alert:{alert:(_t:string,_m:string,buttons:{text?:string;onPress?:()=>void}[])=>{buttons?.find(b=>b.text==='Allow')?.onPress?.();}},
 }));
 const {PublicShop}=await import('../mobile/src/features/budget/PublicShop');

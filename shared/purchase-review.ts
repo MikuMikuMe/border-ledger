@@ -3,7 +3,7 @@ import {fields,invalidPreference} from './pulse-preferences';
 import {merchantFragment,reviewMerchant,type PurchaseOwner,type Proposal} from './purchase-description';
 import type {purchaseCopy} from './i18n/purchase';
 import type {AiConsentStore} from './ai-consent';
-import {mayUseAi,type AiConsentQuestion} from './ai-consent-ui';
+import {mayUseAi,mayUseAiForProviderGate,type AiProviderGate} from './ai-consent-ui';
 
 export type PurchaseFragment={text:string};
 export function purchasePrompt(fragment:PurchaseFragment|string){
@@ -50,7 +50,11 @@ export function proposalText(argsOrProposal:Proposal|ProposalTextArgs,copy?:Retu
   return proposalIssueText(args.proposal,args.copy);
 }
 
-export type PurchaseConsent={store:AiConsentStore;prompt:AiConsentQuestion['prompt'];labels:AiConsentQuestion['labels']};
+/** The first preview is refused until the yes is saved, so the question is
+ * asked before it when no saved yes exists. The current revision comes from
+ * the provider settings read, which names the configuration the server will
+ * check when the preview arrives. */
+export type PurchaseConsent=AiProviderGate&{store:AiConsentStore};
 
 export class PurchaseReview{
   text='';
@@ -117,12 +121,28 @@ export class PurchaseReview{
     if(controller.signal.aborted)return;
     this.receive(reply,purchase,this.owner!,preview);
   }
-  private async previewThenAsk(purchase:PurchaseFragment,controller:AbortController){
+  // The server refuses the preview until the yes is saved, so ask first.
+  // The post-preview check still names the reviewed revision, so a key
+  // changed in between cannot spend a stale yes.
+  private async previewAfterConsent(purchase:PurchaseFragment,controller:AbortController){
+    if(!await this.askBeforePreview(controller.signal))return;
     const text=purchase.text;
     const preview=verifyPreview(await this.send({version:1,operation:'preview',change:{kind:'text',provider:'openai',purchase:text}},controller.signal),purchase,this.owner!);
     if(controller.signal.aborted)return;
     this.preview=preview;
     await this.allowed(preview,controller.signal);
+  }
+  private async askBeforePreview(signal:AbortSignal){
+    const consent=this.consent!;
+    try{
+      const ok=await mayUseAiForProviderGate(consent.store,consent,'openai');
+      if(signal.aborted)return false;
+      if(!ok)this.issue='unavailable';
+      return ok;
+    }catch{
+      if(!signal.aborted)this.issue='unavailable';
+      return false;
+    }
   }
   private async runWithoutConsent(purchase:PurchaseFragment,previous:Preview|undefined,controller:AbortController){
     const reply=await this.dispatch(purchase,controller.signal,previous);
@@ -130,11 +150,12 @@ export class PurchaseReview{
     this.receive(reply,purchase,this.owner!,previous);
   }
   private async run(purchase:PurchaseFragment,previous:Preview|undefined,controller:AbortController){
-    // Preview first (no send to the company), then the one shared yes
-    // gates the paid confirm. A failed read/save shows and sends nothing.
-    // With no consent wired (tests/tools) keep the old two-tap preview.
+    // Ask before the first preview (the server refuses it without the saved
+    // yes), then the reviewed revision gates the paid confirm. A failed
+    // read/save shows and sends nothing. With no consent wired
+    // (tests/tools) keep the old two-tap preview.
     if(!this.consent)return this.runWithoutConsent(purchase,previous,controller);
-    if(!previous)return this.previewThenAsk(purchase,controller);
+    if(!previous)return this.previewAfterConsent(purchase,controller);
     if(previous.proof.expiresAt*1000<=Date.now())invalidPreference();
     if(!await this.allowed(previous,controller.signal))return;
     return this.sendConfirmed(purchase,previous,controller);

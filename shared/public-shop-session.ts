@@ -3,7 +3,7 @@ import {invalidPreference} from './pulse-preferences';
 import {publicEvidence,publicName,publicPrompt,purposes,regions,validUntil,type PublicEvidence,type PublicQuery,type Topic} from './public-shop';
 import {toolMessages,type PulseToolDisclosure} from './pulse-tools';
 import type {AiConsentStore} from './ai-consent';
-import {mayUseAi,type AiConsentQuestion} from './ai-consent-ui';
+import {mayUseAi,mayUseAiForProviderGate,type AiProviderGate} from './ai-consent-ui';
 
 type Send=(body:PulseRequest,signal:AbortSignal)=>Promise<PulseBridgeResponse>;
 type Owner={userId:string;ledgerId:string};
@@ -65,7 +65,7 @@ export class PublicShopSession {
   private cache?:{key:string;evidence:PublicEvidence};
   private pending?:{controller:AbortController;paid:boolean};
   private timer?:ReturnType<typeof setTimeout>;
-  private consent?:{store:AiConsentStore;prompt:AiConsentQuestion['prompt'];labels:AiConsentQuestion['labels']};
+  private consent?:AiProviderGate&{store:AiConsentStore};
   constructor(private send:Send,private render:()=>void,private owner?:Owner,identityOnly=false){
     if(identityOnly)this.input.topic='identity';
   }
@@ -136,13 +136,24 @@ export class PublicShopSession {
     if(review)this.display(review.key,finding(reply,review));
     else this.preview(reply,change);
   }
-  private async allowed(review:Review|undefined){
+  private async allowed(review:Review){
     if(!this.consent)return true;
-    // Preview carries the real revision; without one there is nothing to save
-    // a yes against, so ask after the preview instead of guessing.
-    if(!review)return true;
     try{
       const ok=await mayUseAi(this.consent.store,{provider:review.plan.provider,revision:review.plan.configurationRevision,prompt:this.consent.prompt,labels:this.consent.labels});
+      return ok&&this.review===review;
+    }catch{
+      if(this.review===review)this.status='unavailable';
+      return false;
+    }
+  }
+  // The server refuses the first preview until the yes is saved, so ask
+  // before it. The reviewed revision still gates the confirm below.
+  private async askBeforePreview(){
+    const consent=this.consent!;
+    const review=this.review;
+    try{
+      const ok=await mayUseAiForProviderGate(consent.store,consent,'openai');
+      if(!ok)this.status='unavailable';
       return ok&&this.review===review;
     }catch{
       if(this.review===review)this.status='unavailable';
@@ -174,11 +185,11 @@ export class PublicShopSession {
   }
   // Undefined when no consent check applies, so submit() reaches beginSubmit()
   // in the same tick: session.stop() right after submit() must still see the
-  // review before any yield. Otherwise the consent gate must answer yes.
+  // review before any yield. Before the first preview the provider gate
+  // asks the one-time question the server requires.
   private pendingConsent(review:Review|undefined):Promise<boolean>|undefined{
     if(!this.consent)return undefined;
-    if(!review)return undefined;
-    return this.granted(review);
+    return review?this.granted(review):this.askBeforePreview();
   }
   private async completeSubmit(controller:AbortController,change:Change,review:Review|undefined){
     try{

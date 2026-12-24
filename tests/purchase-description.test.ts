@@ -107,4 +107,50 @@ describe('merchant review interruptions',()=>{
       expect(session.issue).toBe('unavailable');
     }
   });
+  it('asks before the first preview when no yes is saved, then previews and confirms without asking again',async()=>{
+    const events:string[]=[];
+    let saved=false;
+    const store={async allowed(){return saved;},async save(){saved=true;return {} as never;}};
+    const settings={userId:'owner',ledgerId:'personal',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]};
+    const consent={store:store as never,read:async()=>settings as never,revision:async()=>'v1',
+      prompt:async()=>{events.push('question');return true;},
+      labels:{title:'Allow AI?',message:'OpenAI will receive.',allow:'Allow',cancel:'Cancel'}};
+    const send=async(body:{operation:string}):Promise<PulseBridgeResponse>=>{
+      events.push(body.operation);
+      if(body.operation==='preview')return preview();
+      return {version:1,operation:'confirm',analysis:'{"merchant":"Metro"}'};
+    };
+    const session=new PurchaseReview(send,()=>{},owner,consent);
+    await session.request(fragment);
+    expect(session.preview).toBeDefined();
+    await session.request(fragment);
+    expect(session.merchant).toBe('Metro');
+    expect(events).toEqual(['question','preview','confirm']);
+  });
+  it('sends nothing when the person declines before the first preview',async()=>{
+    let calls=0;
+    const store={async allowed(){return false;},async save(){throw new Error('must not save');}};
+    const settings={userId:'owner',ledgerId:'personal',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]};
+    const consent={store:store as never,read:async()=>settings as never,revision:async()=>'v1',
+      prompt:async()=>false,
+      labels:{title:'Allow AI?',message:'OpenAI will receive.',allow:'Allow',cancel:'Cancel'}};
+    const session=new PurchaseReview(async()=>{calls++;return preview();},()=>{},owner,consent);
+    await session.request(fragment);
+    expect(calls).toBe(0);
+    expect(session.preview).toBeUndefined();
+    expect(session.issue).toBe('unavailable');
+  });
+  it('previews without asking when a yes for the current revision is already saved',async()=>{
+    const events:string[]=[];
+    const store={async allowed(){return true;},async save(){throw new Error('must not save');}};
+    const settings={userId:'owner',ledgerId:'personal',revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,
+      sharing:[{provider:'openai',configurationRevision:'v1',merchantSummary:true,transactionDetails:true}],memory:[]};
+    const consent={store:store as never,read:async()=>settings as never,revision:async()=>'v1',
+      prompt:async()=>{events.push('question');return false;},
+      labels:{title:'Allow AI?',message:'OpenAI will receive.',allow:'Allow',cancel:'Cancel'}};
+    const session=new PurchaseReview(async(body:{operation:string})=>{events.push(body.operation);return preview();},()=>{},owner,consent);
+    await session.request(fragment);
+    expect(session.preview).toBeDefined();
+    expect(events).toEqual(['preview']);
+  });
 });
