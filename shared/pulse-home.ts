@@ -61,14 +61,21 @@ export function readAhead(selection:ChartSelection,key:PeriodKey,read:Read):Read
   return scope=>scope.from===prior.from&&scope.to===prior.to?previous:read(scope);
 }
 
-export async function comparisonFor(current:ChartSeries,key:PeriodKey,read:Read,cached?:HomeData|null):Promise<HomeData>{
+async function readPrevious(
+  current:ChartSeries,key:PeriodKey,read:Read,
+):Promise<{previous:ChartSeries|null;missed:boolean}>{
   const prior=previousChartPeriod(current.scope,key);
+  if(!prior||!canCompare(current))return {previous:null,missed:false};
   const {revision,coverage,...selection}=current.scope;
-  const previous=prior&&canCompare(current)
-    ?await read({...selection,...prior}).catch(()=>null):null;
+  try{return {previous:await read({...selection,...prior}),missed:false};}
+  catch{return {previous:null,missed:true};}
+}
+
+export async function comparisonFor(current:ChartSeries,key:PeriodKey,read:Read,cached?:HomeData|null):Promise<HomeData>{
+  const {previous,missed}=await readPrevious(current,key,read);
   // Revalidate both periods before reusing the comparison. Remote edits need not emit a local event.
   if(sameReports(current,previous,cached))return cached;
-  return {current,previous,comparison:compareCharts(current,previous,key),missed:Boolean(prior&&canCompare(current)&&!previous)};
+  return {current,previous,comparison:compareCharts(current,previous,key),missed};
 }
 
 export type LaneTotals=Readonly<Record<string,number|null>>;

@@ -44,6 +44,14 @@ it('reads the previous period beside the current one only when the currency is a
   const offline=readAhead(march,'month',async()=>{throw Error('offline');});
   expect((await comparisonFor((await read(march))!,'month',offline))).toMatchObject({comparison:null,missed:true});
   expect(ahead.missed).toBe(false);
+  // A successful read with no rows is an empty earlier period, not a failed read.
+  const empty=chartSeries(report(february,[]),february)!;
+  expect(empty.lanes[0].rows).toHaveLength(0);
+  const noEarlier=await comparisonFor((await read(march))!,'month',async()=>empty);
+  expect(noEarlier).toMatchObject({comparison:null,missed:false});
+  expect(noEarlier.previous).toBe(empty);
+  // A successful comparison still clears missed, and canCompare false never misses.
+  expect(noEarlier.previous?.lanes[0].rows).toHaveLength(0);
 });
 
 it('keeps the total of every currency when one is chosen, and asks for none when amounts are converted',async()=>{
