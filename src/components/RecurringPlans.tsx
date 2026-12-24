@@ -101,8 +101,8 @@ export function RecurringPlans({api,accounts,today}:{api:LedgerApi;accounts:Acco
   async function toggle(plan:RecurringPlan) {setBusy(true);setError(null);try {await api(`/api/recurring-plans/${plan.id}`,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:plan.revision,plan:{...plan,enabled:!plan.enabled}})});await load();}catch{setError(errors.update);}finally{setBusy(false);}}
   return <section className="panel recurring-stream-panel" aria-labelledby="plans-title">
     <div className="section-heading recurring-plan-heading"><h2 id="plans-title">{t("Your recurring plans")}</h2><button className="quiet-button" disabled={busy} onClick={()=>void load().catch(()=>setError(errors.refresh))}>{t("Refresh plans")}</button><button type="button" className="outline-button" onClick={()=>begin(null)} disabled={!accounts.length || locked}>{t("Add plan")}</button></div>
-    {error?<p role="alert">{systemMessage(t, error)}</p>:null}
-    {draft?<RecurringPlanForm onCancel={finish} draft={draft} setDraft={setDraft} accounts={accounts} accountCurrencies={accountCurrencies} busy={busy} onSubmit={event=>void submit(event)}/>:null}
+    {!draft && error?<p role="alert">{systemMessage(t, error)}</p>:null}
+    {draft?<RecurringPlanForm onCancel={finish} draft={draft} setDraft={setDraft} accounts={accounts} accountCurrencies={accountCurrencies} busy={busy} editing={editing} error={error} today={today} onSubmit={event=>void submit(event)}/>:null}
     <RecurringPlanRows plans={plans} occurrences={occurrences} today={today} busy={locked} onEdit={begin} onToggle={plan=>void toggle(plan)}/>
   </section>;
 }

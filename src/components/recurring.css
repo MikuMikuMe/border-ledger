@@ -91,6 +91,13 @@
 .recurring-load-more, .recurring-toolbar, .recurring-state-panel) { padding: .75rem 0; margin: 0; }
 .pulse-recurring .recurring-list-heading { flex-wrap: wrap; }
 .pulse-recurring .recurring-plan-form { padding: 1rem; background: var(--selection); border-radius: 20px; }
+.plan-segments { display: flex; flex-wrap: wrap; gap: var(--space-related); align-items: center; min-width: 0; margin: 0; padding: 0; border: 0; }
+.plan-segments legend { width: 100%; margin: 0 0 var(--space-related); color: var(--muted); font: var(--type-body); }
+.plan-segments label { display: flex; align-items: center; justify-content: center; gap: var(--space-related); min-height: var(--shape-target); padding: 0 var(--space-inset); border-radius: var(--shape-control); background: var(--surface); color: var(--ink); font: var(--type-amount); cursor: pointer; }
+.plan-segments label:has(input:checked) { background: var(--selection); color: var(--accent); }
+.plan-segments label:has(input:focus-visible) { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
+.plan-segments input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+dialog.pulse-sheet .manual-form { padding-block-start: var(--space-related); }
 .pulse-recurring .recurring-stream-row { transition: background-color 120ms ease; }
 @media (hover: hover) { .pulse-recurring .recurring-stream-row:hover { padding-left: 0; } }
 .pulse-recurring :is(.recurring-stream-main strong, .recurring-stream-row b, .recurring-history-row strong,
