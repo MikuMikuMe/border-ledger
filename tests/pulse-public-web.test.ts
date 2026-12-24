@@ -15,38 +15,48 @@ const rootEl=document.createElement('div');
 document.body.append(rootEl);
 let root:ReturnType<typeof createRoot>;
 afterEach(()=>{act(()=>root?.unmount());vi.useRealTimers();vi.restoreAllMocks();});
+type PulseRequest={operation:string;change?:{kind?:string;sharing?:unknown}};
+const reportFor=(path:string)=>path.includes(march.from)?report(march,today):report(february,prior);
+const previewEdit=(req:PulseRequest)=>({version:1,operation:'preview',...identity,proof:{previewHash:'a'.repeat(64),nonce:'b'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+60},disclosure:req.change});
+function editRequestReply(req:PulseRequest,current=settings){
+  if(req.operation==='preview'&&req.change?.kind==='edit')return previewEdit(req);
+  if(req.operation==='edit')return {version:1,operation:'edit',settings:{...current,revision:2,sharing:[req.change?.sharing]}};
+  return undefined;
+}
+const analysisRead=(path:string,init?:RequestInit,activeSettings=settings)=>{
+  if(path==='/api/analysis')return {configurations:[{provider:'openai',revision:'synthetic-revision',model:'gpt-6-luna'}]};
+  if(path==='/api/analysis/pulse'&&!init?.body)return {version:1,operation:'read',settings:activeSettings};
+  return undefined;
+};
+const shopApi=async(path:string,init:RequestInit|undefined,ctx:{activeSettings:typeof settings;requests:{operation:string}[];send?:(body:string)=>Promise<string>},pulseReply:(req:PulseRequest,init?:RequestInit,activeSettings?:typeof settings,force?:boolean)=>Promise<unknown>)=>{
+  if(path.startsWith('/api/reports/'))return reportFor(path);
+  const direct=analysisRead(path,init,ctx.activeSettings);
+  if(direct)return direct;
+  const req=JSON.parse(String(init?.body)) as PulseRequest & {change?:{sharing:unknown}};
+  if(req.operation==='preview'&&req.change?.kind==='edit')return previewEdit(req);
+  if(req.operation==='edit'){
+    const saved=[req.change?.sharing] as typeof sharing;
+    (ctx.activeSettings as {sharing:typeof sharing}).sharing=saved;
+    ctx.activeSettings.revision=2;
+    return {version:1,operation:'edit',settings:{...ctx.activeSettings,revision:2,sharing:[req.change?.sharing]}};
+  }
+  return pulseReply(req,init,ctx.activeSettings);
+};
 async function openShop(send?:(body:string)=>Promise<string>,options:{consent?:boolean;answer?:boolean}={}){
   const requests:{operation:string}[]=[];
   const consented=options.consent??true;
   const activeSharing=consented?sharing:[];
   const activeSettings={...settings,sharing:activeSharing};
-  const reportFor=(path:string)=>path.includes(march.from)?report(march,today):report(february,prior);
-  type PulseRequest={operation:string;change?:{kind?:string;sharing?:unknown}};
-  const isEditPreview=(req:PulseRequest)=>req.operation==='preview'&&req.change?.kind==='edit';
-  const previewEdit=(req:PulseRequest)=>({version:1,operation:'preview',...identity,proof:{previewHash:'a'.repeat(64),nonce:'b'.repeat(36),expiresAt:Math.floor(Date.now()/1000)+60},disclosure:req.change});
-  const savedSettings=(req:PulseRequest)=>({version:1,operation:'edit',settings:{...activeSettings,revision:2,sharing:[req.change?.sharing]}});
-  const pulseReply=async(req:PulseRequest,init?:RequestInit)=>{
-    if(req.operation==='read')return {version:1,operation:'read',settings:activeSettings};
-    if(isEditPreview(req))return previewEdit(req);
-    if(req.operation==='edit')return savedSettings(req);
+  const pulseReply=async(req:PulseRequest,init?:RequestInit,current=activeSettings)=>{
+    if(req.operation==='read')return {version:1,operation:'read',settings:current};
+    const editReply=editRequestReply(req,current);
+    if(editReply)return editReply;
     requests.push(req as {operation:string});
-    if(send)return {...JSON.parse(await send(String(init?.body))),...identity};
-    throw Error('offline');
+    if(!send)throw Error('offline');
+    return {...JSON.parse(await send(String(init?.body))),...identity};
   };
-  const api=async(path:string,init?:RequestInit)=>{
-    if(path.startsWith('/api/reports/'))return reportFor(path);
-    if(path==='/api/analysis')return {configurations:[{provider:'openai',revision:'synthetic-revision',model:'gpt-6-luna'}]};
-    if(path==='/api/analysis/pulse'&&!init?.body)return {version:1,operation:'read',settings:activeSettings};
-    const req=JSON.parse(String(init?.body)) as PulseRequest & {change?:{sharing:unknown}};
-    if(req.operation==='preview'&&req.change?.kind==='edit')return previewEdit(req);
-    if(req.operation==='edit'){
-      const saved=[req.change?.sharing] as typeof sharing;
-      (activeSettings as {sharing:typeof sharing}).sharing=saved;
-      activeSettings.revision=2;
-      return savedSettings(req);
-    }
-    return pulseReply(req,init);
-  };
+  const ctx={activeSettings,requests,send};
+  const api=(path:string,init?:RequestInit)=>shopApi(path,init,ctx,pulseReply as never) as Promise<never>;
   root=createRoot(rootEl);
   await act(async()=>root.render(createElement(AskLedger,{api:api as LedgerApi,context})));
   expect(requests).toEqual([]);
