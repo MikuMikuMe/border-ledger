@@ -50,10 +50,12 @@ async function readOriginalLane(current:Awaited<ReturnType<typeof readMobileChar
 
 // Refinements must never hold the chart hostage: race each optional branch
 // against a deadline and fall back to what is already known (first chart,
-// no comparison, no lane totals). The required first-chart read has no
-// deadline here; the native socket timeouts (15 s ledger / 40 s pulse)
-// bound it. The losing promise keeps a catch so a late rejection stays
-// handled, and the timer is cleared when the read settles first.
+// no comparison, no lane totals). The required first-chart read gets its
+// own 45 s deadline (within, below): above the stacked native bounds
+// (10 s auth refresh + 15 s connect + 15 s read) a never-settling native
+// promise still settles the screen as the usual failure (kept chart or
+// retry) instead of stranding the skeleton. A losing promise keeps a
+// catch so a late rejection stays handled, and timers clear on settle.
 async function settleWithin<T>(read:Promise<T>,fallback:T,ms:number):Promise<T>{
   let timer:ReturnType<typeof setTimeout>|undefined;
   const timeout=new Promise<T>(resolve=>{timer=setTimeout(()=>resolve(fallback),ms);});
@@ -65,6 +67,16 @@ async function settleWithin<T>(read:Promise<T>,fallback:T,ms:number):Promise<T>{
 }
 const refinementMs=3000;
 const defaultMs=5000;
+const requiredMs=45000;
+// The required read: reject (never fall back) when the deadline fires, so
+// the caller's failure path keeps the shown chart or offers retry.
+async function within<T>(read:Promise<T>,ms:number):Promise<T>{
+  read.catch(()=>{ /* A late rejection after the deadline stays handled. */ });
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const timeout=new Promise<T>((_resolve,reject)=>{timer=setTimeout(()=>reject(Error('The view took too long to load.')),ms);});
+  try{return await Promise.race([read,timeout]);}
+  finally{if(timer!==undefined)clearTimeout(timer);}
+}
 
 type HomeRead={data:HomeData;totals:LaneTotals|null};
 function comparisonFallback(current:HomeData['current']):HomeData{
@@ -83,8 +95,9 @@ async function readHome(controller:FinanceController,selection:ChartSelection,pr
   const totalsRead=laneTotals(selection,first,read);
   // The current chart is the read that must settle: if even it fails (or
   // returns nothing usable), let the failure reach the caller, which keeps
-  // the shown chart or offers retry.
-  const firstChart=await first;
+  // the shown chart or offers retry. The deadline bounds a native promise
+  // that never settles above the stacked native timeouts.
+  const firstChart=await within(first,requiredMs);
   if(!firstChart)throw Error();
   const totals=settleWithin(totalsRead,null,refinementMs);
   const current=await settleWithin(readOriginalLane(firstChart,selection,next),firstChart,refinementMs);

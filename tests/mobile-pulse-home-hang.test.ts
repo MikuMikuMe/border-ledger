@@ -196,4 +196,75 @@ describe('Overview hang deadlines',()=>{
       expect(totalOf(tree)).toHaveLength(1);
     }finally{act(()=>tree.unmount());}
   });
+
+  // The error/retry link rendered for a failed chart read (ReportContent).
+  const retryLink=(tree:any)=>tree.root.findAll((node:any)=>
+    node.type==='Pressable'&&typeof node.props.accessibilityLabel==='string'&&/Could not load spending/.test(node.props.accessibilityLabel));
+
+  it('T8 settles a never-settling first read at the required deadline and shows the error/retry link',async()=>{
+    // Mount first so the chart is shown, then change the period so the new
+    // selection has no cached chart and its required first read is stuck:
+    // the skeleton shows (nothing kept) until the deadline fires.
+    const {tree,controller,render}=await mountRefresh({state:{defaultApplied:true}});
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    try{
+      expect(totalOf(tree)).toHaveLength(1);
+      services.readReportEvidence.mockClear();
+      services.readReportEvidence.mockImplementation(async query=>{
+        if(query.startDate===march.from)return new Promise<string>(()=>{});
+        return marchEvidence(query);
+      });
+      controller.lens={...controller.lens,window:'Week'};
+      await render();
+      expect(totalOf(tree)).toHaveLength(0);
+      expect(retryLink(tree)).toHaveLength(0);
+      expect(skeletonOf(tree)).toHaveLength(1);
+      await advance(45000);
+      await render();
+      // Deadline fires: skeleton leaves and the error/retry link
+      // ("Could not load spending · Retry") is offered instead.
+      expect(skeletonOf(tree)).toHaveLength(0);
+      expect(totalOf(tree)).toHaveLength(0);
+      const link=retryLink(tree)[0];
+      expect(link).toBeDefined();
+      expect(link.props.accessibilityLabel).toBe('Could not load spending · Retry');
+      // Pressing retry re-reads (a fresh revision via the controller);
+      // the native promise resolves now and the chart appears.
+      services.readReportEvidence.mockImplementation(marchEvidence);
+      act(()=>link.props.onPress());
+      controller.report.revision++;
+      await render();
+      expect(totalOf(tree)).toHaveLength(1);
+      expect(retryLink(tree)).toHaveLength(0);
+    }finally{act(()=>tree.unmount());vi.useRealTimers();}
+  });
+
+  it('T9 keeps the shown chart and shows the error/retry link when a refresh read hangs past the deadline',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    const {tree,controller,render}=await mountRefresh({state:{defaultApplied:true}});
+    try{
+      // Shown chart on screen.
+      expect(totalOf(tree)).toHaveLength(1);
+      expect(retryLink(tree)).toHaveLength(0);
+      services.readReportEvidence.mockClear();
+      services.readReportEvidence.mockImplementation(async query=>{
+        if(query.startDate===march.from)return new Promise<string>(()=>{});
+        return marchEvidence(query);
+      });
+      controller.report.revision++;
+      await render();
+      // While the refresh read is in flight the kept chart stays visible.
+      expect(totalOf(tree)).toHaveLength(1);
+      expect(retryLink(tree)).toHaveLength(0);
+      await advance(45000);
+      await render();
+      // Deadline fires: the kept chart total stays and the error/retry
+      // link appears next to it; no skeleton.
+      expect(skeletonOf(tree)).toHaveLength(0);
+      expect(totalOf(tree)).toHaveLength(1);
+      const link=retryLink(tree)[0];
+      expect(link).toBeDefined();
+      expect(link.props.accessibilityLabel).toBe('Could not load spending · Retry');
+    }finally{act(()=>tree.unmount());vi.useRealTimers();}
+  });
 });
