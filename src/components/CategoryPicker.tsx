@@ -6,7 +6,8 @@ import type {LedgerApi} from '../domain/api';
 import type {CategoryRow} from '../domain/category-tree';
 import {CategoryIcon,CategoryTile} from './CategoryIcon';
 import {CategoryManager} from './CategoryManager';
-import {boundedRows,useCategoryPicker} from './useCategoryPicker';
+import {boundedRows} from '../domain/category-bounds';
+import {useCategoryPicker} from './useCategoryPicker';
 type CategoryPickerProps={merchant?:string;amountLabel?:string;api:LedgerApi;value:string;onChange(value:string):void;disabled:boolean;onCleanup?():void};
 function pathLabel(row:CategoryRow) { return row.path.join(' / '); }
 function PickerStatus({loaded,empty,error,onRetry}:{loaded:boolean;empty:boolean;error:string;onRetry():void}) {

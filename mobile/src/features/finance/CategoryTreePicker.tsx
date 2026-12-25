@@ -4,7 +4,7 @@ import {FlatList,TextInput,View} from 'react-native';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {palette} from '../../components/ui/palette';
 import {categoryRows,type CategoryRow} from '../../../../src/domain/category-tree';
-import {boundedRows} from '../../../../src/components/useCategoryPicker';
+import {boundedRows} from '../../../../src/domain/category-bounds';
 import {categorySearchKey,useCategoryList,useCreateCategory,type CategoryList} from './useCategoryChoices';
 export {useCategoryList} from './useCategoryChoices';
 import {Action,Copy} from './FinanceViews';

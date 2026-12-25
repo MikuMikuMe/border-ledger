@@ -4,20 +4,7 @@ import {categoryRows} from '../domain/category-tree';
 import type {CategoryRow} from '../domain/category-tree';
 import {useCategorySnapshot} from './useCategorySnapshot';
 
-// Worst-case picker cost is rendering, not searching: filtering is O(n) and
-// cheap, but rendering a <select> option, a listbox button with an icon tile,
-// and (in the draft) an icon lookup for every row blocks input. Bound what
-// is rendered; search still runs over every row.
-export const MAX_RENDERED_CATEGORIES = 50;
-
-export function boundedRows<T>(rows: readonly T[], keep?: (row: T) => boolean): T[] {
- if (rows.length <= MAX_RENDERED_CATEGORIES) return [...rows];
- const bound = rows.slice(0, MAX_RENDERED_CATEGORIES);
- const extra = keep ? rows.find(row => keep(row) && !bound.includes(row)) : undefined;
- // Swap the kept row into the last slot so the rendered count stays at the cap.
- if (extra) bound[MAX_RENDERED_CATEGORIES - 1] = extra;
- return bound;
-}
+export {MAX_RENDERED_CATEGORIES,boundedRows} from '../domain/category-bounds';
 
 function searchRows(rows:CategoryRow[],search:string) {
  const query=search.trim().toLocaleLowerCase();

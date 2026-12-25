@@ -6,7 +6,7 @@ import type {IconCategory} from '../../shared/category-symbols';
 import type {LedgerApi} from '../domain/api';
 import {CategoryIcon,CategoryTile} from './CategoryIcon';
 import type {useCategoryPicker} from './useCategoryPicker';
-import {boundedRows} from './useCategoryPicker';
+import {boundedRows} from '../domain/category-bounds';
 
 type Props={
   api:LedgerApi;value:string;picker:Picker;disabled:boolean;
