@@ -92,19 +92,13 @@ function recordCountLabel(count: number, hasMore: boolean | undefined, language:
   return translatePlural(language, {one: '{count} record', other: '{count} records'}, count);
 }
 
-function shownLabel(count: number, language: Locale) {
-  const template = activityCopy(language)(count === 1 ? 'shownOne' : 'shown');
-  return template.replace('{count}', new Intl.NumberFormat(language).format(count));
-}
-
 function completeness(count: number, hasMore: boolean | undefined) {
   return hasMore ? 'incomplete' as const : 'exhausted' as const;
 }
 
 function completenessLabel(count: number, hasMore: boolean | undefined, language: Locale) {
   const text = activityCopy(language);
-  const ending = hasMore ? text('moreExist') : count ? text('allShown') : '';
-  return ending ? `${shownLabel(count, language)} · ${ending}` : shownLabel(count, language);
+  return hasMore ? text('moreExist') : count ? text('allShown') : null;
 }
 
 function RecordCount({count, hasMore, failedText, extra}: {
@@ -112,11 +106,10 @@ function RecordCount({count, hasMore, failedText, extra}: {
 }) {
   const {t, language} = useWebLanguage();
   const state = completeness(count, hasMore);
+  const ending = completenessLabel(count, hasMore, language);
   return <>
     <p className="activity-record-count" role="status" tabIndex={-1}>{recordCountLabel(count, hasMore, language)}</p>
-    <p className="activity-record-completeness" data-completeness={state}>
-      {completenessLabel(count, hasMore, language)}
-    </p>
+    {ending && <p className="activity-record-completeness" data-completeness={state}>{ending}</p>}
     {failedText && <p role="alert">{failedText}</p>}
     {extra}
     {!count && !hasMore && <div className="activity-record-empty"><strong>{t("No records match that filter.")}</strong><p>{t("Try a wider search or clear a filter.")}</p></div>}

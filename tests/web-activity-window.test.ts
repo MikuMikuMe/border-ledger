@@ -76,8 +76,8 @@ async function renderRecords({transactions: rows, hasMore = false, failed = fals
 it('keeps an incomplete 500-cap list distinct from an exhausted one', async () => {
   await renderRecords({transactions, hasMore: true});
   expect(incomplete()).toHaveLength(1);
-  expect(incomplete()[0].textContent).toContain('500 records shown');
   expect(incomplete()[0].textContent).toContain('More matching records exist than are shown.');
+  expect(document.querySelector('.activity-record-count')?.textContent).toBe('500 records');
   expect(exhausted()).toHaveLength(0);
 });
 
@@ -91,9 +91,15 @@ it('keeps a failed page distinct from both incomplete and exhausted with the exi
 it('marks every matching record as exhausted once the final page is loaded', async () => {
   await renderRecords({transactions, hasMore: false});
   expect(exhausted()).toHaveLength(1);
-  expect(exhausted()[0].textContent).toContain('500 records shown');
   expect(exhausted()[0].textContent).toContain('All matching records are shown.');
+  expect(document.querySelector('.activity-record-count')?.textContent).toBe('500 records');
   expect(incomplete()).toHaveLength(0);
+});
+
+it('shows no completeness line for an empty exhausted search', async () => {
+  await renderRecords({transactions: [], hasMore: false});
+  expect(document.querySelector('.activity-record-completeness')).toBeNull();
+  expect(document.querySelector('.activity-record-empty')?.textContent).toContain('No records match that filter.');
 });
 
 it('does not call an incomplete empty search exhausted', async () => {

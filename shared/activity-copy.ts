@@ -37,8 +37,6 @@ const labels={
   more:['Load more','加载更多','載入更多','さらに読み込む','Afficher plus','Cargar más'],
   moreExist:['More matching records exist than are shown.','还有更多符合条件的记录未显示。','還有更多符合條件的記錄未顯示。','表示より一致する記録がさらにあります。','D’autres écritures correspondantes ne sont pas affichées.','Hay más registros coincidentes de los que se muestran.'],
   allShown:['All matching records are shown.','所有符合条件的记录均已显示。','所有符合條件的記錄均已顯示。','一致する記録はすべて表示されています。','Toutes les écritures correspondantes sont affichées.','Se muestran todos los registros coincidentes.'],
-  shown:['{count} records shown','已显示 {count} 条记录','已顯示 {count} 筆記錄','{count} 件の記録を表示中','{count} écritures affichées','{count} registros mostrados'],
-  shownOne:['{count} record shown','已显示 {count} 条记录','已顯示 {count} 筆記錄','{count} 件の記録を表示中','{count} écriture affichée','{count} registro mostrado'],
   fewer:['Show fewer','收起','收起','表示を減らす','Afficher moins','Mostrar menos'],
   stale:['This selection changed. Return to the chart and select it again.','所选内容已更新，请返回图表重新选择。','所選內容已更新，請返回圖表重新選擇。','選択内容が変わりました。グラフで再度選択してください。','La sélection a changé. Sélectionnez-la à nouveau dans le graphique.','La selección cambió. Vuelve a seleccionarla en el gráfico.'],
 } satisfies Record<string,CatalogRow>;
