@@ -56,10 +56,10 @@ export function arm(spec){
     const {target,choices,labels}=pickerItems();
     mark.rows=labels;
     mark.focused=true;
-    // The journey passes the bounded expectation (the fixture prefix of at most
-    // BOUNDED_ROWS labels); rendered labels must equal it in length and order.
-    const length=spec.expectedLength??expected.length;
-    return visible(target)&&choices.every(row=>!row.disabled)&&labels.length===length&&JSON.stringify(labels)===JSON.stringify(expected);
+    // Candidate arms render the bounded prefix (see boundedLabelsMatch);
+    // baseline arms still render every row and must match the full list.
+    const matches=spec.bounded?boundedLabelsMatch(labels,expected):JSON.stringify(labels)===JSON.stringify(expected);
+    return visible(target)&&choices.every(row=>!row.disabled)&&matches;
   }
   function current(){
     return find('.nav-item[aria-current] span')?.textContent===route;

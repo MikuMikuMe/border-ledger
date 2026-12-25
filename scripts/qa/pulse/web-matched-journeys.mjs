@@ -1,7 +1,7 @@
 import {drag,scrub,typeDuringRead} from './web-matched-motion.mjs';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {arm, BOUNDED_ROWS} from './web-matched-observe.mjs';
+import {arm} from './web-matched-observe.mjs';
 import {labels} from './web-matched-summary.mjs';
 
 const routes=[
@@ -109,17 +109,19 @@ async function picker(ctx){
   const {page,variant,fixture}=ctx;
   const old=variant==='baseline';
   const selector=old?'.category-picker-extra input':'.draft-category input';
-  // The picker renders the bounded prefix of the full match list; readiness
-  // compares the rendered rows against that prefix (and its length).
-  const expected=query=>labels(fixture.categories,query).slice(0,BOUNDED_ROWS);
-  const open=await measure(ctx,'picker-open',{selector,query:'',expected:expected('')},()=>openPicker(ctx,old,selector));
+  // The candidate picker renders the bounded prefix of the full match list;
+  // the baseline arm (unbounded <select>) still renders every row. Pass the
+  // full expected list plus the bound flag so readiness compares against the
+  // right shape for each arm.
+  const expected=query=>labels(fixture.categories,query);
+  const open=await measure(ctx,'picker-open',{selector,query:'',expected:expected(''),bounded:!old},()=>openPicker(ctx,old,selector));
   for(const query of ['r','re','ren']){
     const name='picker-'+query;
     if(open.error){
       ctx.observations.push({name,trial:ctx.trial,route:ctx.route,error:'blocked by offline picker'});
       continue;
     }
-    await measure(ctx,name,{event:'keydown',selector,query,expected:expected(query)},()=>page.keyboard.press(query.at(-1)));
+    await measure(ctx,name,{event:'keydown',selector,query,expected:expected(query),bounded:!old},()=>page.keyboard.press(query.at(-1)));
   }
   if(open.error)return;
   if(old)await page.locator('.category-picker > select').press('ArrowDown');
