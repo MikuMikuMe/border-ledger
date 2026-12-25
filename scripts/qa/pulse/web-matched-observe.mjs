@@ -1,3 +1,13 @@
+// The picker renders at most BOUNDED rows (plus its count note). Expected
+// labels are the full match list from the fixture; readiness requires the
+// rendered rows to be exactly the bounded prefix, not merely a matching start.
+export const BOUNDED_ROWS=50;
+export function boundedLabelsMatch(labels,expected){
+  const n=Math.min(expected.length,BOUNDED_ROWS);
+  if(labels.length!==n)return false;
+  return JSON.stringify(labels)===JSON.stringify(expected.slice(0,n));
+}
+
 // Runs in the isolated page. Only a trusted input starts a sample.
 export function arm(spec){
   const {event,selector,route,query,expected,offline}=spec;
@@ -28,7 +38,8 @@ export function arm(spec){
     const choices=all.filter(row=>usableOption(row));
     mark.renderedOptions=choices.length;
     mark.totalOptions=all.length;
-    return {target:select,choices,labels:all.map(row=>row.label)};
+    mark.countOption=all.find(row=>row.disabled)?.label??null;
+    return {target:select,choices,labels:all.filter(row=>!row.disabled&&row.value).map(row=>row.label)};
   }
   function usableOption(row){return !row.disabled&&Boolean(row.value);}
   function draftItems(){
@@ -38,12 +49,6 @@ export function arm(spec){
     mark.boundedNote=find('.draft-category [role="status"]')?.textContent??null;
     return {target:choices[0],choices,labels:choices.map(row=>row.lastChild.textContent)};
   }
-  function labelsMatch(labels,expected){
-    // Bounded rendering: labels are the first MAX (50) plus the count line;
-    // compare the available prefix instead of every category.
-    const n=Math.max(0,labels.length-1);
-    return JSON.stringify(labels)===JSON.stringify(expected)||JSON.stringify(labels.slice(0,n))===JSON.stringify(expected.slice(0,n));
-  }
   function pickerReady(){
     const field=find(selector);
     if(!visible(field))return false;
@@ -51,7 +56,10 @@ export function arm(spec){
     const {target,choices,labels}=pickerItems();
     mark.rows=labels;
     mark.focused=true;
-    return visible(target)&&choices.every(row=>!row.disabled)&&labelsMatch(labels,expected);
+    // The journey passes the bounded expectation (the fixture prefix of at most
+    // BOUNDED_ROWS labels); rendered labels must equal it in length and order.
+    const length=spec.expectedLength??expected.length;
+    return visible(target)&&choices.every(row=>!row.disabled)&&labels.length===length&&JSON.stringify(labels)===JSON.stringify(expected);
   }
   function current(){
     return find('.nav-item[aria-current] span')?.textContent===route;

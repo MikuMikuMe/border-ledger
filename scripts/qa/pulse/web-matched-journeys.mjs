@@ -1,7 +1,7 @@
 import {drag,scrub,typeDuringRead} from './web-matched-motion.mjs';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {arm} from './web-matched-observe.mjs';
+import {arm, BOUNDED_ROWS} from './web-matched-observe.mjs';
 import {labels} from './web-matched-summary.mjs';
 
 const routes=[
@@ -109,7 +109,9 @@ async function picker(ctx){
   const {page,variant,fixture}=ctx;
   const old=variant==='baseline';
   const selector=old?'.category-picker-extra input':'.draft-category input';
-  const expected=query=>labels(fixture.categories,query);
+  // The picker renders the bounded prefix of the full match list; readiness
+  // compares the rendered rows against that prefix (and its length).
+  const expected=query=>labels(fixture.categories,query).slice(0,BOUNDED_ROWS);
   const open=await measure(ctx,'picker-open',{selector,query:'',expected:expected('')},()=>openPicker(ctx,old,selector));
   for(const query of ['r','re','ren']){
     const name='picker-'+query;

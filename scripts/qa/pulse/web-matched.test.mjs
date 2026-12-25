@@ -44,6 +44,17 @@ test('query checks exact matched paths including deep names, excluding archived 
   assert(!labels(fixture.categories,'').includes('Archived bills'));
 });
 
+test('bounded picker readiness rejects a shorter, longer or changed row list', async () => {
+  const {BOUNDED_ROWS, boundedLabelsMatch} = await import('./web-matched-observe.mjs');
+  const full = Array.from({length: 300}, (_, i) => 'Cat ' + i);
+  const expected = full.slice(0, BOUNDED_ROWS);
+  assert.equal(boundedLabelsMatch(expected, expected), true);
+  assert.equal(boundedLabelsMatch(expected.slice(0, 49), expected), false);
+  assert.equal(boundedLabelsMatch(full, expected), false);
+  assert.equal(boundedLabelsMatch([...expected.slice(0, 49), 'other'], expected), false);
+  assert.equal(boundedLabelsMatch(['a', 'b'], ['a', 'b']), true);
+});
+
 test('drag latency begins when the pointer first reaches the inner drop zone',async()=>{
   const {dropResponse}=await import('./web-matched-motion.mjs');
   const sample={press:10,usableMs:110,moves:[{at:10,x:20,y:29},{at:115,x:20,y:30},{at:119,x:20,y:50}]};

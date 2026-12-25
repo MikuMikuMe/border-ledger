@@ -195,10 +195,17 @@ function ResultCountNote({menu,total}:{menu:Menu;total:number}){
   return <p role="status">{t('Showing {shown} of {total}',{shown,total})}</p>;
 }
 
+function suggestionOption(matches:Picker['matches'],suggested:string):Option|undefined{
+  // The suggested category may sit past the bounded render prefix, so the
+  // hint looks it up in the full match list instead of the rendered options.
+  const row=matches.find(candidate=>candidate.category.name===suggested);
+  return row?{name:row.category.name,label:row.path.join(' / '),category:localIcon(row.category)}:undefined;
+}
+
 function CategoryResults({menu,picker,busy,suggested}:{menu:Menu;picker:Picker;busy:boolean;suggested?:string|null}){
   const {t}=useWebLanguage();
-  const {id,expanded,options,select}=menu;
-  const hint=menu.open||menu.typed?null:options.find(option=>option.name===suggested);
+  const {id,expanded,select}=menu;
+  const hint=menu.open||menu.typed||!suggested?null:suggestionOption(picker.matches,suggested);
   return <>
     <div id={id+'-list'} role="listbox" aria-label={t('Category')} className="category-results" hidden={!expanded}>
       {expanded&&<ResultOptions menu={menu} busy={busy}/>}
