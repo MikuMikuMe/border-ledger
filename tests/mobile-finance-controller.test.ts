@@ -303,7 +303,136 @@ describe('native screen controller',()=>{
     controller.dispose();
   });
 
+it('reloadNow escapes a hung snapshot refresh and the old flight cannot overwrite it',async()=>{
+  const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+  c.destination='overview';await c.start();
+  const staleReport={...report,reviewCount:99};
+  let hung!: (value:typeof snapshot)=>void,entered!:()=>void,refreshes=0;
+  const waiting=new Promise<void>(resolve=>{entered=resolve;});
+  f.ports.ledger.refreshSnapshot=async()=>{
+    refreshes++;
+    if(refreshes===1){entered();return new Promise(s=>{hung=s;});}
+    return {...snapshot,report:staleReport};
+  };
+  const first=c.reload();await waiting;
+  const forced=c.reloadNow();await forced;
+  expect(c.report.revision).toBeGreaterThan(1);
+  expect(c.snapshot.current().data?.report).toBe(staleReport);
+  expect(c.refreshing).toBe(false);
+  hung({...snapshot,report:{...report,reviewCount:123}});
+  await first;await Promise.resolve();await Promise.resolve();
+  expect(c.snapshot.current().data?.report).toBe(staleReport);
+  expect(c.refreshing).toBe(false);
+  f.ports.ledger.getSnapshot=async()=>({...snapshot,report:staleReport});
+  await c.reload(false);
+  expect(c.snapshot.current().data?.report).toBe(staleReport);
+  c.dispose();
+});
+it('a superseded hung snapshot flight never loads the destination after its late resolve',async()=>{
+  const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+  c.destination='overview';await c.start();
+  const freshReport={...report,reviewCount:7};
+  let hung!: (value:typeof snapshot)=>void,entered!:()=>void,refreshes=0,reportReads=0,transactionReads=0;
+  const waiting=new Promise<void>(resolve=>{entered=resolve;});
+  f.ports.ledger.refreshSnapshot=async()=>{
+    refreshes++;
+    if(refreshes===1){entered();return new Promise(s=>{hung=s;});}
+    return snapshot;
+  };
+  f.ports.ledger.readReport=async()=>{reportReads++;return freshReport;};
+  f.ports.ledger.readTransactions=async query=>{transactionReads++;return {items:[transaction],nextCursor:null,limit:query.limit};};
+  const first=c.reload();await waiting;
+  const revisionBefore=c.report.revision;
+  await c.reloadNow();
+  expect(c.refreshing).toBe(false);
+  const settledRevision=c.report.revision;
+  expect(settledRevision).toBe(revisionBefore+1);
+  expect(c.report.current().data).toBe(freshReport);
+  const afterForced={refreshes,reportReads,transactionReads};
+  hung({...snapshot,report:{...report,reviewCount:99}});await first;await Promise.resolve();await Promise.resolve();
+  expect({refreshes,reportReads,transactionReads}).toEqual(afterForced);
+  expect(c.report.revision).toBe(settledRevision);
+  expect(c.report.current().data).toBe(freshReport);
+  expect(c.refreshing).toBe(false);
+  c.dispose();
+});
+it('coalesces a repeated no-chart pull within 2 s and re-forces after it',async()=>{
+  const realNow=Date.now;let clock=realNow();
+  const now=vi.spyOn(Date,'now').mockImplementation(()=>clock);
+  try{
+    const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+    c.destination='overview';await c.start();
+    let hung!: (value:typeof snapshot)=>void,entered!:()=>void,refreshes=0;
+    const waiting=new Promise<void>(resolve=>{entered=resolve;});
+    f.ports.ledger.refreshSnapshot=async()=>{
+      refreshes++;
+      if(refreshes===1){entered();return new Promise(s=>{hung=s;});}
+      return snapshot;
+    };
+    const first=c.reload();await waiting;
+    const forced=c.reloadNow();
+    expect(c.reloadNow()).toBe(forced);
+    await Promise.resolve();
+    expect(refreshes).toBe(2);
+    await forced;
+    expect(c.refreshing).toBe(false);
+    expect(refreshes).toBe(2);
+    clock+=2100;
+    const later=c.reloadNow();
+    await Promise.resolve();
+    expect(refreshes).toBe(3);
+    await later;
+    expect(c.refreshing).toBe(false);
+    expect(refreshes).toBe(3);
+    hung(snapshot);await first;await Promise.resolve();await Promise.resolve();
+    expect(refreshes).toBe(3);
+    expect(c.refreshing).toBe(false);
+    c.dispose();
+  }finally{now.mockRestore();}
+});
+it('reloadNow escapes a hung readReport and does not poison the read dedupe',async()=>{
+  const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+  c.destination='overview';await c.start();
+  const fresh={...report,reviewCount:7},stale={...report,reviewCount:42};
+  let hung!: (value:typeof fresh)=>void,entered!:()=>void,calls=0;
+  const waiting=new Promise<void>(resolve=>{entered=resolve;});
+  f.ports.ledger.readReport=async()=>{
+    calls++;
+    if(calls===1){entered();return new Promise(r=>{hung=r;});}
+    return fresh;
+  };
+  const first=c.reload();await waiting;
+  await c.reloadNow();
+  expect(c.report.current().data).toBe(fresh);
+  hung(stale);await first;await Promise.resolve();await Promise.resolve();
+  expect(c.report.current().data).toBe(fresh);
+  expect(c.refreshing).toBe(false);
+  calls=0;
+  f.ports.ledger.readReport=async()=>{calls++;return fresh;};
+  await c.reload(false);
+  expect(calls).toBeGreaterThan(0);expect(c.report.current().data).toBe(fresh);
+  c.dispose();
+});
+it('keeps refreshing true until the reloadNow flight settles if the old flight ends first',async()=>{
+  const f=fixture(),c=new FinanceController(f.ports,()=>{},()=>new Date('2026-10-17T12:00:00Z'));
+  c.destination='overview';await c.start();
+  let hung!:()=>void,release!:()=>void,entered!:()=>void,phase=0;
+  const waiting=new Promise<void>(resolve=>{entered=resolve;});
+  f.ports.ledger.refreshSnapshot=async()=>{
+    phase++;
+    if(phase===1){entered();await new Promise<void>(resolve=>{hung=resolve;});return snapshot;}
+    await new Promise<void>(resolve=>{release=resolve;});return snapshot;
+  };
+  const first=c.reload();await waiting;
+  const forced=c.reloadNow();
+  hung();await first;
+  expect(c.refreshing).toBe(true);
+  release();await forced;
+  expect(c.refreshing).toBe(false);
+  c.dispose();
+});
 it('coalesces synchronous resource notifications and drops queued updates on disposal',async()=>{
+
   const f=fixture();
   let renders=0;
   const controller=new FinanceController(f.ports,()=>{renders++;});

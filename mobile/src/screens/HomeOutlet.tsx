@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Animated,RefreshControl,ScrollView,Text,View} from 'react-native';
+import {ActivityIndicator,Animated,RefreshControl,ScrollView,Text,View} from 'react-native';
 import {useMobileLanguage} from '../i18n/mobile-language';
 import type {FinanceController} from '../features/finance/FinanceController';
 import type {Lens,Report} from '../features/finance/contracts';
@@ -48,12 +48,39 @@ async function readOriginalLane(current:Awaited<ReturnType<typeof readMobileChar
   }catch{return current;}
 }
 
+// Refinements must never hold the chart hostage: race each optional branch
+// against a deadline and fall back to what is already known (first chart,
+// no comparison, no lane totals). The required first-chart read gets its
+// own 45 s deadline (within, below): above the stacked native bounds
+// (10 s auth refresh + 15 s connect + 15 s read) a never-settling native
+// promise still settles the screen as the usual failure (kept chart or
+// retry) instead of stranding the skeleton. A losing promise keeps a
+// catch so a late rejection stays handled, and timers clear on settle.
+async function settleWithin<T>(read:Promise<T>,fallback:T,ms:number):Promise<T>{
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const timeout=new Promise<T>(resolve=>{timer=setTimeout(()=>resolve(fallback),ms);});
+  // A rejection settles as the fallback too, and this handler means a late
+  // rejection after the deadline is never unhandled.
+  const guarded=read.then(value=>value,()=>fallback);
+  try{return await Promise.race([guarded,timeout]);}
+  finally{if(timer!==undefined)clearTimeout(timer);}
+}
+const refinementMs=3000;
+const defaultMs=5000;
+const requiredMs=45000;
+// The required read: reject (never fall back) when the deadline fires, so
+// the caller's failure path keeps the shown chart or offers retry.
+async function within<T>(read:Promise<T>,ms:number):Promise<T>{
+  read.catch(()=>{ /* A late rejection after the deadline stays handled. */ });
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const timeout=new Promise<T>((_resolve,reject)=>{timer=setTimeout(()=>reject(Error('The view took too long to load.')),ms);});
+  try{return await Promise.race([read,timeout]);}
+  finally{if(timer!==undefined)clearTimeout(timer);}
+}
+
 type HomeRead={data:HomeData;totals:LaneTotals|null};
-// Totals and the previous-period comparison refine the chart; neither may
-// hold it hostage. A failed (or hung) optional branch falls back to what is
-// already known: the first chart, with no comparison.
-async function optional<T>(read:Promise<T>,fallback:T):Promise<T>{
-  try{return await read;}catch{return fallback;}
+function comparisonFallback(current:HomeData['current']):HomeData{
+  return {current,previous:null,comparison:null,missed:true};
 }
 async function readHome(controller:FinanceController,selection:ChartSelection,preset:HomeNavigation['state']['preset'],cached?:HomeData|null):Promise<HomeRead>{
   const read=(scope:ChartSelection)=>readMobileChart(NativeLedger,scope).catch(error=>{
@@ -62,16 +89,19 @@ async function readHome(controller:FinanceController,selection:ChartSelection,pr
   });
   const first=read(selection);
   const next=readAhead(selection,preset,read);
-  const totals=optional(laneTotals(selection,first,read),null);
+  // Start the optional work in parallel with the first chart; its deadlines
+  // start only after the first chart settles, so a cold bridge queue cannot
+  // expire a refinement that never had a chance.
+  const totalsRead=laneTotals(selection,first,read);
   // The current chart is the read that must settle: if even it fails (or
   // returns nothing usable), let the failure reach the caller, which keeps
-  // the shown chart or offers retry. The original-lane refinement is
-  // optional: readOriginalLane already falls back to the first chart, and
-  // readHome never waits on totals or the comparison to show it.
-  const firstChart=await first;
+  // the shown chart or offers retry. The deadline bounds a native promise
+  // that never settles above the stacked native timeouts.
+  const firstChart=await within(first,requiredMs);
   if(!firstChart)throw Error();
-  const current=await readOriginalLane(firstChart,selection,next);
-  const data=await optional(comparisonFor(current,preset,next,cached),{current,previous:null,comparison:null,missed:true} as HomeData);
+  const totals=settleWithin(totalsRead,null,refinementMs);
+  const current=await settleWithin(readOriginalLane(firstChart,selection,next),firstChart,refinementMs);
+  const data=await settleWithin(comparisonFor(current,preset,next,cached),comparisonFallback(current),refinementMs);
   return {data,totals:await totals};
 }
 
@@ -109,15 +139,25 @@ function useAwaitingDefault(home:HomeNavigation){
   useEffect(()=>{
     if(!defaultPending(fresh,identityKey,settled.current))return;
     let active=true;
+    const settle=()=>{
+      if(!active)return;
+      settled.current=identityKey;setSettledFor(identityKey);
+    };
+    let cleanup:(()=>void)|undefined;
+    // A preference read that never settles must not strand the skeleton
+    // over a ready chart: at the deadline settle the gate and close the
+    // session, so a late read cannot apply over a later toggle. The saved
+    // default is retried on the next fresh mount.
+    const timer=setTimeout(()=>{settle();cleanup?.();},defaultMs);
     const session=mobilePulsePreferences(NativeAnalysis);
     const read=session.read.bind(session);
     // readDefault swallows failures without setting defaultApplied, so settle
     // here on any outcome (success, owner mismatch, or offline failure) —
     // but only while this effect is still active (Home visible). A hidden
     // completion is left unsettled so the next show retries/applies.
-    session.read=async()=>{try{return await read();}finally{if(active){settled.current=identityKey;setSettledFor(identityKey);}}};
-    const cleanup=readDefault(home,session);
-    return ()=>{active=false;cleanup();};
+    session.read=async()=>{try{return await read();}finally{clearTimeout(timer);settle();}};
+    cleanup=readDefault(home,session);
+    return ()=>{active=false;clearTimeout(timer);cleanup();};
   },[fresh,identityKey,home.visible]);
   return fresh&&!defaultSettled(settled.current,settledFor,identityKey);
 }
@@ -134,8 +174,17 @@ function useChartRefresh(controller:FinanceController,ready:boolean,current?:Cha
   const reading=useRef(pending);
   React.useLayoutEffect(()=>{reading.current=pending;},[pending]);
   const reload=React.useCallback(()=>{
-    if(!reading.current)void controller.reload();
-  },[controller]);
+    // Pull is the escape hatch when nothing is shown yet (no chart data):
+    // a hung read must not strand the skeleton. While a shown chart is
+    // merely refreshing (data present), one pull stays gated. No chart
+    // shown goes to reloadNow even when no chart read is pending: a hung
+    // snapshot flight leaves the report loading/selectionless
+    // (ready=false, pending=false) and plain reload() would dedupe into
+    // that flight forever. reloadNow falls back to reload(true) when idle.
+    const shown=!!current?.data;
+    if(!shown)void controller.reloadNow();
+    else if(!reading.current)void controller.reload();
+  },[controller,current]);
   return {current,reload,refreshing:pending||controller.refreshing};
 }
 
@@ -295,6 +344,9 @@ function useReport({home,controller}:Props){
   const refs:ChartRefs={inFlight,settledByKey,written};
   useEffect(()=>{
     const inputs:ReportInputs={controller,key,revision,ready,visible:home.visible,hasSelection:!!selection};
+    // Hidden with nothing shown: a read that hung while hidden must not block
+    // the first read on show (sameFlight would repeat the frozen key/revision).
+    if(!home.visible&&!current?.data)inFlight.current=null;
     if(!shouldRead(inputs,inFlight.current))return;
     let cancelled=false;
     inFlight.current={key,revision};
@@ -306,7 +358,7 @@ function useReport({home,controller}:Props){
     );
     return ()=>{cancelled=true;};
   },[home.visible,key,controller,revision,ready]);
-  return {...useChartRefresh(controller,ready,current),awaitingDefault};
+  return {...useChartRefresh(controller,ready,current),ready,awaitingDefault};
 }
 
 export function HomeOutlet(props:Omit<Props,'home'>&{home?:HomeNavigation}){
@@ -349,7 +401,7 @@ function useScrollRestore(scrollRef:React.RefObject<React.ComponentRef<typeof Sc
 function Home(props:Props){
   const {controller,home}=props;
   const {language}=useMobileLanguage();
-  const {current,reload,refreshing,awaitingDefault}=useReport(props);
+  const {current,reload,refreshing,ready,awaitingDefault}=useReport(props);
   const data=current?.data;
   const scope=data?.current.scope;
   const copy=React.useMemo(()=>homeCopy(language,scope),[language,scope]);
@@ -367,7 +419,7 @@ function Home(props:Props){
     onMomentumScrollEnd={event=>home.update({scroll:event.nativeEvent.contentOffset.y})}
     contentContainerStyle={{width:'100%',maxWidth:760,alignSelf:'center',paddingHorizontal:20,paddingBottom:32}}
     refreshControl={<RefreshControl refreshing={!!report&&refreshing} onRefresh={reload}/>}>
-    {current?.summaryOnly?<SummaryHome {...context}/>:<PulseHome {...context} report={report} scope={scope} current={current} awaitingDefault={awaitingDefault}/>}
+    {current?.summaryOnly?<SummaryHome {...context}/>:<PulseHome {...context} report={report} scope={scope} current={current} ready={ready} awaitingDefault={awaitingDefault}/>}
   </ScrollView>;
 }
 
@@ -398,24 +450,33 @@ function HomeCategories({dark,controller,home,scope,data}:Context&{scope:ChartSe
     onOpen={item=>home.openActivity({selection:counted(item.id)?scope:undefined,paymentId:item.id})}/>;
 }
 
-// While the skeleton shows (no chart read yet, or the saved default settling),
-// it is the one loading signal. Status would add a second spinner and a second
-// polite announcement ("Loading report") for the same wait, so it stays out of
-// that branch; a reload with data on screen keeps the quiet Status path.
-function skeletonWaits(phase:string,current?:ChartRead,awaitingDefault?:boolean){
-  return phase==='ready'&&(!current||awaitingDefault);
+// The skeleton shows only while a selection exists and its chart (or saved
+// default) has not settled; it is then the one loading signal. When the
+// report is ready but no selection formed yet (e.g. snapshot missing), the
+// normal loading Status shows instead of a silent forever-skeleton; a
+// reload with data on screen keeps the quiet Status path.
+function skeletonWaits(ready:boolean,current?:ChartRead,awaitingDefault?:boolean){
+  return ready&&(!current||awaitingDefault);
 }
 
-function PulseHome({report,scope,current,awaitingDefault,...context}:Context&{report:Report|null;scope?:ChartSelection;current?:ChartRead;awaitingDefault:boolean}){
+function reportLoadingState(state:ReturnType<FinanceController['report']['current']>,ready:boolean,snapshot:ReturnType<FinanceController['snapshot']['current']>):ReturnType<FinanceController['report']['current']>{
+  // Ready but selectionless: the report phase is ready, so Status would go
+  // quiet. Carry the snapshot's wait or failure instead of blanking.
+  if(state.phase!=='ready'||ready)return state;
+  if(snapshot.phase!=='loading'&&snapshot.message)return {phase:snapshot.phase,data:null,message:snapshot.message};
+  return {phase:'loading',data:null,message:null};
+}
+function PulseHome({report,scope,current,ready,awaitingDefault,...context}:Context&{report:Report|null;scope?:ChartSelection;current?:ChartRead;ready:boolean;awaitingDefault:boolean}){
   const {dark,controller,home,reload}=context;
   const {t}=useMobileLanguage();
   const state=controller.report.current();
+  const snapshot=controller.snapshot.current();
   if(home.state.done)return <DoneForNow dark={dark} copy={context.copy} home={home}/>;
   const data=current?.data,quick=quickLook(home,data);
   return <>
     <Controls {...context} report={report} scope={scope}/>
-    {state.phase!=='ready'&&!skeletonWaits(state.phase,current,awaitingDefault)&&<Status showReadyRefresh={false} dark={dark} state={state} label={t('report')} onRetry={reload}/>}
-    <ReportContent {...context} current={current} ready={state.phase==='ready'} awaitingDefault={awaitingDefault}/>
+    {!skeletonWaits(ready,current,awaitingDefault)&&<Status showReadyRefresh={false} dark={dark} state={reportLoadingState(state,ready,snapshot)} label={t('report')} onRetry={reload}/>}
+    <ReportContent {...context} current={current} ready={ready} awaitingDefault={awaitingDefault}/>
     {showsFilters(quick,controller.lens)&&<Filters {...context} report={report}/>}
     {!quick&&scope&&<HomeCategories {...context} scope={scope} data={data}/>}
   </>;

@@ -44,10 +44,15 @@ async function mountRefresh(options:{state?:object;executePulse?:()=>Promise<str
   services.executePulse.mockReset().mockImplementation(options.executePulse??(async()=>JSON.stringify({version:1,operation:'read',settings:{userId:march.ownerId,ledgerId:march.ledgerId,revision:1,forgetGeneration:0,defaultScreen:'chart',learningPaused:false,remindersDisabled:false,sharing:[],memory:[]}})));
   const home:any={identity:{userId:march.ownerId,ledgerId:march.ledgerId},visible:true,state:{...freshHome(),...options.state},update:vi.fn()};
   if(options.applyUpdates)home.update.mockImplementation((change:any)=>Object.assign(home.state,change));
+  // The fake controller's reload/reloadNow are causal (PR #161 T8 caveat):
+  // each bumps the report revision itself, as the real controller does on a
+  // fresh flight, so a pull/retry press re-reads through its own dispatch.
   const scrollTo=vi.fn();
   const controller={snapshot:{current:()=>({data:{accounts:[{id:march.accountIds[0]}]}})},
     report:{current:()=>({phase:'ready',data:{...nativeReport,...march}}),revision:1},
-    refreshing:false,reload:vi.fn(),lock:vi.fn(),lens:{window:'Month',include:false,source:null}};
+    refreshing:false,reload:vi.fn(),reloadNow:vi.fn(),lock:vi.fn(),lens:{window:'Month',include:false,source:null}};
+  controller.reload.mockImplementation(()=>{controller.report.revision++;return Promise.resolve();});
+  controller.reloadNow.mockImplementation(()=>{controller.report.revision++;return Promise.resolve();});
   let tree:any;
   const render=(reduced=false)=>act(async()=>{
     const element=React.createElement(ReducedMotionContext.Provider,{value:reduced},
@@ -948,7 +953,9 @@ it('holds one pull through evidence delivery and keeps authorized spending on di
     const pull=()=>tree.root.findByType('ScrollView').props.refreshControl.props;
     expect(pull().refreshing).toBe(true);
     act(()=>pull().onRefresh());
+    // A shown chart that is merely refreshing stays gated: neither call.
     expect(controller.reload).not.toHaveBeenCalled();
+    expect(controller.reloadNow).not.toHaveBeenCalled();
     await act(async()=>drop(Error('offline')));
     expect(pull().refreshing).toBe(false);
     expect(tree.root.findAllByProps({accessibilityLabel:'195.00 CAD'})).toHaveLength(1);
@@ -1052,3 +1059,4 @@ it.each([1,2])('keeps neighboring month ticks outside the selected highlight at 
     act(()=>tree.unmount());
   }
 });
+

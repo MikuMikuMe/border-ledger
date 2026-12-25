@@ -6,7 +6,8 @@ const PAGE_SIZE=50;
 function readOnce<T>(pending:Map<string,Promise<T>>,key:string,read:()=>Promise<T>):Promise<T>{
   const existing=pending.get(key);
   if(existing)return existing;
-  const request=read().finally(()=>pending.delete(key));
+  let request!:Promise<T>;
+  request=read().finally(()=>{if(pending.get(key)===request)pending.delete(key);});
   pending.set(key,request);return request;
 }
 // The page controls membership/order; previously observed higher revisions
@@ -85,6 +86,8 @@ export class FinanceController {
   }
   destination:'overview'|'activity'|'recurring'|'all'='all';
   private reloadFlight:Promise<void>|null=null;
+  private flight=0;
+  private forcedAt=0;
   private readingViews=false;
   private snapshotRefresh=false;
   private needsSnapshotRefresh=false;
@@ -126,25 +129,43 @@ export class FinanceController {
       return this.reloadFlight;
     }
     this.snapshotRefresh=refresh;
-    this.reloadFlight=Promise.resolve().then(()=>this.refreshViews(refresh||this.needsSnapshotRefresh)).finally(()=>{
-      this.reloadFlight=null;
+    return this.startFlight(refresh||this.needsSnapshotRefresh);
+  }
+  reloadNow() {
+    if(this.reloadFlight){
+      if(this.forcedAt!==0&&Date.now()-this.forcedAt<2000)return this.reloadFlight;
+      this.reportReads.clear();this.preferenceReads.clear();this.transactionReads.clear();
+      this.pendingChange=false;this.needsSnapshotRefresh=false;
+    }
+    this.snapshotRefresh=true;
+    return this.startFlight(true,true);
+  }
+  private startFlight(refresh:boolean,forced=false) {
+    const id=++this.flight;
+    this.forcedAt=forced?Date.now():0;
+    let flight!:Promise<void>;
+    flight=Promise.resolve().then(()=>this.refreshViews(refresh,{id})).finally(()=>{
+      if(this.reloadFlight===flight){this.reloadFlight=null;this.forcedAt=0;}
       this.notifyChanged();
     });
+    this.reloadFlight=flight;
     this.notifyChanged();
-    return this.reloadFlight;
+    return flight;
   }
-  private async refreshViews(refresh:boolean) {
+  private flightLive(flight:{id:number}){return !this.disposed&&this.flight===flight.id;}
+  private async refreshViews(refresh:boolean,flight:{id:number}) {
     do {
+      if(!this.flightLive(flight))return;
       this.pendingChange=false;this.needsSnapshotRefresh=false;this.snapshotRefresh=refresh;
       await this.snapshot.load(()=>refresh?this.ports.ledger.refreshSnapshot():this.ports.ledger.getSnapshot());
-      if(this.disposed)return;
+      if(!this.flightLive(flight))return;
       if(this.snapshot.current().phase==='locked'){
         this.lock();
         return;
       }
       this.readingViews=true;
       try{await this.loadDestination();}finally{this.readingViews=false;}
-      if(this.disposed)return;
+      if(!this.flightLive(flight))return;
       refresh=this.needsSnapshotRefresh;
     }while(this.pendingChange||refresh);
   }
