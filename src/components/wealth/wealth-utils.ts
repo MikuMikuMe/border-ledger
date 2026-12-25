@@ -395,22 +395,30 @@ function normalizeHistoryEvent(value: unknown): WealthEventHistoryItem | null {
 }
 
 export function normalizeEventHistory(value: unknown): WealthEventHistoryItem[] {
-  return historyItems(value, 'events').flatMap((entry) => { const parsed = normalizeHistoryEvent(entry); return parsed ? [parsed] : []; });
+  const parsed = historyItems(value, 'events').flatMap((entry) => { const item = normalizeHistoryEvent(entry); return item ? [item] : []; });
+  const bySource = new Map<string, WealthEventHistoryItem>();
+  for (const item of parsed) bySource.set(item.sourceId, item);
+  return [...bySource.values()].sort((left, right) => left.date.localeCompare(right.date) || left.sourceId.localeCompare(right.sourceId));
+}
+
+function valuationHistoryItem(entry: unknown): WealthValuationHistoryItem | null {
+  if (!isRecord(entry)) return null;
+  const asOf = stringValue(entry.asOf ?? entry.as_of);
+  const accountId = stringValue(entry.accountId ?? entry.account_id);
+  const id = nonEmptyString(entry.id);
+  const priceMinor = nullableInteger(entry.priceMinor ?? entry.price_minor);
+  if (!asOf) return null;
+  if (!accountId) return null;
+  if (!id) return null;
+  if (priceMinor === null) return null;
+  return { id, accountId, instrument: instrument(entry.instrument), asOf, priceMinor, source: entry.source === 'provider' ? 'provider' : 'manual', provider: typeof entry.provider === 'string' ? entry.provider : null };
 }
 
 export function normalizeValuationHistory(value: unknown): WealthValuationHistoryItem[] {
-  return historyItems(value, 'valuations').flatMap((entry) => {
-    if (!isRecord(entry)) return [];
-    const asOf = stringValue(entry.asOf ?? entry.as_of);
-    const accountId = stringValue(entry.accountId ?? entry.account_id);
-    const id = nonEmptyString(entry.id);
-    const priceMinor = nullableInteger(entry.priceMinor ?? entry.price_minor);
-    if (!asOf) return [];
-    if (!accountId) return [];
-    if (!id) return [];
-    if (priceMinor === null) return [];
-    return [{ id, accountId, instrument: instrument(entry.instrument), asOf, priceMinor, source: entry.source === 'provider' ? 'provider' : 'manual', provider: typeof entry.provider === 'string' ? entry.provider : null }];
-  });
+  const parsed = historyItems(value, 'valuations').flatMap((entry) => { const item = valuationHistoryItem(entry); return item ? [item] : []; });
+  const byId = new Map<string, WealthValuationHistoryItem>();
+  for (const item of parsed) byId.set(item.id, item);
+  return [...byId.values()].sort((left, right) => left.asOf.localeCompare(right.asOf) || left.accountId.localeCompare(right.accountId) || left.id.localeCompare(right.id));
 }
 
 function integerRecord(value: unknown): Record<WealthCurrency, number> {

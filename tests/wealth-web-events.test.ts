@@ -10,6 +10,46 @@ import { snapshot, report, aggregateBrokerageSnapshot, aggregateBrokerageReport,
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const reloadEvents = [
+  { sourceId: 'evt-buy-late', date: '2026-10-20', kind: 'buy', accountId: 'brokerage', instrument: { exchange: 'TSX', ticker: 'SHOP', type: 'stock', currency: 'CAD' }, quantity: '1', consideration: { currency: 'CAD', amountMinor: 12000 } },
+  { sourceId: 'evt-open', date: '2026-10-01', kind: 'opening_cash', accountId: 'brokerage', money: { currency: 'CAD', amountMinor: 500000 } },
+  { sourceId: 'evt-dividend-a', date: '2026-10-20', kind: 'dividend', accountId: 'brokerage', money: { currency: 'CAD', amountMinor: 4200 } },
+  { sourceId: 'evt-sell', date: '2026-10-05', kind: 'sell', accountId: 'brokerage', instrument: { exchange: 'TSX', ticker: 'SHOP', type: 'stock', currency: 'CAD' }, quantity: '1', proceeds: { currency: 'CAD', amountMinor: 11000 } },
+];
+const reloadValuations = [
+  { id: 'val-2', accountId: 'brokerage', asOf: '2026-10-31', instrument: { exchange: 'TSX', ticker: 'SHOP', type: 'stock', currency: 'CAD' }, priceMinor: 12500, source: 'manual' },
+  { id: 'val-1', accountId: 'brokerage', asOf: '2026-10-01', instrument: null, priceMinor: 100000, source: 'manual' },
+];
+
+function reloadHistoryApi(scrambled: boolean): LedgerApi {
+  const events = scrambled ? [...reloadEvents].reverse() : reloadEvents;
+  const valuations = scrambled ? [...reloadValuations].reverse() : reloadValuations;
+  return (async (path: string) => {
+    if (path.startsWith('/api/wealth/events?accountId=brokerage')) return { revision: 7, events };
+    if (path.startsWith('/api/wealth/valuations?accountId=brokerage')) return { revision: 7, valuations };
+    return path.startsWith('/api/wealth/report') ? report : snapshot;
+  }) as LedgerApi;
+}
+
+async function readAccountHistory(scrambled: boolean) {
+  const view = await mount(reloadHistoryApi(scrambled));
+  try {
+    const account = [...view.node.querySelectorAll('button')].find((button) => button.textContent?.includes('Questrade'));
+    expect(account).toBeTruthy();
+    await act(async () => { account?.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const eventTable = tableByCaption(view.node, 'Account event history');
+    const valuationTable = tableByCaption(view.node, 'Account valuation history');
+    expect(eventTable).toBeTruthy();
+    expect(valuationTable).toBeTruthy();
+    const eventRows = [...eventTable!.querySelectorAll('tbody tr')];
+    const valuationRows = [...valuationTable!.querySelectorAll('tbody tr')];
+    const dates = eventRows.map((row) => row.querySelector('th')?.textContent);
+    expect(dates).toEqual([...dates].sort());
+    expect(new Set(eventRows.map((row) => row.textContent)).size).toBe(eventRows.length);
+    return { events: eventRows.map((row) => row.textContent), valuations: valuationRows.map((row) => row.textContent), dates, eventCount: eventRows.length, valuationCount: valuationRows.length };
+  } finally { view.close(); }
+}
+
 describe('wealth web view', () => {
   it('saves an ETF valuation with its existing NYSE Arca instrument and reflects the price', async () => {
     const writes: CapturedWrite[] = [];
@@ -260,6 +300,62 @@ describe('wealth web view', () => {
   it('reports canonical export failures without downloading a partial snapshot', async () => {
     const api = (async (path: string) => { if (path === '/api/wealth/export?format=json') throw new Error('Canonical wealth export is unavailable.'); return path.startsWith('/api/wealth/report') ? report : snapshot; }) as LedgerApi; const view = await mount(api);
     try { await clickButton(view.node, 'Export'); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); expect(view.node.textContent).toContain('Canonical wealth export is unavailable.'); } finally { view.close(); }
+  });
+
+  it('keeps account events identical after a reload', async () => {
+    const first = await readAccountHistory(false);
+    expect(first.eventCount).toBe(reloadEvents.length);
+    expect(first.valuationCount).toBe(reloadValuations.length);
+    expect(first.events.join('\n')).toContain('Buy');
+    expect(first.events.join('\n')).toContain('Dividend');
+    expect(await readAccountHistory(false)).toEqual(first);
+    const scrambled = await readAccountHistory(true);
+    expect(scrambled.events).toEqual(first.events);
+    expect(scrambled.valuations).toEqual(first.valuations);
+    expect(scrambled.dates).toEqual(first.dates);
+  });
+
+  it('keeps CSV preview rows stable after a reload', async () => {
+    const previewRows = [
+      { rowId: 'row-dividend', rowIndex: 1, recordType: 'event', record: { recordType: 'event', event: { sourceId: 'import-dividend', date: '2026-10-12', kind: 'dividend', accountId: 'brokerage' } }, event: { sourceId: 'import-dividend', date: '2026-10-12', kind: 'dividend', accountId: 'brokerage' }, error: null, duplicateOf: null },
+      { rowId: 'row-open', rowIndex: 0, recordType: 'event', record: { recordType: 'event', event: { sourceId: 'import-open', date: '2026-10-01', kind: 'opening_cash', accountId: 'brokerage' } }, event: { sourceId: 'import-open', date: '2026-10-01', kind: 'opening_cash', accountId: 'brokerage' }, error: null, duplicateOf: null },
+      { rowId: 'row-buy', rowIndex: 2, recordType: 'event', record: { recordType: 'event', event: { sourceId: 'import-buy', date: '2026-10-20', kind: 'buy', accountId: 'brokerage' } }, event: { sourceId: 'import-buy', date: '2026-10-20', kind: 'buy', accountId: 'brokerage' }, error: null, duplicateOf: null },
+    ];
+    const readCsvPreview = async (scrambled: boolean) => {
+      const rows = scrambled ? [...previewRows].reverse() : previewRows;
+      const sortedRows = [...rows].sort((a, b) => a.rowIndex - b.rowIndex);
+      const api = (async (path: string, init?: RequestInit) => {
+        if (init && path === '/api/wealth/imports/preview') {
+          return { previewId: 'preview-reload', revision: 7, headers: ['record_type', 'date', 'kind', 'account_id'], rows, errors: [], duplicates: [] };
+        }
+        return snapshot;
+      }) as LedgerApi;
+      const node = document.createElement('div'); const root = createRoot(node); document.body.append(node);
+      await act(async () => { root.render(createElement(WealthImportPanel, { api, onSaved: async () => undefined, onNotice: () => undefined })); });
+      try {
+        const input = node.querySelector('input[type="file"]') as HTMLInputElement;
+        const file = new File(['record_type,date,kind,account_id\nevent,2026-10-01,opening_cash,brokerage\nevent,2026-10-12,dividend,brokerage\nevent,2026-10-20,buy,brokerage\n'], 'wealth.csv', { type: 'text/csv' });
+        Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+        await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 0)); });
+        const table = [...node.querySelectorAll('table')].find((candidate) => candidate.querySelector('caption')?.textContent.includes('CSV'));
+        expect(table).toBeTruthy();
+        const renderedRows = [...table!.querySelectorAll('tbody tr')].map((row) => row.textContent);
+        const commit = [...node.querySelectorAll('button')].find((button) => button.textContent?.includes('Commit'));
+        return { renderedRows, count: sortedRows.length, commitLabel: commit?.textContent, rowKeys: sortedRows.map((row) => row.rowId), text: node.textContent };
+      } finally { act(() => root.unmount()); node.remove(); }
+    };
+    const firstCsv = await readCsvPreview(false);
+    expect(firstCsv.count).toBe(3);
+    expect(firstCsv.renderedRows).toHaveLength(3);
+    expect(firstCsv.commitLabel).toContain('Commit 3 valid rows');
+    expect(new Set(firstCsv.renderedRows).size).toBe(firstCsv.renderedRows.length);
+    expect(await readCsvPreview(false)).toEqual(firstCsv);
+    const scrambledCsv = await readCsvPreview(true);
+    const normalizeRows = (rows: readonly (string | null | undefined)[]) => rows.map((row) => row?.replace(/\s+/g, ' ').trim()).sort();
+    expect(scrambledCsv.count).toBe(firstCsv.count);
+    expect(scrambledCsv.commitLabel).toContain('Commit 3 valid rows');
+    expect(normalizeRows(scrambledCsv.renderedRows)).toEqual(normalizeRows(firstCsv.renderedRows));
+    expect(scrambledCsv.text).toContain('3 server rows previewed');
   });
 
   it('maps source columns through a fresh server preview without exposing import JSON', async () => {

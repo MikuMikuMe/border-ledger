@@ -6,6 +6,7 @@ import type {IconCategory} from '../../shared/category-symbols';
 import type {LedgerApi} from '../domain/api';
 import {CategoryIcon,CategoryTile} from './CategoryIcon';
 import type {useCategoryPicker} from './useCategoryPicker';
+import {boundedRows} from '../domain/category-bounds';
 
 type Props={
   api:LedgerApi;value:string;picker:Picker;disabled:boolean;
@@ -29,9 +30,14 @@ function createOption(createName:string,exists:boolean,language:ReturnType<typeo
 function useOptions({snapshot,matches,createName,exists}:Picker){
   const {language}=useWebLanguage();
   const byName=useMemo(()=>new Map(snapshot?.categories.map(c=>[c.name,c])),[snapshot]);
-  const options=useMemo<Option[]>(()=>matches.map(({category,path})=>({
+  // Bound rendered options (and the icon work behind each tile); the first
+  // match stays first so Enter still picks it, and an exact typed match
+  // anywhere in the full list is kept visible.
+  const query=createName.trim().toLowerCase();
+  const visible=useMemo(()=>boundedRows(matches,row=>query?row.category.name.toLowerCase()===query:false),[matches,query]);
+  const options=useMemo<Option[]>(()=>visible.map(({category,path})=>({
     name:category.name,label:path.join(' / '),category:localIcon(category),parent:byName.get(category.parent??''),
-  })),[matches,byName]);
+  })),[visible,byName]);
   if(!snapshot)return [];
   const extra=createOption(createName,exists,language);
   return extra?[...options,extra]:options;
@@ -135,7 +141,8 @@ function useCategoryInput(picker:Picker,value:string){
     close();
   }
   function leave(){
-    const exact=editing?options.find(option=>!option.create&&sameName(option.name,typed)):undefined;
+    const full=picker.matches.find(row=>editing&&sameName(row.category.name,typed));
+    const exact=full?{name:full.category.name}:editing?options.find(option=>!option.create&&sameName(option.name,typed)):undefined;
     if(exact)picker.accept(exact.name);
     afterPress(()=>{
       if(document.activeElement===input.current)return;
@@ -181,14 +188,29 @@ function ResultOptions({menu,busy}:{menu:Menu;busy:boolean}){
   </>;
 }
 
-function CategoryResults({menu,busy,suggested}:{menu:Menu;busy:boolean;suggested?:string|null}){
+function ResultCountNote({menu,total}:{menu:Menu;total:number}){
   const {t}=useWebLanguage();
-  const {id,expanded,options,select}=menu;
-  const hint=menu.open||menu.typed?null:options.find(option=>option.name===suggested);
+  const shown=menu.options.filter(option=>!option.create).length;
+  if(total<=shown)return null;
+  return <p role="status">{t('Showing {shown} of {total}',{shown,total})}</p>;
+}
+
+function suggestionOption(matches:Picker['matches'],suggested:string):Option|undefined{
+  // The suggested category may sit past the bounded render prefix, so the
+  // hint looks it up in the full match list instead of the rendered options.
+  const row=matches.find(candidate=>candidate.category.name===suggested);
+  return row?{name:row.category.name,label:row.path.join(' / '),category:localIcon(row.category)}:undefined;
+}
+
+function CategoryResults({menu,picker,busy,suggested}:{menu:Menu;picker:Picker;busy:boolean;suggested?:string|null}){
+  const {t}=useWebLanguage();
+  const {id,expanded,select}=menu;
+  const hint=menu.open||menu.typed||!suggested?null:suggestionOption(picker.matches,suggested);
   return <>
     <div id={id+'-list'} role="listbox" aria-label={t('Category')} className="category-results" hidden={!expanded}>
       {expanded&&<ResultOptions menu={menu} busy={busy}/>}
     </div>
+    {expanded&&<ResultCountNote menu={menu} total={picker.matches.length}/>}
     {hint&&<button type="button" className="text-button" onClick={()=>void select(hint)}>{hint.label}</button>}
   </>;
 }
@@ -211,7 +233,7 @@ export function DraftCategory({api,value,picker,disabled,merchant,amountLabel,su
     {selectedRow&&!menu.editing&&<CategoryIcon key={selectedRow.category.categoryId} category={selectedRow.category}
       merchant={merchant} amountLabel={amountLabel} disabled={disabled} parent={snapshot?.categories.find(c=>c.name===selectedRow.category.parent)}
       save={async body=>{await api('/api/categories/icon',{method:'POST',body:JSON.stringify(body)});await load(false);}}/>}
-    <CategoryResults menu={menu} busy={busy} suggested={suggested}/>
+    <CategoryResults menu={menu} picker={picker} busy={busy} suggested={suggested}/>
     <CategoryLoadNotice picker={picker} onRetry={()=>{menu.input.current?.focus();void load();}}/>
   </div>;
 }

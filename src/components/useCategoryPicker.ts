@@ -4,6 +4,8 @@ import {categoryRows} from '../domain/category-tree';
 import type {CategoryRow} from '../domain/category-tree';
 import {useCategorySnapshot} from './useCategorySnapshot';
 
+export {MAX_RENDERED_CATEGORIES,boundedRows} from '../domain/category-bounds';
+
 function searchRows(rows:CategoryRow[],search:string) {
  const query=search.trim().toLocaleLowerCase();
  if(!query)return rows;

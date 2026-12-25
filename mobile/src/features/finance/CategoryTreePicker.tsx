@@ -4,6 +4,7 @@ import {FlatList,TextInput,View} from 'react-native';
 import {useMobileLanguage} from '../../i18n/mobile-language';
 import {palette} from '../../components/ui/palette';
 import {categoryRows,type CategoryRow} from '../../../../src/domain/category-tree';
+import {boundedRows} from '../../../../src/domain/category-bounds';
 import {categorySearchKey,useCategoryList,useCreateCategory,type CategoryList} from './useCategoryChoices';
 export {useCategoryList} from './useCategoryChoices';
 import {Action,Copy} from './FinanceViews';
@@ -43,14 +44,19 @@ function CreateChoice({dark,search,busy,create,rows}:Pick<SearchProps,'dark'|'se
  return <View style={{flexDirection:'row',alignItems:'center',gap:8}}><CategoryTile dark={dark} category={{name:search.trim()}}/><View style={{flex:1}}><Action dark={dark} label={t('Create “{value1}”',{value1:search.trim()})} variant={rows.length?undefined:'primary'} disabled={busy} onPress={create}/></View></View>;
 }
 const firstRows=6;
-function CategorySearch({dark,search,setSearch,busy,canCreate,create,choose,rows,choice,empty,noMatch,cancel}:SearchProps){
+function CategorySearch({dark,search,setSearch,busy,canCreate,create,choose,rows,choice,empty,noMatch,cancel,value}:SearchProps&{value:string}){
  const {t}=useMobileLanguage(),colors=palette(dark);
+ // FlatList windows mounts, but its data still carries every row and the
+ // whole tree is re-rendered on each keystroke. Bound the visible rows;
+ // the selected row is always kept, and Enter submits rows[0] as before.
+ const visible=boundedRows(rows,row=>row.category.name===value);
  function submit(text:string){
   if(busy||text!==search)return;
   if(text.trim()&&rows.length)choose(rows[0].category.name);
  }
  return <><TextInput autoFocus multiline submitBehavior="submit" onSubmitEditing={({nativeEvent})=>submit(nativeEvent.text)} accessibilityLabel={t('Search or add a category')} placeholder={t('Search or add a category')} placeholderTextColor={colors.muted} value={search} maxLength={80} editable={!busy} onChangeText={setSearch} style={{minHeight:48,paddingVertical:0,paddingHorizontal:12,color:colors.text,borderBottomWidth:1,borderColor:colors.accent,fontFamily:'Manrope-500',fontSize:18}}/>
-  <FlatList data={rows} keyExtractor={row=>row.category.name} accessibilityLabel={t('Category options')} keyboardShouldPersistTaps="handled" removeClippedSubviews initialNumToRender={firstRows} maxToRenderPerBatch={4} windowSize={3} style={rows.length>firstRows?{flex:1}:{flexGrow:0,flexShrink:1}} renderItem={({item})=><SearchResult key={item.category.name} row={item} choice={choice}/>}/>
+  <FlatList data={visible} keyExtractor={row=>row.category.name} accessibilityLabel={t('Category options')} keyboardShouldPersistTaps="handled" removeClippedSubviews initialNumToRender={firstRows} maxToRenderPerBatch={4} windowSize={3} style={visible.length>firstRows?{flex:1}:{flexGrow:0,flexShrink:1}} renderItem={({item})=><SearchResult key={item.category.name} row={item} choice={choice}/>}/>
+  {rows.length>visible.length?<View accessibilityLiveRegion="polite"><Copy dark={dark}>{t('Showing {shown} of {total}',{shown:visible.length,total:rows.length})}</Copy></View>:null}
   <SearchStatus dark={dark} empty={empty} noMatch={noMatch}/>
   {canCreate?<CreateChoice dark={dark} search={search} busy={busy} create={create} rows={rows}/>:null}
   {cancel?<Action dark={dark} label={t('Cancel')} onPress={cancel}/>:null}</>;
@@ -125,7 +131,7 @@ function PickerContent({triggerRef,dark,value,disabled,onChange,open:controlled,
    </View>;
  },[dark,locked,value,choose,byName]);
  return <View style={pickerLayout(open,canCreate)}>
-  {open?<CategorySearch dark={dark} search={search} setSearch={setSearch} busy={locked} canCreate={canCreate} create={()=>{void create();}} choose={choose} rows={matches} choice={rowChoice} empty={!categories.length&&!error} noMatch={!!name&&!matches.length} cancel={controlled===undefined?()=>toggle(false):undefined}/>
+  {open?<CategorySearch dark={dark} search={search} setSearch={setSearch} busy={locked} canCreate={canCreate} create={()=>{void create();}} choose={choose} rows={matches} choice={rowChoice} value={value} empty={!categories.length&&!error} noMatch={!!name&&!matches.length} cancel={controlled===undefined?()=>toggle(false):undefined}/>
   :<SelectedCategory icon={<SelectedIcon {...{list,dark,value,merchant,amountLabel}} disabled={locked}/>} {...{dark,value,label,archived,history,merchant,rows}} disabled={disabled} pick={choose} triggerRef={triggerRef??trigger} open={()=>toggle(true)}/>}
   <PickerError {...{dark,error}} retry={()=>{void load();}}/>
  </View>;

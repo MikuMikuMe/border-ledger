@@ -87,12 +87,30 @@ function observeMore(button: HTMLButtonElement | null, rows: RowWindow) {
   return () => observer.disconnect();
 }
 
-function RecordCount({count, hasMore, extra}: {count: number; hasMore?: boolean; extra?: ReactNode}) {
+function recordCountLabel(count: number, hasMore: boolean | undefined, language: Locale) {
+  if (!count && hasMore) return activityCopy(language)('noLoadedMatches');
+  return translatePlural(language, {one: '{count} record', other: '{count} records'}, count);
+}
+
+function completeness(count: number, hasMore: boolean | undefined) {
+  return hasMore ? 'incomplete' as const : 'exhausted' as const;
+}
+
+function completenessLabel(count: number, hasMore: boolean | undefined, language: Locale) {
+  const text = activityCopy(language);
+  return hasMore ? text('moreExist') : count ? text('allShown') : null;
+}
+
+function RecordCount({count, hasMore, failedText, extra}: {
+  count: number; hasMore?: boolean; failedText?: string; extra?: ReactNode;
+}) {
   const {t, language} = useWebLanguage();
-  const label = !count && hasMore ? activityCopy(language)('noLoadedMatches')
-    : translatePlural(language, {one: '{count} record', other: '{count} records'}, count);
+  const state = completeness(count, hasMore);
+  const ending = completenessLabel(count, hasMore, language);
   return <>
-    <p className="activity-record-count" role="status" tabIndex={-1}>{label}</p>
+    <p className="activity-record-count" role="status" tabIndex={-1}>{recordCountLabel(count, hasMore, language)}</p>
+    {ending && <p className="activity-record-completeness" data-completeness={state}>{ending}</p>}
+    {failedText && <p role="alert">{failedText}</p>}
     {extra}
     {!count && !hasMore && <div className="activity-record-empty"><strong>{t("No records match that filter.")}</strong><p>{t("Try a wider search or clear a filter.")}</p></div>}
   </>;
@@ -131,7 +149,7 @@ function MoreRowsButton({rows,language,focus}:MoreRowsButtonProps){
   return <button ref={button => observeMore(button, rows)} type="button" className="text-button"
     onClick={() => {focus.current = rows.limit; rows.reveal();}}>{activityCopy(language)('more')}</button>;
 }
-export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore, reason = 'refresh', viewKey = 'activity' }: Props & {rows?: RowWindow; hasMore?: boolean; reason?: ArrivalReason; viewKey?: string}) {
+export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore, failedText, reason = 'refresh', viewKey = 'activity' }: Props & {rows?: RowWindow; hasMore?: boolean; failedText?: string; reason?: ArrivalReason; viewKey?: string}) {
   const table = useRef<HTMLTableElement>(null);
   const focus = useRestoredFocus(table);
   const { t, language } = useWebLanguage();
@@ -140,7 +158,7 @@ export function ActivityRecords({ transactions, onOpen, icons, rows, hasMore, re
   // The visible table is the one scrolled list; opening rows use its own dates.
   const arrivals = useRowArrivals({rows: ordered, viewKey, reason, heading: dateOf, locale: language, same: sameTransaction});
   return <section ref={arrivals.hostRef} className="activity-records" aria-label={t("Ledger transactions")}>
-    <RecordCount count={transactions.length} hasMore={hasMore} extra={<ArrivalAnnouncement announcement={arrivals.announcement}/>} />
+    <RecordCount count={transactions.length} hasMore={hasMore} failedText={failedText} extra={<ArrivalAnnouncement announcement={arrivals.announcement}/>} />
     <ActivityTable transactions={arrivals.rows} icons={icons} onOpen={onOpen} table={table}/>
     {rows && <MoreRowsButton rows={rows} language={language} focus={focus}/>}
   </section>;

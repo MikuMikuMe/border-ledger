@@ -323,6 +323,7 @@ export default {
   "Search merchant, account, status": ["Search merchant, account, status", "搜索商户、账户、状态", "搜尋商戶、帳戶、狀態", "加盟店、口座、ステータスを検索", "Rechercher marchand, compte, statut", "Busca comerciante, cuenta, estado"],
   "Search or add a category": ["Search or add a category", "搜索或添加类别", "搜尋或新增類別", "カテゴリーを検索または追加する", "Rechercher ou ajouter une catégorie", "Buscar o añadir una categoría"],
   "Search spending categories": ["Search spending categories", "搜索支出类别", "搜尋支出類別", "支出カテゴリーを検索", "Rechercher des catégories de dépenses", "Buscar categorías de gastos"],
+  "Showing {shown} of {total}": ["Showing {shown} of {total}", "显示 {shown} / {total} 条", "顯示 {shown} / {total} 筆", "{total} 件中 {shown} 件を表示中", "Affichage de {shown} sur {total}", "Mostrando {shown} de {total}"],
   "Selected day": ["Selected day", "所选日期", "所選日期", "選択した日", "Jour sélectionné", "Día seleccionado"],
   "Send": ["Send", "发送", "傳送", "送信する", "Envoyer", "Enviar"],
   "Server snapshot only. Unsent capture records are not included.": ["Server snapshot only. Unsent capture records are not included.", "仅包含服务器快照。不包含未发送的采集记录。", "僅包含伺服器快照。不包含未傳送的擷取記錄。", "サーバーのスナップショットのみ。未送信のキャプチャレコードは含まれていません。", "Instantané du serveur uniquement. Les saisies non envoyées ne sont pas incluses.", "Solo instantánea del servidor. No se incluyen los registros de captura sin enviar."],
