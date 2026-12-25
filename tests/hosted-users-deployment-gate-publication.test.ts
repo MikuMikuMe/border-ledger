@@ -42,12 +42,14 @@ function database(through = '9999', sharingChange?: (sql: string) => string, pha
 
 afterEach(() => { if (cwd) rmSync(cwd, { recursive: true, force: true }); });
 
-function run(command: string, status: number, deployed = revision, mode = 'active') {
+function run(command: string, status: number, deployed = revision, mode: string | { pulseMode?: string; ancestry?: boolean } = 'active') {
+  const pulseMode = typeof mode === 'string' ? mode : (mode.pulseMode ?? 'active');
+  const ancestry = typeof mode === 'string' ? false : (mode.ancestry ?? false);
   const result = spawnSync(process.execPath, ['--import', adapter, cli, command], {
     cwd, timeout: 10000, encoding: 'utf8',
     env: {
       SystemRoot: process.env.SystemRoot, TEMP: cwd, TMP: cwd, SOURCE_SHA: revision, DEPLOYED: deployed,
-      PULSE_BRIDGE_REVISION: revision, PULSE_MODE: mode,
+      PULSE_BRIDGE_REVISION: revision, PULSE_MODE: pulseMode, DEPLOYED_ANCESTRY: String(ancestry),
       HOSTED_USERS_ACTIVATION_SHA256: digest, CLOUDFLARE_ACCESS_CLIENT_ID: 'test', CLOUDFLARE_ACCESS_CLIENT_SECRET: 'test',
     },
   });
@@ -168,6 +170,14 @@ describe('Publication failure', () => {
   it('still blocks a mismatched backend revision', () => {
     database().close();
     run('android-publication', 1, 'c'.repeat(40));
+  });
+  it('accepts a newer descendant backend revision with a full schema', () => {
+    database().close();
+    run('android-publication', 0, 'c'.repeat(40), { ancestry: true });
+  });
+  it('blocks a newer revision that is not a descendant of the release source', () => {
+    database().close();
+    run('android-publication', 1, 'c'.repeat(40), { ancestry: false });
   });
   it('detects premature publication and reversed migrations', () => {
     expect(ordered(worker.replace(deploy, ''), steps)).toBe(false);

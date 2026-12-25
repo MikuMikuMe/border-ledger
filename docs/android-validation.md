@@ -75,7 +75,7 @@ No real CMB notification sample or source-capability evidence is available. CMB 
 
 ## Task 17 — release and verification runbook
 
-Status: **local native gate complete; normal Android releases publish automatically after app changes pass the build checks**. The F01–F18 device matrix below is optional post-release validation and does not block publication.
+Status: **local native gate complete; normal Android releases publish automatically after app changes pass the build checks**. Releases are triggered when there are unreleased app changes since the last `android-v*` tag, so app changes merged while an earlier release is still building are not lost; `workflow_dispatch` on the current main tip publishes all unreleased app changes (use this after a failed publish). The F01–F18 device matrix below is optional post-release validation and does not block publication.
 
 ### F01–F18 parity ledger
 

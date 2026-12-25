@@ -57,6 +57,28 @@ async function prepareOrActivate(command, args, target, query) {
   checkDeployment(active, target);
   requireGate(active.receipts[0].completion_sha256 === completion, 'activation_completion_conflict');
 }
+function isGitRevision(value) { return typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value); }
+function normalGitRevision(value) { return value.toLowerCase(); }
+function deployedDescendsFrom(source, deployed) {
+  if (!isGitRevision(source) || !isGitRevision(deployed)) return false;
+  const sourceSha = normalGitRevision(source);
+  const deployedSha = normalGitRevision(deployed);
+  let fetched = false;
+  try { execFileSync('git', ['fetch', '--no-tags', '--quiet', '--unshallow', 'origin', 'main'], { stdio: 'ignore' }); fetched = true; }
+  catch {
+    try { execFileSync('git', ['fetch', '--no-tags', '--quiet', 'origin', 'main'], { stdio: 'ignore' }); fetched = true; }
+    catch { return false; }
+  }
+  if (!fetched) return false;
+  let mainSha;
+  try { mainSha = execFileSync('git', ['rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim(); } catch { return false; }
+  if (!isGitRevision(mainSha)) return false;
+  try {
+    execFileSync('git', ['merge-base', '--is-ancestor', sourceSha, deployedSha], { stdio: 'ignore' });
+    execFileSync('git', ['merge-base', '--is-ancestor', deployedSha, mainSha], { stdio: 'ignore' });
+  } catch { return false; }
+  return true;
+}
 async function deployedHealth() {
   const clientId = process.env.CLOUDFLARE_ACCESS_CLIENT_ID;
   const clientSecret = process.env.CLOUDFLARE_ACCESS_CLIENT_SECRET;
@@ -88,7 +110,9 @@ export async function main(args = process.argv.slice(2)) {
     const state = await readState(query);
     checkDeployment(state, target);
     requireGate(process.env.SOURCE_SHA === target.revision, 'android_source_revision');
-    checkAndroidPublication(state, target, await deployedHealth());
+    const health = await deployedHealth();
+    const newer = health.deploymentRevision !== target.revision && deployedDescendsFrom(target.revision, health.deploymentRevision);
+    checkAndroidPublication(state, target, health, newer);
     await checkFeatureSchema(query);
   } else if (command === 'feature-schema') {
     await checkFeatureSchema(query);

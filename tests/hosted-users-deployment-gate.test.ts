@@ -89,6 +89,24 @@ describe('public Android release compatibility gate', () => {
     const { state, target } = fixture();
     expect(() => checkAndroidPublication(state, target, { ...health(), [field]: null })).toThrow('android_backend_incompatible');
   });
+  it('accepts a newer descendant deployment when ancestry is proven', () => {
+    const { state, target } = fixture();
+    expect(checkAndroidPublication(state, target, { ...health(), deploymentRevision: 'c'.repeat(40) }, true)).toBeUndefined();
+  });
+  it('blocks a mismatched revision without descendant proof', () => {
+    const { state, target } = fixture();
+    expect(() => checkAndroidPublication(state, target, { ...health(), deploymentRevision: 'c'.repeat(40) }, false)).toThrow('android_backend_incompatible');
+    expect(() => checkAndroidPublication(state, target, { ...health(), deploymentRevision: 'c'.repeat(40) })).toThrow('android_backend_incompatible');
+  });
+  it('blocks a descendant deployment that is incompatible', () => {
+    const { state, target } = fixture();
+    expect(() => checkAndroidPublication(state, target, { ...health(), deploymentRevision: 'c'.repeat(40), pulseMode: 'recovery' }, true)).toThrow('android_backend_incompatible');
+    expect(() => checkAndroidPublication(state, target, { ...health(), deploymentRevision: 'c'.repeat(40), mobileAuthConfigured: false }, true)).toThrow('android_backend_incompatible');
+  });
+  it('blocks a descendant flag with a missing deployment revision', () => {
+    const { state, target } = fixture();
+    expect(() => checkAndroidPublication(state, target, { ...health(), deploymentRevision: null }, true)).toThrow('android_backend_incompatible');
+  });
   it('gates public publication for both triggers while retaining private signed artifacts', () => {
     const workflow = readFileSync('.github/workflows/android-release.yml', 'utf8');
     const signing = workflow.split('  sign-artifact:')[1].split('  publish-release:')[0];
