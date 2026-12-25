@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {act, createElement} from 'react';
+import type React from 'react';
 import {createRoot} from 'react-dom/client';
 import {afterEach, expect, it, vi} from 'vitest';
 import {ledgerSession} from '../src/domain/api';
@@ -28,23 +29,35 @@ const search = (value: string) => act(() => {
   input.dispatchEvent(new Event('input', {bubbles: true}));
 });
 
-async function renderActivity(initial = transactions, evidence?: EvidenceScope, accounts: AppAccount[] = [], download = false, onFinish: (count: number | null) => void = () => {}) {
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = createRoot(host);
-  const api = vi.fn(async (path: string): Promise<unknown> => {
+type Download = boolean | {onFinish?: (count: number | null) => void};
+
+function activityApi(evidence?: EvidenceScope) {
+  return vi.fn(async (path: string): Promise<unknown> => {
     if (path === '/api/categories') return {categories: []};
     if (evidence && path.startsWith('/api/reports/summary?')) return report(march, today);
     throw Error('Offline');
   });
-  const onExport = vi.fn<(filter?: ExportFilter) => void>();
-  const props = {transactions, accounts, api: api as never, entry: {evidence}, onChanged: vi.fn(),
-    openPayment: vi.fn(), closePayment: vi.fn(), onExport};
-  function Host({rows, available}: {rows: Transaction[]; available: AppAccount[]}) {
-    const ledgerExport = useLedgerExport(props.api, onFinish);
+}
+
+type ActivityProps = React.ComponentProps<typeof ActivityOutlet>;
+
+function activityHost(props: ActivityProps, download: Download, onFinish?: (count: number | null) => void) {
+  return function Host({rows, available}: {rows: Transaction[]; available: AppAccount[]}) {
+    const ledgerExport = useLedgerExport(props.api, count => onFinish?.(count));
     return createElement(ActivityOutlet, {...props, transactions:rows, accounts:available,
-      cancelExport:ledgerExport.busy ? ledgerExport.cancel : undefined, onExport:download ? ledgerExport.save : onExport});
-  }
+      cancelExport:ledgerExport.busy ? ledgerExport.cancel : undefined, onExport:download ? ledgerExport.save : props.onExport});
+  };
+}
+
+async function renderActivity(initial = transactions, evidence?: EvidenceScope, accounts: AppAccount[] = [], download: Download = false) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const api = activityApi(evidence);
+  const onExport = vi.fn<(filter?: ExportFilter) => void>();
+  const onFinish = typeof download === 'object' ? download.onFinish : undefined;
+  const props: ActivityProps = {transactions: initial, accounts, api: api as never, entry: {evidence}, onChanged: async () => {}, openPayment: () => {}, closePayment: () => {}, onExport};
+  const Host = activityHost(props, download, onFinish);
   const show = (key: string, rows = initial, available = accounts) =>
     act(async () => root.render(createElement(Host, {key, rows, available})));
   await show('initial');
@@ -117,7 +130,7 @@ it('respects focus moved after CSV done and creates only one download for rapid 
   const finish = vi.fn<(count: number | null) => void>();
   let release!: (value: unknown) => void;
   const pending = new Promise<unknown>(resolve => { release = resolve; });
-  const {root, api} = await renderActivity(transactions.slice(0, 1), undefined, [], true, finish);
+  const {root, api} = await renderActivity(transactions.slice(0, 1), undefined, [], {onFinish: finish});
   try {
     search('Shop');
     act(() => document.querySelector<HTMLElement>('.transaction-tools summary')!.click());
