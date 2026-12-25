@@ -18,13 +18,31 @@ export function arm(spec){
   }
   function pickerItems(){
     const select=find('.category-picker > select');
-    if(select){
-      const choices=[...select.options].slice(1);
-      return {target:select,choices,labels:choices.map(row=>row.label)};
-    }
+    if(select)return boundedSelect(select);
+    return draftItems();
+  }
+  function boundedSelect(select){
+    const all=[...select.options].slice(1);
+    // The picker bounds rendered options to 50 (plus a disabled count line);
+    // readiness only needs every rendered row usable.
+    const choices=all.filter(row=>usableOption(row));
+    mark.renderedOptions=choices.length;
+    mark.totalOptions=all.length;
+    return {target:select,choices,labels:all.map(row=>row.label)};
+  }
+  function usableOption(row){return !row.disabled&&Boolean(row.value);}
+  function draftItems(){
     const choices=[...document.querySelectorAll('.draft-category [role=option]')]
       .filter(row=>!row.lastChild.textContent.startsWith('Create “'));
+    mark.renderedOptions=choices.length;
+    mark.boundedNote=find('.draft-category [role="status"]')?.textContent??null;
     return {target:choices[0],choices,labels:choices.map(row=>row.lastChild.textContent)};
+  }
+  function labelsMatch(labels,expected){
+    // Bounded rendering: labels are the first MAX (50) plus the count line;
+    // compare the available prefix instead of every category.
+    const n=Math.max(0,labels.length-1);
+    return JSON.stringify(labels)===JSON.stringify(expected)||JSON.stringify(labels.slice(0,n))===JSON.stringify(expected.slice(0,n));
   }
   function pickerReady(){
     const field=find(selector);
@@ -33,7 +51,7 @@ export function arm(spec){
     const {target,choices,labels}=pickerItems();
     mark.rows=labels;
     mark.focused=true;
-    return visible(target)&&choices.every(row=>!row.disabled)&&JSON.stringify(labels)===JSON.stringify(expected);
+    return visible(target)&&choices.every(row=>!row.disabled)&&labelsMatch(labels,expected);
   }
   function current(){
     return find('.nav-item[aria-current] span')?.textContent===route;

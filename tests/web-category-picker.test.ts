@@ -3,6 +3,8 @@ import {describe,it,expect,vi} from 'vitest';
 import {act,createElement} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CategoryPicker} from '../src/components/CategoryPicker';
+import {DraftCategory} from '../src/components/DraftCategory';
+import {useCategoryPicker} from '../src/components/useCategoryPicker';
 (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
 describe('category picker',()=>{
  it('keeps authorized rows on a dropped reopen and never shares them with another session',async()=>{
@@ -62,6 +64,63 @@ describe('category picker',()=>{
   await act(async()=>el.querySelector('button')!.click());
   expect(api).toHaveBeenCalledWith('/api/categories',expect.objectContaining({method:'POST',body:JSON.stringify({name:'Coffee'})}));
   expect(onChange).toHaveBeenCalledWith('Coffee');act(()=>root.unmount());el.remove();
+ });
+
+ it('bounds the 500-category picker to the first 50 rendered results and shows the total',async()=>{
+  const categories=Array.from({length:500},(_,i)=>({name:'Category '+String(i).padStart(3,'0'),archived:false}));
+  const api=vi.fn(async()=>({categories,treeVersion:'v1'}));
+  const onChange=vi.fn(),el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+  try{
+   await act(async()=>root.render(createElement(CategoryPicker,{api:api as never,value:'Category 499',onChange,disabled:false})));
+   const select=el.querySelector<HTMLSelectElement>('select')!;
+   expect(select.value).toBe('Category 499');
+   // placeholder + selected + first 50 visible options, not all 500 rows
+   expect(select.querySelectorAll('option')).toHaveLength(52);
+   expect(el.querySelector('option[value="Category 499"]')).toBeTruthy();
+   expect(el.textContent).toContain('Showing 50 of 500');
+   const input=el.querySelector<HTMLInputElement>('input[aria-label="Search categories"]')!;
+   setInput(input,'Category');
+   const buttons=el.querySelectorAll('.category-picker-results-list button');
+   expect(buttons).toHaveLength(51);
+   expect(buttons[0].textContent).toContain('Category 000');
+   expect(el.textContent).toContain('Showing 50 of 500');
+   // Search still narrows over all 500 rows; only rendering is bounded.
+   setInput(input,'Category 499');
+   expect(el.querySelectorAll('.category-picker-results-list button')).toHaveLength(1);
+   expect(el.textContent).not.toContain('Showing 50 of 500');
+   const enter=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
+   act(()=>{input.dispatchEvent(enter);});
+   expect(onChange).toHaveBeenCalledWith('Category 499');
+   // Quick create still appears when there is no exact match.
+   setInput(input,'Category 999');
+   expect([...el.querySelectorAll('.category-picker-results-list button')].some(b=>b.textContent?.includes('Create “Category 999”'))).toBe(true);
+   expect(api).toHaveBeenCalledTimes(1);
+  }finally{act(()=>root.unmount());el.remove();}
+ });
+
+ it('bounds the draft category combobox to the first 50 rendered options and shows the total',async()=>{
+  // Direct DraftCategory coverage: the manual draft combobox (not the <select> picker).
+  const onChange=vi.fn();
+  function Harness(){const picker=useCategoryPicker(api as never,'',onChange);return createElement(DraftCategory,{api:api as never,value:'',picker,disabled:false,merchant:'',amountLabel:''});}
+  const categories=Array.from({length:500},(_,i)=>({name:'Category '+String(i).padStart(3,'0'),archived:false}));
+  const api=vi.fn(async()=>({categories,treeVersion:'v1'}));
+  const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
+  try{
+   await act(async()=>root.render(createElement(Harness)));
+   const input=el.querySelector<HTMLInputElement>('.draft-category input')!;
+   act(()=>input.focus());
+   setInput(input,'Category');
+   expect(el.querySelectorAll('.category-matches [role=option]')).toHaveLength(50);
+   expect(el.textContent).toContain('Showing 50 of 500');
+   expect(el.querySelector('.category-results > .category-create')?.textContent).toContain('Create “Category”');
+   setInput(input,'Category 499');
+   const opts=[...el.querySelectorAll('.category-matches [role=option]')];
+   expect(opts).toHaveLength(1);expect(opts[0].textContent).toContain('Category 499');
+   act(()=>{input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));});
+   act(()=>{input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));});
+   act(()=>{input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));});
+   expect(onChange).toHaveBeenCalledWith('Category 499');
+  }finally{act(()=>root.unmount());el.remove();}
  });
 
  it('keeps the current selection visible when filtering unrelated categories',async()=>{

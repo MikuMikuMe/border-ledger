@@ -254,19 +254,36 @@ describe('transaction category selection',()=>{
    expect(onChange).not.toHaveBeenCalled();
   }finally{act(()=>tree.unmount());}
  });
- it('windows 240 categories in one list and selects a late breadcrumb from search with the keyboard open',async()=>{
+ it('bounds 240 categories to 50 rows in one windowed list and selects a late breadcrumb from search with the keyboard open',async()=>{
   const categories=Array.from({length:240},(_,i)=>({name:'Category '+String(i).padStart(3,'0'),archived:false}));
   const service={...api,readCategories:vi.fn(async()=>JSON.stringify({categories}))},onChange=vi.fn();
   let tree:any;await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},React.createElement(CategoryPicker,{dark:false,value:'',disabled:false,onChange})));});
   act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
   const list=tree.root.findByType('FlatList');
-  expect(list.props.data).toHaveLength(240);expect(list.props.initialNumToRender).toBe(6);
+  expect(list.props.data).toHaveLength(50);expect(list.props.initialNumToRender).toBe(6);
+  expect(tree.root.findAllByType('Text').map((n:any)=>n.children.join(''))).toContain('Showing 50 of 240');
   expect(list.props.keyboardShouldPersistTaps).toBe('handled');
   expect(tree.root.findAll((n:any)=>n.type==='Pressable'&&n.props.accessibilityRole==='radio')).toHaveLength(6);
   act(()=>tree.root.findByProps({accessibilityLabel:'Search or add a category'}).props.onChangeText('Category 239'));
   act(()=>tree.root.findByProps({accessibilityLabel:'Category 239'}).props.onPress());
   expect(onChange).toHaveBeenCalledWith('Category 239');expect(service.readCategories).toHaveBeenCalledOnce();
   act(()=>tree.unmount());
+ });
+ it('bounds the 500-category search list to 50 rows, keeps the selected row and shows the total',async()=>{
+  const categories=Array.from({length:500},(_,i)=>({name:'Category '+String(i).padStart(3,'0'),archived:false}));
+  const service={...api,readCategories:vi.fn(async()=>JSON.stringify({categories}))},onChange=vi.fn();
+  let tree:any;await act(async()=>{tree=create(React.createElement(CategoryServicesContext.Provider,{value:service},React.createElement(CategoryPicker,{dark:false,value:'Category 499',disabled:false,onChange})));});
+  try{
+   act(()=>tree.root.findByProps({accessibilityLabel:'Choose category'}).props.onPress());
+   const list=()=>tree.root.findByType('FlatList');
+   expect(list().props.data).toHaveLength(50);
+   expect(list().props.data.map((r:any)=>r.category.name)).toContain('Category 499');
+   expect(tree.root.findAllByType('Text').map((n:any)=>n.children.join(''))).toContain('Showing 50 of 500');
+   act(()=>tree.root.findByProps({accessibilityLabel:'Search or add a category'}).props.onChangeText('Category 499'));
+   expect(list().props.data).toHaveLength(1);
+   act(()=>tree.root.findByProps({accessibilityLabel:'Category 499'}).props.onPress());
+   expect(onChange).toHaveBeenCalledWith('Category 499');
+  }finally{act(()=>tree.unmount());}
  });
  it('retains a removed value, ranks active merchant matches ahead of recent use and excludes archived history',async()=>{
   const history=[['Food',' Metro ','2026-01-01'],['Rent','Landlord','2026-09-01'],['Old','Metro','2026-12-01']].map(([category,merchant,occurredAt])=>({category,merchant,occurredAt}));
