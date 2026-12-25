@@ -107,7 +107,7 @@ The `border-ledger` Worker uses Wrangler's `production` environment and the exis
 
 The public welcome page stays outside Access. Protect the workspace, mobile authorization and financial/authentication APIs. Plaid's webhook is the intended public bypass; signature verification and edge rate limiting remain required.
 
-The main-only Worker workflow validates credentials, applies versioned production migrations, deploys the existing Worker, and checks health, Access, and Android App Links. The Android workflow runs native checks, signs builds, and publishes releases when app files change on `main`. [Worker deployment](.github/workflows/deploy.yml) · [Android releases](.github/workflows/android-release.yml)
+The main-only Worker workflow validates credentials, applies versioned production migrations, deploys the existing Worker, and checks health, Access, and Android App Links. The Android workflow runs native checks, signs builds, and publishes releases when app files are unreleased since the last published Android release on `main`. [Worker deployment](.github/workflows/deploy.yml) · [Android releases](.github/workflows/android-release.yml)
 
 For Worker updates, apply migrations in sequence and retain the `global_fetch_strictly_public` compatibility flag. [Wealth rollout instructions](docs/features/wealth.md)
 

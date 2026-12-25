@@ -2,6 +2,11 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveNextAndroidReleaseVersion } from './resolve-android-release-version.mjs';
+
+export function latestPublishedTag(tags) {
+  return resolveNextAndroidReleaseVersion(tags, 1).previousTagName || '';
+}
 
 const APP_SOURCE_PATH = /^(?:android\/|mobile\/|shared\/|src\/|contracts\/|index\.html$|tsconfig\.json$|vite\.config\.ts$|vitest\.config\.ts$|public\/)/;
 const FRONTEND_BUILD_SCRIPTS = new Set(['build']);
@@ -136,11 +141,21 @@ if (fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
       changedPaths = ['android/initial-commit'];
     } else {
       if (!/^[0-9a-f]{40}$/i.test(baseSha)) throw new Error('A full BASE_SHA is required to detect app changes.');
-      changedPaths = execFileSync('git', ['diff', '--name-only', baseSha, headSha], { encoding: 'utf8' })
+      let baseline = baseSha;
+      const tags = execFileSync('git', ['tag', '--list', 'android-v*'], { encoding: 'utf8' })
         .split(/\r?\n/)
         .filter(Boolean);
-      packageBefore = readGitFile(baseSha, 'package.json');
-      packageLockBefore = readGitFile(baseSha, 'package-lock.json');
+      const publishedTag = latestPublishedTag(tags);
+      if (publishedTag) {
+        let isAncestor = false;
+        try { execFileSync('git', ['merge-base', '--is-ancestor', publishedTag, headSha], { stdio: 'ignore' }); isAncestor = true; } catch { isAncestor = false; }
+        if (isAncestor) baseline = publishedTag;
+      }
+      changedPaths = execFileSync('git', ['diff', '--name-only', baseline, headSha], { encoding: 'utf8' })
+        .split(/\r?\n/)
+        .filter(Boolean);
+      packageBefore = readGitFile(baseline, 'package.json');
+      packageLockBefore = readGitFile(baseline, 'package-lock.json');
     }
   }
 

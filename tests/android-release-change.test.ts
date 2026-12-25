@@ -1,5 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { shouldPublishAndroidRelease } from '../scripts/detect-android-release-change.mjs';
 
@@ -214,5 +216,50 @@ describe('Android release change detector', () => {
       eventName: 'push',
       changedPaths: [],
     })).toBe(false);
+  });
+
+  function detectorRun(tagAt: 'A' | 'B') {
+    const dir = mkdtempSync(join(tmpdir(), 'android-release-detect-'));
+    try {
+      const git = (args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).toString().trim();
+      git(['init', '-q']);
+      git(['config', 'user.email', 'test@example.com']);
+      git(['config', 'user.name', 'Test']);
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      const pkg = (jose: string) => JSON.stringify({ dependencies: { jose } }, null, 2) + '\n';
+      writeFileSync(join(dir, 'package.json'), pkg('6.2.11'));
+      writeFileSync(join(dir, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}');
+      writeFileSync(join(dir, 'src/App.tsx'), 'export default function App() { return null; }\n');
+      const commit = (message: string) => {
+        git(['add', '-A']);
+        execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', message], { cwd: dir });
+        return git(['rev-parse', 'HEAD']);
+      };
+      commit('A');
+      if (tagAt === 'A') git(['tag', 'android-v0.2.48']);
+      writeFileSync(join(dir, 'src/App.tsx'), 'export default function App() { return <div/>; }\n');
+      const base = commit('B');
+      if (tagAt === 'B') git(['tag', 'android-v0.2.49']);
+      writeFileSync(join(dir, 'package.json'), pkg('6.2.12'));
+      const head = commit('C');
+      const script = resolve(process.cwd(), 'scripts/detect-android-release-change.mjs');
+      const result = spawnSync(process.execPath, [script], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...process.env, EVENT_NAME: 'push', BASE_SHA: base, HEAD_SHA: head, GITHUB_OUTPUT: '' },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('releases unreleased app changes on a later backend-only push', () => {
+    expect(detectorRun('A')).toBe('app_changed=true\n');
+  });
+
+  it('skips a backend-only push when the latest tag already contains all app changes', () => {
+    expect(detectorRun('B')).toBe('app_changed=false\n');
   });
 });

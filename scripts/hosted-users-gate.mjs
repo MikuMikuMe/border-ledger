@@ -231,8 +231,7 @@ export function checkMigrationWriter(state, health, bridgeRevision) {
   checkWriterMode(state, health, bridgeRevision);
 }
 
-export function checkAndroidPublication(state, target, health) {
+export function checkAndroidPublication(state, target, health, deployedIsDescendant = false) {
   checkDeployment(state, target);
-  requireGate(compatibleBackend(health) && health.pulseMode === 'active'
-    && health.deploymentRevision === target.revision, 'android_backend_incompatible');
+  requireGate(compatibleBackend(health) && health.pulseMode === 'active' && (health.deploymentRevision === target.revision || (deployedIsDescendant === true && hasDeploymentRevision(health))), 'android_backend_incompatible');
 }
