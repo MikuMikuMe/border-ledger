@@ -35,6 +35,10 @@ const labels={
   noLoadedMatches:['No matches in the records loaded so far.','已加载的记录中没有匹配项。','已載入的記錄中沒有相符項目。','読み込み済みの記録に一致するものはありません。','Aucun résultat dans les écritures déjà chargées.','No hay coincidencias en los registros cargados hasta ahora.'],
   pageFailed:['Could not load more records. Select Load more to try again.','加载失败。请选择“加载更多”重试。','載入失敗。請選擇「載入更多」重試。','読み込めませんでした。「さらに読み込む」で再試行してください。','Chargement impossible. Sélectionnez « Afficher plus » pour réessayer.','No se pudieron cargar más registros. Selecciona «Cargar más» para volver a intentarlo.'],
   more:['Load more','加载更多','載入更多','さらに読み込む','Afficher plus','Cargar más'],
+  moreExist:['More matching records exist than are shown.','还有更多符合条件的记录未显示。','還有更多符合條件的記錄未顯示。','表示より一致する記録がさらにあります。','D’autres écritures correspondantes ne sont pas affichées.','Hay más registros coincidentes de los que se muestran.'],
+  allShown:['All matching records are shown.','所有符合条件的记录均已显示。','所有符合條件的記錄均已顯示。','一致する記録はすべて表示されています。','Toutes les écritures correspondantes sont affichées.','Se muestran todos los registros coincidentes.'],
+  shown:['{count} records shown','已显示 {count} 条记录','已顯示 {count} 筆記錄','{count} 件の記録を表示中','{count} écritures affichées','{count} registros mostrados'],
+  shownOne:['{count} record shown','已显示 {count} 条记录','已顯示 {count} 筆記錄','{count} 件の記録を表示中','{count} écriture affichée','{count} registro mostrado'],
   fewer:['Show fewer','收起','收起','表示を減らす','Afficher moins','Mostrar menos'],
   stale:['This selection changed. Return to the chart and select it again.','所选内容已更新，请返回图表重新选择。','所選內容已更新，請返回圖表重新選擇。','選択内容が変わりました。グラフで再度選択してください。','La sélection a changé. Sélectionnez-la à nouveau dans le graphique.','La selección cambió. Vuelve a seleccionarla en el gráfico.'],
 } satisfies Record<string,CatalogRow>;

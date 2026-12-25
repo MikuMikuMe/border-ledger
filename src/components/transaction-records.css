@@ -2,6 +2,7 @@
 .activity-records { margin-block: 1rem 2rem; }
 .transaction-entry .filter-search { border-color: var(--deep-rule); }
 .activity-record-count, .ledger-review-count { margin: 0 0 .75rem; color: var(--muted); font-size: .875rem; }
+.activity-record-completeness { margin: -.35rem 0 .75rem; color: var(--muted); font-size: .875rem; }
 .activity-record-empty { border-block-start: 1px solid var(--rule); padding-block: 1rem; }
 .activity-record-empty p { margin: .35rem 0 0; color: var(--muted); }
 .activity-record-table { width: 100%; border-collapse: collapse; text-align: start; }

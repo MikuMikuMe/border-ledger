@@ -289,8 +289,8 @@ function settlePendingFocus({pending,busy,failed,canLoad,clear}:{
   clear(undefined);
 }
 
-function ActivityFooter({failed,unavailableText,canLoad,busy,moreText,onLoad}:{
-  failed:boolean;unavailableText:string;canLoad:boolean;busy:boolean;moreText:string;onLoad():void;
+function ActivityFooter({failed,canLoad,busy,moreText,onLoad}:{
+  failed:boolean;canLoad:boolean;busy:boolean;moreText:string;onLoad():void;
 }){
   const [pending,setPending]=useState<ReturnType<typeof pageFocus>>();
   useLayoutEffect(()=>{
@@ -302,7 +302,6 @@ function ActivityFooter({failed,unavailableText,canLoad,busy,moreText,onLoad}:{
     onLoad();
   }
   return <>
-    {failed&&<p role="alert">{unavailableText}</p>}
     {(canLoad||pending)&&<button type="button" className="text-button" aria-disabled={busy} onClick={event=>load(event.currentTarget)}>{moreText}</button>}
   </>;
 }
@@ -337,6 +336,14 @@ function PageRecords({status='ready',entry,...records}:Pick<Props,'status'>&Comp
   return <p role="status">{text(status==='loading'?'loading':'notLoaded')}</p>;
 }
 
+function pageFailedText(failed:boolean,text:(name:'pageFailed')=>string){
+  return failed?text('pageFailed'):undefined;
+}
+
+function activityViewKey(entry:Props['entry'],filters:Filters){
+  return JSON.stringify([entry.evidence?.selection,entry.evidence?.day,filters.query,filters.currency,filters.category,filters.status,filters.source,filters.accountId,filters.dateRange??null]);
+}
+
 function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onExport,cancelExport,api,onChanged,entry,openPayment,closePayment}:Props&{scope:ActivityRows;refreshScope?:()=>Promise<void>}) {
   const {t,language}=useWebLanguage(),text=activityCopy(language);
   const [deleted,setDeleted]=useState(false);
@@ -362,8 +369,8 @@ function ActivityPage({status,scope,refreshScope,onAsk,accounts,transactions,onE
         ask={paymentId?undefined:ask} showDeleted={()=>setDeleted(true)}/>
       <PageNotice notice={notice} deletedPayment={deletedPayment} onUndo={payment=>void undoDelete({payment,api,onChanged,refreshScope,showNotice,clear:setDeletedPayment})}/>
       {selectedTransaction===null&&<p role="alert">{text('stale')}</p>}
-      <PageRecords status={status} entry={entry} hasMore={pages.hasMore} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen} viewKey={JSON.stringify([entry.evidence?.selection,entry.evidence?.day,filters.query,filters.currency,filters.category,filters.status,filters.source,filters.accountId,filters.dateRange??null])}/>
-      <ActivityFooter failed={pages.failed && canLoad} unavailableText={text('pageFailed')} canLoad={canLoad} busy={pages.busy} moreText={text('more')} onLoad={()=>void pages.load()}/>
+      <PageRecords status={status} entry={entry} hasMore={pages.hasMore} failedText={pageFailedText(pages.failed&&canLoad,text)} icons={icons} transactions={filtered} rows={rows} onOpen={onOpen} viewKey={activityViewKey(entry,filters)}/>
+      <ActivityFooter failed={pages.failed && canLoad} canLoad={canLoad} busy={pages.busy} moreText={text('more')} onLoad={()=>void pages.load()}/>
     </section>
     <ActivityDialogs notice={notice} deleted={deleted} api={api} onChanged={onChanged} onRestored={async()=>{await onChanged();showNotice('restoredDone');await refreshScope?.();}} closeDeleted={()=>setDeleted(false)}
       selectedTransaction={selectedTransaction} accounts={accounts} closePayment={closePayment} ask={ask}/>

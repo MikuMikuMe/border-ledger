@@ -9,6 +9,9 @@ import {ActivityOutlet} from '../src/ActivityOutlet';
 import type {Transaction} from '../src/domain/types';
 import {useLedgerExport, type ExportFilter} from '../src/ledger-export';
 import type {AppAccount} from '../src/workspace-records';
+import {translatePlural} from '../shared/i18n';
+import type {Locale} from '../shared/i18n/locales';
+import {ActivityRecords} from '../src/components/TransactionRecords';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const transactions: Transaction[] = Array.from({length: 500}, (_, i) => ({
@@ -25,7 +28,7 @@ const search = (value: string) => act(() => {
   input.dispatchEvent(new Event('input', {bubbles: true}));
 });
 
-async function renderActivity(initial = transactions, evidence?: EvidenceScope, accounts: AppAccount[] = [], download = false) {
+async function renderActivity(initial = transactions, evidence?: EvidenceScope, accounts: AppAccount[] = [], download = false, onFinish: (count: number | null) => void = () => {}) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -38,7 +41,7 @@ async function renderActivity(initial = transactions, evidence?: EvidenceScope, 
   const props = {transactions, accounts, api: api as never, entry: {evidence}, onChanged: vi.fn(),
     openPayment: vi.fn(), closePayment: vi.fn(), onExport};
   function Host({rows, available}: {rows: Transaction[]; available: AppAccount[]}) {
-    const ledgerExport = useLedgerExport(props.api, () => {});
+    const ledgerExport = useLedgerExport(props.api, onFinish);
     return createElement(ActivityOutlet, {...props, transactions:rows, accounts:available,
       cancelExport:ledgerExport.busy ? ledgerExport.cancel : undefined, onExport:download ? ledgerExport.save : onExport});
   }
@@ -48,6 +51,102 @@ async function renderActivity(initial = transactions, evidence?: EvidenceScope, 
   return {show, api, onExport, root};
 }
 afterEach(() => document.body.replaceChildren());
+
+const recordStatus = (status: string) => [...document.querySelectorAll(`.activity-record-completeness[data-completeness="${status}"]`)];
+const incomplete = () => recordStatus('incomplete');
+const exhausted = () => recordStatus('exhausted');
+
+async function renderRecords({transactions: rows, hasMore = false, failed = false}: {
+  transactions: Transaction[]; hasMore?: boolean; failed?: boolean;
+}) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(createElement(ActivityRecords, {
+    transactions: rows, hasMore, onOpen: vi.fn(),
+    failedText: failed ? 'Could not load more records. Select Load more to try again.' : undefined,
+  })));
+  const html = host.innerHTML;
+  act(() => root.unmount());
+  host.remove();
+  document.body.innerHTML = html;
+  return html;
+}
+
+it('keeps an incomplete 500-cap list distinct from an exhausted one', async () => {
+  await renderRecords({transactions, hasMore: true});
+  expect(incomplete()).toHaveLength(1);
+  expect(incomplete()[0].textContent).toContain('500 records shown');
+  expect(incomplete()[0].textContent).toContain('More matching records exist than are shown.');
+  expect(exhausted()).toHaveLength(0);
+});
+
+it('keeps a failed page distinct from both incomplete and exhausted with the existing load control', async () => {
+  await renderRecords({transactions, hasMore: true, failed: true});
+  expect(incomplete()).toHaveLength(1);
+  expect(document.body.textContent).toContain('Could not load more records. Select Load more to try again.');
+  expect(exhausted()).toHaveLength(0);
+});
+
+it('marks every matching record as exhausted once the final page is loaded', async () => {
+  await renderRecords({transactions, hasMore: false});
+  expect(exhausted()).toHaveLength(1);
+  expect(exhausted()[0].textContent).toContain('500 records shown');
+  expect(exhausted()[0].textContent).toContain('All matching records are shown.');
+  expect(incomplete()).toHaveLength(0);
+});
+
+it('does not call an incomplete empty search exhausted', async () => {
+  await renderRecords({transactions: [], hasMore: true});
+  expect(incomplete()).toHaveLength(1);
+  expect(document.querySelector('.activity-record-count')?.textContent).toBe('No matches in the records loaded so far.');
+  expect(document.body.textContent).not.toContain('No records match that filter.');
+});
+
+it('respects focus moved after CSV done and creates only one download for rapid presses', async () => {
+  const created = vi.fn(() => 'blob:local');
+  const downloads: string[] = [];
+  vi.stubGlobal('URL', class extends URL {static createObjectURL = created; static revokeObjectURL = vi.fn();});
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+  const finish = vi.fn<(count: number | null) => void>();
+  let release!: (value: unknown) => void;
+  const pending = new Promise<unknown>(resolve => { release = resolve; });
+  const {root, api} = await renderActivity(transactions.slice(0, 1), undefined, [], true, finish);
+  try {
+    search('Shop');
+    act(() => document.querySelector<HTMLElement>('.transaction-tools summary')!.click());
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/categories') return {categories: []};
+      if (path.includes('offset=')) return pending;
+      throw Error(path);
+    });
+    const trigger = button('Export filtered records')!;
+    const ledger = button('Export ledger')!;
+    trigger.focus();
+    act(() => trigger.click());
+    act(() => ledger.click());
+    act(() => trigger.click());
+    const input = document.querySelector('input')!;
+    input.focus();
+    const row = {...transactions[0], account_id: 'bank', amount_minor: -100};
+    await act(async () => release({transactions: [row]}));
+    expect(api.mock.calls.filter(([path]) => path.includes('offset=')).length).toBe(1);
+    expect(created).toHaveBeenCalledOnce();
+    expect(downloads).toEqual(['border-ledger.csv']);
+    expect(document.activeElement).toBe(input);
+    expect(finish).toHaveBeenCalledWith(1);
+  } finally { act(() => root.unmount()); click.mockRestore(); vi.unstubAllGlobals(); }
+});
+
+const exportForms = {
+  one: 'CSV export prepared for {count} ledger record.',
+  other: 'CSV export prepared for {count} ledger records.',
+} as const;
+it.each(['en', 'zh-Hans', 'zh-Hant', 'ja', 'fr', 'es'] as Locale[])('confirms a single-record export in the singular in %s', locale => {
+  expect(translatePlural(locale, exportForms, 1)).not.toBe(translatePlural(locale, exportForms, 2));
+  expect(translatePlural(locale, exportForms, 1)).toContain('1');
+  if (locale === 'en') expect(translatePlural(locale, exportForms, 1)).toBe('CSV export prepared for 1 ledger record.');
+});
 
 it.each(['cancel', 'failure', 'moved', 'cleared'])('keeps export focus and blocks duplicate requests on %s', async outcome => {
   const {root, api} = await renderActivity(transactions, undefined, [], true);
