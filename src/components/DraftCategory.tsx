@@ -179,16 +179,20 @@ function ResultOption({menu,option,i,busy}:{menu:Menu;option:Option;i:number;bus
   </button>;
 }
 
-function ResultOptions({menu,busy,total}:{menu:Menu;busy:boolean;total:number}){
-  const {t}=useWebLanguage();
+function ResultOptions({menu,busy}:{menu:Menu;busy:boolean}){
   const rows=menu.options.map((option,i)=><ResultOption key={option.name} {...{menu,option,i,busy}}/>);
   const create=menu.options.at(-1)?.create?rows.pop():null;
-  const shown=rows.length;
   return <>
     <div className="category-matches">{rows}</div>
-    {total>shown?<p role="status">{t('Showing {shown} of {total}',{shown,total})}</p>:null}
     {create}
   </>;
+}
+
+function ResultCountNote({menu,total}:{menu:Menu;total:number}){
+  const {t}=useWebLanguage();
+  const shown=menu.options.filter(option=>!option.create).length;
+  if(total<=shown)return null;
+  return <p role="status">{t('Showing {shown} of {total}',{shown,total})}</p>;
 }
 
 function CategoryResults({menu,picker,busy,suggested}:{menu:Menu;picker:Picker;busy:boolean;suggested?:string|null}){
@@ -197,8 +201,9 @@ function CategoryResults({menu,picker,busy,suggested}:{menu:Menu;picker:Picker;b
   const hint=menu.open||menu.typed?null:options.find(option=>option.name===suggested);
   return <>
     <div id={id+'-list'} role="listbox" aria-label={t('Category')} className="category-results" hidden={!expanded}>
-      {expanded&&<ResultOptions menu={menu} busy={busy} total={picker.matches.length}/>}
+      {expanded&&<ResultOptions menu={menu} busy={busy}/>}
     </div>
+    {expanded&&<ResultCountNote menu={menu} total={picker.matches.length}/>}
     {hint&&<button type="button" className="text-button" onClick={()=>void select(hint)}>{hint.label}</button>}
   </>;
 }

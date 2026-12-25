@@ -7,6 +7,7 @@ const css=(name:string)=>readFileSync(new URL('../src/'+name,import.meta.url),'u
 it.each([
   ['components/ask-ledger.css',/\.ask-reason \{ display:grid; justify-items:start;/],
   ['styles.css',/\.account-select select, \.budget-page select \{ appearance: none;.*var\(--select-chevron\)/],
+  ['styles.css',/\.landing-snapshot \.activity-record-count,\s*\.landing-snapshot \.activity-record-completeness \{ display: none; \}/],
   ['components/statement-import.css',/\.account-select select \{[^}]*background-color:/],
   ['components/pulse-preferences.css',/\.preference-puzzles \{ padding-block: var\(--space-section\)/],
   ['accounts.css',/:is\(\.pulse-preferences,\.language-setting,\.settings-layout\) \{max-width:54rem\}/],

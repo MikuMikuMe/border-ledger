@@ -33,7 +33,7 @@ function PickerOptions({picker,value}:{picker:Picker;value:string}){
     <option value="">{t("Select a category")}</option>
     {currentIsFiltered?<option value={value}>{selectedLabel}</option>:null}
     {visible.map(row=><option key={row.category.name} value={row.category.name}>{pathLabel(row)}</option>)}
-    {matches.length>visible.length?<option value="" disabled aria-hidden="true">{t('Showing {shown} of {total}',{shown:visible.length,total:matches.length})}</option>:null}
+    {matches.length>visible.length?<option value="" disabled>{t('Showing {shown} of {total}',{shown:visible.length,total:matches.length})}</option>:null}
   </>;
 }
 
@@ -58,11 +58,13 @@ function PickerSearch({picker,value,onChange,unavailable}:Pick<CategoryPickerPro
   return <div className="category-picker-search">
     <label htmlFor={searchId}>{t("Search categories or add a new name")}<input id={searchId} role="combobox" aria-label={t("Search categories")} aria-autocomplete="list" aria-controls={listId} aria-expanded={Boolean(createName)} maxLength={80} value={search} disabled={unavailable} onChange={event=>setSearch(event.target.value)}
       onKeyDown={selectMatch} /></label>
-    {createName?<div id={listId} role="listbox" aria-label={t("Category")} className="category-picker-results-list">
-     {visible.map(row=><button key={row.category.name} type="button" role="option" aria-selected={row.category.name===value} disabled={unavailable} onMouseDown={event=>event.preventDefault()} onClick={()=>onChange(row.category.name)}><CategoryTile category={row.category}/>{pathLabel(row)}</button>)}
+    {createName?<>
+     <div id={listId} role="listbox" aria-label={t("Category")} className="category-picker-results-list">
+      {visible.map(row=><button key={row.category.name} type="button" role="option" aria-selected={row.category.name===value} disabled={unavailable} onMouseDown={event=>event.preventDefault()} onClick={()=>onChange(row.category.name)}><CategoryTile category={row.category}/>{pathLabel(row)}</button>)}
+      {!exists?<button type="button" role="option" aria-selected="false" className="outline-button" disabled={unavailable} onClick={()=>{void create();}}><CategoryTile category={{name:createName}}/>{draftCopy(language,'create')} “{createName}”</button>:null}
+     </div>
      <CategoryCountNote shown={visible.length} total={matches.length}/>
-     {!exists?<button type="button" role="option" aria-selected="false" className="outline-button" disabled={unavailable} onClick={()=>{void create();}}><CategoryTile category={{name:createName}}/>{draftCopy(language,'create')} “{createName}”</button>:null}
-    </div>:null}
+    </>:null}
     {createName&&exists?<p>{t("Select the existing category above.")}</p>:null}
   </div>;
 }

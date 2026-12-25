@@ -301,7 +301,8 @@ h2 { margin-bottom: 0; font: var(--type-section); letter-spacing: -.015em; }
 .landing-expand-icon.is-collapsed { transform: rotate(180deg); }
 .landing-activity-summary { margin: 10px 0 0; color: var(--muted); font-size: .875rem; }
 .landing-snapshot .activity-records { margin: 0; }
-.landing-snapshot .activity-record-count { display: none; }
+.landing-snapshot .activity-record-count,
+.landing-snapshot .activity-record-completeness { display: none; }
 .landing-snapshot .activity-record-table { margin-top: 4px; }
 .landing-snapshot .activity-record { cursor: pointer; }
 .landing-sample-note { color: var(--review); font-size: .875rem; }
