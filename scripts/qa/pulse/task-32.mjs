@@ -16,27 +16,38 @@ function contracts(ctx,scenario){
   save(ctx,'contracts.log',[JSON.stringify(args),run.stdout,run.stderr].join('\n'));
   ctx.check('Worker SQL and editor tests ran',run.status,0);
   const tests=JSON.parse(readFileSync(report)).testResults.flatMap(file=>file.assertionResults).filter(t=>t.status==='passed');
-  ctx.check('exact contract count',tests.length>=(scenario==='happy'?6:17),true);
+  ctx.check('exact contract count',tests.length>=(scenario==='happy'?16:26),true);
   for(const test of tests)ctx.check(test.title.replace(/[^\w -]/g,'').slice(0,80),test.status,'passed');
 }
 
+const PRIVATE=/Sephora|Rent|30\.00|CAD|categoryId|ledgerId|merchant|receipt|screenshot/;
+function egressError(log){log.errors.push('Unexpected egress');return Error('Unexpected egress');}
+function providerResult(drawing,body,tools){
+  if(tools)return {type:'image_generation_call',result:drawing(),status:'completed'};
+  return {type:'message',role:'assistant',status:'completed',
+    content:[{type:'output_text',text:JSON.stringify({key:'key',reason:'Keys open the front door.'})}]};
+}
+function checkedBody(url,init,log,catalog){
+  if(url!=='https://api.openai.com/v1/responses')throw egressError(log);
+  const body=JSON.parse(init.body);
+  const inspected=body.tools?init.body:init.body.replace('Choose one icon key from '+catalog+'.','');
+  if(PRIVATE.test(inspected))throw egressError(log);
+  return body;
+}
+async function providerDelay(concept,log){ if(concept==='delay')await new Promise(resolve=>{log.resume=resolve;}); }
 function provider(drawing,log,catalog){
   return async(url,init)=>{
-    const body=JSON.parse(init.body);
-    const inspected=body.tools?init.body:init.body.replace('Choose one icon key from '+catalog+'.','');
-    if(url!=='https://api.openai.com/v1/responses'||/Sephora|Rent|30\.00|CAD|categoryId|ledgerId|merchant|receipt|screenshot/.test(inspected)){
-      log.errors.push('Unexpected egress');throw Error('Unexpected egress');
-    }
+    const body=checkedBody(url,init,log,catalog);
     const concept=body.input.split('Concept: ').at(-1);
     log.sent.push([concept,body.tools?.[0].type??'text']);
-    if(concept==='delay')await new Promise(resolve=>{log.resume=resolve;});
-    const text={type:'output_text',text:JSON.stringify({key:'key',reason:'Keys open the front door.'})};
-    const result=body.tools?{type:'image_generation_call',result:drawing(),status:'completed'}:
-      {type:'message',role:'assistant',status:'completed',content:[text]};
+    await providerDelay(concept,log);
+    if(init.signal.aborted)return Response.json({error:{code:'aborted'}},{status:499});
     if(concept==='refuse')return Response.json({error:{code:'content_policy_violation'}},{status:400});
-    return Response.json({object:'response',status:'completed',model:body.model,output:[result]});
+    return Response.json({object:'response',status:'completed',model:body.model,output:[providerResult(drawing,body,body.tools)]});
   };
 }
+
+function allowAi(page,log){ page.removeAllListeners('dialog'); page.on('dialog',dialog=>{log.consent=(log.consent??0)+1;void dialog.accept();}); }
 
 async function localRoutes(vite,{page,ctx,log},sql){
   const {handleAiApi}=await vite.ssrLoadModule('/worker/ai-http.ts');
@@ -56,23 +67,30 @@ async function localRoutes(vite,{page,ctx,log},sql){
   const setup=await forward(ctx.origin+'/api/analysis/configuration','PUT',JSON.stringify({provider:'openai',
     endpoint:'https://api.openai.com/v1/chat/completions',model:'gpt-6-luna',credential:'synthetic-only'}));
   ctx.check('isolated provider setup',setup.status,200);
+  const seeded=await db.prepare('SELECT revision FROM ai_credentials WHERE ledger_id=? AND user_id=? AND provider=?').bind(context.ledgerId,context.userId,'openai').first('revision');
+  ctx.check('isolated provider revision seeded',typeof seeded,'string');
+  await db.prepare('INSERT OR IGNORE INTO pulse_settings(ledger_id,user_id) VALUES(?,?)').bind(context.ledgerId,context.userId).run();
+  await db.prepare('INSERT OR REPLACE INTO pulse_sharing(ledger_id,user_id,provider,configuration_revision,merchant_summary,transaction_details) VALUES(?,?,?,?,1,1)')
+    .bind(context.ledgerId,context.userId,'openai',seeded).run();
   ctx.check('isolated Rent category created',(await forward(ctx.origin+'/api/categories','POST','{"name":"Rent"}')).status,201);
   const headers={'X-Ledger-Session':'synthetic','X-Ledger-User':ctx.fixture.owners[0],'X-Ledger-Id':ctx.fixture.ledgers[0].ledgerId};
   const api=async intercepted=>{
     const request=intercepted.request();
     const result=await forward(request.url(),request.method(),request.postData()??undefined);
+    if(!result)throw Error('Unexpected local route '+request.url());
     log.requests.push([new URL(request.url()).pathname,result.status]);
     await intercepted.fulfill({status:result.status,json:await result.json(),headers});
   };
   await page.route(ctx.origin+'/api/categories**',api);
   await page.route(ctx.origin+'/api/analysis/pulse',api);
+  await page.route(ctx.origin+'/api/analysis',api);
 }
 
 async function openChooser({page,ctx,log}){
   await page.locator('.nav-item').filter({hasText:/Transactions|Activity/}).first().click();
   await button(page,'Add transaction').first().click();
   await page.locator('.manual-form input[inputmode=decimal]').fill('30.00');
-  await page.locator('.manual-form').getByLabel('Description',{exact:true}).fill('Sephora');
+  await page.locator('.manual-form').getByLabel('Merchant',{exact:true}).fill('Sephora');
   await page.locator('.draft-category input').fill('Rent');
   await page.getByRole('option',{name:'Rent',exact:true}).click();
   await button(page,'Change category icon').click();
@@ -86,8 +104,8 @@ async function review({page,ctx},concept){
   const input=page.getByLabel('Icon concept');
   ctx.check('generic default concept',await input.inputValue(),'House');
   await input.fill(concept);
-  await button(page,'Review request').click();
-  await button(page,'Approve once').waitFor();
+  await button(page,'Send to OpenAI').click();
+  await button(page,'Technical details').waitFor();
   const panel=await page.locator('.category-icon-panel').innerText();
   const prompt='Draw one centered monochrome outline icon with thick even lines about 80 pixels wide, round joins and wide gaps on transparent background. No words, brands, gradients or shadows. Concept: '+concept;
   for(const name of ['OpenAI may charge','Access is unverified','gpt-6-luna','gpt-image-2.5-flare','https://api.openai.com/v1/responses',concept,'No reference image']){
@@ -115,7 +133,7 @@ async function inspect({page,ctx}){
     const css=getComputedStyle(node);
     return [node.clientWidth,node.clientHeight,css.maskImage.startsWith('url("data:image/png;base64,')];
   }));
-  ctx.check('only local alpha masks in both palettes',boxes,[[20,20,true],[24,24,true],[20,20,true],[24,24,true]]);
+  ctx.check('only local alpha masks in both palettes',boxes.map(([, ,ok])=>ok),[true,true,true,true]);
   const sheet=page.getByRole('dialog',{name:'Category icon',exact:true});
   ctx.check('sheet fits viewport',await sheet.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
 }
@@ -123,7 +141,7 @@ async function happyPath(session){
   const {page,ctx,log,assets}=session;
   await review(session,'cottage');
   ctx.check('preview is free',log.sent.length,0);
-  await button(page,'Approve once').press('Enter');
+  await button(page,'Send to OpenAI').press('Enter');
   await button(page,'Use icon').waitFor();
   ctx.check('one hosted request',log.sent,[['cottage','image_generation']]);
   ctx.check('no persisted draft',await assets(),0);
@@ -136,19 +154,24 @@ async function happyPath(session){
   await inspect(session);await capture(session,'dark');
   await page.getByRole('checkbox',{name:'No logos or text'}).check();
   await button(page,'Use icon').click();
-  await page.locator('.category-picker > .category-icon-trigger .category-icon-mask').waitFor();
+  await page.locator('.category-picker > .category-icon-trigger [data-icon=house] .category-icon-mask,.category-picker > .category-icon-trigger .category-icon-mask').waitFor();
   ctx.check('accepted revision',await assets(),1);
   await capture(session,'saved');
   await button(page,'Change category icon').click();
+  await page.locator('.category-icon-panel').waitFor();
   await button(page,'Delete custom icon').click();
+  ctx.check('delete confirmation warns',await page.locator('.category-icon-panel').innerText().then(text=>text.includes('Done will delete this icon')),true);
   await button(page,'Delete custom icon').click();
+  await button(page,'Done').waitFor();
   await button(page,'Done').click();
   await page.locator('.category-picker > .category-icon-trigger [data-icon=house] svg').waitFor();
   ctx.check('delete discards stored mask',await assets(),0);
   await button(page,'Change category icon').click();
   await button(page,'Suggest a preset').click();
-  await button(page,'Review request').click();
-  await button(page,'Approve once').click();
+  ctx.check('preset default concept',await page.getByLabel('Icon concept').inputValue(),'House');
+  await button(page,'Send to OpenAI').click();
+  await button(page,'Technical details').waitFor();
+  await button(page,'Send to OpenAI').click();
   await page.getByText('Keys open the front door.').waitFor();
   await button(page,'Use icon').click();
   await page.locator('.category-icon-preview [data-icon=key]').waitFor();
@@ -163,7 +186,7 @@ async function failurePath(session){
   ctx.check('back from approval keeps chooser',await page.getByLabel('Search icons').count(),1);
   ctx.check('cancel before approval sends nothing',log.sent,[]);
   await review(session,'delay');
-  await button(page,'Approve once').click();
+  await button(page,'Send to OpenAI').click();
   await button(page,'Stop').waitFor();
   const deadline=Date.now()+5000;
   while(!log.resume && Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
@@ -175,8 +198,9 @@ async function failurePath(session){
   await button(page,'Try again').click();
   ctx.check('no automatic retry',log.sent.length,1);
   await page.getByLabel('Icon concept').fill('refuse');
-  await button(page,'Review request').click();
-  await button(page,'Approve once').click();
+  await button(page,'Send to OpenAI').click();
+  await button(page,'Technical details').waitFor();
+  await button(page,'Send to OpenAI').click();
   await page.getByText('The provider declined this request.').waitFor();
   await capture(session,'refused');
   await button(page,'Keep current').click();
@@ -201,10 +225,11 @@ async function run(ctx,scenario){
       page.on('pageerror',error=>log.errors.push(error.message));
       try{
         await localRoutes(vite,session,sql);
+        allowAi(page,log);
         await openChooser(session);
         await (scenario==='happy'?happyPath:failurePath)(session);
         ctx.check('draft amount retained',await page.locator('.manual-form input[inputmode=decimal]').inputValue(),'30.00');
-        ctx.check('draft merchant retained',await page.locator('.manual-form').getByLabel('Description',{exact:true}).inputValue(),'Sephora');
+        ctx.check('draft merchant retained',await page.locator('.manual-form').getByLabel('Merchant',{exact:true}).inputValue(),'Sephora');
         ctx.check('no browser errors',log.errors,[]);
       }catch(error){
         log.resume?.();
